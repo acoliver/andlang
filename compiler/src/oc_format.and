@@ -150,28 +150,34 @@ fn value_part(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut to
 }
 
 /// A name can watch a different place on each path. Keep it live through
-/// the read rather than picking one place. A returned `str` already
-/// holds its origins through the grant that binds the result.
+/// the read rather than picking one place.
+fn text_name(b: Body, mut cx: Cx, u: u32, mut touched: List[usize]) -> Result[(), String] {
+    // Rebinding a dynamic name in a later operand replaces its
+    // watches. Keep independent aliases of the watches in force
+    // when this operand was evaluated, not the replacement ones.
+    if cx.dynamic[u as usize] {
+        touch(b, mut cx, u)?
+        var k = 0
+        while k < cx.shadows[u as usize].len() {
+            const prior = cx.shadows[u as usize][k].0
+            const snapshot = cx.names
+            cx.names += 1
+            add(mut cx, Op.Alias(snapshot, prior))?
+            touched.push(snapshot)
+            k += 1
+        }
+    } else {
+        touched.push(u as usize)
+    }
+    Ok(())
+}
+
+/// Holds the text operand `e` names or computes until the format is built.
+/// A returned `str` already holds its origins through the grant that binds
+/// the result.
 fn text_part(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut touched: List[usize]) -> Result[(), String] {
     if names(b, e) is Some(u) {
-        // Rebinding a dynamic name in a later operand replaces its
-        // watches. Keep independent aliases of the watches in force
-        // when this operand was evaluated, not the replacement ones.
-        if cx.dynamic[u as usize] {
-            touch(b, mut cx, u)?
-            var k = 0
-            while k < cx.shadows[u as usize].len() {
-                const prior = cx.shadows[u as usize][k].0
-                const snapshot = cx.names
-                cx.names += 1
-                add(mut cx, Op.Alias(snapshot, prior))?
-                touched.push(snapshot)
-                k += 1
-            }
-        } else {
-            touched.push(u as usize)
-        }
-        return Ok(())
+        return text_name(b, mut cx, u, mut touched)
     }
     if text_element(b, cx, e) is Some((k, i)) {
         for prior in read_text(g, src, b, mut cx, k, i)? {

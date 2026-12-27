@@ -171,13 +171,7 @@ fn value_places(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr], mut seen
     }
     match x.kind {
         .Str(_) => Ok(()),
-        .Tuple(es) => {
-            for y in es {
-                value_places(g, src, b, cx, y, mut seen, mut out)?
-            }
-            Ok(())
-        },
-        .Array(es) => {
+        .Tuple(es) | .Array(es) => {
             for y in es {
                 value_places(g, src, b, cx, y, mut seen, mut out)?
             }
@@ -202,10 +196,8 @@ fn value_places(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr], mut seen
             Some(w) => named_places(g, src, b, cx, w, mut seen, mut out),
             None => Err("oc: a scoped tuple of a view read from this place (not yet)".to_string()),
         },
+        .Slice(base, _, _, _) if text_or_slice(b.exprs.get(base).ty) => value_places(g, src, b, cx, base, mut seen, mut out),
         .Slice(base, _, _, _) => {
-            if text_or_slice(b.exprs.get(base).ty) {
-                return value_places(g, src, b, cx, base, mut seen, mut out)
-            }
             add_place(place_of(g, src, b, cx, base)?, mut out)
             Ok(())
         },
@@ -219,10 +211,7 @@ fn value_places(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr], mut seen
         .Block(blk) => tail_places(g, src, b, cx, blk, mut seen, mut out),
         .If(_, t, els) => {
             tail_places(g, src, b, cx, t, mut seen, mut out)?
-            match els {
-                Some(z) => tail_places(g, src, b, cx, z, mut seen, mut out),
-                None => Ok(()),
-            }
+            if els is Some(z) { tail_places(g, src, b, cx, z, mut seen, mut out) } else { Ok(()) }
         },
         .Match(_, arms, _) => {
             for a in arms {
@@ -391,16 +380,7 @@ fn build(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr], m
     }
     match x.kind {
         .Str(_) => Ok(()),
-        .Tuple(es) => {
-            for y in es {
-                build(g, src, b, mut cx, u, y, mut parts)?
-                if !cx.live {
-                    return Ok(())
-                }
-            }
-            Ok(())
-        },
-        .Array(es) => {
+        .Tuple(es) | .Array(es) => {
             for y in es {
                 build(g, src, b, mut cx, u, y, mut parts)?
                 if !cx.live {
@@ -432,36 +412,8 @@ fn build(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr], m
             Ok(())
         },
         .Local(w) if is_name(b, w) => name_part(b, mut cx, w, mut parts),
-        .Local(_) | .Field(_, _) | .Index(_, _) => {
-            const w = match slot_read(b, cx, v) {
-                Some(w) => w as usize,
-                None => return Err("oc: a scoped tuple of a view read from this place (not yet)".to_string()),
-            }
-            const p = place_in(b, v).unwrap()
-            if is_indexed(b, p) {
-                const _ = indexed(g, src, b, mut cx, p, true)?
-                if !cx.live {
-                    return Ok(())
-                }
-            }
-            read_whole(mut cx, owner(w))?
-            if static_part(g, b, cx, v)? {
-                return Ok(())
-            }
-            copy_names(mut cx, w, mut parts)
-        },
-        .Slice(base, lo, hi, _) => {
-            if text_or_slice(b.exprs.get(base).ty) {
-                build(g, src, b, mut cx, u, base, mut parts)?
-                if !cx.live {
-                    return Ok(())
-                }
-            } else {
-                const a = view_place(g, src, b, mut cx, u, base)?
-                watch(mut cx, a, mut parts)?
-            }
-            bounds(g, src, b, mut cx, lo, hi)
-        },
+        .Local(_) | .Field(_, _) | .Index(_, _) => build_read(g, src, b, mut cx, v, mut parts),
+        .Slice(base, lo, hi, _) => build_slice(g, src, b, mut cx, u, base, lo, hi, mut parts),
         .Intrinsic("StringAsStr", args) if args.len() == 1 => match args[0] {
             .Borrow(y) => {
                 const a = view_place(g, src, b, mut cx, u, y)?
@@ -471,6 +423,40 @@ fn build(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr], m
         },
         _ => Err("oc: a scoped tuple set to this kind of expression (not yet)".to_string()),
     }
+}
+
+/// Reads the scoped value of a part of a slot: `v` names a place in it.
+fn build_read(g: Globals, src: Sources, b: Body, mut cx: Cx, v: Id[Expr], mut parts: List[Part]) -> Result[(), String] {
+    const w = match slot_read(b, cx, v) {
+        Some(w) => w as usize,
+        None => return Err("oc: a scoped tuple of a view read from this place (not yet)".to_string()),
+    }
+    const p = place_in(b, v).unwrap()
+    if is_indexed(b, p) {
+        const _ = indexed(g, src, b, mut cx, p, true)?
+        if !cx.live {
+            return Ok(())
+        }
+    }
+    read_whole(mut cx, owner(w))?
+    if static_part(g, b, cx, v)? {
+        return Ok(())
+    }
+    copy_names(mut cx, w, mut parts)
+}
+
+/// Builds a slice of `base` between `lo` and `hi`, naming what it views.
+fn build_slice(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, base: Id[Expr], lo: Id[Expr]?, hi: Id[Expr]?, mut parts: List[Part]) -> Result[(), String] {
+    if text_or_slice(b.exprs.get(base).ty) {
+        build(g, src, b, mut cx, u, base, mut parts)?
+        if !cx.live {
+            return Ok(())
+        }
+    } else {
+        const a = view_place(g, src, b, mut cx, u, base)?
+        watch(mut cx, a, mut parts)?
+    }
+    bounds(g, src, b, mut cx, lo, hi)
 }
 
 fn fresh(mut cx: Cx) -> usize {

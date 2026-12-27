@@ -31,6 +31,8 @@ mod params;
 mod patterns;
 #[path = "ownership_batches/scoped.rs"]
 mod scoped;
+#[path = "ownership_batches/slots.rs"]
+mod slots;
 #[path = "ownership_batches/text.rs"]
 mod text;
 #[path = "ownership_batches/views.rs"]
