@@ -22,9 +22,9 @@ import self.og_graph.{Tree}
 import self.og_facts.{clone_access}
 import self.oc_mir.{Value, Rv, Dest, Op, Region}
 import self.oc_build.{Cx, owner, temp, unit_to, open_scope, close_scope, add, synth, declare}
-import self.oc_flow.{label, contents, region, condition, clone_dest}
+import self.oc_flow.{label, contents, region, condition, left_operand, clone_dest}
 import self.oc_match.{copy_scrutinee, binds, select, Selection}
-import self.oc_pat.{test, commit}
+import self.oc_pat.{test, commit, plain_copies}
 import self.oc_unwritten.{unwritten_before}
 import self.oc_bind.{scoped_scrutinee, scoped_branch, binds_in, arm_test, arm_commit}
 import self.oc_guard.{bound_locals, viewless}
@@ -60,7 +60,7 @@ pub fn if_chain(g: Globals, src: Sources, b: Body, mut cx: Cx, c: Id[Expr], t: I
     const after = label(mut cx)
     synth(mut cx, Op.Open(Region.Block))
     open_scope(mut cx)
-    branch_on(g, src, b, mut cx, c, yes, no)?
+    chain_condition(g, src, b, mut cx, c, yes, no)?
     synth(mut cx, Op.Label(yes))
     contents(g, src, b, mut cx, t, clone_dest(dest))?
     synth(mut cx, Op.Fall(after))
@@ -126,11 +126,20 @@ pub fn fresh(g: Globals, src: Sources, b: Body, cx: Cx, s: Id[Expr], p: Pat) -> 
 pub fn own_region(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], moves: bool, p: Pat, yes: usize, no: usize?) -> Result[(), String] {
     var us = List[u32].new()
     const _ = bound_locals(p, mut us)
+    declare_parts(mut cx, us[..])?
+    own_test(g, src, b, mut cx, s, moves, p, yes, no)
+}
+
+fn declare_parts(mut cx: Cx, us: [u32]) -> Result[(), String] {
     for u in us {
         cx.aliases[u as usize] = None
         cx.depths[u as usize] = cx.scopes.len()
         declare(mut cx, u as usize)?
     }
+    Ok(())
+}
+
+fn own_test(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], moves: bool, p: Pat, yes: usize, no: usize?) -> Result[(), String] {
     const open = cx.open.len()
     synth(mut cx, Op.Open(Region.Block))
     open_scope(mut cx)
@@ -155,13 +164,72 @@ pub fn own_region(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], mo
     Ok(())
 }
 
+/// Copies of fresh values can live outside the condition's temporary
+/// region. Moving and borrowing patterns need their own binding paths.
+fn copy_chain(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr], mut us: List[u32]) -> bool {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Binary(.And, l, r) => copy_chain(g, src, b, cx, l, mut us) && copy_chain(g, src, b, cx, r, mut us),
+        .Is(s, p, false) if binds(p) => plain_copies(g, src, b, p) && fresh(g, src, b, cx, s, p) && bound_locals(p, mut us),
+        _ => !chained(b, e) && !scoped_chained(g, src, b, cx, e),
+    }
+}
+
+/// The copies are available in the body but initialized only on a hit.
+/// The condition's temporaries end before either outcome enters its arm.
+pub fn chain_condition(g: Globals, src: Sources, b: Body, mut cx: Cx, c: Id[Expr], yes: usize, no: usize) -> Result[(), String] {
+    ref x = b.exprs.get(c)
+    var us = List[u32].new()
+    if x.kind is .Binary(.And, _, _) && copy_chain(g, src, b, cx, c, mut us) {
+        declare_parts(mut cx, us[..])?
+        return chain_region(g, src, b, mut cx, c, yes, no)
+    }
+    branch_on(g, src, b, mut cx, c, yes, no)
+}
+
+fn chain_region(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], yes: usize, no: usize) -> Result[(), String] {
+    const hit = label(mut cx)
+    const miss = label(mut cx)
+    synth(mut cx, Op.Open(Region.Block))
+    open_scope(mut cx)
+    chain_test(g, src, b, mut cx, e, hit, miss)?
+    close_scope(mut cx)
+    synth(mut cx, Op.Label(hit))
+    synth(mut cx, Op.Fall(yes))
+    synth(mut cx, Op.Label(miss))
+    synth(mut cx, Op.Fall(no))
+    Ok(())
+}
+
+/// Preserve the grouping: `a && (b && c)` keeps `b` alive during `c`,
+/// whereas `(a && b) && c` has already closed `b`'s region.
+fn chain_test(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], yes: usize, no: usize) -> Result[(), String] {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Binary(.And, l, r) => {
+            const mid = label(mut cx)
+            chain_test(g, src, b, mut cx, l, mid, no)?
+            synth(mut cx, Op.Label(mid))
+            chain_region(g, src, b, mut cx, r, yes, no)
+        },
+        .Is(s, p, false) if binds(p) => own_test(g, src, b, mut cx, s, false, p, yes, Some(no)),
+        _ => {
+            const t = left_operand(g, src, b, mut cx, e)?
+            synth(mut cx, Op.Branch(owner(t), yes, no))
+            Ok(())
+        },
+    }
+}
+
 /// Condition `e`, built as a jump to `yes` where it holds and to `no`
 /// where it does not, both in the current region.
 pub fn branch_on(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], yes: usize, no: usize) -> Result[(), String] {
     ref x = b.exprs.get(e)
     match x.kind {
         .Binary(op, l, r) => {
-            if op is .And || op is .Or {
+            // Only split chains whose bindings must reach the next test.
+            // An ordinary guard keeps the left operand until the guard ends.
+            if (op is .And || op is .Or) && (chained(b, e) || scoped_chained(g, src, b, cx, e)) {
                 const mid = label(mut cx)
                 if op is .And {
                     branch_on(g, src, b, mut cx, l, mid, no)?

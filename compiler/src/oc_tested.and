@@ -6,8 +6,8 @@
 // (`Op.Tests`). It decides nothing: the validator never sees it.
 
 import self.oc_check.{BUDGET, Candidate}
-import self.oc_drops.{holds}
-import self.oc_temp_drops.{joined, node_slot}
+import self.oc_drops.{holds, Locals}
+import self.oc_temp_drops.{joined, node_slot, continues_jump}
 import self.og_check.{node8}
 import self.og_evidence.{give_of}
 import self.og_graph.{Descriptor, Expression, Field, Program, Row}
@@ -34,10 +34,15 @@ struct Told {
 pub struct Tagged {
     pub row: usize
     pub tests: List[Tested]
+    /// Only FallTo and EndChild can continue a jump. Each requests at
+    /// most one successor from node8. A branch starts separate paths.
+    pub next: usize?
+    /// Some path enters this row without continuing that same jump.
+    pub start: bool
 }
 
 /// Every row with every outcome of the tests that lead to it.
-pub fn tagged_rows(c: Candidate, i: usize, d: Descriptor, rows: [Row]) -> Result[List[Tagged], String] {
+pub fn tagged_rows(c: Candidate, i: usize, d: Descriptor, rows: [Row], l: Locals) -> Result[List[Tagged], String] {
     const owned = owned_temps(c, i, rows[0].facts.len())
     const give = give_of(d)
     var low = rows[0].pc
@@ -60,7 +65,7 @@ pub fn tagged_rows(c: Candidate, i: usize, d: Descriptor, rows: [Row]) -> Result
         seen.push(List.new())
     }
     var out = List[Tagged].new()
-    out.push(Tagged { row: 0, tests: List.new() })
+    out.push(Tagged { row: 0, tests: List.new(), next: None, start: true })
     seen[0].push(0)
     var k: usize = 0
     while k < out.len() {
@@ -79,20 +84,28 @@ pub fn tagged_rows(c: Candidate, i: usize, d: Descriptor, rows: [Row]) -> Result
                 Some(to) => to,
                 None => return Err("a row missing from the table".to_string()),
             }
-            var known = false
-            for x in seen[to] {
-                if same_tests(out[x].tests, tests) {
-                    known = true
-                }
-            }
-            if !known {
-                seen[to].push(out.len())
-                out.push(Tagged { row: to, tests: take tests })
+            const target = intern(mut out, mut seen[to], to, take tests)
+            if continues_jump(c, l, rows[n].pc, needs[j].pc) {
+                out[k].next = Some(target)
+            } else {
+                out[target].start = true
             }
         }
         k += 1
     }
     Ok(out)
+}
+
+fn intern(mut out: List[Tagged], mut seen: List[usize], row: usize, take tests: List[Tested]) -> usize {
+    for x in seen {
+        if same_tests(out[x].tests, tests) {
+            return x
+        }
+    }
+    const k = out.len()
+    seen.push(k)
+    out.push(Tagged { row, tests, next: None, start: false })
+    k
 }
 
 /// Which slots are temporaries of a source type that needs destroying.

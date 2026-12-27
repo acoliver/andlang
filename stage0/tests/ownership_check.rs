@@ -921,3 +921,9 @@ fn main() { const a = probe(None); }
         "TEMPS\t4 same\t0 graph-only\t0 core-only\nDROPS\t0 same\t0 graph-only\t0 core-only\t0 skipped\n"
     );
 }
+
+#[path = "ownership_check/jump_order.rs"]
+mod jump_order;
+
+#[path = "ownership_check/named_order.rs"]
+mod named_order;

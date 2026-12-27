@@ -238,7 +238,13 @@ impl Lower {
             Some(v) => self.fb.here(v, span),
             None => return Ok(None),
         }
-        if !self.close(g, src, b, td, span)? {
+        // A condition ending in `?` has the same span on success and on
+        // early return. Only the successful path closes this frame here.
+        const saved = self.fb.origin.end_expr
+        self.fb.origin.end_expr = Some(c.index() as! u32)
+        const done = self.close(g, src, b, td, span)
+        self.fb.origin.end_expr = saved
+        if !done? {
             return Ok(None)
         }
         Ok(Some(self.fb.here(v, span)))

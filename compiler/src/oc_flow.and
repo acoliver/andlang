@@ -20,7 +20,7 @@ import self.og_types.{shape}
 import self.og_facts.{clone_access, clone_ty}
 import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, Region}
 import self.oc_match.{match_expr, if_is, if_is_guarded, scoped_let_else, binds}
-import self.oc_cond.{chained, scoped_chained, if_chain, chain_value, branch_on, let_else, fresh}
+import self.oc_cond.{chained, scoped_chained, if_chain, chain_value, chain_condition, let_else, fresh}
 import self.oc_view.{end_views, close_views, release_dead, touch}
 import self.oc_each.{each}
 import self.oc_proto.{protocol_loop, protocol}
@@ -611,23 +611,36 @@ pub fn condition(g: Globals, src: Sources, b: Body, mut cx: Cx, c: Id[Expr]) -> 
 /// operand of `&&` or `||`) tells those paths apart until that region
 /// ends, and a chain of k such operands gives up to 2^k rows.
 pub fn full_expression(g: Globals, src: Sources, b: Body, mut cx: Cx, c: Id[Expr], take dest: Dest) -> Result[(), String] {
-    const open = cx.open.len()
     const after = label(mut cx)
     synth(mut cx, Op.Open(Region.Block))
     open_scope(mut cx)
-    deliver(g, src, b, mut cx, c, take dest)?
-    if cx.open.len() != open {
-        return Err("oc: a condition that leaves a loan open (not yet)".to_string())
-    }
+    operand_into(g, src, b, mut cx, c, take dest)?
     close_scope(mut cx)
     synth(mut cx, Op.Fall(after))
     synth(mut cx, Op.Label(after))
     Ok(())
 }
 
-/// `l && r` (`and`) or `l || r`: `r` runs only on one outcome of `l`.
+fn operand_into(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take dest: Dest) -> Result[(), String] {
+    const open = cx.open.len()
+    deliver(g, src, b, mut cx, e, take dest)?
+    if cx.open.len() != open {
+        return Err("oc: a condition that leaves a loan open (not yet)".to_string())
+    }
+    Ok(())
+}
+
+pub fn left_operand(g: Globals, src: Sources, b: Body, mut cx: Cx, l: Id[Expr]) -> Result[usize, String] {
+    const ty = b.exprs.get(l).ty
+    const t = temp_of(mut cx, shape(g, src, ty)?, ty)
+    operand_into(g, src, b, mut cx, l, Dest.Init(owner(t)))?
+    Ok(t)
+}
+
+/// Only `r` has its own region. The owners made by `l` must still be
+/// live if `r` jumps, or if a later operand of the enclosing call jumps.
 fn logic(g: Globals, src: Sources, b: Body, mut cx: Cx, and: bool, l: Id[Expr], r: Id[Expr], take dest: Dest) -> Result[(), String] {
-    const t = condition(g, src, b, mut cx, l)?
+    const t = left_operand(g, src, b, mut cx, l)?
     const rhs = label(mut cx)
     const end = label(mut cx)
     synth(mut cx, if and { Op.Branch(owner(t), rhs, end) } else { Op.Branch(owner(t), end, rhs) })
@@ -725,7 +738,7 @@ fn looped(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, c: Id[Expr]?, 
             binds = true
             synth(mut cx, Op.Open(Region.Block))
             open_scope(mut cx)
-            const t = branch_on(g, src, b, mut cx, x, run, miss)
+            const t = chain_condition(g, src, b, mut cx, x, run, miss)
             const _ = cx.loops.pop()
             t?
         } else {
