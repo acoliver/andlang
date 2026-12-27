@@ -167,6 +167,56 @@ fn the_status_and_the_verdict_line_agree() {
     assert_eq!(check("untyped", "fn main() { const x: i64 = \"a\" }\n"), (Some(1), String::new()));
 }
 
+const TWICE: &str = "    const s = \"a\".to_string()\n    eat(take s)\n    eat(take s)\n";
+
+/// `--test` decides the `@test` functions, which are not in the program
+/// without it.
+#[test]
+fn a_test_is_decided_only_with_the_option() {
+    let good = "tests/run/test/single_test.and";
+    let out = run(compiler(), &["oc-check", "--test", good]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{text}{}", String::from_utf8_lossy(&out.stderr));
+    assert!(text.ends_with(" functions and the call of main\n"), "{text}");
+    let out = run(compiler(), &["oc-controls", "--test", good]);
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stdout));
+
+    let source = format!("fn eat(take s: String) {{}}\nfn main() {{}}\n\n@test\nfn twice() {{\n{TWICE}}}\n");
+    let (code, text) = check("test_moved", &source);
+    assert_eq!(code, Some(0), "{text}");
+    let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join("occ_test_moved.and");
+    let out = run(compiler(), &["oc-check", "--test", file.to_str().unwrap()]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{text}{}", String::from_utf8_lossy(&out.stderr));
+    assert!(text.contains("GATE3\treject\tPC ") && text.contains("occ_test_moved.and:8:"), "{text}");
+}
+
+/// A library package has no `main`; each of its functions is decided, a
+/// private one that nothing calls included.
+#[test]
+fn a_library_package_is_decided_without_a_main() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("occ_library");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    let manifest = "[package]\nname = \"occ_library\"\nversion = \"0.1.0\"\nedition = \"2027\"\n";
+    std::fs::write(dir.join("andlang.toml"), manifest).unwrap();
+    let decided = |command: &str, body: &str| {
+        let source = format!("pub fn eat(take s: String) {{}}\n\nfn unused() {{\n{body}}}\n");
+        std::fs::write(dir.join("src/lib.and"), source).unwrap();
+        let out = run(compiler(), &[command, dir.to_str().unwrap()]);
+        (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    let once = "    const s = \"a\".to_string()\n    eat(take s)\n";
+    let (code, text) = decided("oc-check", once);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(text.ends_with("GATE3\taccept\t2 functions\n"), "{text}");
+    let (code, text) = decided("oc-controls", once);
+    assert_eq!(code, Some(0), "{text}");
+
+    let (code, text) = decided("oc-check", TWICE);
+    assert_eq!(code, Some(1), "{text}");
+    assert!(text.contains("GATE3\treject\tPC ") && text.contains("src/lib.and:6:"), "{text}");
+}
+
 /// Moves of a field on one path, of two fields, of a returned parameter,
 /// of a variable assigned again, and of a matched value and its payload.
 const MOVES: &str = r#"struct Pair { a: String, b: String }

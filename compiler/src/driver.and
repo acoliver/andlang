@@ -393,8 +393,8 @@ fn usage_problem(o: Options, have_file: bool) -> String? {
     if o.fix && c != "check" {
         return Some("`--fix` applies to check, not `{c}`")
     }
-    if o.test && c != "emit-c" && c != "check" && c != "interp" && c != "facts" {
-        return Some("`--test` applies to emit-c and check, and to facts, not `{c}`")
+    if o.test && c != "emit-c" && c != "check" && c != "interp" && c != "facts" && c != "oc-check" && c != "oc-controls" {
+        return Some("`--test` applies to emit-c and check, and to facts, oc-check and oc-controls, not `{c}`")
     }
     if !(o.test_format is .Text) && c != "test" {
         return Some("--test-format applies only to test".to_string())

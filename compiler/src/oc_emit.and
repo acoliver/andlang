@@ -25,9 +25,10 @@ import self.oc_build.{Cx, build_fn}
 import self.oc_state.{reset}
 import self.oc_live.{flow_ok, ends_edge}
 
-/// The graph of the program through the MIR; PC 0 calls main. With
-/// `dump`, also each function's MIR as text; `premises` gets the C symbols
-/// the program calls under foreign premises, and `RAW_POINTER`.
+/// The graph of the program through the MIR; PC 0 calls main, or in a
+/// library package, which has none, gives unit. With `dump`, also each
+/// function's MIR as text; `premises` gets the C symbols the program calls
+/// under foreign premises, and `RAW_POINTER`.
 pub fn oc_program(g: Globals, src: Sources, bodies: List[Body?], main: u32, mut dump: String, mut premises: List[String], mut sites: Sites) -> Result[Lowered, String] {
     library_closed(g, src)?
     const trusted = trusted_fns(g, src, bodies)
@@ -55,12 +56,16 @@ pub fn oc_program(g: Globals, src: Sources, bodies: List[Body?], main: u32, mut 
             index.push(None)
         }
     }
-    const entry = match index[main as usize] {
-        Some(k) => k,
-        None => return Err("a `main` outside the graph".to_string()),
-    }
     var code = List[Node].new()
-    code.push(Node.Eval(Expression.Call(entry, List[Argument].new()), Sink.Give))
+    if src.no_main {
+        code.push(Node.Eval(Expression.Atom(Atom.Lit(Tree.Unit(0))), Sink.Give))
+    } else {
+        const entry = match index[main as usize] {
+            Some(k) => k,
+            None => return Err("a `main` outside the graph".to_string()),
+        }
+        code.push(Node.Eval(Expression.Call(entry, List[Argument].new()), Sink.Give))
+    }
     var cx = context(take index, take trusted, foreign_fns(g, src))
     var functions = List[(Descriptor, usize)].new()
     var recv = List[(usize, Access, usize)].new()
@@ -85,7 +90,7 @@ pub fn oc_program(g: Globals, src: Sources, bodies: List[Body?], main: u32, mut 
     stand_ins(mut cx, mut functions, mut code)
     sites = std.mem.replace(mut cx.sites, no_sites())
     var receive = receive_table(code.len(), take recv)
-    const result = shape(g, src, g.sigs[main as usize].ret)?
+    const result = if src.no_main { Tree.Unit(()) } else { shape(g, src, g.sigs[main as usize].ret)? }
     Ok(Lowered { program: Program { functions, code, receive }, result })
 }
 

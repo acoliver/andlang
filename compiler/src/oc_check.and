@@ -5,7 +5,9 @@
 // `validate11` on the finished tables, the call of `main` included,
 // accepts. Everything else blocks: a refusal, a table that is missing,
 // damaged or over its budget, or a rejected node. No path here asks the
-// source checkers, and no production command asks this one.
+// source checkers, and no production command asks this one. As for
+// `check`, `--test` decides a program's tests, and FILE may be a library
+// package.
 //
 // `andlang oc-controls FILE` damages the evidence of an accepted program
 // in each way listed at `controls` and fails unless every one is blocked.
@@ -174,7 +176,8 @@ pub fn oc_check_command(o: Options) -> i32 {
     match decide(p, req, ev, built[..]) {
         .Accept => {
             premise_lines(c)
-            println("GATE3\taccept\t{c.names.len()} functions and the call of main")
+            const entry = if c.src.no_main { "" } else { " and the call of main" }
+            println("GATE3\taccept\t{c.names.len()} functions{entry}")
             0
         },
         .Reject(i, pc) => {
