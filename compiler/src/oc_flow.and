@@ -9,6 +9,7 @@
 // grants (oc_live.flow_ok). An owned return, including the failure arm
 // of `?`, unwinds through the holds without reaching the enclosing call.
 
+import self.oc_scoped.{touch_site}
 import self.oc_release.{operand_start, operand_slots, end_args, if_scoped_ref, view_chain, if_view_chain, return_departs, block_departs, depart, returned}
 import self.ir.{Stmt, Expr, ExprKind, Block}
 import self.ast.{BinOp}
@@ -399,7 +400,7 @@ fn deferred_tail(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block], 
             return Ok(())
         }
         // The view leaves the block after the defers, so none may end it.
-        return if u < b.locals.len() { touch(b, mut cx, u as! u32) } else { add(mut cx, Op.Touch(u)) }
+        return if u < b.locals.len() { touch(b, mut cx, u as! u32) } else { touch_site(mut cx, u) }
     }
     if dest is .Return && tail is Some(t) && handing(g, cx, b.exprs.get(t).ty) {
         return Err("oc: a scoped result returned with a `defer` registered (not yet)".to_string())

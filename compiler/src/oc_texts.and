@@ -14,6 +14,7 @@
 // to a library call that changes it is one more view put in it. What a
 // call removes is not forgotten.
 
+import self.oc_scoped.{site_at, bind_site}
 import self.types.{Ty}
 import self.ir.{Expr, CallArg, Place, Root, Proj}
 import self.body.{Body}
@@ -244,6 +245,9 @@ pub fn store_text(g: Globals, src: Sources, b: Body, mut cx: Cx, k: usize, x: Id
 
 /// Binds array name `n` to view `e`, one of the values a store may give.
 pub fn bind_element(g: Globals, src: Sources, b: Body, mut cx: Cx, n: usize, e: Id[Expr]) -> Result[(), String] {
+    if site_at(cx, n) is Some(k) {
+        return bind_site(g, src, b, mut cx, k, e)
+    }
     ref x = b.exprs.get(e)
     if is_control(x.kind) {
         return control(g, src, b, mut cx, e, Dest.Name(n))

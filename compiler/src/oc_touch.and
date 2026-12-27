@@ -24,10 +24,21 @@ pub struct Slots {
     pub holds: List[(usize, usize)]
     /// The slot whose binding is being built, which alone may be written.
     pub binding: usize?
+    /// The branching parts built so far (oc_scoped.branch).
+    pub sites: List[Site]
+}
+
+/// A part of a scoped value computed by a branch, block or jump: the name it
+/// is delivered to, the slot it is built for, and its own shadow names, for
+/// the same places as the slot's. Each path binds them all.
+pub struct Site {
+    pub name: usize
+    pub slot: usize
+    pub shadows: List[(usize, Access)]
 }
 
 pub fn no_slots() -> Slots {
-    Slots { of: List.new(), holds: List.new(), binding: None }
+    Slots { of: List.new(), holds: List.new(), binding: None, sites: List.new() }
 }
 
 /// The scoped slots an operation uses, before it and again after it.

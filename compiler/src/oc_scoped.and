@@ -12,8 +12,13 @@
 // places the new part views when a part is, since the other parts may still
 // view the rest. A place without a shadow is refused, as is any value other
 // than a tuple literal, a name, or a copy of such a local or of its part.
+//
+// A part computed by a branch, block or jump is delivered to a name of its
+// own (oc_touch.Site) with shadows for the same places. Every path that
+// reaches its end binds them all; one that jumps binds nothing, and what
+// follows it is not built.
 
-import self.ir.{Expr, Place, CallArg}
+import self.ir.{Expr, Place, CallArg, Block}
 import self.body.{Body}
 import self.types.{Ty}
 import self.globals.{Globals, Sources}
@@ -32,6 +37,8 @@ import self.oc_slice.{viewable, bounds}
 import self.oc_view.{is_name, touch, check_depth, shared_grant, untrimmed}
 import self.oc_store.{read_whole}
 import self.oc_static.{text_slot}
+import self.oc_flow.{is_control, control}
+import self.oc_touch.{Site}
 
 /// A view a part of the value being built makes: the place, the fresh name
 /// that watches it, and whether it does on every path (`sure`). A name
@@ -47,6 +54,8 @@ struct Part {
 /// before a later assignment in the text.
 pub fn plan_slots(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[(), String] {
     cx.slots.of = List.new()
+    cx.slots.holds = List.new()
+    cx.slots.sites = List.new()
     for u in 0..b.locals.len() {
         cx.slots.of.push(scoped_slot(g, src, b, u))
     }
@@ -164,7 +173,30 @@ fn value_places(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr], mut seen
             }
             Ok(())
         },
+        .Block(blk) => tail_places(g, src, b, cx, blk, mut seen, mut out),
+        .If(_, t, els) => {
+            tail_places(g, src, b, cx, t, mut seen, mut out)?
+            match els {
+                Some(z) => tail_places(g, src, b, cx, z, mut seen, mut out),
+                None => Ok(()),
+            }
+        },
+        .Match(_, arms, _) => {
+            for a in arms {
+                value_places(g, src, b, cx, a.body, mut seen, mut out)?
+            }
+            Ok(())
+        },
         _ => Err("oc: a scoped tuple set to this kind of expression (not yet)".to_string()),
+    }
+}
+
+/// Adds the places the value of block `blk` may view; a block without one
+/// never reaches its end.
+fn tail_places(g: Globals, src: Sources, b: Body, cx: Cx, blk: Id[Block], mut seen: List[u32], mut out: List[Access]) -> Result[(), String] {
+    match b.blocks.get(blk).tail {
+        Some(t) => value_places(g, src, b, cx, t, mut seen, mut out),
+        None => Ok(()),
     }
 }
 
@@ -216,19 +248,25 @@ fn place_of(g: Globals, src: Sources, b: Body, cx: Cx, y: Id[Expr]) -> Result[Ac
     }
 }
 
-/// Builds value `e` in order: its other parts are evaluated, and each view
-/// is named as it is made.
-fn build(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut parts: List[Part]) -> Result[(), String] {
+/// Builds value `e` for slot `u` in order: its other parts are evaluated,
+/// and each view is named as it is made. Stops where the path ends.
+fn build(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr], mut parts: List[Part]) -> Result[(), String] {
     const v = untrimmed(b, e)
     ref x = b.exprs.get(v)
     if !views(g, src, x.ty) {
         return deliver(g, src, b, mut cx, v, Dest.Discard)
     }
+    if is_control(x.kind) {
+        return branch(g, src, b, mut cx, u, v, mut parts)
+    }
     match x.kind {
         .Str(_) => Ok(()),
         .Tuple(es) => {
             for y in es {
-                build(g, src, b, mut cx, y, mut parts)?
+                build(g, src, b, mut cx, u, y, mut parts)?
+                if !cx.live {
+                    return Ok(())
+                }
             }
             Ok(())
         },
@@ -243,7 +281,10 @@ fn build(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut parts: 
         },
         .Slice(base, lo, hi, _) => {
             if text_or_slice(b.exprs.get(base).ty) {
-                build(g, src, b, mut cx, base, mut parts)?
+                build(g, src, b, mut cx, u, base, mut parts)?
+                if !cx.live {
+                    return Ok(())
+                }
             } else {
                 const a = place_of(g, src, b, cx, base)?
                 watch(mut cx, a, mut parts)?
@@ -313,15 +354,98 @@ fn copy_names(mut cx: Cx, w: usize, mut parts: List[Part]) -> Result[(), String]
     Ok(())
 }
 
-/// Binds the shadows of slot `u` to the views `parts` made, each used once
-/// more first. `whole`: the parts are all `u` views now; otherwise the
-/// shadows of other places keep what they view.
+/// The parts a branch, block or jump `e` makes for slot `u`: it is delivered
+/// to a name of its own, whose shadows say what the path taken views.
+fn branch(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr], mut parts: List[Part]) -> Result[(), String] {
+    const s = fresh(mut cx)
+    var names = List[(usize, Access)].new()
+    for k in 0..cx.shadows[u].len() {
+        const a = clone_access(cx.shadows[u][k].1)
+        const n = fresh(mut cx)
+        names.push((n, a))
+    }
+    const at = cx.slots.sites.len()
+    cx.slots.sites.push(Site { name: s, slot: u, shadows: names })
+    control(g, src, b, mut cx, e, Dest.Name(s))?
+    if !cx.live {
+        return Ok(())
+    }
+    for k in 1..cx.slots.sites[at].shadows.len() {
+        const a = clone_access(cx.slots.sites[at].shadows[k].1)
+        parts.push(Part { place: a, name: cx.slots.sites[at].shadows[k].0, sure: false })
+    }
+    Ok(())
+}
+
+/// The branching part name `n` stands for, if it is one's.
+pub fn site_at(cx: Cx, n: usize) -> usize? {
+    for k in 0..cx.slots.sites.len() {
+        if cx.slots.sites[k].name == n {
+            return Some(k)
+        }
+    }
+    None
+}
+
+/// Branching part `k` is `e` on the path being built.
+pub fn bind_site(g: Globals, src: Sources, b: Body, mut cx: Cx, k: usize, e: Id[Expr]) -> Result[(), String] {
+    if is_control(b.exprs.get(e).kind) {
+        const n = cx.slots.sites[k].name
+        return control(g, src, b, mut cx, e, Dest.Name(n))
+    }
+    const u = cx.slots.sites[k].slot
+    var parts = List[Part].new()
+    build(g, src, b, mut cx, u, e, mut parts)?
+    if !cx.live {
+        return Ok(())
+    }
+    const names = clone_names(cx.slots.sites[k].shadows[..])
+    bind_names(mut cx, u, names[..], parts[..], true)
+}
+
+/// A use of name `n` that is not a local's: a branching part's shadows, or
+/// the name of a text array's element.
+pub fn touch_site(mut cx: Cx, n: usize) -> Result[(), String] {
+    const at = match site_at(cx, n) {
+        Some(k) => k,
+        None => return add(mut cx, Op.Touch(n)),
+    }
+    for k in 0..cx.slots.sites[at].shadows.len() {
+        const m = cx.slots.sites[at].shadows[k].0
+        add(mut cx, Op.Touch(m))?
+    }
+    Ok(())
+}
+
+fn clone_names(names: [(usize, Access)]) -> List[(usize, Access)] {
+    var out = List[(usize, Access)].new()
+    for k in 0..names.len() {
+        out.push((names[k].0, clone_access(names[k].1)))
+    }
+    out
+}
+
+/// Binds the shadows of slot `u` to the views `parts` made (`bind_names`).
 fn bind_shadows(mut cx: Cx, u: usize, parts: [Part], whole: bool) -> Result[(), String] {
+    const names = clone_names(cx.shadows[u][..])
+    bind_names(mut cx, u, names[..], parts, whole)
+}
+
+/// Binds `names`, shadows for the places of slot `u`, to the views `parts`
+/// made, each used once more first. `whole`: the parts are all the value
+/// views now; otherwise the names of other places keep what they view, and
+/// the caller has just used them all.
+///
+/// One name stands for several views of a place, or for a new view beside an
+/// old one, only if each surely watches it. Where one may not, the place is
+/// watched afresh: every view of it was used just now, so any there is still
+/// holds, and the new watch goes on from it.
+fn bind_names(mut cx: Cx, u: usize, names: [(usize, Access)], parts: [Part], whole: bool) -> Result[(), String] {
     for p in parts {
         check_depth(cx, u, p.place)?
         var found = false
-        for k in 1..cx.shadows[u].len() {
-            if access_eqb(cx.shadows[u][k].1, p.place) {
+        for k in 1..names.len() {
+            if access_eqb(names[k].1, p.place) {
                 found = true
             }
         }
@@ -330,28 +454,26 @@ fn bind_shadows(mut cx: Cx, u: usize, parts: [Part], whole: bool) -> Result[(), 
         }
         add(mut cx, Op.Touch(p.name))?
     }
-    for k in 0..cx.shadows[u].len() {
-        const n = cx.shadows[u][k].0
+    for k in 0..names.len() {
+        const n = names[k].0
         var from: usize? = None
         var count = 0
         var sure = true
         for p in parts {
-            if k > 0 && access_eqb(cx.shadows[u][k].1, p.place) {
+            if k > 0 && access_eqb(names[k].1, p.place) {
                 from = Some(p.name)
                 count += 1
                 sure = sure && p.sure
             }
         }
-        // One name stands for several views only if each surely watches the
-        // place; one that may not would drop the others' hold.
-        if !sure && (count > 1 || !whole) {
-            return Err("oc: a scoped tuple with two views of a place, one copied (not yet)".to_string())
-        }
         match from {
-            Some(m) => add(mut cx, Op.Alias(n, m))?,
+            Some(m) => if !sure && (count > 1 || !whole) {
+                add(mut cx, Op.Watch(n, clone_access(names[k].1)))?
+            } else {
+                add(mut cx, Op.Alias(n, m))?
+            },
             None => if whole {
-                const t = clone_access(cx.shadows[u][0].1)
-                add(mut cx, Op.Watch(n, t))?
+                add(mut cx, Op.Watch(n, clone_access(names[0].1)))?
             },
         }
     }
@@ -371,7 +493,10 @@ fn store(g: Globals, src: Sources, mut cx: Cx, u: usize, t: Ty, take dest: Dest)
 /// Slot `u` declared with the value of `e`.
 pub fn init_slot(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr]) -> Result[(), String] {
     var parts = List[Part].new()
-    build(g, src, b, mut cx, e, mut parts)?
+    build(g, src, b, mut cx, u, e, mut parts)?
+    if !cx.live {
+        return Ok(())
+    }
     bind_shadows(mut cx, u, parts[..], true)?
     store(g, src, mut cx, u, b.locals[u].ty, Dest.Init(owner(u)))
 }
@@ -386,7 +511,10 @@ pub fn assign_slot(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, p: P
     const (a, t) = place_access(g, src, b, cx, p)?
     const whole = p.path.is_empty()
     var parts = List[Part].new()
-    build(g, src, b, mut cx, e, mut parts)?
+    build(g, src, b, mut cx, u, e, mut parts)?
+    if !cx.live {
+        return Ok(())
+    }
     if !whole {
         read_whole(mut cx, owner(u))?
     }
