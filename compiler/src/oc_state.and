@@ -24,6 +24,7 @@ pub fn reset(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[(), String
     cx.first_temp = b.locals.len()
     cx.holds = 0
     cx.open = List.new()
+    cx.levels = List.new()
     cx.labels = 0
     cx.loops = List.new()
     cx.scopes = List.new()

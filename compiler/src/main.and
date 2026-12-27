@@ -236,6 +236,7 @@ import self.oc_format
 import self.oc_index
 import self.oc_closure
 import self.oc_defer
+import self.oc_unwind
 import self.oc_var
 import self.oc_dead
 import self.oc_narrow

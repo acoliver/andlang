@@ -24,7 +24,7 @@ import self.oc_site.{no_sites, place, Sites}
 import self.oc_hand.{scoped_calls}
 import self.oc_build.{Cx, build_fn}
 import self.oc_state.{reset}
-import self.oc_live.{flow_ok, ends_edge}
+import self.oc_live.{flow_ok}
 
 /// The graph index of each function that has a graph, and those
 /// functions in order.
@@ -108,7 +108,7 @@ pub fn oc_program(g: Globals, src: Sources, bodies: List[Body?], main: u32, mut 
 pub fn context(take index: List[usize?], take trusted: List[bool], take foreign: List[bool]) -> Cx {
     Cx {
         i: 0, index, trusted, foreign, premises: List.new(), raw: List.new(), param_temps: List.new(), fixed_locals: List.new(), stands: List.new(), ops: List.new(),
-        temps: List.new(), first_temp: 0, holds: 0, open: List.new(), labels: 0, loops: List.new(), scopes: List.new(), departed: List.new(), live: true, targets: List.new(), origins: List.new(), depths: List.new(), aliases: List.new(), views: List.new(), closures: List.new(), names: 0, bodies: 0, frozen: List.new(), guarded: List.new(), defers: List.new(), dynamic: List.new(), lit: None, base: 1, shadows: List.new(), unions: List.new(), narrowed: List.new(), arrays: List.new(), stills: List.new(), reached: List.new(), derefs: List.new(), leafy: List.new(), binds: List.new(), named: List.new(), released: List.new(), slots: no_slots(), at: List.new(), text_temps: List.new(), copies: List.new(), staging: false, staged: List.new(), hoisted: false, unended: List.new(), rebuilt: false, unrun: 0, sites: no_sites(),
+        temps: List.new(), first_temp: 0, holds: 0, open: List.new(), levels: List.new(), labels: 0, loops: List.new(), scopes: List.new(), departed: List.new(), live: true, targets: List.new(), origins: List.new(), depths: List.new(), aliases: List.new(), views: List.new(), closures: List.new(), names: 0, bodies: 0, frozen: List.new(), guarded: List.new(), defers: List.new(), dynamic: List.new(), lit: None, base: 1, shadows: List.new(), unions: List.new(), narrowed: List.new(), arrays: List.new(), stills: List.new(), reached: List.new(), derefs: List.new(), leafy: List.new(), binds: List.new(), named: List.new(), released: List.new(), slots: no_slots(), at: List.new(), text_temps: List.new(), copies: List.new(), staging: false, staged: List.new(), hoisted: false, unended: List.new(), rebuilt: false, unrun: 0, sites: no_sites(),
     }
 }
 
@@ -414,7 +414,7 @@ fn emit_fn(m: MFn, base: usize, hand: bool, mut code: List[Node], mut recv: List
     const vias = grant_names(m.ops[..])?
     const labels = label_pcs(m.ops[..], code.len(), vias[..])
     var open = List[usize].new()
-    // The loans a jump's edge ended (`Exit`) are held again after it.
+    // The loans a jump's edge ended (`Exit`) are held again at `Resume`.
     var gone = List[usize].new()
     // And those an arm ended (`Leave`) after its `Join`, innermost last.
     var left = List[List[usize]].new()
@@ -434,8 +434,8 @@ fn emit_fn(m: MFn, base: usize, hand: bool, mut code: List[Node], mut recv: List
         prev_leave = op is .Leave(_)
         place(mut sites, op, code.len())
         emit_op(op, base, hand, labels[..], vias[..], mut open, mut code, mut recv)?
-        if ends_edge(op) {
-            while !gone.is_empty() {
+        if op is .Resume(n) {
+            for _ in 0..n {
                 open.push(gone.remove(gone.len() - 1))
             }
         }
@@ -489,7 +489,7 @@ fn grant_names(ops: [Op]) -> Result[List[usize], String] {
 fn node_count(op: Op, vias: [usize]) -> usize {
     match op {
         .Use(n) if vias.contains(n) => 1,
-        .Label(_) | .Use(_) | .At(_) | .Tests(_) | .EndExpr(_, _) | .Unrun(_) => 0,
+        .Label(_) | .Use(_) | .At(_) | .Tests(_) | .EndExpr(_, _) | .Unrun(_) | .Resume(_) | .Aside(_) => 0,
         .Release(_) | .Exit(_) | .Leave(_) => 2,
         _ => 1,
     }
@@ -498,7 +498,7 @@ fn node_count(op: Op, vias: [usize]) -> usize {
 fn emit_op(op: Op, base: usize, hand: bool, labels: [usize], vias: [usize], mut open: List[usize], mut code: List[Node], mut recv: List[(usize, Access, usize)]) -> Result[(), String] {
     const next = code.len() + 1
     match op {
-        .Label(_) | .At(_) | .Tests(_) | .EndExpr(_, _) | .Unrun(_) => {},
+        .Label(_) | .At(_) | .Tests(_) | .EndExpr(_, _) | .Unrun(_) | .Resume(_) | .Aside(_) => {},
         .Widen(_, _) => return Err("oc: a view left to widen".to_string()),
         .Open(r) => match r {
             .Block => code.push(Node.Open(Boundary.Block, next)),
@@ -670,7 +670,7 @@ pub fn mir_text(g: Globals, src: Sources, m: MFn) -> String {
     const idx = m.index
     var out = "fn {idx} {name}\n".to_string()
     for op in m.ops {
-        if op is .At(_) || op is .Tests(_) || op is .EndExpr(_, _) || op is .Unrun(_) {
+        if op is .At(_) || op is .Tests(_) || op is .EndExpr(_, _) || op is .Unrun(_) || op is .Resume(_) || op is .Aside(_) {
             continue
         }
         const line = op_text(op)
@@ -733,7 +733,7 @@ fn op_text(op: Op) -> String {
             "branch {t} L{yes} L{no}".to_string()
         },
         .Label(l) => "L{l}:".to_string(),
-        .At(_) | .Tests(_) | .EndExpr(_, _) | .Unrun(_) => String.new(),
+        .At(_) | .Tests(_) | .EndExpr(_, _) | .Unrun(_) | .Resume(_) | .Aside(_) => String.new(),
         .Assign(d, rv) => {
             const to = dest_text(d)
             const what = rv_text(rv)

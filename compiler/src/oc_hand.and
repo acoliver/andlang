@@ -5,7 +5,7 @@
 // the declared shape and its cleanup runs with the origins frozen, as
 // for a returned view, so the function's own block declares nothing
 // (oc_state.reset) and every other region is left before the value is
-// handed (oc_view.leave_body).
+// handed (oc_unwind.to_body).
 //
 // A value whose view parts are all text literals is handed as a literal:
 // it views nothing a caller lent, and its skeleton (variant tags, literal
@@ -34,7 +34,7 @@ import self.og_values.{scoped_value, default_value, put}
 import self.og_scoped.{str_scoped}
 import self.oc_mir.{Value, Rv, Dest, Op}
 import self.oc_build.{Cx, add, deliver, owner}
-import self.oc_give.{leave_body}
+import self.oc_unwind.{leaving, to_body, resume}
 import self.oc_slice.{bounds}
 import self.oc_statval.{static_value, static_temp}
 import self.oc_leaf.{viewing}
@@ -123,8 +123,11 @@ pub fn hand(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Resul
         Some(v) => v,
         None => built(g, src, b, mut cx, e)?,
     }
-    leave_body(mut cx)?
-    add(mut cx, Op.Assign(Dest.Return, Rv.Use(Value.Lit(v))))
+    var out = leaving(cx)
+    to_body(mut cx, mut out)?
+    add(mut cx, Op.Assign(Dest.Return, Rv.Use(Value.Lit(v))))?
+    resume(mut cx, take out)
+    Ok(())
 }
 
 /// Struct literal `e` whose `str` fields view only the declared origins

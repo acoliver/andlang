@@ -34,6 +34,7 @@ import self.oc_lent.{param_part, ended_view}
 import self.oc_named.{bound_result, named_grant, named_local}
 import self.oc_index.{is_indexed, indexed}
 import self.og_live.{stmt_uses, expr_uses}
+import self.oc_defer.{deferred}
 import self.oc_flow.{is_control, control}
 import self.oc_bind.{own_hold, unbind}
 import self.oc_match.{shared_access, bind_addr}
@@ -336,7 +337,7 @@ pub fn end_views(b: Body, mut cx: Cx, blk: Id[Block], next: usize) {
     while !cx.views.is_empty() && !cx.open.is_empty() {
         const (h, u) = cx.views[cx.views.len() - 1]
         // A view of an outer region ends there, not above an open block.
-        if cx.open[cx.open.len() - 1] != h || cx.depths[u as usize] != cx.scopes.len() || mentioned(b, blk, next, u) || viewed_later(b, cx, blk, next, h, u) {
+        if cx.open[cx.open.len() - 1] != h || cx.depths[u as usize] != cx.scopes.len() || mentioned(b, blk, next, u) || deferred(b, cx, u) || viewed_later(b, cx, blk, next, h, u) {
             return
         }
         release_one_view(mut cx, h)
@@ -382,7 +383,7 @@ pub fn release_unused(b: Body, mut cx: Cx, arms: [Id[Block]], rest: [Id[Expr]]) 
     }
     while !cx.views.is_empty() && !cx.open.is_empty() {
         const (h, u) = cx.views[cx.views.len() - 1]
-        if cx.open[cx.open.len() - 1] != h || cx.depths[u as usize] != cx.scopes.len() || mentioned(b, blk, next, u) || viewed_through(cx, h, u) {
+        if cx.open[cx.open.len() - 1] != h || cx.depths[u as usize] != cx.scopes.len() || mentioned(b, blk, next, u) || deferred(b, cx, u) || viewed_through(cx, h, u) {
             return
         }
         for x in arms {
@@ -414,7 +415,7 @@ pub fn arm_view(b: Body, cx: Cx, s: Id[Expr]) -> (usize, u32)? {
     if named_local(cx, u) is Some(_) {
         return None
     }
-    if cx.open[cx.open.len() - 1] != h || cx.depths[u as usize] != cx.scopes.len() || mentioned(b, blk, next, u) || viewed_through(cx, h, u) {
+    if cx.open[cx.open.len() - 1] != h || cx.depths[u as usize] != cx.scopes.len() || mentioned(b, blk, next, u) || deferred(b, cx, u) || viewed_through(cx, h, u) {
         return None
     }
     Some((h, u))
@@ -472,7 +473,7 @@ pub fn viewed_through(cx: Cx, h: usize, u: u32) -> bool {
 /// later read through it is refused when the graph is emitted.
 fn viewed_later(b: Body, cx: Cx, blk: Id[Block], next: usize, h: usize, u: u32) -> bool {
     for w in 0..b.locals.len() {
-        if w != u as usize && views_through(cx, h, w) && mentioned(b, blk, next, w as! u32) {
+        if w != u as usize && views_through(cx, h, w) && (mentioned(b, blk, next, w as! u32) || deferred(b, cx, w as! u32)) {
             return true
         }
     }

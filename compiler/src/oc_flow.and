@@ -25,11 +25,12 @@ import self.oc_cond.{chained, scoped_chained, if_chain, chain_value, chain_condi
 import self.oc_view.{end_views, close_views, release_dead, touch}
 import self.oc_each.{each}
 import self.oc_proto.{protocol_loop, protocol}
-import self.oc_bind.{single_ref_bind, owned_copies, owned_copies_only, bound_value, jump_out, leave_binds, is_bind, binds_in, scoped_scrutinee}
+import self.oc_bind.{single_ref_bind, owned_copies, owned_copies_only, bound_value, binds_in, scoped_scrutinee}
 import self.oc_named.{name_open}
 import self.oc_narrow.{before, after, close, quiet}
 import self.oc_dead.{block_reads, stops}
-import self.oc_defer.{ended, registered, run, leave_loop}
+import self.oc_defer.{ended, registered}
+import self.oc_unwind.{leaving, leave_loop, run_out, run_end, past_binds, aside, resume}
 import self.oc_hand.{handing}
 import self.oc_build.{Cx, Loop, deliver, stmt, temp, temp_of, temp_at, owner, unit_to, stand, open_scope, close_scope, add, synth, declare, release_to, view_part}
 import self.oc_stmt.{begin_stmt, end_stmt, block_view, call_site}
@@ -63,17 +64,6 @@ pub fn control(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take 
         },
         .Is(_, _, _) => chain_value(g, src, b, mut cx, e, take dest)?,
         _ => {
-            if !cx.open.is_empty() {
-                // A returned view is a child region like an operand hold
-                // (og_check view_sel). A jump may unwind it (oc_live.edges);
-                // an operand hold must be released where it was taken.
-                const nested = x.kind is .Block(_) || x.kind is .If(_, _, _) || x.kind is .Match(_, _, _)
-                const terminal = x.kind is .Return(_) && cx.defers.is_empty()
-                const crossed = x.kind is .Return(_) && !cx.defers.is_empty()
-                if crossed || (operand_held(cx) && !(nested || terminal)) {
-                    return Err("oc: control flow under a returned view or a jump across a held loan (not yet)".to_string())
-                }
-            }
             regions(g, src, b, mut cx, e, take dest)?
         },
     }
@@ -84,20 +74,6 @@ pub fn control(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take 
         return Err("oc: an expression that never finishes but whose lowering does (not yet)".to_string())
     }
     Ok(())
-}
-
-/// Whether a hold other than a named returned view is open.
-fn operand_held(cx: Cx) -> bool {
-    for h in cx.open {
-        var named = is_bind(cx, h)
-        for v in cx.views {
-            named = named || v.0 == h
-        }
-        if !named {
-            return true
-        }
-    }
-    false
 }
 
 fn regions(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take dest: Dest) -> Result[(), String] {
@@ -139,14 +115,15 @@ fn regions(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take dest
         .Continue(id) => {
             const (depth, outside) = target(cx, id)?
             const (step, head) = (cx.loops[depth - 1].step, cx.loops[depth - 1].head)
-            leave_loop(g, src, b, mut cx, depth)?
-            const from = jump_out(g, b, cx, x.kind)?
-            const top = leave_binds(mut cx, from)?
-            leave_scopes(mut cx, outside, top)?
+            const out = leave_loop(g, src, b, mut cx, depth, outside)?
             if step is Some(v) {
+                aside(mut cx, true)
                 step_counter(g, src, mut cx, v)?
+                aside(mut cx, false)
             }
-            add(mut cx, Op.Again(head))
+            add(mut cx, Op.Again(head))?
+            resume(mut cx, take out)
+            Ok(())
         },
         .Return(v) => ret(g, src, b, mut cx, v),
         _ => Err("oc: control flow".to_string()),
@@ -175,62 +152,57 @@ fn ret(g: Globals, src: Sources, b: Body, mut cx: Cx, v: Id[Expr]?) -> Result[()
             }
         }
     }
-    if !cx.binds.is_empty() {
-        return bound_ret(g, src, b, mut cx, v)
+    ret_past(g, src, b, mut cx, v)
+}
+
+/// `return v` past the scoped bindings and defers open here. An owned
+/// value is computed into a temporary outside them; then the defers run
+/// and the bindings end, on this edge, before the return.
+fn ret_past(g: Globals, src: Sources, b: Body, mut cx: Cx, v: Id[Expr]?) -> Result[(), String] {
+    var past = !cx.defers.is_empty()
+    if v is Some(r) {
+        // A view or a scoped value has no temporary: its return runs the
+        // defers (oc_give, oc_hand). It could be the binding's.
+        const t = b.exprs.get(r).ty
+        if t is .Str || t is .Slice(_) || t is .Ref(_) || handing(g, cx, t) {
+            if !cx.binds.is_empty() {
+                return Err("oc: a value from a scoped binding returned past it".to_string())
+            }
+            past = false
+        }
     }
-    // A scoped value is not handed past a defer (oc_hand.hand refuses).
-    if cx.defers.is_empty() || (v is Some(_) && handing(g, cx, b.exprs.get(v.unwrap()).ty)) {
+    if !past && cx.binds.is_empty() {
         return match v {
             Some(r) => deliver(g, src, b, mut cx, r, Dest.Return),
             None => unit_to(mut cx, Dest.Return),
         }
     }
-    // The value is computed, then every defer runs, innermost first.
-    match v {
-        Some(r) => {
-            ref x = b.exprs.get(r)
-            // A view has no temporary: its return runs the defers (oc_give).
-            if x.ty is .Str || x.ty is .Slice(_) || x.ty is .Ref(_) {
-                return deliver(g, src, b, mut cx, r, Dest.Return)
-            }
-            const t = temp_of(mut cx, shape(g, src, x.ty)?, x.ty)
-            deliver(g, src, b, mut cx, r, Dest.Init(owner(t)))?
-            run(g, src, b, mut cx, 0)?
-            if cx.live {
-                add(mut cx, Op.Assign(Dest.Return, Rv.Use(Value.Move(owner(t)))))?
-            }
-            Ok(())
-        },
-        None => {
-            run(g, src, b, mut cx, 0)?
-            unit_to(mut cx, Dest.Return)
-        },
+    var slot: usize? = None
+    if v is Some(r) {
+        var depth = cx.scopes.len()
+        if !cx.binds.is_empty() && cx.binds[0].scopes < depth {
+            depth = cx.binds[0].scopes
+        }
+        if !cx.defers.is_empty() && cx.defers[0].3 < depth {
+            depth = cx.defers[0].3
+        }
+        const t = temp_at(mut cx, shape(g, src, b.exprs.get(r).ty)?, depth)
+        cx.sites.temps.push((cx.i, t, b.exprs.get(r).ty))
+        deliver(g, src, b, mut cx, r, Dest.Init(owner(t)))?
+        if !cx.live {
+            return Ok(())
+        }
+        slot = Some(t)
     }
-}
-
-/// `return v` from under scoped bindings: the value is computed into a
-/// temporary outside them, which `leave_binds` ends on this edge before
-/// the return (no defer is registered there: `contents` refuses one
-/// under a loan, `control` a return past one).
-fn bound_ret(g: Globals, src: Sources, b: Body, mut cx: Cx, v: Id[Expr]?) -> Result[(), String] {
-    const _ = jump_out(g, b, cx, ExprKind.Return(v))?
-    match v {
-        Some(r) => {
-            const depth = cx.binds[0].scopes
-            const t = temp_at(mut cx, shape(g, src, b.exprs.get(r).ty)?, depth)
-            cx.sites.temps.push((cx.i, t, b.exprs.get(r).ty))
-            deliver(g, src, b, mut cx, r, Dest.Init(owner(t)))?
-            if !cx.live {
-                return Ok(())
-            }
-            const _ = leave_binds(mut cx, 0)?
-            add(mut cx, Op.Assign(Dest.Return, Rv.Use(Value.Move(owner(t)))))
-        },
-        None => {
-            const _ = leave_binds(mut cx, 0)?
-            unit_to(mut cx, Dest.Return)
-        },
+    var out = leaving(cx)
+    run_out(g, src, b, mut cx, mut out, 0)?
+    past_binds(mut cx, mut out)?
+    match slot {
+        Some(t) => add(mut cx, Op.Assign(Dest.Return, Rv.Use(Value.Move(owner(t)))))?,
+        None => unit_to(mut cx, Dest.Return)?,
     }
+    resume(mut cx, take out)
+    Ok(())
 }
 
 pub fn label(mut cx: Cx) -> usize {
@@ -259,16 +231,13 @@ pub fn contents_from(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Bloc
         enter_stmt(b, mut cx, bl.stmts[k])
         before(b, mut cx, bl.stmts[k])
         if bl.stmts[k] is .Defer(d) {
-            if !cx.open.is_empty() {
-                return Err("oc: a defer registered under a held loan (not yet)".to_string())
-            }
             if !cx.live {
                 return Err("oc: code after a `return`, `break` or `continue` (not yet)".to_string())
             }
             if cx.rebuilt && cx.unended.contains(blk.index()) {
                 registered(g, src, b, mut cx, d)?
             }
-            cx.defers.push((d, cx.loops.len(), cx.guarded.clone()))
+            cx.defers.push((d, cx.loops.len(), cx.guarded.clone(), cx.scopes.len()))
         } else {
             if cx.views.is_empty() && cx.defers.len() == mark {
                 if scoped_else_stmt(g, src, b, cx, bl.stmts[k]) is Some((c, t, els)) {
@@ -358,13 +327,14 @@ fn tail_to(g: Globals, src: Sources, b: Body, mut cx: Cx, t: Id[Expr], take dest
         // view that an argument must release before the call.
         const first = cx.first_temp + cx.temps.len()
         if name_open(cx) {
-            bound_ret(g, src, b, mut cx, Some(t))?
+            ret_past(g, src, b, mut cx, Some(t))?
         } else {
             deliver(g, src, b, mut cx, t, Dest.Return)?
         }
         // An operand that never finishes leaves the function itself.
         if call_site(b, t) is Some(_) && !stops(b, t) {
-            const last = cx.ops.len() - 1
+            const resumed: usize = if cx.ops[cx.ops.len() - 1] is .Resume(_) { 1 } else { 0 }
+            const last = cx.ops.len() - 1 - resumed
             if cx.ops[last] is .Assign(.Return, _) || cx.ops[last] is .ReturnView(_, _) {
                 cx.ops.insert(last, Op.EndExpr(t.index() as! u32, first))
             }
@@ -395,7 +365,7 @@ fn deferred_tail(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block], 
     if dest is .Name(u) && tail is Some(t) {
         tail_eval(g, src, b, mut cx, t, take dest)?
         const goes_on = ended(mut cx, blk)?
-        run(g, src, b, mut cx, mark)?
+        run_end(g, src, b, mut cx, mark)?
         cx.defers.truncate(mark)
         if !goes_on {
             return Ok(())
@@ -418,20 +388,26 @@ fn deferred_tail(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block], 
             if dest is .Discard || b.exprs.get(t).ty is .Never {
                 tail_eval(g, src, b, mut cx, t, Dest.Discard)?
                 const _ = ended(mut cx, blk)?
-                run(g, src, b, mut cx, mark)?
+                run_end(g, src, b, mut cx, mark)?
             } else {
                 const v = temp_of(mut cx, shape(g, src, b.exprs.get(t).ty)?, b.exprs.get(t).ty)
                 tail_eval(g, src, b, mut cx, t, Dest.Init(owner(v)))?
                 const _ = ended(mut cx, blk)?
-                run(g, src, b, mut cx, mark)?
+                run_end(g, src, b, mut cx, mark)?
                 if cx.live {
+                    // The value is out of the block's views, and is not
+                    // returned from under one that is a scoped binding.
+                    close_views(mut cx)
                     add(mut cx, Op.Assign(take dest, Rv.Use(Value.Move(owner(v)))))?
                 }
             }
         },
         None => {
             const _ = ended(mut cx, blk)?
-            run(g, src, b, mut cx, mark)?
+            run_end(g, src, b, mut cx, mark)?
+            if cx.live {
+                close_views(mut cx)
+            }
             unit_to(mut cx, take dest)?
         },
     }
@@ -736,11 +712,10 @@ fn break_loop(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, v: Id[Expr
         // A unit value, which nothing stores.
         deliver(g, src, b, mut cx, e, Dest.Discard)?
     }
-    leave_loop(g, src, b, mut cx, depth)?
-    const from = jump_out(g, b, cx, ExprKind.Break(id, v))?
-    const top = leave_binds(mut cx, from)?
-    leave_scopes(mut cx, outside, top)?
-    add(mut cx, Op.Break(exit))
+    const out = leave_loop(g, src, b, mut cx, depth, outside)?
+    add(mut cx, Op.Break(exit))?
+    resume(mut cx, take out)
+    Ok(())
 }
 
 /// How many loops are open up to loop `id`, the target of a jump, and
@@ -758,18 +733,6 @@ fn target(cx: Cx, id: u32) -> Result[(usize, usize), String] {
         return Err("oc: a jump to a loop outside this body (not yet)".to_string())
     }
     Ok((depth, outside))
-}
-
-/// The graph's jumps reach the nearest iteration only. The scopes from
-/// `top` down to `outside` are retired on this edge first, never by the
-/// inner loops' own ends. flow_ok refuses a Fall across a loan.
-fn leave_scopes(mut cx: Cx, outside: usize, top: usize) -> Result[(), String] {
-    for _ in outside..top {
-        const next = label(mut cx)
-        add(mut cx, Op.Fall(next))?
-        synth(mut cx, Op.Label(next))
-    }
-    Ok(())
 }
 
 /// The body region, entered while `c` holds (`while`) or always (`loop`).

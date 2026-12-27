@@ -95,7 +95,7 @@ fn pieces(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v: 
     }
     iterate(g, src, b, mut cx, id, idx, v, take list, Tree.Int(()), Binding.View, body)?
     while holds.pop() is Some(h) {
-        add(mut cx, Op.Release(h))?
+        end_lent(mut cx, h)?
     }
     Ok(())
 }
@@ -109,8 +109,15 @@ fn lent_text(mut cx: Cx, take a: Access, mut holds: List[usize]) -> Result[Acces
     const h = cx.holds
     cx.holds += 1
     add(mut cx, Op.Open(Region.Lent(h, Mode.Shared, take a)))?
+    cx.open.push(h)
     holds.push(h)
     Ok(held(h, List.new()))
+}
+
+/// The loop over what `h`, the innermost loan, lends is over.
+fn end_lent(mut cx: Cx, h: usize) -> Result[(), String] {
+    const _ = cx.open.pop()
+    add(mut cx, Op.Release(h))
 }
 
 /// `const w = [a.as_str(), "x"]`, or the array a `for` iterates: a name
@@ -350,9 +357,10 @@ fn mut_elements(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32
     const h = cx.holds
     cx.holds += 1
     add(mut cx, Op.Open(Region.Lent(h, Mode.Exclusive, list)))?
+    cx.open.push(h)
     cx.leafy.push(h)
     iterate(g, src, b, mut cx, id, idx, v, held(h, List.new()), leaf_shape(g, src, ty)?, Binding.Alias(false), body)?
-    add(mut cx, Op.Release(h))
+    end_lent(mut cx, h)
 }
 
 fn iterate(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v: u32, take list: Access, take sh: Tree[()], binding: Binding, body: Id[Block]) -> Result[(), String] {
@@ -524,8 +532,9 @@ fn lent_items(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?,
     const h = cx.holds
     cx.holds += 1
     add(mut cx, Op.Open(Region.Lent(h, Mode.Shared, take list)))?
+    cx.open.push(h)
     iterate(g, src, b, mut cx, id, idx, v, held(h, List.new()), take sh, binding, body)?
-    add(mut cx, Op.Release(h))
+    end_lent(mut cx, h)
 }
 
 /// Consuming protocol loop `for v in take e { body }` (oc_proto): moves

@@ -10,19 +10,18 @@ import self.og_graph.{Access, Field}
 import self.og_facts.{clone_path}
 import self.core_place.{place_in}
 import self.oc_mir.{Op, held_of}
-import self.oc_build.{Cx, add, synth, stand}
+import self.oc_build.{Cx, add, stand}
 import self.oc_call.{view_call}
 import self.oc_leaf.{forwarded}
 import self.oc_lent.{param_part, ended_view}
 import self.oc_index.{is_indexed, indexed}
-import self.oc_flow.{label}
 import self.oc_match.{shared_access}
 import self.oc_slice.{viewable, bounds}
 import self.og_types.{signature}
 import self.og_views_ok.{first_selector}
 import self.oc_hand.{handing, hand}
 import self.oc_view.{Origin, of_place, is_name, touch, all_beside, shared_grant, copy_origin, untrimmed}
-import self.oc_defer.{run}
+import self.oc_unwind.{Edge, leaving, run_out, to_body, resume}
 
 /// The `str` value `e` a function returns: a view of part `fs` of
 /// parameter `n`, lent shared by the caller (CallGraph `ReturnView`).
@@ -179,41 +178,30 @@ fn returned_place(g: Globals, src: Sources, b: Body, mut cx: Cx, y: Id[Expr]) ->
 /// the view is computed and before the caller has it, so a name keeps the
 /// part across them.
 fn return_view(g: Globals, src: Sources, b: Body, mut cx: Cx, n: usize, take fs: List[Field]) -> Result[(), String] {
-    if cx.defers.is_empty() {
-        return leave_with(mut cx, n, take fs)
+    var e = leaving(cx)
+    if !cx.defers.is_empty() {
+        const kept = cx.names
+        cx.names += 1
+        add(mut cx, Op.Watch(kept, Access.Via(n, clone_path(fs))))?
+        run_out(g, src, b, mut cx, mut e, 0)?
+        add(mut cx, Op.Touch(kept))?
     }
-    const kept = cx.names
-    cx.names += 1
-    add(mut cx, Op.Watch(kept, Access.Via(n, clone_path(fs))))?
-    run(g, src, b, mut cx, 0)?
-    add(mut cx, Op.Touch(kept))?
-    leave_with(mut cx, n, take fs)
+    leave_with(mut cx, take e, n, take fs)
 }
 
 /// Fixed text returned, for which part `fs` of parameter `n` stands: a
 /// defer may change that part, since the text is not in it.
 fn return_fixed(g: Globals, src: Sources, b: Body, mut cx: Cx, n: usize, take fs: List[Field]) -> Result[(), String] {
-    run(g, src, b, mut cx, 0)?
-    leave_with(mut cx, n, take fs)
+    var e = leaving(cx)
+    run_out(g, src, b, mut cx, mut e, 0)?
+    leave_with(mut cx, take e, n, take fs)
 }
 
-/// The validator retires no slot while a view is returned (og_check
-/// jobs8): leave every region that declares one first, on this edge
-/// only, down to the function's own block, which declares none for a
-/// function returning a view (build_fn). A loan still held is a child
-/// region no Fall may leave, so flow_ok refuses it.
-fn leave_with(mut cx: Cx, n: usize, take fs: List[Field]) -> Result[(), String] {
-    leave_body(mut cx)?
-    add(mut cx, Op.ReturnView(n, take fs))
-}
-
-/// Leaves every region down to the function's own block, on this edge
-/// only (return_view; oc_hand.hand).
-pub fn leave_body(mut cx: Cx) -> Result[(), String] {
-    for _ in 1..cx.scopes.len() {
-        const next = label(mut cx)
-        add(mut cx, Op.Fall(next))?
-        synth(mut cx, Op.Label(next))
-    }
+/// The return itself, once path `e` has left every region and loan.
+fn leave_with(mut cx: Cx, take e: Edge, n: usize, take fs: List[Field]) -> Result[(), String] {
+    var out = take e
+    to_body(mut cx, mut out)?
+    add(mut cx, Op.ReturnView(n, take fs))?
+    resume(mut cx, take out)
     Ok(())
 }

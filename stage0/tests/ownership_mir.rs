@@ -911,22 +911,30 @@ fn printed_string_moved_before_formatting() {
     assert_eq!(verdict(&out), "false", "{}", String::from_utf8_lossy(&out.stderr));
 }
 
-/// Jumps the graph cannot follow faithfully are refused (status 3): one
-/// in a `while` condition, which the source evaluates outside the loop
-/// but the graph inside its region, and source code no path reaches,
-/// which the graph would never check. Each program is rejected by the
-/// self-hosted `check`.
+/// A jump in a `while` condition leaves the loop around the `while`, as in
+/// the source, so what that loop moved is still moved where it goes on.
 #[test]
-fn unfaithful_jumps_are_refused() {
+fn condition_jumps_keep_the_outer_moves() {
     for (name, source) in [
         ("cond_break_bad", "fn eat(take s: String) {}\nfn main() {\n    const s = \"a\".to_string()\n    loop {\n        eat(take s)\n        while { if true { break }; false } {}\n        return\n    }\n    eat(take s)\n}\n"),
         ("cond_cont_bad", "fn eat(take s: String) {}\nfn main() {\n    const s = \"a\".to_string()\n    loop {\n        eat(take s)\n        while { if true { continue }; false } {}\n        return\n    }\n}\n"),
-        ("dead_bad", "fn see(s: String, b: bool) {}\nfn reset(mut s: String) -> bool { true }\nfn main() {\n    var s = \"a\".to_string()\n    return\n    see(s, reset(mut s))\n}\n"),
     ] {
         let out = oc(name, source);
-        assert_eq!(out.status.code(), Some(3), "{name}: {}", String::from_utf8_lossy(&out.stderr));
-        assert!(!check(name).status.success(), "{name}: check accepts it");
+        assert_eq!(verdict(&out), "false", "{name}: {}", String::from_utf8_lossy(&out.stderr));
+        let checked = check(name);
+        let text = String::from_utf8_lossy(&checked.stderr);
+        assert!(!checked.status.success() && text.contains("error[E0505]"), "{name}: check: {text}");
     }
+}
+
+/// Source code no path reaches, which the graph would never check, is
+/// refused (status 3). The self-hosted `check` rejects the program.
+#[test]
+fn unreached_code_is_refused() {
+    let name = "dead_bad";
+    let out = oc(name, "fn see(s: String, b: bool) {}\nfn reset(mut s: String) -> bool { true }\nfn main() {\n    var s = \"a\".to_string()\n    return\n    see(s, reset(mut s))\n}\n");
+    assert_eq!(out.status.code(), Some(3), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(!check(name).status.success(), "check accepts it");
 }
 
 /// A form the pilot does not build yet is refused with status 3.

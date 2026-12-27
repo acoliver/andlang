@@ -100,8 +100,11 @@ pub enum Op {
     Hold(usize, Mode, Access, bool),
     Release(usize),
     /// Loan `n` ends on a jump's edge only: emitted as `Release`, but the
-    /// operations after the jump, in order, still see it held.
+    /// operations after its `Resume`, in order, still see it held.
     Exit(usize),
+    /// After a jump: the last `n` loans its edge ended (`Exit`) are held
+    /// again (oc_unwind.resume). It emits nothing.
+    Resume(usize),
     /// Loan `n` ends in a `match` arm that no longer reads through it
     /// (oc_bind.end_in_arm): emitted as `Release`, but the next arm, in
     /// order, still sees it held, until the arm's `Join`.
@@ -162,6 +165,9 @@ pub enum Op {
     /// The operations from here on are inside this many paths no run takes
     /// (oc_defer.registered). It emits nothing.
     Unrun(usize),
+    /// What a jump runs on its way out, a defer or a loop's step, begins or
+    /// ends here (oc_unwind.aside). It emits nothing.
+    Aside(bool),
 }
 
 /// One function: its source index, its operations, and the shapes of the
@@ -185,11 +191,9 @@ pub struct Binding {
     pub slot: usize
     pub ty: Ty
     pub origin: Tree[()]
-    pub loops: usize
     pub kept: usize
     pub from: List[Access]?
-    /// How many scopes enclose the binding (a jump out falls out of the
-    /// rest first, oc_bind.leave_binds).
+    /// How many scopes enclose the binding.
     pub scopes: usize
 }
 

@@ -297,23 +297,34 @@ pub fn graph_temps(c: Candidate, i: usize, d: Descriptor, rows: [Row], l: Locals
         }
         // A jump must actually reach its return, break or continue. Walk
         // only validated successors, never adjacent entries in the table.
-        var end = start
-        while path[end].next is Some(next) {
-            end = next
+        var ways = List[List[usize]].new()
+        ways_out(path, start, List.new(), mut ways)
+        for way in ways {
+            const end = way[way.len() - 1]
+            if exit <= l.jumps.len() && leaving(c.lowered.program.code[rows[path[end].row].pc]) is .One {
+                continue
+            }
+            var order = String.new()
+            for at in way {
+                retire(c, i, d, rows, l, path[at], exit, mut out, mut order)?
+            }
+            finish_order(mut out, take order)
         }
-        if exit <= l.jumps.len() && leaving(c.lowered.program.code[rows[path[end].row].pc]) is .One {
-            continue
-        }
-        var order = String.new()
-        var at = start
-        loop {
-            retire(c, i, d, rows, l, path[at], exit, mut out, mut order)?
-            const Some(next) = path[at].next else { break }
-            at = next
-        }
-        finish_order(mut out, take order)
     }
     Ok(out)
+}
+
+/// Every way the jump at row `at` goes on, each after `before`.
+fn ways_out(path: List[Tagged], at: usize, take before: List[usize], mut out: List[List[usize]]) {
+    var way = take before
+    way.push(at)
+    if path[at].next.is_empty() {
+        out.push(take way)
+        return
+    }
+    for next in path[at].next {
+        ways_out(path, next, way.clone(), mut out)
+    }
 }
 
 fn retire(c: Candidate, i: usize, d: Descriptor, rows: [Row], l: Locals, x: Tagged, exit: usize, mut out: TempSites, mut order: String) -> Result[(), String] {

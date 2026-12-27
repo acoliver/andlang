@@ -15,6 +15,7 @@
 // So is a source operation no path reaches (`add`): the graph checks only
 // what is reachable, while the source checks all of it.
 
+import self.oc_unwind.{opened}
 import self.oc_builtins.{known_builtin}
 import self.oc_mutview.{in_place}
 import self.oc_payload.{slot_scrutinee}
@@ -84,6 +85,9 @@ pub struct Cx {
     pub first_temp: usize
     pub holds: usize
     pub open: List[usize]
+    /// For each loan, the scope depth it was opened at, and whether a jump
+    /// to a loop ends it by itself (oc_unwind.opened).
+    pub levels: List[(usize, bool)]
     pub labels: usize
     pub loops: List[Loop]
     /// For each region being built, innermost last: where its operations
@@ -133,9 +137,9 @@ pub struct Cx {
     /// (oc_named): an alias of that part, read through the `ref`.
     pub derefs: List[bool]
     /// The defers registered in the blocks being built, innermost last,
-    /// with how many loops enclose each and what `guarded` was there
-    /// (oc_defer).
-    pub defers: List[(Id[Block], usize, List[bool])]
+    /// with how many loops enclose each, what `guarded` was there and the
+    /// scope depth (oc_defer).
+    pub defers: List[(Id[Block], usize, List[bool], usize)]
     /// For each local, whether it is a name whose binding is known only
     /// when the code runs: a `var` view, or a name for one (oc_view).
     pub dynamic: List[bool]
@@ -237,6 +241,7 @@ pub fn add(mut cx: Cx, take op: Op) -> Result[(), String] {
     }
     const used = uses(cx, op)?
     use_before(mut cx, used, op)
+    opened(mut cx, op)
     jumps(mut cx, op)
     mark(mut cx, op)
     cx.ops.push(take op)

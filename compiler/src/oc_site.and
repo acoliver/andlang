@@ -29,9 +29,11 @@ pub struct Sites {
     pub end_exprs: List[(usize, u32, usize)]
     /// From each PC on, how many paths no run takes enclose the nodes.
     pub unrun: List[(usize, usize)]
+    /// From each PC on, how many jumps on their way out the nodes run for.
+    pub aside: List[(usize, usize)]
 }
 
-pub fn no_sites() -> Sites { Sites { now: None, marked: None, placed: List.new(), temps: List.new(), made: List.new(), tags: List.new(), end_exprs: List.new(), unrun: List.new() } }
+pub fn no_sites() -> Sites { Sites { now: None, marked: None, placed: List.new(), temps: List.new(), made: List.new(), tags: List.new(), end_exprs: List.new(), unrun: List.new(), aside: List.new() } }
 
 /// Expression `e` is lowered from here on. The site it replaces, for
 /// `leave`. A clause's expression is in the file the clause is written
@@ -94,6 +96,11 @@ pub fn place(mut sites: Sites, op: Op, pc: usize) {
         .Tests(v) => sites.tags.push((pc, v)),
         .EndExpr(u, first) => sites.end_exprs.push((pc, u, first)),
         .Unrun(n) => sites.unrun.push((pc, n)),
+        .Aside(begins) => {
+            const n = sites.aside.len()
+            const deep = if n == 0 { 0 } else { sites.aside[n - 1].1 }
+            sites.aside.push((pc, if begins { deep + 1 } else { deep - 1 }))
+        },
         _ => {},
     }
 }
@@ -115,18 +122,21 @@ pub fn site_at(placed: [(usize, Site?)], pc: usize) -> Site? {
 }
 
 /// Whether the node at `pc` is only checked: no run reaches it.
-pub fn unrun_at(unrun: [(usize, usize)], pc: usize) -> bool {
+pub fn unrun_at(unrun: [(usize, usize)], pc: usize) -> bool { depth_at(unrun, pc) != 0 }
+
+/// The count that `counts`, in order of PC, gives for the node at `pc`.
+pub fn depth_at(counts: [(usize, usize)], pc: usize) -> usize {
     var lo: usize = 0
-    var hi = unrun.len()
+    var hi = counts.len()
     while lo < hi {
         const mid = lo + (hi - lo) / 2
-        if unrun[mid].0 <= pc {
+        if counts[mid].0 <= pc {
             lo = mid + 1
         } else {
             hi = mid
         }
     }
-    lo != 0 && unrun[lo - 1].1 != 0
+    if lo == 0 { 0 } else { counts[lo - 1].1 }
 }
 
 fn same(a: Site, b: Site) -> bool {

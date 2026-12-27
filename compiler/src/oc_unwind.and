@@ -1,0 +1,261 @@
+// The way out of a function or loop (oc_flow, oc_give, oc_hand). A
+// `return`, `break` or `continue` leaves scopes and loans that the
+// operations after it, in order, still see open. An `Edge` records what
+// one such path has left: each loan it ends is an `Op.Exit`, each scope a
+// `Fall`, and `resume` puts all of it back once the path has jumped.
+//
+// The defers on the way run in the block they are registered in, so the
+// scopes inside that block are left first, and with them their loans. A
+// loan of the block itself ends before a defer if neither it nor a defer
+// still to run needs it: an operand's, since its call never happens, or a
+// view's, since nothing names the view again. Ending a loan early is
+// never unsound: a later use of it does not emit.
+
+import self.ir.{Block}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.oc_mir.{Op, Dest, Region, Binding}
+import self.oc_build.{Cx, add, synth}
+import self.oc_flow.{label}
+import self.oc_defer.{cleanup}
+import self.oc_release.{views_through}
+import self.oc_view.{release_one_view}
+import self.og_live.{block_uses}
+
+/// What a path has left so far: loans, the views and scoped bindings they
+/// hold, all innermost first, and the scope depth it has reached.
+pub struct Edge {
+    pub holds: List[usize],
+    pub views: List[(usize, u32)],
+    pub binds: List[Binding],
+    pub level: usize,
+}
+
+/// A path that has left nothing yet.
+pub fn leaving(cx: Cx) -> Edge {
+    Edge { holds: List.new(), views: List.new(), binds: List.new(), level: cx.scopes.len() }
+}
+
+/// Notes the scope depth a loan is opened at, and whether a jump to a loop
+/// ends it by itself (oc_live.edges). Loans are numbered in order, but one
+/// may be opened after a later one.
+pub fn opened(mut cx: Cx, op: Op) {
+    const (h, unwinds) = match op {
+        .Hold(h, _, _, _) | .Assign(.Bind(h, _), _) => (h, false),
+        .Assign(.View(h), _) | .Open(.Lent(h, _, _)) => (h, true),
+        _ => return,
+    }
+    while cx.levels.len() <= h {
+        cx.levels.push((0, false))
+    }
+    cx.levels[h] = (cx.scopes.len(), unwinds)
+}
+
+/// Ends the innermost loan on this path.
+fn exit_top(mut cx: Cx, mut e: Edge) -> Result[(), String] {
+    const h = cx.open.pop().unwrap()
+    add(mut cx, Op.Exit(h))?
+    e.holds.push(h)
+    if !cx.views.is_empty() && cx.views[cx.views.len() - 1].0 == h {
+        e.views.push(cx.views.pop().unwrap())
+    }
+    if !cx.binds.is_empty() && cx.binds[cx.binds.len() - 1].hold == h {
+        e.binds.push(cx.binds.pop().unwrap())
+    }
+    Ok(())
+}
+
+/// Leaves the scopes deeper than `level`, and the loans opened in them.
+fn down_to(mut cx: Cx, mut e: Edge, level: usize) -> Result[(), String] {
+    while e.level > level {
+        while !cx.open.is_empty() && cx.levels[cx.open[cx.open.len() - 1]].0 >= e.level {
+            exit_top(mut cx, mut e)?
+        }
+        e.level -= 1
+        var gone = false
+        for (a, z) in cx.departed {
+            gone = gone || (a <= e.level && e.level < z)
+        }
+        if !gone {
+            const next = label(mut cx)
+            add(mut cx, Op.Fall(next))?
+            synth(mut cx, Op.Label(next))
+        }
+    }
+    Ok(())
+}
+
+/// Leaves loans until `kept` are open, and the scopes inside them.
+fn loans_to(mut cx: Cx, mut e: Edge, kept: usize) -> Result[(), String] {
+    while cx.open.len() > kept {
+        const level = cx.levels[cx.open[cx.open.len() - 1]].0
+        down_to(mut cx, mut e, level)?
+        exit_top(mut cx, mut e)?
+    }
+    Ok(())
+}
+
+/// The names the defers from `from` up to and including `k` mention.
+fn mentions(b: Body, cx: Cx, from: usize, k: usize) -> List[u32] {
+    var set = List[u32].new()
+    for j in from..k + 1 {
+        block_uses(b, cx.defers[j].0, mut set)
+    }
+    set
+}
+
+/// Whether a name in `set` reads through loan `h`.
+fn needed(cx: Cx, h: usize, set: [u32]) -> bool {
+    for w in set {
+        for (k, u) in cx.views {
+            if k == h && u == w {
+                return true
+            }
+        }
+        if views_through(cx, h, w as usize) {
+            return true
+        }
+    }
+    false
+}
+
+/// Ends the innermost loans of the scope reached that no name in `set`
+/// reads through.
+fn idle(mut cx: Cx, mut e: Edge, set: [u32]) -> Result[(), String] {
+    while !cx.open.is_empty() {
+        const h = cx.open[cx.open.len() - 1]
+        if cx.levels[h].0 < e.level || needed(cx, h, set) {
+            return Ok(())
+        }
+        exit_top(mut cx, mut e)?
+    }
+    Ok(())
+}
+
+/// Runs the defers registered since `from` on this path, latest first,
+/// each in the scope it is registered in.
+pub fn run_out(g: Globals, src: Sources, b: Body, mut cx: Cx, mut e: Edge, from: usize) -> Result[(), String] {
+    var k = cx.defers.len()
+    while k > from && cx.live {
+        k -= 1
+        const level = cx.defers[k].3
+        down_to(mut cx, mut e, level)?
+        const set = mentions(b, cx, from, k)
+        idle(mut cx, mut e, set[..])?
+        aside(mut cx, true)
+        one(g, src, b, mut cx, k)?
+        aside(mut cx, false)
+    }
+    Ok(())
+}
+
+/// What the jump being lowered runs before it has left everything begins
+/// or ends: its falls before and after belong together (oc_tested).
+pub fn aside(mut cx: Cx, begins: bool) {
+    cx.ops.push(Op.Aside(begins))
+}
+
+/// Defer `k`, where the next operation is reachable.
+fn one(g: Globals, src: Sources, b: Body, mut cx: Cx, k: usize) -> Result[(), String] {
+    const d = cx.defers[k].0
+    const guarded = cx.defers[k].2.clone()
+    cleanup(g, src, b, mut cx, d, take guarded)?
+    if !cx.live {
+        return Err("oc: a `defer` that does not finish (not yet)".to_string())
+    }
+    Ok(())
+}
+
+/// Runs the defers registered since `mark` at the end of their block,
+/// whose value has been computed. Its views end as on an edge, for good.
+pub fn run_end(g: Globals, src: Sources, b: Body, mut cx: Cx, mark: usize) -> Result[(), String] {
+    var k = cx.defers.len()
+    while k > mark && cx.live {
+        k -= 1
+        const set = mentions(b, cx, mark, k)
+        while !cx.views.is_empty() && !cx.open.is_empty() {
+            const (h, u) = cx.views[cx.views.len() - 1]
+            if cx.open[cx.open.len() - 1] != h || cx.depths[u as usize] != cx.scopes.len() || needed(cx, h, set[..]) {
+                break
+            }
+            release_one_view(mut cx, h)
+        }
+        one(g, src, b, mut cx, k)?
+    }
+    Ok(())
+}
+
+/// Ends the loans deferred block `d` does not need, on a path that only
+/// checks it (oc_defer.registered).
+pub fn alone(b: Body, mut cx: Cx, mut e: Edge, d: Id[Block]) -> Result[(), String] {
+    var set = List[u32].new()
+    block_uses(b, d, mut set)
+    idle(mut cx, mut e, set[..])
+}
+
+/// The way out to the loop at `depth`: the defers registered inside it or
+/// a nested loop run (loop depths start at one, as recorded by
+/// oc_flow.contents), then `to_loop`.
+pub fn leave_loop(g: Globals, src: Sources, b: Body, mut cx: Cx, depth: usize, outside: usize) -> Result[Edge, String] {
+    var from = cx.defers.len()
+    while from > 0 && cx.defers[from - 1].1 >= depth {
+        from -= 1
+    }
+    var e = leaving(cx)
+    run_out(g, src, b, mut cx, mut e, from)?
+    to_loop(mut cx, mut e, depth, outside)?
+    Ok(e)
+}
+
+/// Leaves what a jump to the loop at `depth` does not end by itself: the
+/// scopes down to `outside`, which are nested loops' (oc_flow.target), and
+/// each operand's loan or scoped binding made inside the loop.
+fn to_loop(mut cx: Cx, mut e: Edge, depth: usize, outside: usize) -> Result[(), String] {
+    const within = cx.loops[depth - 1].outside
+    down_to(mut cx, mut e, outside)?
+    for j in 0..cx.open.len() {
+        const (level, unwinds) = cx.levels[cx.open[j]]
+        if level > within && !unwinds {
+            return loans_to(mut cx, mut e, j)
+        }
+    }
+    Ok(())
+}
+
+/// Leaves every scoped binding, with the loans its call kept: a return
+/// ends any other loan by itself, but would retire a binding's children
+/// under its pin (GraphHandoff.end11: rejected).
+pub fn past_binds(mut cx: Cx, mut e: Edge) -> Result[(), String] {
+    if cx.binds.is_empty() {
+        return Ok(())
+    }
+    const kept = cx.binds[0].kept
+    loans_to(mut cx, mut e, kept)
+}
+
+/// Leaves everything down to the function's own block. The validator
+/// retires no slot while a view is returned (og_check jobs8), and that
+/// block declares none for such a function (oc_build.build_fn).
+pub fn to_body(mut cx: Cx, mut e: Edge) -> Result[(), String] {
+    loans_to(mut cx, mut e, 0)?
+    down_to(mut cx, mut e, 1)
+}
+
+/// The path has jumped: what it left is open for what follows in order.
+pub fn resume(mut cx: Cx, take e: Edge) {
+    var holds = take e.holds
+    var views = take e.views
+    var binds = take e.binds
+    if !holds.is_empty() {
+        cx.ops.push(Op.Resume(holds.len()))
+    }
+    while holds.pop() is Some(h) {
+        cx.open.push(h)
+    }
+    while views.pop() is Some(v) {
+        cx.views.push(v)
+    }
+    while binds.pop() is Some(x) {
+        cx.binds.push(take x)
+    }
+}

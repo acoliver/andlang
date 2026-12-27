@@ -8,6 +8,7 @@
 import self.oc_check.{BUDGET, Candidate}
 import self.oc_drops.{holds, Locals}
 import self.oc_temp_drops.{joined, node_slot, continues_jump}
+import self.oc_site.{depth_at}
 import self.og_check.{node8}
 import self.og_evidence.{give_of}
 import self.og_graph.{Descriptor, Expression, Field, Program, Row}
@@ -34,11 +35,14 @@ struct Told {
 pub struct Tagged {
     pub row: usize
     pub tests: List[Tested]
-    /// Only FallTo and EndChild can continue a jump. Each requests at
-    /// most one successor from node8. A branch starts separate paths.
-    pub next: usize?
+    /// The rows that continue the same jump. Only FallTo and EndChild do,
+    /// each to one successor, or to where each path through what the jump
+    /// runs on its way out ends (`Op.Aside`).
+    pub next: List[usize]
     /// Some path enters this row without continuing that same jump.
     pub start: bool
+    /// The row before each `Op.Aside` this one is inside, outermost first.
+    aside: List[usize]
 }
 
 /// Every row with every outcome of the tests that lead to it.
@@ -65,7 +69,7 @@ pub fn tagged_rows(c: Candidate, i: usize, d: Descriptor, rows: [Row], l: Locals
         seen.push(List.new())
     }
     var out = List[Tagged].new()
-    out.push(Tagged { row: 0, tests: List.new(), next: None, start: true })
+    out.push(Tagged { row: 0, tests: List.new(), next: List.new(), start: true, aside: List.new() })
     seen[0].push(0)
     var k: usize = 0
     while k < out.len() {
@@ -84,9 +88,13 @@ pub fn tagged_rows(c: Candidate, i: usize, d: Descriptor, rows: [Row], l: Locals
                 Some(to) => to,
                 None => return Err("a row missing from the table".to_string()),
             }
-            const target = intern(mut out, mut seen[to], to, take tests)
-            if continues_jump(c, l, rows[n].pc, needs[j].pc) {
-                out[k].next = Some(target)
+            var aside = out[k].aside.clone()
+            const from = stepped(depth_at(c.aside[..], needs[j].pc), k, mut aside)
+            const target = intern(mut out, mut seen[to], to, take tests, take aside)
+            if from is Some(p) && continues_jump(c, l, rows[out[p].row].pc, needs[j].pc) {
+                if !out[p].next[..].contains(target) {
+                    out[p].next.push(target)
+                }
             } else {
                 out[target].start = true
             }
@@ -96,15 +104,31 @@ pub fn tagged_rows(c: Candidate, i: usize, d: Descriptor, rows: [Row], l: Locals
     Ok(out)
 }
 
-fn intern(mut out: List[Tagged], mut seen: List[usize], row: usize, take tests: List[Tested]) -> usize {
+/// Takes `aside` from row `k` to a successor inside `deep` of them. The
+/// row that successor may continue the jump of: `k`, or the one before the
+/// `Op.Aside` this step leaves.
+fn stepped(deep: usize, k: usize, mut aside: List[usize]) -> usize? {
+    if deep > aside.len() {
+        aside.push(k)
+        return None
+    }
+    if deep == aside.len() {
+        return Some(k)
+    }
+    const from = aside[deep]
+    aside.truncate(deep)
+    Some(from)
+}
+
+fn intern(mut out: List[Tagged], mut seen: List[usize], row: usize, take tests: List[Tested], take aside: List[usize]) -> usize {
     for x in seen {
-        if same_tests(out[x].tests, tests) {
+        if out[x].aside == aside && same_tests(out[x].tests, tests) {
             return x
         }
     }
     const k = out.len()
     seen.push(k)
-    out.push(Tagged { row, tests, next: None, start: false })
+    out.push(Tagged { row, tests, next: List.new(), start: false, aside })
     k
 }
 

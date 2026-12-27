@@ -11,14 +11,15 @@ import self.og_facts.{clone_access}
 import self.og_graph.{Access, Mode}
 import self.oc_mir.{Dest, Op, Region, held}
 import self.oc_flow.{label, contents, clone_dest}
-import self.oc_bind.{bind_scrutinee, arm_test, arm_commit, end_in_arm, reopen, Ended}
+import self.oc_bind.{bind_scrutinee, arm_test, arm_commit, end_in_arm, end_loan_in_arm, reopen, Ended}
 import self.body.{Body}
 import self.oc_mir.{Arg, held_of}
 import self.oc_build.{Cx, unit_to, open_scope, close_scope, synth, add, place_access}
 import self.oc_view.{release_one_view, mentioned, viewed_through, arm_view, end_views}
 import self.oc_cond.{branch_on, chained}
 import self.oc_match.{Source, binds}
-import self.og_live.{expr_uses, stmt_uses}
+import self.og_live.{expr_locals, stmt_locals, block_locals}
+import self.oc_defer.{deferred}
 
 /// After call `e`'s arguments have been evaluated, before entering `e`:
 /// ends innermost views of this block that are never mentioned again
@@ -39,7 +40,7 @@ pub fn release_before_call(b: Body, mut cx: Cx, e: Id[Expr], out: [Arg]) {
         if cx.open[cx.open.len() - 1] != h || cx.depths[u as usize] != cx.scopes.len() {
             return
         }
-        if args_use_hold(out, h) || mentioned(b, blk, next, u) || viewed_through(cx, h, u) || !call_is_last(b, te, e, u) {
+        if args_use_hold(out, h) || mentioned(b, blk, next, u) || deferred(b, cx, u) || viewed_through(cx, h, u) || !call_is_last(b, te, e, u) {
             return
         }
         release_one_view(mut cx, h)
@@ -308,43 +309,50 @@ pub fn views_through(cx: Cx, h: usize, w: usize) -> bool {
     w < cx.aliases.len() && cx.aliases[w] is Some((a, _)) && a is .Via(n, _) && held_of(n) == Some(h)
 }
 
-/// The innermost held view that a path which only returns, and mentions
-/// the names `set`, can end at its start: the path names neither the view
-/// nor anything seen through it, nor a local of the regions opened since
-/// the view, which it leaves first. A path that reaches its end after all
-/// joins the others with another region stack, which oc_live.flow_ok
-/// refuses.
+/// The innermost loan that a path which only returns, and mentions the
+/// names `set`, can end at its start: a view's, or an operand's, whose call
+/// never happens. Neither the path nor a defer it runs names the view,
+/// anything seen through the loan, nor a local of the regions opened since,
+/// which it leaves first. A path that reaches its end after all joins the
+/// others with another region stack, which oc_live.flow_ok refuses.
 fn departing(cx: Cx, set: [u32]) -> usize? {
-    if !cx.live || cx.bodies > 0 || !cx.binds.is_empty() || !cx.loops.is_empty() || !cx.defers.is_empty() || cx.views.is_empty() || cx.open.is_empty() {
+    if !cx.live || cx.bodies > 0 || !cx.binds.is_empty() || !cx.loops.is_empty() || cx.open.is_empty() {
         return None
     }
-    const (h, u) = cx.views[cx.views.len() - 1]
-    if cx.open[cx.open.len() - 1] != h {
-        return None
-    }
+    const h = cx.open[cx.open.len() - 1]
+    const viewed = if cx.views.is_empty() || cx.views[cx.views.len() - 1].0 != h { None } else { Some(cx.views[cx.views.len() - 1].1) }
     for w in set {
-        if w == u || views_through(cx, h, w as usize) {
+        if viewed == Some(w) || views_through(cx, h, w as usize) {
             return None
         }
-        for k in cx.depths[u as usize]..cx.scopes.len() {
-            for s in cx.scopes[k].2 {
-                if s == w as usize {
-                    return None
-                }
-            }
+        if inside(cx, w as usize, cx.levels[h].0) {
+            return None
         }
     }
     Some(h)
 }
 
-/// The view `return v` can end before `v` is evaluated.
+/// Whether local `w`, or the place it is a pattern's name for, is declared
+/// in a scope deeper than `level`. One the path itself declares has no
+/// depth yet, or that of an earlier copy of a defer, which counts as inside.
+fn inside(cx: Cx, w: usize, level: usize) -> bool {
+    if cx.depths[w] > level {
+        return true
+    }
+    cx.aliases[w] is Some((.Owner(p), _)) && cx.depths[p.slot] > level
+}
+
+/// The loan `return v` can end before `v` is evaluated.
 pub fn return_departs(b: Body, cx: Cx, v: Id[Expr]) -> usize? {
     var set = List[u32].new()
-    expr_uses(b, v, mut set)
+    expr_locals(b, v, true, mut set)
+    for (d, _, _, _) in cx.defers {
+        block_locals(b, d, true, mut set)
+    }
     departing(cx, set[..])
 }
 
-/// The view block `blk`, whose last statement is a `return`, can end at
+/// The loan block `blk`, whose last statement is a `return`, can end at
 /// its start.
 pub fn block_departs(b: Body, cx: Cx, blk: Id[Block]) -> usize? {
     ref bl = b.blocks.get(blk)
@@ -361,21 +369,24 @@ pub fn block_departs(b: Body, cx: Cx, blk: Id[Block]) -> usize? {
         },
     }
     ref x = b.exprs.get(end)
-    if !(x.kind is .Return(_)) || registers_defer(b, blk) {
+    if !(x.kind is .Return(_)) {
         return None
     }
     var set = List[u32].new()
     for st in bl.stmts {
-        stmt_uses(b, st, mut set)
+        stmt_locals(b, st, true, mut set)
     }
-    expr_uses(b, end, mut set)
+    expr_locals(b, end, true, mut set)
+    for (d, _, _, _) in cx.defers {
+        block_locals(b, d, true, mut set)
+    }
     departing(cx, set[..])
 }
 
-/// Leaves the regions opened since held view `h`, but those a view ended
-/// before it left, and ends its hold, up to `returned`.
+/// Leaves the regions opened since innermost loan `h`, but those a loan
+/// ended before it left, and ends `h`, up to `returned`.
 pub fn depart(mut cx: Cx, h: usize) -> Result[Ended, String] {
-    const from = cx.depths[cx.views[cx.views.len() - 1].1 as usize]
+    const from = cx.levels[h].0
     const to = cx.scopes.len()
     for k in from..to {
         var gone = false
@@ -388,12 +399,12 @@ pub fn depart(mut cx: Cx, h: usize) -> Result[Ended, String] {
             synth(mut cx, Op.Label(next))
         }
     }
-    const e = end_in_arm(mut cx, h, false)?
+    const e = end_loan_in_arm(mut cx, h, false)?
     cx.departed.push((from, to))
     Ok(e)
 }
 
-/// The end of a path `depart` started: the view is held again for what
+/// The end of a path `depart` started: the loan is held again for what
 /// follows in order.
 pub fn returned(mut cx: Cx, take e: Ended, after: usize) {
     const _ = cx.departed.pop()
