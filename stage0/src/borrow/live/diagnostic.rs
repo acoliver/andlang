@@ -313,6 +313,31 @@ impl Analyzer<'_> {
         }
     }
 
+    /// A binding statement moves the parts its pattern binds out of a
+    /// matched place, without a `Move` node ([pat.bind]).
+    pub(super) fn check_live_pattern_moves(&mut self, value: &Expr, pat: &crate::ir::Pat, live: &LiveSet) {
+        let Some(place) = place_of(value) else { return };
+        let mut binds = Vec::new();
+        crate::flow::pat_binds_ref(pat, &mut Vec::new(), false, &mut binds);
+        for (id, path, through) in binds {
+            if through || self.p.is_copy(self.f.locals[id].ty) {
+                continue;
+            }
+            let mut part = place.clone();
+            part.path.extend(path.into_iter().map(Proj::Field));
+            if let Some(conflict) = self.live_borrow_of(&part, live) {
+                self.report_live_conflict(
+                    conflict,
+                    BorrowOperation::Move,
+                    "E0603",
+                    self.f.locals[id].decl,
+                    "use the view for the last time before moving its owner",
+                );
+                return;
+            }
+        }
+    }
+
     /// Any use of a place conflicts with a live exclusive borrow of it.
     pub(super) fn check_live_place_read(&mut self, e: &Expr, live: &LiveSet) {
         if let Some(place) = place_of(e).filter(|_| self.report && !self.reported) {

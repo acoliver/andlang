@@ -1,0 +1,52 @@
+// spec: own.move, own.excl, pat.bind
+// since: v0.09
+// stdout-file: live_view_pattern_other_part.out
+// A pattern moves only the parts it binds by value: a borrow of another
+// part, or one used for the last time before the pattern, does not
+// conflict, and neither does a pattern that copies or borrows.
+struct S { a: String, b: String }
+
+struct C { n: i64, s: String }
+
+fn eat(take s: String) { println("eat {s}") }
+
+fn mk() -> S { S { a: "a".to_string(), b: "b".to_string() } }
+
+fn other_part() {
+    const p = mk()
+    const v = p.b.as_str()
+    const S { a, .. } = p
+    eat(take a)
+    println(v)
+}
+
+fn used_before() {
+    const p = mk()
+    ref r = p.a
+    println(r)
+    const S { a, .. } = p
+    eat(take a)
+}
+
+fn copied() {
+    const p = C { n: 1, s: "s".to_string() }
+    ref r = p
+    const C { n, .. } = p
+    println("{n} {r.s}")
+}
+
+fn borrowed() {
+    const o = Some("x".to_string())
+    ref r = o
+    if o is Some(a) {
+        println(a)
+    }
+    println("{r is Some(_)}")
+}
+
+fn main() {
+    other_part()
+    used_before()
+    copied()
+    borrowed()
+}
