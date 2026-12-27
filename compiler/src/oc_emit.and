@@ -25,13 +25,9 @@ import self.oc_build.{Cx, build_fn}
 import self.oc_state.{reset}
 import self.oc_live.{flow_ok, ends_edge}
 
-/// The graph of the program through the MIR; PC 0 calls main, or in a
-/// library package, which has none, gives unit. With `dump`, also each
-/// function's MIR as text; `premises` gets the C symbols the program calls
-/// under foreign premises, and `RAW_POINTER`.
-pub fn oc_program(g: Globals, src: Sources, bodies: List[Body?], main: u32, mut dump: String, mut premises: List[String], mut sites: Sites) -> Result[Lowered, String] {
-    library_closed(g, src)?
-    const trusted = trusted_fns(g, src, bodies)
+/// The graph index of each function that has a graph, and those
+/// functions in order.
+fn members(g: Globals, src: Sources, bodies: List[Body?], trusted: [bool]) -> Result[(List[usize?], List[usize]), String] {
     var index = List[usize?].new()
     var order = List[usize].new()
     for i in 0..g.fns.len() {
@@ -49,13 +45,24 @@ pub fn oc_program(g: Globals, src: Sources, bodies: List[Body?], main: u32, mut 
             index.push(None)
             continue
         }
-        if oc_included(g, src, bodies, trusted[..], i) {
+        if oc_included(g, src, bodies, trusted, i) {
             index.push(Some(order.len()))
             order.push(i)
         } else {
             index.push(None)
         }
     }
+    Ok((index, order))
+}
+
+/// The graph of the program through the MIR; PC 0 calls main, or in a
+/// library package, which has none, gives unit. With `dump`, also each
+/// function's MIR as text; `premises` gets the C symbols the program calls
+/// under foreign premises, and `RAW_POINTER`.
+pub fn oc_program(g: Globals, src: Sources, bodies: List[Body?], main: u32, mut dump: String, mut premises: List[String], mut sites: Sites) -> Result[Lowered, String] {
+    library_closed(g, src)?
+    const trusted = trusted_fns(g, src, bodies)
+    const (index, order) = members(g, src, bodies, trusted[..])?
     var code = List[Node].new()
     if src.no_main {
         code.push(Node.Eval(Expression.Atom(Atom.Lit(Tree.Unit(0))), Sink.Give))
