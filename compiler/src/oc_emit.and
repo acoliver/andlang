@@ -15,7 +15,7 @@ import self.globals.{Globals, Sources, fn_decl}
 import self.og_graph.{Job, Tree, Atom, Expression, Argument, Sink, Node, Program, Descriptor, Access, Boundary, Returns, Field, Mode, Place as GPlace}
 import self.og_types.{shape, described}
 import self.og_views_ok.{selectable, first_selector}
-import self.og_facts.{clone_ty, clone_place, clone_path, clone_value, clone_access}
+import self.og_facts.{clone_ty, clone_place, clone_path, clone_value, clone_access, get_fields_ty}
 import self.og_values.{default_value}
 import self.og_trust.{trusted_fns, foreign_fns, library_closed, foreign}
 import self.og_lower.{Lowered, included}
@@ -392,7 +392,7 @@ pub fn function(g: Globals, src: Sources, b: Body, mut cx: Cx, base: usize, mut 
     }
     const text = mir_text(g, src, m)
     dump.push_str(text.as_str())
-    const entry = emit_fn(m, base, d.returns is .Scoped(_, _), mut code, mut recv, mut cx.sites)?
+    const entry = emit_fn(m, base, d, mut code, mut recv, mut cx.sites)?
     Ok((take d, entry))
 }
 
@@ -400,8 +400,8 @@ pub fn function(g: Globals, src: Sources, b: Body, mut cx: Cx, base: usize, mut 
 /// declares its temporaries. Labels are placed first, from the number of
 /// nodes each operation emits, so every jump is known when emitted. A
 /// loop's region names, for its breaks, its unit slot and exit (`recv`).
-/// `hand`: the function returns a scoped value, which it hands.
-fn emit_fn(m: MFn, base: usize, hand: bool, mut code: List[Node], mut recv: List[(usize, Access, usize)], mut sites: Sites) -> Result[usize, String] {
+/// A function that returns a scoped value (`d.returns`) hands it.
+fn emit_fn(m: MFn, base: usize, d: Descriptor, mut code: List[Node], mut recv: List[(usize, Access, usize)], mut sites: Sites) -> Result[usize, String] {
     const entry = code.len()
     sites.placed.push((entry, None))
     code.push(Node.Open(Boundary.Block, entry + 1))
@@ -411,7 +411,8 @@ fn emit_fn(m: MFn, base: usize, hand: bool, mut code: List[Node], mut recv: List
     if !flow_ok(m.ops[..]) {
         return Err("oc: a path outside the function or unbalanced regions".to_string())
     }
-    const vias = grant_names(m.ops[..])?
+    const hand = d.returns is .Scoped(_, _)
+    const vias = place_names(d, m.ops[..])
     const labels = label_pcs(m.ops[..], code.len(), vias[..])
     var open = List[usize].new()
     // The loans a jump's edge ended (`Exit`) are held again at `Resume`.
@@ -468,22 +469,50 @@ fn label_pcs(ops: [Op], start: usize, vias: [usize]) -> List[usize] {
     labels
 }
 
-/// The names watched through a grant (`WatchAt`), whose uses are checked
-/// by `TouchAt`. A name watched both ways is refused.
-fn grant_names(ops: [Op]) -> Result[List[usize], String] {
+/// The names watched with `WatchAt`, whose uses `TouchAt` checks: one of a
+/// place reached through a grant or of more than one leaf, which no integer
+/// read (`Touch`) can witness, and any alias of such a name.
+fn place_names(d: Descriptor, ops: [Op]) -> List[usize] {
     var vias = List[usize].new()
-    var locals = List[usize].new()
     for op in ops {
         if op is .Watch(n, a) {
-            if a is .Via(_, _) { vias.push(n) } else { locals.push(n) }
+            if !vias.contains(n) && !one_leaf(d, a) {
+                vias.push(n)
+            }
         }
     }
-    for n in vias {
-        if locals.contains(n) {
-            return Err("oc: a name watched both through a grant and locally".to_string())
+    var more = true
+    while more {
+        more = false
+        for op in ops {
+            if op is .Alias(n, m) {
+                if vias.contains(m) && !vias.contains(n) {
+                    vias.push(n)
+                    more = true
+                }
+            }
         }
     }
-    Ok(vias)
+    vias
+}
+
+/// Whether `a` is a local's or its part's place, and one integer leaf.
+fn one_leaf(d: Descriptor, a: Access) -> bool {
+    match a {
+        .Owner(p) => {
+            const first = d.params.len()
+            const t = if p.slot < first {
+                get_fields_ty(d.params[p.slot].1, p.path[..])
+            } else {
+                get_fields_ty(d.locals[p.slot - first], p.path[..])
+            }
+            match t {
+                Some(s) => s is .Int(_),
+                None => false,
+            }
+        },
+        .Via(_, _) => false,
+    }
 }
 
 fn node_count(op: Op, vias: [usize]) -> usize {
@@ -563,23 +592,18 @@ fn sink_of(d: Dest, hand: bool, open: [usize], next: usize) -> Result[Sink, Stri
     Ok(sink)
 }
 
-/// An operation on view names, or the return of a view. A name watched
-/// through a grant (`vias`) is a `WatchAt`, its uses `TouchAt`.
+/// An operation on view names, or the return of a view. A name in `vias`
+/// (`place_names`) is watched with `WatchAt`, its uses `TouchAt`.
 fn names(op: Op, open: [usize], vias: [usize], mut code: List[Node]) -> Result[(), String] {
     const next = code.len() + 1
     match op {
         .Watch(n, a) => match a {
-            .Owner(p) => code.push(Node.Perform(Job.Watch(n, clone_place(p), List.new()), next)),
-            .Via(_, _) => code.push(Node.Perform(Job.WatchAt(n, shifted(a, open)?, List.new()), next)),
+            .Owner(p) if !vias.contains(n) => code.push(Node.Perform(Job.Watch(n, clone_place(p), List.new()), next)),
+            _ => code.push(Node.Perform(Job.WatchAt(n, shifted(a, open)?, List.new()), next)),
         },
-        .Alias(n, m) => {
-            if vias.contains(n) || vias.contains(m) {
-                return Err("oc: an alias of a name watched through a grant (not yet)".to_string())
-            }
-            code.push(Node.Perform(Job.Alias(n, m), next))
-        },
+        .Alias(n, m) => code.push(Node.Perform(Job.Alias(n, m), next)),
         .Touch(n) => code.push(Node.Perform(if vias.contains(n) { Job.TouchAt(n) } else { Job.Touch(n) }, next)),
-        // A read through a name watched through a grant is checked as one.
+        // A read through such a name is checked as a use of it.
         .Use(n) if vias.contains(n) => code.push(Node.Perform(Job.TouchAt(n), next)),
         .End(n) => code.push(Node.Perform(Job.Last(n), next)),
         .WatchMut(n, a) => match a {

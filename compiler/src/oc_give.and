@@ -158,7 +158,7 @@ fn returnable(g: Globals, b: Body, cx: Cx, w: u32) -> Result[Origin, String] {
 /// The origin of `p.as_str()` or `p[lo..hi]` returned: as `of_place`, or
 /// a part of a parameter passed `mut`, which the result keeps borrowed in
 /// the caller. A `str` in such a part views text of its own (returnable).
-fn returned_place(g: Globals, src: Sources, b: Body, mut cx: Cx, y: Id[Expr]) -> Result[Origin, String] {
+pub fn returned_place(g: Globals, src: Sources, b: Body, mut cx: Cx, y: Id[Expr]) -> Result[Origin, String] {
     const p = match place_in(b, y) {
         Some(p) => p,
         None => return of_place(g, src, b, mut cx, y),

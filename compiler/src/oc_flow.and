@@ -374,11 +374,9 @@ fn deferred_tail(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block], 
         // The view leaves the block after the defers, so none may end it.
         return if u < b.locals.len() { touch(b, mut cx, u as! u32) } else { touch_site(mut cx, u) }
     }
-    if dest is .Return && tail is Some(t) && handing(g, cx, b.exprs.get(t).ty) {
-        return Err("oc: a scoped result returned with a `defer` registered (not yet)".to_string())
-    }
-    if dest is .Return && tail is Some(t) && viewing(g, b.exprs.get(t).ty) {
-        // Each path of the tail returns its view and runs the defers.
+    if dest is .Return && tail is Some(t) && (viewing(g, b.exprs.get(t).ty) || handing(g, cx, b.exprs.get(t).ty)) {
+        // Each path of the tail returns its view, or hands its scoped
+        // value, and runs the defers.
         deliver(g, src, b, mut cx, t, take dest)?
         cx.defers.truncate(mark)
         return Ok(())

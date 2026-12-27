@@ -49,6 +49,9 @@ import self.oc_fixed.{fixed_param}
 import self.oc_touch.{Site}
 import self.oc_match.{shared_access}
 import self.oc_payload.{payload_slot}
+import self.oc_bind.{scoped_scrutinee, scoped_call, open_binding, unbind}
+import self.oc_named.{lent_origins, fixed_part, named_place, plain}
+import self.og_views_ok.{origin_indices}
 
 /// A view a part of the value being built makes: the place, the fresh name
 /// that watches it, and whether it does on every path (`sure`). A name
@@ -218,8 +221,34 @@ fn value_places(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr], mut seen
             Ok(())
         },
         .Loop(id, _) => all_places(g, src, b, cx, break_values(b, id)[..], mut seen, mut out),
+        .Call(f, args) if scoped_scrutinee(g, src, b, cx, untrimmed(b, e)) => call_places(g, src, b, cx, f as usize, args[..], mut out),
         _ => Err("oc: a scoped tuple set to this kind of expression (not yet)".to_string()),
     }
+}
+
+/// Adds the places the scoped value a call of `f` returns may view: each
+/// argument its origins name, whole ([own.ref.return]).
+fn call_places(g: Globals, src: Sources, b: Body, cx: Cx, f: usize, args: [CallArg], mut out: List[Access]) -> Result[(), String] {
+    if cx.index[f] is None {
+        return Err("oc: a scoped local set by a library call (not yet)".to_string())
+    }
+    const d = signature(g, src, f)?
+    const ns = match d.returns {
+        .Scoped(_, o) => origin_indices(d.params[..], o),
+        _ => return Err("oc: a scoped local set by a call of another kind".to_string()),
+    }
+    for k in ns {
+        if plain(g, g.sigs[f].params[k].ty) {
+            continue
+        }
+        const a = match args[k] {
+            .Borrow(y) => place_of(g, src, b, cx, y)?,
+            .Mut(p, _) => place_at(g, src, b, cx, p)?,
+            _ => return Err("oc: a scoped local set by a call that views another kind of argument (not yet)".to_string()),
+        }
+        add_place(a, mut out)
+    }
+    Ok(())
 }
 
 /// Adds the places each of the values `es` may view.
@@ -263,10 +292,15 @@ fn views(g: Globals, src: Sources, t: Ty) -> bool {
 /// a shared `ref` local is of the place that local is bound to (`resolved`).
 /// One through any other binding, or of an element, is refused.
 fn place_of(g: Globals, src: Sources, b: Body, cx: Cx, y: Id[Expr]) -> Result[Access?, String] {
-    const p = match place_in(b, y) {
-        Some(p) => resolved(g, b, p),
-        None => return Err("oc: a scoped tuple of a view of a computed value (not yet)".to_string()),
+    match place_in(b, y) {
+        Some(p) => place_at(g, src, b, cx, p),
+        None => Err("oc: a scoped tuple of a view of a computed value (not yet)".to_string()),
     }
+}
+
+/// `place_of` for place `q`.
+fn place_at(g: Globals, src: Sources, b: Body, cx: Cx, q: Place) -> Result[Access?, String] {
+    const p = resolved(g, b, q)
     const r = match p.root {
         .Local(r) => r,
         .Static(_) if !is_indexed(g, b, p) => return Ok(None),
@@ -422,8 +456,31 @@ fn build(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr], m
             },
             _ => Err("oc: a scoped tuple of a view from a built-in (not yet)".to_string()),
         },
+        .Call(_, _) if scoped_scrutinee(g, src, b, cx, v) => build_call(g, src, b, mut cx, v, mut parts),
         _ => Err("oc: a scoped tuple set to this kind of expression (not yet)".to_string()),
     }
+}
+
+/// Builds scoped call `e`. Its value is bound under the loan the call leaves,
+/// which ends at once, and each place it was lent that the value may view is
+/// then watched, as `split_result` does for parts bound to names.
+fn build_call(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut parts: List[Part]) -> Result[(), String] {
+    const kept = cx.open.len()
+    const (rv, origin, ns) = scoped_call(g, src, b, mut cx, e)?
+    const from = lent_origins(g, b, cx, e, ns[..], rv)?
+    const (_, h) = open_binding(g, src, mut cx, b.exprs.get(e).ty, kept, take rv, take origin, None)?
+    cx.ops.push(Op.Release(h))
+    unbind(mut cx, h)
+    for a in from {
+        if fixed_part(g, b, cx, a) {
+            continue
+        }
+        if !named_place(b, cx, a) {
+            return Err("oc: a scoped local set by a call that views a temporary (not yet)".to_string())
+        }
+        watch(mut cx, Some(clone_access(a)), mut parts)?
+    }
+    Ok(())
 }
 
 /// Builds the fields of a literal of struct `d`, or of variant `variant` of
