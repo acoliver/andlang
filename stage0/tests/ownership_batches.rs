@@ -27,6 +27,8 @@ mod calls;
 mod enums;
 #[path = "ownership_batches/exits.rs"]
 mod exits;
+#[path = "ownership_batches/handoffs.rs"]
+mod handoffs;
 #[path = "ownership_batches/jumps.rs"]
 mod jumps;
 #[path = "ownership_batches/loops.rs"]
