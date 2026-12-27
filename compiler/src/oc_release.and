@@ -8,7 +8,7 @@ import self.oc_index.{is_indexed, indexed}
 import self.oc_pat.{test, commit}
 import self.globals.{Globals, Sources}
 import self.og_facts.{clone_access}
-import self.og_graph.{Mode}
+import self.og_graph.{Access, Mode}
 import self.oc_mir.{Dest, Op, Region, held}
 import self.oc_flow.{label, contents, clone_dest}
 import self.oc_bind.{bind_scrutinee, arm_test, arm_commit, end_in_arm, reopen, Ended}
@@ -83,8 +83,10 @@ fn call_is_last(b: Body, top: Id[Expr], e: Id[Expr], u: u32) -> bool {
     }
 }
 
-pub fn if_scoped_ref(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], pat: Pat, u: u32, t: Id[Block], els: Id[Block]?, take dest: Dest) -> Result[(), String] {
+pub fn if_scoped_ref(g: Globals, src: Sources, b: Body, mut cx: Cx, c: Id[Expr], outer: Id[Expr], left: [usize], s: Id[Expr], pat: Pat, u: u32, t: Id[Block], els: Id[Block]?, take dest: Dest) -> Result[(), String] {
+    const start = operand_start(cx)
     const (base, how, loan) = bind_scrutinee(g, src, b, mut cx, s)?
+    const slots = operand_slots(g, cx, start, Some(clone_access(base)))
     const h = match loan {
         Some(h) => h,
         None => return Err("oc: a scoped test with no binding".to_string()),
@@ -92,6 +94,8 @@ pub fn if_scoped_ref(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr],
     const (yes, no, after) = (label(mut cx), label(mut cx), label(mut cx))
     arm_test(g, src, b, clone_access(base), how, pat, yes, no, mut cx)?
     synth(mut cx, Op.Label(no))
+    end_args(mut cx, c, slots[..])
+    end_args(mut cx, outer, left)
     const e = end_in_arm(mut cx, h, false)?
     match els {
         Some(x) => {
@@ -108,6 +112,8 @@ pub fn if_scoped_ref(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr],
         },
     }
     synth(mut cx, Op.Label(yes))
+    end_args(mut cx, c, slots[..])
+    end_args(mut cx, outer, left)
     arm_commit(g, src, b, mut cx, base, how, pat)?
     cx.depths[u as usize] = cx.scopes.len()
     cx.views.push((h, u))
@@ -392,4 +398,45 @@ pub fn depart(mut cx: Cx, h: usize) -> Result[Ended, String] {
 pub fn returned(mut cx: Cx, take e: Ended, after: usize) {
     const _ = cx.departed.pop()
     reopen(mut cx, take e, after)
+}
+
+/// A function can be lowered again with the same slot numbers. Keep
+/// only the declarations and type entries made by this evaluation.
+pub fn operand_start(cx: Cx) -> (usize, usize) {
+    (cx.scopes[cx.scopes.len() - 1].2.len(), cx.sites.temps.len())
+}
+
+/// Follow declaration order, not slot number: a call reserves its result
+/// before its arguments. Nested regions and the pinned result have their
+/// own lifetimes. Only a binding whose origins passed lends_temporary
+/// permits retiring the arguments while its grant is still live.
+pub fn operand_slots(g: Globals, cx: Cx, start: (usize, usize), pinned: Access?) -> List[usize] {
+    ref slots = cx.scopes[cx.scopes.len() - 1].2
+    var out = List[usize].new()
+    for slot in slots[start.0..] {
+        if pinned is Some(.Owner(q)) && q.slot == slot {
+            continue
+        }
+        for (_, n, ty) in cx.sites.temps[start.1..] {
+            if n == slot && g.needs_drop(ty) {
+                out.push(n)
+                break
+            }
+        }
+    }
+    out
+}
+
+/// Schedule the normal retirement in a block inside the pin. The outer
+/// declaration still covers a jump while evaluating the call or guard.
+pub fn end_args(mut cx: Cx, c: Id[Expr], slots: [usize]) {
+    if slots.is_empty() { return }
+    const done = label(mut cx)
+    synth(mut cx, Op.Open(Region.Block))
+    for slot in slots {
+        synth(mut cx, Op.Declare(slot))
+    }
+    synth(mut cx, Op.EndExpr(c.index() as! u32, 0))
+    synth(mut cx, Op.Fall(done))
+    synth(mut cx, Op.Label(done))
 }

@@ -27,6 +27,7 @@ import self.og_views_ok.{origin_indices}
 import self.og_facts.{clone_access, clone_path}
 import self.oc_mir.{Rv, Op, Dest, Value, Released, held_of}
 import self.oc_build.{Cx, add, release_to, temp_of, owner, copied}
+import self.oc_release.{operand_start, operand_slots, end_args}
 import self.oc_bind.{scoped_call, open_binding, unbind, scoped_scrutinee, bound, own_hold, lends_temporary}
 import self.oc_match.{Source, extend}
 import self.oc_lent.{ended_view, may_hold}
@@ -323,6 +324,7 @@ pub fn names_call(g: Globals, src: Sources, b: Body, cx: Cx, u: u32, e: Id[Expr]
 /// as a returned view's does, after the last statement that mentions `u`
 /// or a name made through it (oc_view.end_views).
 pub fn name_scoped(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, e: Id[Expr]) -> Result[(), String] {
+    const start = operand_start(cx)
     const kept = cx.open.len()
     const ty = b.exprs.get(e).ty
     const (rv, origin, ns) = scoped_call(g, src, b, mut cx, e)?
@@ -332,7 +334,9 @@ pub fn name_scoped(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, e: Id[
         Err(_) => None,
     }
     const place = if ns.len() == 1 && origin is .Int(_) { watched_origin(b, cx, from) } else { None }
+    const slots = operand_slots(g, cx, start, None)
     const (slot, h) = open_binding(g, src, mut cx, ty, kept, take rv, take origin, take from)?
+    end_args(mut cx, e, slots[..])
     cx.depths[u as usize] = cx.scopes.len()
     cx.named.push((u, h))
     if place is Some(a) {

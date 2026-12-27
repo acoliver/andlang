@@ -114,6 +114,15 @@ its temporaries end there. The left call's temporaries live until the
 surrounding expression ends. A block around the left call ends its
 arguments earlier.
 
+A condition has its own `condition at` exit. This covers the test of an
+`if`, `while`, `const ... else` or match guard, and the right side of
+`&&` or `||`. In `if step(make()) { body() }`, the string from `make()`
+is destroyed before `body()` runs, and before an `else` block if the
+test fails. In `if m.get(make()) is Some(a) { use(a) }`, the key is
+destroyed at the same point even though the entry stays borrowed for
+the body. If a later operand of the condition returns early, the key is
+still live at that jump and is counted there too.
+
 The check does not count loop iterations or compare the order of
 source-local cleanup. Other normal exits and the C backend's drop flags
 remain outside the comparison. `oc-drops`
