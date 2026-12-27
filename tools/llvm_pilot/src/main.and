@@ -83,14 +83,14 @@ fn abort_if(context: *mut u8, module: *mut u8, builder: *mut u8, condition: *mut
     unsafe { LLVMPositionBuilderAtEnd(builder, cont) }
 }
 
-fn checked_add(context: *mut u8, module: *mut u8, builder: *mut u8, i64_ty: *mut u8, left: *mut u8, right: *mut u8) -> *mut u8 {
+fn checked_add(context: *mut u8, module: *mut u8, builder: *mut u8, i64_ty: *mut u8, left: *mut u8, right: *mut u8, omit_check: bool) -> *mut u8 {
     const sum = unsafe { LLVMBuildAdd(builder, left, right, c"sum".as_ptr()) }
     const lxor = unsafe { LLVMBuildXor(builder, left, sum, c"left.overflow".as_ptr()) }
     const rxor = unsafe { LLVMBuildXor(builder, right, sum, c"right.overflow".as_ptr()) }
     const both = unsafe { LLVMBuildAnd(builder, lxor, rxor, c"overflow.bits".as_ptr()) }
     const zero = unsafe { LLVMConstInt(i64_ty, 0, false) }
     const overflow = unsafe { LLVMBuildICmp(builder, 40, both, zero, c"overflow".as_ptr()) }
-    abort_if(context, module, builder, overflow)
+    if !omit_check { abort_if(context, module, builder, overflow) }
     sum
 }
 
@@ -102,7 +102,7 @@ fn checked_narrow(context: *mut u8, module: *mut u8, builder: *mut u8, i64_ty: *
     unsafe { LLVMBuildZExt(builder, narrow, i64_ty, c"widen".as_ptr()) }
 }
 
-fn lower_main(p: CoreProgram, context: *mut u8, module: *mut u8, builder: *mut u8, i64_ty: *mut u8, i32_ty: *mut u8) -> bool {
+fn lower_main(p: CoreProgram, context: *mut u8, module: *mut u8, builder: *mut u8, i64_ty: *mut u8, i32_ty: *mut u8, omit_add_check: bool) -> bool {
     const void_ty = unsafe { LLVMVoidTypeInContext(context) }
     const no_params: [*mut u8; 0] = []
     const main_ty = unsafe { LLVMFunctionType(void_ty, no_params.as_ptr() as *mut *mut u8, 0, false) }
@@ -132,7 +132,7 @@ fn lower_main(p: CoreProgram, context: *mut u8, module: *mut u8, builder: *mut u
                 .Store(s, .Copy(v)) => { unsafe { LLVMBuildStore(builder, num_ptr(values[v as usize]), num_ptr(slots[s as usize])) }; },
                 .Compute(Some(id), .Arith(.Add, _), inputs) if inputs.len() == 2 => {
                     match (inputs[0], inputs[1]) {
-                        (.Copy(a), .Copy(b)) => { values[id as usize] = ptr_num(checked_add(context, module, builder, i64_ty, num_ptr(values[a as usize]), num_ptr(values[b as usize]))) },
+                        (.Copy(a), .Copy(b)) => { values[id as usize] = ptr_num(checked_add(context, module, builder, i64_ty, num_ptr(values[a as usize]), num_ptr(values[b as usize]), omit_add_check)) },
                         _ => return refuse("Compute", "Loan input"),
                     }
                 },
@@ -172,7 +172,7 @@ fn refuse(form: str, detail: str) -> bool {
     false
 }
 
-fn emit_native(p: CoreProgram, output: *u8) -> bool {
+fn emit_native(p: CoreProgram, output: *u8, omit_add_check: bool) -> bool {
     unsafe {
         LLVMInitializeAArch64TargetInfo()
         LLVMInitializeAArch64Target()
@@ -184,7 +184,7 @@ fn emit_native(p: CoreProgram, output: *u8) -> bool {
     const builder = unsafe { LLVMCreateBuilderInContext(context) }
     const i64_ty = unsafe { LLVMInt64TypeInContext(context) }
     const i32_ty = unsafe { LLVMInt32TypeInContext(context) }
-    if !lower_main(p, context, module, builder, i64_ty, i32_ty) { return false }
+    if !lower_main(p, context, module, builder, i64_ty, i32_ty, omit_add_check) { return false }
     const triple = unsafe { LLVMGetDefaultTargetTriple() }
     unsafe { LLVMSetTarget(module, triple) }
     var target: *mut u8 = std.ptr.null[u8]()
@@ -203,7 +203,9 @@ fn emit_native(p: CoreProgram, output: *u8) -> bool {
 
 fn main() {
     const args = env.args()
-    if args.len() != 3 { eprintln("usage: llvm-pilot FILE.and OUTPUT.o"); std.process.exit(2) }
+    if args.len() != 3 && args.len() != 4 { eprintln("usage: llvm-pilot FILE.and OUTPUT.o [--omit-add-check]"); std.process.exit(2) }
+    const omit_add_check = args.len() == 4 && args[3] == "--omit-add-check"
+    if args.len() == 4 && !omit_add_check { eprintln("llvm-pilot: unknown option {args[3]}"); std.process.exit(2) }
     var cli = List[String].new()
     cli.push("core".to_string())
     cli.push(args[1].clone())
@@ -221,5 +223,5 @@ fn main() {
         for problem in problems { eprintln("llvm-pilot: invalid Core: {problem}") }
         std.process.exit(3)
     }
-    if !emit_native(p, args[2].as_ptr()) { std.process.exit(4) }
+    if !emit_native(p, args[2].as_ptr(), omit_add_check) { std.process.exit(4) }
 }
