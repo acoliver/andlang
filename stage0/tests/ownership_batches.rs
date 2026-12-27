@@ -49,5 +49,7 @@ mod slots;
 mod statics;
 #[path = "ownership_batches/text.rs"]
 mod text;
+#[path = "ownership_batches/textloops.rs"]
+mod textloops;
 #[path = "ownership_batches/views.rs"]
 mod views;

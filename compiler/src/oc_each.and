@@ -25,19 +25,20 @@ import self.og_graph.{Tree, Access, Passing, Descriptor, Returns, Mode, Origins}
 import self.og_types.{shape, text_array}
 import self.og_facts.{clone_access, clone_ty}
 import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, Region, held, held_of, Site}
-import self.oc_build.{Cx, Loop, temp, temp_of, owner, stand, place_access, add, synth}
+import self.oc_build.{Cx, Loop, temp, temp_of, owner, stand, place_access, add, synth, deliver}
 import self.oc_region.{open_scope, close_scope}
-import self.oc_flow.{label, contents, full_expression}
+import self.oc_flow.{label, contents, full_expression, is_control}
 import self.oc_match.{matched_place, watched}
 import self.oc_slice.{leaf_shape, bounds}
 import self.oc_index.{is_indexed, indexed}
-import self.oc_args.{viewed, arguments, Consumer}
+import self.oc_args.{viewed, arguments, static_text, Consumer}
 import self.oc_texts.{text_var}
 import self.oc_view.{names, touch, fixed, element_name, param_name, grant_name, granted, bind_view, end_view, shared_grant}
 import self.oc_elem.{collapsed}
 import self.oc_leaf.{leafy}
 import self.oc_bind.{grant_shape}
-import self.oc_static.{text_slot}
+import self.oc_static.{text_slot, static_read}
+import self.oc_statval.{static_value}
 
 /// `for v in it { body }`, with the index local `idx` if enumerated.
 pub fn each(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v: u32, it: IterSrc, body: Id[Block]) -> Result[(), String] {
@@ -86,19 +87,51 @@ fn pieces(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v: 
     }
     var holds = List[usize].new()
     const text = iteration_text(g, src, b, mut cx, e)?
-    const list = lent_text(mut cx, take text, mut holds)?
-    if sep is Some(s) {
-        ref by_expr = b.exprs.get(s)
-        if !(by_expr.kind is .Str(_)) {
-            const by = iteration_text(g, src, b, mut cx, s)?
-            const _ = lent_text(mut cx, take by, mut holds)?
-        }
+    const by = match sep {
+        Some(s) => separator(g, src, b, mut cx, s, text)?,
+        None => None,
     }
-    iterate(g, src, b, mut cx, id, idx, v, take list, Tree.Int(()), Binding.View, body)?
+    const fixed_text = literal_slot(cx, text)
+    const list = if fixed_text { text } else { lent_text(mut cx, take text, mut holds)? }
+    if by is Some(a) {
+        const _ = lent_text(mut cx, clone_access(a), mut holds)?
+    }
+    if fixed_text {
+        // A piece of static text is static text.
+        element_name(mut cx, v as usize)
+        iterate(g, src, b, mut cx, id, idx, v, take list, Tree.Int(()), Binding.Text, body)?
+    } else {
+        iterate(g, src, b, mut cx, id, idx, v, take list, Tree.Int(()), Binding.View, body)?
+    }
     while holds.pop() is Some(h) {
         end_lent(mut cx, h)?
     }
     Ok(())
+}
+
+/// Separator `s` of a split of `text`, evaluated after it, if the loop must
+/// keep it lent. The text is watched meanwhile, so `s` may write it only on
+/// a path that never reaches the loop.
+fn separator(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], text: Access) -> Result[Access?, String] {
+    if static_text(b, s) {
+        return Ok(None)
+    }
+    const watch = text is .Owner(_) && !literal_slot(cx, text)
+    const n = cx.names
+    if watch {
+        cx.names += 1
+        add(mut cx, Op.Watch(n, clone_access(text)))?
+    }
+    const by = iteration_text(g, src, b, mut cx, s)?
+    if watch {
+        add(mut cx, Op.Touch(n))?
+    }
+    Ok(if literal_slot(cx, by) { None } else { Some(by) })
+}
+
+/// Whether `a` is the slot of static text (oc_static.text_slot).
+fn literal_slot(cx: Cx, a: Access) -> bool {
+    a is .Owner(q) && cx.lit is Some(t) && t == q.slot
 }
 
 /// Text `a` for a whole loop: an owner is lent shared, under a hold added
@@ -249,14 +282,14 @@ fn iteration_text(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) ->
     if x.ty is .Str && x.kind is .Slice(base, lo, hi, _) {
         ref y = b.exprs.get(base)
         if y.ty is .Str && y.kind is .Local(u) {
-            if named_text(g, b, cx, u) is Some(a) {
-                if a is .Via(_, _) {
+            if named_text(g, b, mut cx, u) is Some(a) {
+                if a is .Via(_, _) || literal_slot(cx, a) {
                     bounds(g, src, b, mut cx, lo, hi)?
                     return Ok(a)
                 }
             }
         }
-        return Err("oc: iteration over a slice of other than a shared text parameter (not yet)".to_string())
+        return Err("oc: iteration over a slice of other than a shared text parameter or static text (not yet)".to_string())
     }
     const a = text_source(g, src, b, mut cx, e)?
     // A named view must remain live until the iterator takes over.
@@ -285,19 +318,33 @@ fn text_source(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Re
         }
     }
     if x.ty is .Str && x.kind is .Local(u) {
-        if named_text(g, b, cx, u) is Some(a) {
+        if named_text(g, b, mut cx, u) is Some(a) {
             return Ok(a)
         }
+    }
+    // Static text, or a block or choice that runs now and ends in some.
+    if x.ty is .Str && (static_value(g, src, b, e) || static_read(g, src, b, mut cx, e)?) {
+        if !static_text(b, e) && is_control(x.kind) {
+            deliver(g, src, b, mut cx, e, Dest.Discard)?
+        }
+        return Ok(owner(text_slot(mut cx)))
     }
     Err("oc: text iteration without a shared parameter or fixed owner (not yet)".to_string())
 }
 
 /// Use the origin recorded when the name was bound. A parameter must
 /// have its own original grant; a local view must watch one whole String.
-fn named_text(g: Globals, b: Body, cx: Cx, u: u32) -> Access? {
+/// A name every view of which is static text reads the literal slot.
+fn named_text(g: Globals, b: Body, mut cx: Cx, u: u32) -> Access? {
     const k = u as usize
     ref l = b.locals[k]
-    if !(l.ty is .Str) || cx.dynamic[k] || cx.origins[k].len() != 1 {
+    if !(l.ty is .Str) || cx.dynamic[k] || cx.origins[k].is_empty() {
+        return None
+    }
+    if all_static(cx, k) {
+        return Some(owner(text_slot(mut cx)))
+    }
+    if cx.origins[k].len() != 1 {
         return None
     }
     match cx.origins[k][0] {
@@ -323,6 +370,16 @@ fn named_text(g: Globals, b: Body, cx: Cx, u: u32) -> Access? {
         _ => {},
     }
     None
+}
+
+/// Whether every view of name `k` is static text.
+fn all_static(cx: Cx, k: usize) -> bool {
+    for o in cx.origins[k] {
+        if !(o is .Text || o is .Element) {
+            return false
+        }
+    }
+    true
 }
 
 pub fn elements(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v: u32, p: Place, body: Id[Block]) -> Result[(), String] {
