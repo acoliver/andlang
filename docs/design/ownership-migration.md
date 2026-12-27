@@ -977,10 +977,20 @@ These choices fix the shape of the candidate.
   returns a unit, but a path through it that returns is refused. An
   implementation returns `Never` exactly where its trait's method does
   (E0716), so a trait method's call is lowered the same way. A stored
-  value of type `Never` (a parameter, a local, a temporary) is refused. A
-  `Never`-typed call nested in an owned argument, a condition or a
-  built value is lowered as returning a unit and does not end its path,
-  so what follows it is still checked. `std.process.exit(code)`
+  value of type `Never` (a parameter, a temporary) is refused; a local of
+  one is never initialized and has an empty slot. An operand that never
+  finishes ends the path of the expression it is in (`oc_dead`): the
+  operands before it are evaluated and held while it runs, and nothing
+  after it is reached. So does a condition, a scrutinee, an initializer
+  or a guard. The source also checks the code no path reaches, which the
+  graph has no node for. Such code is left out only where it does
+  nothing but read, which the source accepts in any state; a write, a
+  move, a `mut` loan or a definition there is refused. A `while` whose
+  condition never finishes, a `&&` or `||` value whose right side does
+  not, and an arm after a guard that cannot fail are refused.
+  The graph rejects a change of an owner followed by a read of its view
+  inside an operand that never finishes, which `check` accepts today
+  ([#15](https://github.com/acoliver/andlang/issues/15)). `std.process.exit(code)`
   (`ExprKind.Exit`) ends its path in the MIR pilot since d697a4a8: the
   code is evaluated and discarded, then the path stops like a panic
   (`Op.Stop`), with no deferred block and no destination on that edge.

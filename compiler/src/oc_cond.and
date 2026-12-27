@@ -21,7 +21,7 @@ import self.globals.{Globals, Sources}
 import self.og_graph.{Tree}
 import self.og_facts.{clone_access}
 import self.oc_mir.{Value, Rv, Dest, Op, Region}
-import self.oc_build.{Cx, owner, temp, unit_to, open_scope, close_scope, add, synth, declare}
+import self.oc_build.{Cx, deliver, owner, temp, unit_to, open_scope, close_scope, add, synth, declare}
 import self.oc_flow.{label, contents, region, condition, left_operand, clone_dest}
 import self.oc_match.{Source, copy_scrutinee, binds, select, Selection}
 import self.oc_pat.{test, commit, plain_copies}
@@ -235,6 +235,10 @@ fn chain_test(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], yes: u
 /// where it does not, both in the current region.
 pub fn branch_on(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], yes: usize, no: usize) -> Result[(), String] {
     ref x = b.exprs.get(e)
+    // It has no outcome: neither label is reached from it.
+    if x.ty is .Never {
+        return deliver(g, src, b, mut cx, e, Dest.Discard)
+    }
     match x.kind {
         .Binary(op, l, r) => {
             // A diverging operand has no Boolean slot. Check it as its

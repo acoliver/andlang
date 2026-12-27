@@ -240,7 +240,7 @@ pub fn flush(mut cx: Cx, mut pend: List[Pend], method: bool, deferred: bool, rea
 /// borrow they keep conflicts with its `mut` loan at the call. Such a
 /// place is the same when lent; an element or a box's contents is
 /// located before the arguments, which may move it, so it is reserved.
-fn fixed_receiver(args: [CallArg]) -> bool {
+pub fn fixed_receiver(args: [CallArg]) -> bool {
     if args.is_empty() || !(args[0] is .Mut(_, _)) {
         return false
     }

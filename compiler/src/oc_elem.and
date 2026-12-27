@@ -13,7 +13,7 @@
 // - Matched, each test reads the list (oc_pat), and a binding is a copy
 //   or an alias of the list (oc_match).
 
-import self.ir.{CallArg, Place}
+import self.ir.{CallArg, Expr, Place, Proj, copy_place}
 import self.body.{Body}
 import self.types.{Ty}
 import self.core_mem.{place_type}
@@ -165,4 +165,40 @@ fn arg_ty(g: Globals, b: Body, a: CallArg) -> Ty {
         .Borrow(e) | .Take(e) => b.exprs.get(e).ty,
         .Mut(p, _) | .MutView(_, p, _) => place_type(g, b, p),
     }
+}
+
+/// A place reached through `&p` dereferenced (`(*(&p)).f...`, as
+/// `Box.get().field` lowers to): `p` extended with those trailing fields.
+pub fn addr_place(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> Place? {
+    // Only a copy may be read through `&p`; a non-copy would move out of a borrow (E0530).
+    if !g.ir_is_copy(src, b.exprs.get(e).ty) {
+        return None
+    }
+    var fields = List[u32].new()
+    var y = e
+    var done = false
+    while !done {
+        ref x = b.exprs.get(y)
+        match x.kind {
+            .Field(base, f) => {
+                fields.insert(0, f)
+                y = base
+            },
+            .Deref(base) => {
+                ref z = b.exprs.get(base)
+                if z.kind is .AddrOf(p, false) {
+                    var out = copy_place(p)
+                    for f in fields {
+                        out.path.push(Proj.Field(f))
+                    }
+                    return Some(out)
+                }
+                return None
+            },
+            _ => {
+                done = true
+            },
+        }
+    }
+    None
 }

@@ -43,6 +43,7 @@ import self.oc_leaf.{leafy}
 import self.oc_slice.{slice_access}
 import self.oc_index.{is_indexed, indexed}
 import self.oc_elem.{collapsed, leaf_copy}
+import self.oc_dead.{only_reads}
 import self.oc_guard.{guard_binds_ok, guard_test, placeholders}
 import self.oc_bind.{single_ref_bind, grant_hold, through_grant, scoped_scrutinee, bind_scrutinee, unbind, arm_test, arm_commit, granted_part, grant_deref, ArmEnd, Ended, end_in_arm, reopen, binds_in, own_hold, arm_start}
 import self.oc_proto.{protocol_binds}
@@ -637,28 +638,10 @@ fn commit_region(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, ho
         arm_commit(g, src, b, mut cx, clone_access(base), initial, p)?
     }
     if guard is Some((e, next)) {
-        // A binding the guard makes is in scope in the body even where
-        // the guard failed before making it (the source joins the guard's
-        // outcomes); the MIR would treat it as made.
-        if chained(b, e) && !guard_binds_ok(g, src, b, e) {
-            return Err("oc: a guard with an `is` test that moves, has alternatives that bind, or binds a borrow (not yet)".to_string())
+        if !guarded(g, src, b, mut cx, e, next, body)? {
+            close_scope(mut cx)
+            return arm_out(mut cx, end, take start, after)
         }
-        const ok = label(mut cx)
-        const fail = label(mut cx)
-        guard_test(g, src, b, mut cx, e, body is .Value(_), ok, fail)?
-        // The source checks the body after the guard's outcomes join, so
-        // the body is reached from a failed guard too; never looser.
-        // Only that path has the placeholders: the next arm is reached
-        // with what the guard did bind, which is what is destroyed there.
-        const out = label(mut cx)
-        const join = label(mut cx)
-        synth(mut cx, Op.Label(fail))
-        either(mut cx, join, out)?
-        synth(mut cx, Op.Label(out))
-        synth(mut cx, Op.Fall(next))
-        synth(mut cx, Op.Label(join))
-        placeholders(g, src, b, mut cx, e)?
-        synth(mut cx, Op.Label(ok))
         if tentative {
             commit(g, src, b, mut cx, base, Source.Transfer, p)?
         }
@@ -666,6 +649,44 @@ fn commit_region(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, ho
     arm_body(g, src, b, mut cx, take body, take dest)?
     close_scope(mut cx)
     arm_out(mut cx, end, take start, after)
+}
+
+/// Guard `e` of an arm, on to `body` or, where it fails, to `next`. False
+/// if the guard never finishes, so that no path reaches the body.
+fn guarded(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], next: usize, body: Body2) -> Result[bool, String] {
+    // A binding the guard makes is in scope in the body even where
+    // the guard failed before making it (the source joins the guard's
+    // outcomes); the MIR would treat it as made.
+    if chained(b, e) && !guard_binds_ok(g, src, b, e) {
+        return Err("oc: a guard with an `is` test that moves, has alternatives that bind, or binds a borrow (not yet)".to_string())
+    }
+    const ok = label(mut cx)
+    const fail = label(mut cx)
+    guard_test(g, src, b, mut cx, e, body is .Value(_), ok, fail)?
+    if !(cx.live || cx.targets[ok] || cx.targets[fail]) {
+        const reads = match body {
+            .Value(v) => only_reads(g, src, b, v, false, false),
+            _ => false,
+        }
+        if !reads {
+            return Err("oc: an arm after a guard that never finishes, other than a read (not yet)".to_string())
+        }
+        return Ok(false)
+    }
+    // The source checks the body after the guard's outcomes join, so
+    // the body is reached from a failed guard too; never looser.
+    // Only that path has the placeholders: the next arm is reached
+    // with what the guard did bind, which is what is destroyed there.
+    const out = label(mut cx)
+    const join = label(mut cx)
+    synth(mut cx, Op.Label(fail))
+    either(mut cx, join, out)?
+    synth(mut cx, Op.Label(out))
+    synth(mut cx, Op.Fall(next))
+    synth(mut cx, Op.Label(join))
+    placeholders(g, src, b, mut cx, e)?
+    synth(mut cx, Op.Label(ok))
+    Ok(true)
 }
 
 /// A guarded binding still needs its arguments if the guard jumps.
@@ -739,42 +760,6 @@ pub fn bind_ref(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, p: Place)
 /// `addrof (place.*)`): aliases `p` the way `bind_ref` does, marking
 /// `u` as dereferenced on read (`cx.stills[u]`), so writing `p` while
 /// `u` is live conflicts.
-/// A place reached through `&p` dereferenced (`(*(&p)).f...`, as
-/// `Box.get().field` lowers to): `p` extended with those trailing fields.
-pub fn addr_place(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> Place? {
-    // Only a copy may be read through `&p`; a non-copy would move out of a borrow (E0530).
-    if !g.ir_is_copy(src, b.exprs.get(e).ty) {
-        return None
-    }
-    var fields = List[u32].new()
-    var y = e
-    var done = false
-    while !done {
-        ref x = b.exprs.get(y)
-        match x.kind {
-            .Field(base, f) => {
-                fields.insert(0, f)
-                y = base
-            },
-            .Deref(base) => {
-                ref z = b.exprs.get(base)
-                if z.kind is .AddrOf(p, false) {
-                    var out = copy_place(p)
-                    for f in fields {
-                        out.path.push(Proj.Field(f))
-                    }
-                    return Some(out)
-                }
-                return None
-            },
-            _ => {
-                done = true
-            },
-        }
-    }
-    None
-}
-
 pub fn bind_addr(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, p: Place) -> Result[(), String] {
     ref l = b.locals[u as usize]
     const inner = match l.ty {

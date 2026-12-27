@@ -463,6 +463,19 @@ pub fn text_array(g: Globals, t: Ty) -> bool {
     t is .Array(a) && g.tables.arrays[a as usize].0 is .Str
 }
 
+/// Whether type `t` has no value: `Never`, or a tuple with such a part.
+/// A local of one is never initialized, so its slot stays empty.
+fn valueless(g: Globals, t: Ty) -> bool {
+    if t is .Tuple(id) {
+        for e in g.tables.tuples[id as usize] {
+            if valueless(g, e) {
+                return true
+            }
+        }
+    }
+    t is .Never
+}
+
 /// The slot of local `k`. A `str` local, a borrowing pattern binding
 /// or a closure is a name or a set of names, never stored; its slot
 /// stays empty. A `const` of type `ref T` is frozen, with a slot of its
@@ -471,7 +484,7 @@ fn local_shape(g: Globals, src: Sources, b: Body, k: usize, mir: bool) -> Result
     ref l = b.locals[k]
     const named = l.ty is .Str || (mir && (l.ty is .Slice(_) || text_array(g, l.ty)))
     const binding = if mir { mir_binding(b, k) } else { is_view(g, src, b, k as! u32) }
-    if named || l.ty is .Fn(_) || l.ty is .Ref(_) || binding || held(g, l.ty) {
+    if named || l.ty is .Fn(_) || l.ty is .Ref(_) || binding || held(g, l.ty) || (mir && valueless(g, l.ty)) {
         return Ok(Tree.Unit(()))
     }
     // A fixed scoped struct local (oc_fixlocal); oc_hand refuses any

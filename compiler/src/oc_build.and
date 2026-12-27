@@ -30,7 +30,7 @@ import self.oc_leaf.{read_through, copied_test, split_tuple, held_leaf, leafy, l
 import self.oc_state.{reset, seal}
 import self.oc_site.{Sites, enter, leave, mark, site_of}
 import self.oc_stmt.{branches, block_view, begin_stmt, end_stmt, completed}
-import self.oc_elem.{collapsed, leaf_copy}
+import self.oc_elem.{collapsed, leaf_copy, addr_place}
 import self.oc_cond.{path_blind, variant_value, fresh}
 import self.oc_still.{still_call}
 import self.oc_hand.{handing, init_local}
@@ -45,7 +45,7 @@ import self.oc_give.{give_view}
 import self.oc_aggregate.{build_struct}
 import self.oc_format.{format_parts, formatted, text, compare_text}
 import self.oc_live.{end_names}
-import self.oc_match.{addr_place, shared_access, bind_ref, binds, destructures, destructure, extend}
+import self.oc_match.{shared_access, bind_ref, binds, destructures, destructure, extend}
 import self.oc_index.{is_indexed, indexed, element_read, call_element, index}
 import self.oc_closure.{define, call as call_closure, moves_frozen}
 import self.oc_bind.{scoped_scrutinee, scoped_is, binds_in, grant_hold, through_grant}
@@ -53,6 +53,7 @@ import self.oc_named.{names_call, name_scoped, named_local, named_hold}
 import self.oc_mutref.{mut_place, through}
 import self.oc_each.{name_texts}
 import self.oc_assign.{assign, compound}
+import self.oc_dead.{cut_short, stops_stmt}
 import self.oc_texts.{TextVar, declare_texts, new_texts, declare_list, bind_element, text_element, text_len}
 import self.oc_call.{call}
 import self.oc_taken.{open_view, taken_scoped}
@@ -409,6 +410,9 @@ fn let_stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, init: Id[Expr
 }
 
 pub fn stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, st: Stmt) -> Result[(), String] {
+    if stops_stmt(g, src, b, mut cx, st)? {
+        return Ok(())
+    }
     match st {
         .Let(u, init) => let_stmt(g, src, b, mut cx, u, init),
         .Assign(p, e) => {
@@ -519,7 +523,9 @@ fn stop(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[()
 /// Evaluates `e` and puts its value at `dest`.
 pub fn deliver(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take dest: Dest) -> Result[(), String] {
     const was = enter(b, mut cx, e)
-    deliver_at(g, src, b, mut cx, e, take dest)?
+    if !cut_short(g, src, b, mut cx, e)? {
+        deliver_at(g, src, b, mut cx, e, take dest)?
+    }
     leave(mut cx, was)
     Ok(())
 }

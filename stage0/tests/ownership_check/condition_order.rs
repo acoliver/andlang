@@ -88,7 +88,7 @@ fn parentheses_determine_whether_the_jump_owes_both_keys() {
 }
 
 #[test]
-fn a_diverging_guard_operand_is_refused_as_never() {
+fn a_diverging_guard_operand_ends_its_path() {
     let source = r#"fn probe(flag: bool) -> usize? {
     var n: usize = 0
     const v = match n { _ if GUARD => 1, _ => 2 }
@@ -96,16 +96,19 @@ fn a_diverging_guard_operand_is_refused_as_never() {
 }
 fn main() { const v = probe(true) }
 "#;
-    for (i, guard) in
-        ["flag && { return None }", "flag || { return None }", "flag && (flag || { return None })"]
-            .iter()
-            .enumerate()
+    // A guard that cannot fail leaves the next arm unreached (not yet).
+    for (i, (guard, want)) in [
+        ("flag && { return None }", 0),
+        ("flag || { return None }", 3),
+        ("flag && (flag || { return None })", 0),
+    ]
+    .iter()
+    .enumerate()
     {
         for cmd in ["oc-check", "oc-drops"] {
             let (code, text) =
                 decide(cmd, &format!("guard-never-{i}-{cmd}"), &source.replace("GUARD", guard));
-            assert_eq!(code, Some(3), "{text}");
-            assert_eq!(text, "GATE3\trefused\ta value of type `Never` (in function 0)\n");
+            assert_eq!(code, Some(*want), "{text}");
         }
     }
 }
