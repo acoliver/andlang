@@ -1,0 +1,51 @@
+// spec: own.move, own.drop, pat.bind
+// since: v0.09
+// expect-error: E0532 at 32:19
+// expect-error: E0532 at 33:25
+// expect-error: E0532 at 37:14
+// expect-error: E0532 at 41:14
+// expect-error: E0532 at 45:23
+// expect-error: E0532 at 48:28
+// no-other-diagnostics
+// A pattern on a temporary or a `take` moves out what it binds, like a field
+// access: it cannot take a part of a value whose type implements `Drop`.
+struct Guard { name: String, id: i64 }
+
+impl Drop for Guard {
+    fn drop(mut self) { println("drop {self.name}") }
+}
+
+enum Loud { Say(String), Quiet }
+
+impl Drop for Loud {
+    fn drop(mut self) { println("loud") }
+}
+
+enum Plain { One(Guard), Two(String) }
+
+fn eats(take s: String) { println("eats {s}") }
+
+fn mk() -> Guard { Guard { name: "a".to_string(), id: 7 } }
+
+fn main() {
+    const g = mk()
+    const Guard { name, .. } = take g
+    const Guard { name: made, .. } = mk()
+    println("{name} {made}")
+    var s = Loud.Say("x".to_string())
+    match take s {
+        .Say(t) => eats(take t),
+        .Quiet => {},
+    }
+    match Loud.Say("x".to_string()) {
+        .Say(t) => eats(take t),
+        .Quiet => {},
+    }
+    var u = Loud.Say("x".to_string())
+    if take u is .Say(t) { eats(take t) }
+    var p = Plain.One(mk())
+    match take p {
+        .One(Guard { name: inner, .. }) => eats(take inner),
+        .Two(t) => eats(take t),
+    }
+}
