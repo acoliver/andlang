@@ -252,8 +252,8 @@ fn views(g: Globals, src: Sources, t: Ty) -> bool {
     text_or_slice(t) || scoped_kind(g, src, t)
 }
 
-/// The owned place a view of `y` watches, or `None` for a part of a
-/// parameter lent shared, which nothing in the function changes. One through
+/// The owned place a view of `y` watches, or `None` for a part of a static or
+/// of a parameter lent shared, which nothing in the function changes. One through
 /// a shared `ref` local is of the place that local is bound to (`resolved`).
 /// One through any other binding, or of an element, is refused.
 fn place_of(g: Globals, src: Sources, b: Body, cx: Cx, y: Id[Expr]) -> Result[Access?, String] {
@@ -263,7 +263,8 @@ fn place_of(g: Globals, src: Sources, b: Body, cx: Cx, y: Id[Expr]) -> Result[Ac
     }
     const r = match p.root {
         .Local(r) => r,
-        _ => return Err("oc: a scoped tuple of a view of a static (not yet)".to_string()),
+        .Static(_) if !is_indexed(b, p) => return Ok(None),
+        _ => return Err("oc: a scoped tuple of a view of an element of a static (not yet)".to_string()),
     }
     ref l = b.locals[r as usize]
     if is_indexed(b, p) || l.pattern || l.kind is .Ref(_) || l.ty is .Ref(_) || cx.aliases[r as usize] is Some(_) || is_slot(cx, r) {

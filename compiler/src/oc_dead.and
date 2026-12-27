@@ -124,6 +124,7 @@ fn inputs(b: Body, e: Id[Expr]) -> List[CallArg] {
         .If(c, _, _) | .Match(c, _, _) => out.push(passed(b, c)),
         .Binary(op, _, _) if op is .And || op is .Or => {},
         .Unary(_, _) | .Convert(_, _) | .Binary(_, _, _) | .FloatCall(_, _) | .StrCall(_, _) | .Tuple(_) | .Array(_) | .Struct(_, _) | .Variant(_, _, _)
+            | .Repeat(_, _) | .Tag(_, _) | .FromTag(_, _) | .PtrCast(_)
             | .Print(_, _) | .Format(_) | .Panic(_) | .Exit(_) | .Return(_) | .Break(_, _) => {
             var kids = List[Id[Expr]].new()
             var blocks = List[Id[Block]].new()

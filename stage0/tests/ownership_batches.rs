@@ -31,10 +31,14 @@ mod loops;
 mod params;
 #[path = "ownership_batches/patterns.rs"]
 mod patterns;
+#[path = "ownership_batches/scalars.rs"]
+mod scalars;
 #[path = "ownership_batches/scoped.rs"]
 mod scoped;
 #[path = "ownership_batches/slots.rs"]
 mod slots;
+#[path = "ownership_batches/statics.rs"]
+mod statics;
 #[path = "ownership_batches/text.rs"]
 mod text;
 #[path = "ownership_batches/views.rs"]

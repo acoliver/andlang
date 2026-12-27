@@ -41,7 +41,7 @@ pub fn assign(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, e: Id[Exp
     add(mut cx, Op.Assign(Dest.To(a), Rv.Use(Value.Move(owner(t)))))
 }
 
-/// `p op= e` on an integer: `e` runs, then the place is read, then the
+/// `p op= e` on an integer or a float: `e` runs, then the place is read, then the
 /// result is stored, as the source checks it ([stmt.assign]): a right
 /// side that moves `p` leaves nothing to read.
 pub fn compound(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, e: Id[Expr]) -> Result[(), String] {
@@ -50,8 +50,8 @@ pub fn compound(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, e: Id[E
     // An element's indices run after the right side ([expr.order]); the
     // copy of the old value then finds the list holding one.
     const (a, ty) = if is_indexed(b, p) { indexed(g, src, b, mut cx, p, false)? } else { place_access(g, src, b, cx, p)? }
-    if !(ty is .Int(_)) {
-        return Err("oc: a compound assignment to other than an integer (not yet)".to_string())
+    if !(ty is .Int(_) || ty is .Float(_)) {
+        return Err("oc: a compound assignment to other than a number (not yet)".to_string())
     }
     if !p.path.is_empty() && !is_indexed(b, p) {
         const parts = stepwise(g, src, b, cx, p)

@@ -15,6 +15,7 @@
 // So is a source operation no path reaches (`add`): the graph checks only
 // what is reachable, while the source checks all of it.
 
+import self.oc_builtins.{known_builtin}
 import self.oc_payload.{slot_scrutinee}
 import self.oc_fixlocal.{FixedLocal, fixed_dest, fixed_into}
 import self.ir.{Expr, Stmt, CallArg, Place, Block, Pat}
@@ -59,7 +60,7 @@ import self.oc_dead.{cut_short, stops_stmt}
 import self.oc_texts.{TextVar, declare_texts, new_texts, declare_list, bind_element, text_element, text_len}
 import self.oc_call.{call}
 import self.oc_taken.{open_view, taken_scoped}
-import self.oc_args.{Consumer, arguments, known_builtin, hold, through_call, sliced_call, scalar_literal, owned_part}
+import self.oc_args.{Consumer, arguments, hold, through_call, sliced_call, scalar_literal, owned_part}
 import self.oc_scoped.{is_temp, temp_slot}
 
 /// The state of the function being built, and the program-wide table of
@@ -722,12 +723,17 @@ fn value(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[R
         .Array(es) => builtin(g, src, b, mut cx, "", taken(es[..]), x.ty),
         // A scalar read through a raw pointer: the pointer is evaluated, and
         // what it points to is not followed ([own.excl]).
-        .Deref(y) if b.exprs.get(y).ty is .Ptr(_) && (scalar(x.ty) || x.ty is .Ptr(_)) => {
+        .Deref(y) if b.exprs.get(y).ty is .Ptr(_) && (scalar(x.ty) || x.ty is .Ptr(_)) => builtin(g, src, b, mut cx, "", taken([y][..]), x.ty),
+        // One value, evaluated once whatever the count, and copied.
+        .Repeat(y, _) | .FromTag(_, y) => builtin(g, src, b, mut cx, "", taken([y][..]), x.ty),
+        .Tag(y, _) => {
             var wrapped = List[CallArg].new()
-            wrapped.push(CallArg.Take(y))
+            wrapped.push(operand_arg(g, src, b, y))
             builtin(g, src, b, mut cx, "", wrapped, x.ty)
         },
-        .Local(_) | .Field(_, _) | .Index(_, _) | .Deref(_) => read(g, src, b, mut cx, e),
+        // Not a literal: the graph must not decide a branch by it.
+        .SizeOf(_, _) => builtin(g, src, b, mut cx, "", List.new(), x.ty),
+        .Local(_) | .Static(_) | .Field(_, _) | .Index(_, _) | .Deref(_) => read(g, src, b, mut cx, e),
         .Is(s, pat, false) if !binds_in(b, pat) && scoped_scrutinee(g, src, b, cx, s) => scoped_is(g, src, b, mut cx, s, pat),
         .Is(s, pat, moves) => is_test(g, src, b, mut cx, s, pat, moves, x.ty),
         .Take(p) => {
@@ -753,16 +759,10 @@ fn value(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[R
             if x.kind is .Convert(_, _) && !(scalar(x.ty) && scalar(b.exprs.get(y).ty)) {
                 return Err("oc: a conversion of other than integers, floats, characters or `bool` (not yet)".to_string())
             }
-            var wrapped = List[CallArg].new()
-            wrapped.push(CallArg.Take(y))
-            builtin(g, src, b, mut cx, "", wrapped, x.ty)
+            builtin(g, src, b, mut cx, "", taken([y][..]), x.ty)
         },
         // A raw pointer is a copy scalar: what it points to is not followed.
-        .PtrCast(y) if x.ty is .Ptr(_) && b.exprs.get(y).ty is .Ptr(_) => {
-            var wrapped = List[CallArg].new()
-            wrapped.push(CallArg.Take(y))
-            builtin(g, src, b, mut cx, "", wrapped, x.ty)
-        },
+        .PtrCast(y) if x.ty is .Ptr(_) && b.exprs.get(y).ty is .Ptr(_) => builtin(g, src, b, mut cx, "", taken([y][..]), x.ty),
         _ => {
             const kind = kind_name(x.kind)
             Err("oc: this kind of expression ({kind})".to_string())

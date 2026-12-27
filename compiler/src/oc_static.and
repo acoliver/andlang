@@ -3,21 +3,28 @@
 // into such a field. Static text is in no slot the graph tracks; only the
 // place a field is read from is read, so a moved owner is still caught.
 import self.body.{Body}
-import self.ir.{Expr}
+import self.ir.{Expr, Place}
+import self.types.{Ty}
 import self.globals.{Globals, Sources}
-import self.og_graph.{Tree}
+import self.og_graph.{Tree, Access, Field}
+import self.og_types.{project}
 import self.oc_mir.{Value, Rv, Dest, Op}
 import self.oc_build.{Cx, add, temp, owner, deliver, temp_at}
 import self.oc_args.{plain_place}
 import self.oc_elem.{collapsed}
+import self.oc_index.{is_indexed, indexed}
 import self.oc_match.{shared_access}
 import self.oc_view.{Origin, names, is_name}
 import self.core_place.{place_in}
 
 /// Whether `e` reads a `ref(static) str` field of a struct place, which
-/// E0611 keeps static; if so the field is read now, where it is, so a
-/// moved or unset owner is still caught.
+/// E0611 keeps static, or text in a static; if so it is read now, where
+/// it is, so a moved or unset owner is still caught and the indices run.
 pub fn static_read(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[bool, String] {
+    if b.exprs.get(e).ty is .Str && place_in(b, e) is Some(p) && p.root is .Static(_) {
+        const _ = if is_indexed(b, p) { indexed(g, src, b, mut cx, p, true)? } else { shared_access(g, src, b, mut cx, p)? }
+        return Ok(true)
+    }
     if !static_field(g, b, e) || !plain_place(g, src, b, e, true) {
         return Ok(false)
     }
@@ -72,6 +79,30 @@ fn static_field(g: Globals, b: Body, e: Id[Expr]) -> bool {
         },
         _ => false,
     }
+}
+
+/// How place `p` of static `i`, reached by fields alone, is read, with its
+/// type. A static is immutable and outlives every call ([items.static]),
+/// and E0530 lets nothing be moved out of one, so all of it is the literal
+/// slot, which nothing writes. Only shared reads come here: a move, a
+/// write or a `mut` loan asks for the place's own storage (og_types) and
+/// is refused.
+pub fn static_access(g: Globals, mut cx: Cx, i: u32, p: Place) -> Result[(Access, Ty), String] {
+    var ty = match g.static_state[i as usize] {
+        .Done(t, _) => t,
+        _ => return Err("oc: a static that was not evaluated".to_string()),
+    }
+    for pr in p.path {
+        match pr {
+            .Field(f) => {
+                var ignored = List[Field].new()
+                ty = project(g, ty, f, mut ignored)?
+            },
+            _ => return Err("oc: an indexed or dereferenced part of a static (not yet)".to_string()),
+        }
+    }
+    const t = text_slot(mut cx)
+    Ok((owner(t), ty))
 }
 
 /// Literal text can share one immutable slot, including the text watched

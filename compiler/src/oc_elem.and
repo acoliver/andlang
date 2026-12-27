@@ -27,8 +27,12 @@ import self.oc_mir.{Arg, Callee, Rv}
 import self.oc_build.{Cx, stand}
 
 /// Whether place `p` starts at a binding that stands for an element: all
-/// of it is the list the binding is an alias of.
+/// of it is the list the binding is an alias of. All of a static is the
+/// literal slot (oc_static.static_access).
 pub fn collapsed(cx: Cx, p: Place) -> bool {
+    if p.root is .Static(_) {
+        return true
+    }
     if p.root is .Local(u) {
         if cx.aliases[u as usize] is Some(a) {
             return a.1

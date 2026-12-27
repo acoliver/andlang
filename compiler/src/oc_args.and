@@ -49,33 +49,6 @@ pub enum Pend {
     Reserved(Access, usize),
 }
 
-/// Built-ins whose ownership effects are exactly their argument modes
-/// and an owned result. In particular, a box consumes its input, and
-/// exchange requires initialized exclusive places and leaves them full.
-/// No operation here returns a loan or invokes a user callback.
-pub fn known_builtin(name: str) -> bool {
-    match name {
-        "Clone" | "ToString" | "StringNew" | "StringWithCapacity" | "StringFrom" | "StringClone" => true,
-        "StringPushStr" | "StringPush" | "StringPop" | "StringClear" | "StringTruncate" | "FormatterWriteStr" => true,
-        "Len" | "IsEmpty" | "SliceLen" | "SliceIsEmpty" | "SliceContains" => true,
-        "StartsWith" | "EndsWith" | "Contains" | "Find" | "EqIgnoreAsciiCase" | "ToUpper" | "ToLower" => true,
-        "CharFromU32" | "IsAscii" | "IsAsciiDigit" | "IsAsciiAlphabetic" | "IsWhitespace" | "LenUtf8" => true,
-        "IsAlphabetic" | "IsNumeric" | "IsAlphanumeric" | "ToAsciiLowercase" | "ToAsciiUppercase" => true,
-        "Powi" | "Powf" => true,
-        "CheckedAdd" | "CheckedSub" | "CheckedMul" | "WrappingAdd" | "WrappingSub" | "WrappingMul" => true,
-        "SaturatingAdd" | "SaturatingSub" | "SaturatingMul" => true,
-        "BoxNew" | "BoxIntoInner" | "MemReplace" | "MemSwap" => true,
-        // The text of a copied number: an owned `String`, an integer leaf.
-        "IntToString" | "FloatToString" => true,
-        // A raw pointer is an unchecked integer leaf (og_types): taking one
-        // uses its place in the mode the checker passes it (`addr_of` as
-        // `mut`, like the source checker), and what it reaches is
-        // unchecked, freeing it included; writes through it stay refused.
-        "AsPtr" | "PtrAddrOf" | "PtrNull" | "PtrIsNull" | "PtrAdd" | "PtrOffset" | "MemFree" => true,
-        _ => false,
-    }
-}
-
 /// Only a typed string read can borrow a projected text receiver here.
 pub enum Consumer {
     Function(u32, Ty),
@@ -316,7 +289,7 @@ pub fn pure(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> bool {
     ref x = b.exprs.get(e)
     // Copying a place of any copy type only reads it, which no pending
     // shared loan conflicts with.
-    if x.kind is .Local(_) || x.kind is .Field(_, _) || x.kind is .Deref(_) {
+    if x.kind is .Local(_) || x.kind is .Static(_) || x.kind is .Field(_, _) || x.kind is .Deref(_) {
         return plain_place(g, src, b, e, true)
     }
     if !(x.ty is .Int(_) || x.ty is .Bool) {

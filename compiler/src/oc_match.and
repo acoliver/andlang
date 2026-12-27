@@ -41,6 +41,7 @@ import self.oc_release.{operand_start, operand_slots, end_args, if_scoped_ref, s
 import self.oc_view.{close_views, Origin, is_name, granted, names, statement_of, release_unused, arm_view, uses_name, shared_grant, note, copy_origin}
 import self.oc_leaf.{leafy}
 import self.oc_slice.{slice_access}
+import self.oc_static.{static_access}
 import self.oc_index.{is_indexed, indexed}
 import self.oc_elem.{collapsed, leaf_copy}
 import self.oc_dead.{only_reads}
@@ -575,7 +576,10 @@ fn granted_scrutinee(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, mo
 pub fn matched_place(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, copies: bool) -> Result[(Access, Source, Ty), String] {
     const root = match p.root {
         .Local(u) => u,
-        _ => return Err("oc: a match of a static (not yet)".to_string()),
+        .Static(_) => {
+            const (a, t) = if is_indexed(b, p) { indexed(g, src, b, mut cx, p, true)? } else { shared_access(g, src, b, mut cx, p)? }
+            return Ok((a, Source.WatchedLeaf, t))
+        },
     }
     // A binding of an element reached through a slice local would
     // borrow from that local too (oc_view.of_place): refused, unless
@@ -910,7 +914,7 @@ fn alias(mut cx: Cx, u: usize, take part: Access, how: Source) -> Result[(), Str
 pub fn shared_access(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) -> Result[(Access, Ty), String] {
     const u = match p.root {
         .Local(u) => u,
-        _ => return place_access(g, src, b, cx, p),
+        .Static(i) => return static_access(g, mut cx, i, p),
     }
     // A slice name is read where what it views is (oc_slice).
     if is_name(b, u) && b.locals[u as usize].ty is .Slice(_) {
