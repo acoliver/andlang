@@ -33,7 +33,7 @@ import self.og_scoped.{str_scoped}
 import self.og_types.{access, leaves, project, ref_param, shape, signature}
 import self.og_values.{literal_bits}
 import self.types.{Ty}
-import self.oc_scoped.{slot_input, part_access}
+import self.oc_scoped.{slot_input, temp_input, part_access}
 
 /// An argument while later ones are evaluated: a loan or move still
 /// pending, a text literal the callee only reads (static storage, no
@@ -801,6 +801,10 @@ fn function_input(g: Globals, src: Sources, b: Body, mut cx: Cx, f: u32, result:
         return Ok(Some(p))
     }
     if held_texts(g, src, b, mut cx, f, a, mut ps, mut pend)? is Some(p) {
+        return Ok(Some(p))
+    }
+    const at = pend.len()
+    if temp_input(g, src, b, mut cx, f as usize, result, a, at, mut ps)? is Some(p) {
         return Ok(Some(p))
     }
     if formal.ty is .Struct(_) && str_scoped(g, src, formal.mode, formal.ty) {

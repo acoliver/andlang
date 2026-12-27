@@ -549,6 +549,19 @@ pub fn slot_shape(g: Globals, src: Sources, t: Ty) -> Result[Tree[()], String] {
     Ok(nest(take parts))
 }
 
+/// Whether an unnamed value of type `t` is built in a scoped slot of its own
+/// (oc_scoped.temp_slot). Text arrays and structs whose views are all `str`
+/// have lowerings of their own.
+pub fn scoped_temp(g: Globals, src: Sources, t: Ty) -> bool {
+    const kind = match t {
+        .Tuple(_) => true,
+        .Array(_) => !text_array(g, t),
+        .Struct(_) => !str_scoped(g, src, ParamMode.Borrow, t),
+        _ => false,
+    }
+    kind && scoped_kind(g, src, t) && view_parts(g, src, t)
+}
+
 fn view_parts(g: Globals, src: Sources, t: Ty) -> bool {
     if t is .Str || t is .Slice(_) || t is .Never {
         return true

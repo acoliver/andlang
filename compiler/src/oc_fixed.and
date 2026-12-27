@@ -196,7 +196,7 @@ fn fixed_name(g: Globals, b: Body, cx: Cx, k: u32) -> bool {
 
 /// Local `k` if it is a shared parameter of its declared type whose views
 /// are fixed: a `str` or slice, a fixed tuple or enum, or no view at all.
-fn fixed_param(g: Globals, src: Sources, b: Body, cx: Cx, k: usize) -> usize? {
+pub fn fixed_param(g: Globals, src: Sources, b: Body, cx: Cx, k: usize) -> usize? {
     ref l = b.locals[k]
     if k >= g.sigs[cx.i].params.len() || l.hidden || l.pattern || cx.aliases[k] is Some(_) {
         return None

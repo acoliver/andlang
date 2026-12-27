@@ -59,6 +59,7 @@ import self.oc_texts.{TextVar, declare_texts, new_texts, declare_list, bind_elem
 import self.oc_call.{call}
 import self.oc_taken.{open_view, taken_scoped}
 import self.oc_args.{Consumer, arguments, known_builtin, hold, through_call, sliced_call, scalar_literal, owned_part}
+import self.oc_scoped.{is_temp, temp_slot}
 
 /// The state of the function being built, and the program-wide table of
 /// stand-ins (library functions and built-in operations by signature).
@@ -486,6 +487,9 @@ fn effect(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[
             if is_control(x.kind) || x.ty is .Never || x.kind is .CallValue(_, _) {
                 return deliver(g, src, b, mut cx, e, Dest.Discard)
             }
+            if is_temp(g, src, b, e) {
+                return deliver(g, src, b, mut cx, e, Dest.Discard)
+            }
             const t = shape(g, src, x.ty)?
             // Ignore discards the owned result, not the call's effects.
             // A discarded place instead reads without moving.
@@ -535,6 +539,11 @@ fn deliver_at(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take d
     }
     if is_control(x.kind) {
         return control(g, src, b, mut cx, e, take dest)
+    }
+    // A discarded value's views hold until its last part is built.
+    if dest is .Discard && is_temp(g, src, b, e) && !static_value(g, src, b, e) {
+        const _ = temp_slot(g, src, b, mut cx, e)?
+        return Ok(())
     }
     const aggregate = x.kind is .Struct(_, _) || x.kind is .Tuple(_) || x.kind is .Variant(_, _, _)
     // A view, or a value holding one, put in a fixed `const` option.

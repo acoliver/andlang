@@ -31,11 +31,11 @@ import self.globals.{Globals, Sources}
 import self.og_graph.{Tree, Access, Mode, Passing}
 import self.og_rows.{access_eqb}
 import self.og_facts.{clone_access, clone_ty}
-import self.og_types.{scoped_slot, scoped_kind, slot_shape, signature}
+import self.og_types.{scoped_slot, scoped_temp, scoped_kind, slot_shape, signature}
 import self.og_values.{default_value}
 import self.core_place.{place_in}
-import self.oc_mir.{Value, Rv, Dest, Op}
-import self.oc_build.{Cx, add, owner, deliver, place_access}
+import self.oc_mir.{Value, Rv, Dest, Op, Arg}
+import self.oc_build.{Cx, add, owner, deliver, place_access, temp_of}
 import self.oc_args.{Pend}
 import self.oc_index.{is_indexed, indexed, own_storage}
 import self.oc_leaf.{tuple_lets}
@@ -44,6 +44,7 @@ import self.oc_view.{is_name, touch, check_depth, shared_grant, untrimmed}
 import self.oc_store.{read_whole}
 import self.oc_static.{text_slot}
 import self.oc_flow.{is_control, control}
+import self.oc_fixed.{fixed_param}
 import self.oc_touch.{Site}
 import self.oc_match.{shared_access}
 
@@ -702,10 +703,40 @@ pub fn assign_slot(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, p: P
     store(mut cx, u, sh, Dest.To(a))
 }
 
+/// The storage of `e`, a `str` or slice part by fields of a scoped parameter
+/// lent shared: the caller keeps what it views until the call returns, and
+/// nothing in the function changes the parameter.
+pub fn param_part(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr]) -> Result[Access?, String] {
+    if !text_or_slice(b.exprs.get(e).ty) {
+        return Ok(None)
+    }
+    const p = match place_in(b, e) {
+        Some(p) => p,
+        None => return Ok(None),
+    }
+    const k = match p.root {
+        .Local(k) => k as usize,
+        _ => return Ok(None),
+    }
+    if p.path.is_empty() || !scoped_kind(g, src, b.locals[k].ty) || fixed_param(g, src, b, cx, k) is None {
+        return Ok(None)
+    }
+    for q in p.path {
+        if !(q is .Field(_)) {
+            return Ok(None)
+        }
+    }
+    const (a, _) = place_access(g, src, b, cx, p)?
+    Ok(Some(a))
+}
+
 /// The storage of `e`, a `str` or slice part of a slot, once its indices have
 /// run; `None`, with nothing built, for anything else. Lending it uses every
 /// shadow of the slot before the call and after it (oc_touch).
 pub fn part_access(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[Access?, String] {
+    if param_part(g, src, b, cx, e)? is Some(a) {
+        return Ok(Some(a))
+    }
     if !text_or_slice(b.exprs.get(e).ty) || slot_read(b, cx, e) is None || static_part(g, b, cx, e)? {
         return Ok(None)
     }
@@ -772,4 +803,67 @@ pub fn slot_input(g: Globals, src: Sources, b: Body, cx: Cx, f: usize, result: T
     }
     ps.push((Passing.ByBorrow, clone_ty(d.params[i].1)))
     Ok(Some(Pend.Lend(owner(u), Mode.Shared)))
+}
+
+/// Whether `e` is an unnamed scoped value built in a slot of its own.
+pub fn is_temp(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    const made = x.kind is .Tuple(_) || x.kind is .Array(_) || x.kind is .Struct(_, _) || x.kind is .Repeat(_, _) || is_control(x.kind)
+    made && scoped_temp(g, src, x.ty)
+}
+
+/// Unnamed scoped value `e` built now in a temporary slot, with shadows of
+/// its own for the places it may view. Binding them uses every view it
+/// holds once its last part is built.
+pub fn temp_slot(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[usize, String] {
+    const ty = b.exprs.get(e).ty
+    var seen = List[u32].new()
+    var places = List[Access].new()
+    value_places(g, src, b, cx, e, mut seen, mut places)?
+    const t = text_slot(mut cx)
+    const sh = slot_shape(g, src, ty)?
+    const slot = temp_of(mut cx, clone_ty(sh), ty)
+    var names = List[(usize, Access)].new()
+    names.push((fresh(mut cx), owner(t)))
+    for a in places {
+        const n = fresh(mut cx)
+        names.push((n, clone_access(a)))
+    }
+    // Both lists are by slot, and other temporaries are not scoped.
+    while cx.slots.of.len() <= slot {
+        cx.slots.of.push(false)
+    }
+    while cx.shadows.len() <= slot {
+        cx.shadows.push(List.new())
+    }
+    cx.slots.of[slot] = true
+    cx.shadows[slot] = names
+    var parts = List[Part].new()
+    build(g, src, b, mut cx, slot, e, mut parts)?
+    if cx.live {
+        bind_shadows(mut cx, slot, parts[..], true)?
+        store(mut cx, slot, sh, Dest.Init(owner(slot)))?
+    }
+    Ok(slot)
+}
+
+/// Unnamed scoped value `arg` lent to parameter `i` of graph function `f`,
+/// which returns an owned value. Nothing else can reach the temporary, so it
+/// needs no hold; the call uses its shadows before and after (oc_touch).
+pub fn temp_input(g: Globals, src: Sources, b: Body, mut cx: Cx, f: usize, result: Ty, arg: CallArg, i: usize, mut ps: List[(Passing, Tree[()])]) -> Result[Pend?, String] {
+    const e = match arg {
+        .Borrow(e) if is_temp(g, src, b, e) => e,
+        _ => return Ok(None),
+    }
+    ref sig = g.sigs[f]
+    if cx.index[f] is None || !(result == sig.ret) || result is .Never || scoped_kind(g, src, result) {
+        return Err("oc: a scoped value lent to a call without an owned graph result (not yet)".to_string())
+    }
+    const d = signature(g, src, f)?
+    if !(d.returns is .Owned(_) && d.params[i].0 is .ByBorrow && sig.params[i].ty == b.exprs.get(e).ty) {
+        return Err("oc: a scoped value lent to a parameter of another kind (not yet)".to_string())
+    }
+    const slot = temp_slot(g, src, b, mut cx, e)?
+    ps.push((Passing.ByBorrow, clone_ty(d.params[i].1)))
+    Ok(Some(Pend.Ready(Arg.Lend(owner(slot)))))
 }
