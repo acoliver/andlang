@@ -47,6 +47,21 @@ DIRECT = {
 # Each member of an audit command names its own Lean targets. A member mapped
 # to None stays unmapped, and a changed member set fails.
 GROUPS = {
+    "theories/OgNoTableAssumptions.v": {"audited": {
+        "bad_frame": "Core0.OgNoTable.bad_frame",
+        "moved": "Core0.OgNoTable.moved",
+        "branch_moved": "Core0.OgNoTable.branch_moved",
+        "loop_moved": "Core0.OgNoTable.loop_moved",
+    }},
+    "theories/OgViewConflictAssumptions.v": {"audited": {
+        "first_frame": "Core0.OgViewConflict.first_frame",
+        "reassign_write": "Core0.OgViewConflict.reassign_write",
+        "alias_write": "Core0.OgViewConflict.alias_write",
+        "field_write": "Core0.OgViewConflict.field_write",
+        "payload_write": "Core0.OgViewConflict.payload_write",
+        "arm_write": "Core0.OgViewConflict.arm_write",
+        "pattern_write": "Core0.OgViewConflict.pattern_write",
+    }},
     "theories/ChildLastAssumptions.v": {"audited": {
         "release_fresh": "Core0.ChildLast.release_fresh",
         "dead_name": "Core0.ChildLast.dead_name",
