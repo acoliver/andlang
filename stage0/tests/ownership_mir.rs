@@ -164,7 +164,7 @@ fn review_counterexamples_never_validate() {
         // E0507: a named move needs `take`.
         ("unmarked_take", "fn eat(take a: String) {}\n\nfn main() {\n    const x = \"x\".to_string()\n    eat(x)\n}\n".to_string(), "3"),
         // A generic definition is checked as written, not only per instance.
-        ("generic_twice", "fn bad[T](take p: T) {\n    const y = p\n    const z = p\n}\n\nfn main() {\n    bad(1)\n}\n".to_string(), "3"),
+        ("generic_twice", "fn bad[T](take p: T) {\n    const y = p\n    const z = p\n}\n\nfn main() {\n    bad(1)\n}\n".to_string(), "false"),
         // A borrowed array stays lent for the call.
         ("array_nested", format!("{arr}fn h(mut a: [i64; 2]) {{\n    f(a, g(mut a))\n}}\n\nfn main() {{}}\n"), "false"),
     ] {
@@ -942,6 +942,9 @@ fn unbuilt_forms_are_refused() {
 
 #[path = "ownership_mir/defers.rs"]
 mod defers;
+
+#[path = "ownership_mir/generics.rs"]
+mod generics;
 
 #[path = "ownership_mir/never.rs"]
 mod never;

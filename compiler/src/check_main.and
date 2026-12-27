@@ -27,6 +27,7 @@ import std.path
 import std.fs
 import self.og_lower.{lower_program}
 import self.oc_emit.{RAW_POINTER, oc_program}
+import self.oc_string.{add_string_instances}
 import self.oc_census.{oc_census}
 import self.oc_mir.{Site}
 import self.og_graph.{Request}
@@ -468,6 +469,11 @@ pub fn og_command(o: Options) -> i32 {
     const census = o.command == "og-census"
     // `oc` lowers through the ownership MIR instead (oc_emit, in shadow);
     // `oc-mir` prints that MIR.
+    if o.command == "oc" || o.command == "oc-mir" {
+        if add_string_instances(mut g, src, mut bodies) is Err(why) {
+            return not_ported(why.as_str())
+        }
+    }
     var mir = String.new()
     var premises = List[String].new()
     var sites = no_sites()

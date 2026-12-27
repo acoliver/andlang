@@ -21,6 +21,7 @@ import self.globals.{Globals, Sources, new_globals}
 import self.oc_emit.{RAW_POINTER, oc_program, oc_included, generic_definition}
 import self.oc_mir.{Site}
 import self.oc_site.{site_at, no_sites}
+import self.oc_string.{add_string_instances}
 import self.og_evidence.{Built, evidence_each, validate11}
 import self.og_facts.{clone_ty, fact_shape, mark, ready_treeb}
 import self.og_graph.{Evidence, Program, Request, Row, no_callbacks}
@@ -100,6 +101,10 @@ pub fn candidate(o: Options) -> Result[Box[Candidate], i32] {
     var fns = String.new()
     const main = elaborated(mut g, src, mut bodies, mut fns)?
     if warned_unported(g, src) {
+        return Err(3)
+    }
+    if add_string_instances(mut g, src, mut bodies) is Err(why) {
+        println("GATE3\trefused\t{why}")
         return Err(3)
     }
     var dump = String.new()

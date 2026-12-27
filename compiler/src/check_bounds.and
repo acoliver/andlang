@@ -309,6 +309,24 @@ impl Globals {
 }
 
 impl Globals {
+    /// Makes the instance of generic function `f` with `String` for every
+    /// type parameter, if `String` meets all their bounds, with `String`
+    /// for the associated types they leave open too.
+    pub fn instance_at_string(mut self, src: Sources, f: u32) -> bool {
+        const generics = copy_ids(self.fns[f as usize].generics[..])
+        var binds = List[(u32, Ty)].new()
+        var tys = List[Ty].new()
+        for p in generics {
+            binds.push((p, Ty.String))
+            tys.push(Ty.String)
+        }
+        if !self.params_satisfied(src, generics[..], binds[..]) {
+            return false
+        }
+        const _ = self.new_instance(src, f, tys[..])
+        true
+    }
+
     /// The arguments of `t`'s impl of `b`'s trait (with `b`'s declared
     /// arguments): its associated types follow them. For a type
     /// parameter, from its bounds.

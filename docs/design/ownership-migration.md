@@ -293,8 +293,16 @@ These choices fix the shape of the candidate.
   names end: it is computed while they are live, like any call. An
   instance of a generic function of the program is lowered like a
   concrete function, with its type arguments substituted (its body is
-  the template's, checked for those types); a template itself is not, as
-  only its instances run. This trusts the library to keep its
+  the template's, checked for those types). A template is checked by its
+  instance with `String` for every type parameter, since a parameter is
+  never a copy type and `String` is an owned type of one opaque leaf.
+  Where the program has no such instance, the candidate makes it
+  (`oc_string`), with the instances it calls; the program's own code does
+  not change. A template that holds no value of a type parameter is
+  checked by any instance of it. Refused: a template with a bound
+  `String` does not meet, such as a trait of the program's own, and one
+  that calls itself at ever larger types, whose instances have no end.
+  This trusts the library to keep its
   signatures, and the library is checked separately. A stand-in must run
   no code of the program, which the graph leaves out (`og_trust`): every
   function a library body calls is trusted in turn, no value it may

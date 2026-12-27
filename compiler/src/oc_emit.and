@@ -37,9 +37,9 @@ fn members(g: Globals, src: Sources, bodies: List[Body?], trusted: [bool]) -> Re
         // no value of a type parameter has the same graph for every type,
         // so an instance of it checks it (`unchecked_instance`); with no
         // instance nothing would. An instance at `String` checks any
-        // other (`string_instance`).
+        // other (`string_instance`); `oc_string` adds the missing ones.
         if generic_definition(g, bodies, i) {
-            if string_instance(g, i) is None && (!param_free_at(g, bodies[..], i) || !instantiated(g, i)) {
+            if undecided(g, bodies, i) {
                 return Err("oc: a generic definition (in function {i}) (not yet)")
             }
             index.push(None)
@@ -279,6 +279,11 @@ pub fn string_instance(g: Globals, i: usize) -> usize? {
         }
     }
     None
+}
+
+/// Whether no function of the program checks generic definition `i`.
+pub fn undecided(g: Globals, bodies: List[Body?], i: usize) -> bool {
+    string_instance(g, i) is None && (!param_free_at(g, bodies[..], i) || !instantiated(g, i))
 }
 
 /// Whether some function is an instance of definition `i`.
