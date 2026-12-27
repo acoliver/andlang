@@ -21,6 +21,7 @@ import self.core_place.{place_in}
 import self.og_graph.{Tree, Access, Mode, Passing}
 import self.og_types.{shape, scoped_kind}
 import self.og_facts.{clone_access}
+import self.oc_scoped.{part_access}
 import self.oc_mir.{Arg, Dest, held}
 import self.oc_build.{Cx, deliver, owner, temp, view_part}
 import self.oc_args.{Pend, evaluated, hold_operand, hold_parent, static_text, through_call, viewed}
@@ -140,6 +141,10 @@ fn bound(g: Globals, src: Sources, b: Body, mut cx: Cx, limit: Id[Expr]?) -> Res
 fn based(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Id[Expr], mut ps: List[(Passing, Tree[()])], mut earlier: List[Pend]) -> Result[Pend, String] {
     if names(b, base) is Some(u) {
         return lend(g, src, b, mut cx, u, mut ps)
+    }
+    if part_access(g, src, b, mut cx, base)? is Some(a) {
+        ps.push((Passing.ByBorrow, Tree.Int(())))
+        return Ok(Pend.Lend(a, Mode.Shared))
     }
     if is_slice(b, base) {
         // The inner bounds run first. Pass on the same loan, not a

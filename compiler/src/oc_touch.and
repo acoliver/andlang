@@ -8,7 +8,9 @@
 //
 // A call lent the slot may read what it views until it returns, while its
 // other arguments write: the shadows are used before the call and after it.
-// A hold's release reads nothing; an access through the hold is a use. A
+// A hold of the slot may stand for a view read out of it (oc_fixed.held_part),
+// which lasts until the hold ends, so its release is a use too. The slot is
+// not set while it is held, so its shadows are still those of the hold. A
 // loop or `match` over a slot is refused: what it reads between its arms or
 // iterations is not an operation that names the slot.
 
@@ -84,6 +86,7 @@ pub fn uses(cx: Cx, op: Op) -> Result[Uses, String] {
         .Open(.Lent(_, _, a)) => if slot_of(cx, a) is Some(_) {
             return Err("oc: a loop or `match` over a scoped local (not yet)".to_string())
         },
+        .Release(h) => note(mut u.before, held_slot(cx, h)),
         .Branch(a, _, _) => note(mut u.before, slot_of(cx, a)),
         .Watch(_, a) | .WatchMut(_, a) => if slot_of(cx, a) is Some(_) {
             return Err("oc: a view of a scoped local's own storage (not yet)".to_string())

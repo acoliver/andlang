@@ -33,7 +33,7 @@ import self.og_scoped.{str_scoped}
 import self.og_types.{access, leaves, project, ref_param, shape, signature}
 import self.og_values.{literal_bits}
 import self.types.{Ty}
-import self.oc_scoped.{slot_input}
+import self.oc_scoped.{slot_input, part_access}
 
 /// An argument while later ones are evaluated: a loan or move still
 /// pending, a text literal the callee only reads (static storage, no
@@ -707,6 +707,10 @@ fn lent_text(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps:
     }
     if names(b, e) is Some(u) {
         return lend(g, src, b, mut cx, u, mut ps)
+    }
+    if part_access(g, src, b, mut cx, e)? is Some(a) {
+        ps.push((Passing.ByBorrow, Tree.Int(())))
+        return Ok(Pend.Lend(a, Mode.Shared))
     }
     if is_slice(b, e) {
         return slice_lent(g, src, b, mut cx, e, mut ps, mut earlier)

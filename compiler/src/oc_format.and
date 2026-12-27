@@ -22,6 +22,7 @@ import self.oc_match.{shared_access}
 import self.oc_args.{Pend, hold, lent, evaluated, pure}
 import self.oc_texts.{text_element, read_text}
 import self.oc_view.{names, touch}
+import self.oc_scoped.{part_names}
 
 /// End only this format's holds. It may itself be an operand of another
 /// format or a call whose earlier arguments are still borrowed.
@@ -178,6 +179,12 @@ fn text_part(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut tou
             cx.names += 1
             add(mut cx, Op.Alias(snapshot, prior))?
             touched.push(snapshot)
+        }
+        return Ok(())
+    }
+    if part_names(g, src, b, mut cx, e)? is Some(kept) {
+        for n in kept {
+            touched.push(n)
         }
         return Ok(())
     }

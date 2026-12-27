@@ -24,7 +24,7 @@
 // field views nothing; only a text literal or another such field is stored in
 // one, so a copy of it keeps no view.
 
-import self.ir.{Expr, Place, CallArg, Block}
+import self.ir.{Expr, Place, Proj, CallArg, Block, copy_place}
 import self.body.{Body}
 import self.types.{Ty}
 import self.globals.{Globals, Sources}
@@ -45,6 +45,7 @@ import self.oc_store.{read_whole}
 import self.oc_static.{text_slot}
 import self.oc_flow.{is_control, control}
 import self.oc_touch.{Site}
+import self.oc_match.{shared_access}
 
 /// A view a part of the value being built makes: the place, the fresh name
 /// that watches it, and whether it does on every path (`sure`). A name
@@ -261,12 +262,12 @@ fn views(g: Globals, src: Sources, t: Ty) -> bool {
 }
 
 /// The owned place a view of `y` watches, or `None` for a part of a
-/// parameter lent shared, which nothing in the function changes. A view
-/// through a `ref` or pattern binding borrows from that binding too, and one
-/// of an element from what holds it: both are refused.
+/// parameter lent shared, which nothing in the function changes. One through
+/// a shared `ref` local is of the place that local is bound to (`resolved`).
+/// One through any other binding, or of an element, is refused.
 fn place_of(g: Globals, src: Sources, b: Body, cx: Cx, y: Id[Expr]) -> Result[Access?, String] {
     const p = match place_in(b, y) {
-        Some(p) => p,
+        Some(p) => resolved(g, b, p),
         None => return Err("oc: a scoped tuple of a view of a computed value (not yet)".to_string()),
     }
     const r = match p.root {
@@ -287,6 +288,93 @@ fn place_of(g: Globals, src: Sources, b: Body, cx: Cx, y: Id[Expr]) -> Result[Ac
             Err("oc: a scoped tuple of a view of a parameter passed `mut` (not yet)".to_string())
         },
     }
+}
+
+/// The place shared `ref` local `r` is bound to, by `ref r = p` or by
+/// `const r: ref T = p`. Read from the body, so it holds before `r` is built.
+fn ref_target(g: Globals, b: Body, r: u32) -> Place? {
+    ref l = b.locals[r as usize]
+    const address = match l.ty {
+        .Ref(k) => l.kind is .Const && !g.tables.refs[k as usize].1,
+        _ => false,
+    }
+    if l.pattern || !(address || l.kind is .Ref(false)) {
+        return None
+    }
+    for (_, bl) in b.blocks {
+        for st in bl.stmts {
+            match st {
+                .LetRef(v, q) => if v == r {
+                    return Some(copy_place(q))
+                },
+                .Let(v, Some(e)) => if v == r && address {
+                    ref x = b.exprs.get(e)
+                    if x.kind is .AddrOf(q, false) {
+                        return Some(copy_place(q))
+                    }
+                    return None
+                },
+                _ => {},
+            }
+        }
+    }
+    None
+}
+
+/// `p` with each shared `ref` local it starts at replaced by the place that
+/// local is bound to. A `const` one is read through a leading dereference.
+fn resolved(g: Globals, b: Body, p: Place) -> Place {
+    var at = copy_place(p)
+    while true {
+        const r = match at.root {
+            .Local(r) => r,
+            _ => return at,
+        }
+        var out = match ref_target(g, b, r) {
+            Some(q) => q,
+            None => return at,
+        }
+        const lead = b.locals[r as usize].ty is .Ref(_)
+        if lead && (at.path.is_empty() || !(at.path[0] is .Deref)) {
+            return at
+        }
+        for k in (if lead { 1 } else { 0 })..at.path.len() {
+            match at.path[k] {
+                .Field(f) => out.path.push(Proj.Field(f)),
+                .Index(e, s) => out.path.push(Proj.Index(e, s)),
+                .Deref => out.path.push(Proj.Deref),
+            }
+        }
+        at = out
+    }
+    at
+}
+
+/// `place_of` where slot `u`'s value is built. A view through a `ref` local
+/// also uses that local now, and may not outlive a `const` one it goes
+/// through, however many `ref` locals lie between (E0614).
+fn view_place(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, y: Id[Expr]) -> Result[Access?, String] {
+    const a = place_of(g, src, b, cx, y)?
+    const p = place_in(b, y).unwrap()
+    if p.root is .Local(r) && ref_target(g, b, r) is Some(_) {
+        var at = r
+        while ref_target(g, b, at) is Some(q) {
+            if b.locals[at as usize].ty is .Ref(_) && cx.depths[at as usize] > cx.depths[u] {
+                return Err("oc: a scoped tuple of a view through a `ref` that ends before it".to_string())
+            }
+            match q.root {
+                .Local(next) => {
+                    at = next
+                },
+                _ => break,
+            }
+        }
+        const (now, _) = shared_access(g, src, b, mut cx, p)?
+        if a is Some(planned) && !access_eqb(now, planned) {
+            return Err("oc: a view through a `ref` of a place it was not planned for".to_string())
+        }
+    }
+    Ok(a)
 }
 
 /// Builds value `e` for slot `u` in order: its other parts are evaluated,
@@ -368,14 +456,14 @@ fn build(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr], m
                     return Ok(())
                 }
             } else {
-                const a = place_of(g, src, b, cx, base)?
+                const a = view_place(g, src, b, mut cx, u, base)?
                 watch(mut cx, a, mut parts)?
             }
             bounds(g, src, b, mut cx, lo, hi)
         },
         .Intrinsic("StringAsStr", args) if args.len() == 1 => match args[0] {
             .Borrow(y) => {
-                const a = place_of(g, src, b, cx, y)?
+                const a = view_place(g, src, b, mut cx, u, y)?
                 watch(mut cx, a, mut parts)
             },
             _ => Err("oc: a scoped tuple of a view from a built-in (not yet)".to_string()),
@@ -612,6 +700,52 @@ pub fn assign_slot(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, p: P
     }
     bind_shadows(mut cx, u, parts[..], whole)?
     store(mut cx, u, sh, Dest.To(a))
+}
+
+/// The storage of `e`, a `str` or slice part of a slot, once its indices have
+/// run; `None`, with nothing built, for anything else. Lending it uses every
+/// shadow of the slot before the call and after it (oc_touch).
+pub fn part_access(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[Access?, String] {
+    if !text_or_slice(b.exprs.get(e).ty) || slot_read(b, cx, e) is None || static_part(g, b, cx, e)? {
+        return Ok(None)
+    }
+    const p = place_in(b, e).unwrap()
+    const (a, _) = if is_indexed(b, p) { indexed(g, src, b, mut cx, p, true)? } else { place_access(g, src, b, cx, p)? }
+    Ok(Some(a))
+}
+
+/// The names that keep what `e`, a `str` or slice part of a slot, or a slice
+/// or trim of one, views now, however the slot is set again before they are
+/// used; `None`, with nothing built, for anything else. The bounds of a slice
+/// run after its base is read, so the caller uses the names after them.
+pub fn part_names(g: Globals, src: Sources, b: Body, mut cx: Cx, whole: Id[Expr]) -> Result[List[usize]?, String] {
+    const e = untrimmed(b, whole)
+    ref x = b.exprs.get(e)
+    if x.kind is .Slice(base, lo, hi, _) {
+        const kept = part_names(g, src, b, mut cx, base)?
+        if kept is Some(_) && cx.live {
+            bounds(g, src, b, mut cx, lo, hi)?
+        }
+        return Ok(kept)
+    }
+    const u = match slot_read(b, cx, e) {
+        Some(u) => u as usize,
+        None => return Ok(None),
+    }
+    if part_access(g, src, b, mut cx, e)? is None {
+        return Ok(None)
+    }
+    var out = List[usize].new()
+    if !cx.live {
+        return Ok(Some(out))
+    }
+    read_whole(mut cx, owner(u))?
+    var parts = List[Part].new()
+    copy_names(mut cx, u, mut parts)?
+    for p in parts {
+        out.push(p.name)
+    }
+    Ok(Some(out))
 }
 
 /// Slot `arg` lent whole and shared to parameter `i` of graph function `f`,
