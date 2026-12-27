@@ -131,9 +131,14 @@ impl Analyzer<'_> {
             ExprKind::Match { scrutinee, arms, .. } => {
                 self.scan_live_match(scrutinee, arms, live);
             }
-            ExprKind::Is(value, pat, _) => {
+            ExprKind::Is(value, pat, moves) => {
                 kill_pattern_bindings(pat, live);
-                self.scan_live_result(value, live);
+                if *moves {
+                    self.check_live_pattern_moves(value, pat, live);
+                }
+                if !self.reported {
+                    self.scan_live_result(value, live);
+                }
             }
             ExprKind::Binary(BinOp::And | BinOp::Or, left, right) => {
                 // The right operand may be skipped. Its reads are live
