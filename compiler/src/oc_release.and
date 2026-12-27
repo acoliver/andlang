@@ -14,7 +14,8 @@ import self.oc_flow.{label, contents, clone_dest}
 import self.oc_bind.{bind_scrutinee, arm_test, arm_commit, end_in_arm, reopen, Ended}
 import self.body.{Body}
 import self.oc_mir.{Arg, held_of}
-import self.oc_build.{Cx, unit_to, open_scope, close_scope, synth, add, place_access}
+import self.oc_build.{Cx, unit_to, synth, add, place_access}
+import self.oc_region.{open_scope, close_scope}
 import self.oc_view.{release_one_view, mentioned, viewed_through, arm_view, end_views}
 import self.oc_cond.{branch_on, chained}
 import self.oc_match.{Source, binds}

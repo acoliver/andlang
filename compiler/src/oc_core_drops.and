@@ -624,7 +624,15 @@ fn run_drop(g: Globals, p: CoreProgram, blk: CoreBlock, j: usize, l: Locals, hom
         change_temp(kept, mut s, slot, [][..], false)?
     }
     if path.is_empty() && !overwrites(blk, j, slot) {
-        note(l, slot as usize, core_exit(l, home, blk.sites[j]), s.facts, mut out)
+        const exit = core_exit(l, home, blk.sites[j])
+        note(l, slot as usize, exit, s.facts, mut out)
+        if !unnamed(l, slot) && l.owned[slot as usize] && holds(s.facts[slot as usize]) {
+            if exit == 0 {
+                gone.push((slot, exit))
+            } else {
+                s.pending.push((slot, exit))
+            }
+        }
     }
     // Of a part, only an assignment's old value is destroyed,
     // and its new one is stored next.

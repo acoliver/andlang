@@ -33,7 +33,8 @@ import self.oc_statval.{value_temp, static_value}
 import self.oc_named.{split_result, named_hold, named_scrutinee}
 import self.og_facts.{clone_access, clone_path, clone_ty}
 import self.oc_mir.{Value, Rv, Dest, Op, Region, held, held_of}
-import self.oc_build.{Cx, deliver, temp, temp_of, owner, unit_to, open_scope, close_scope, add, synth, place_access, read_whole, copied, declare}
+import self.oc_build.{Cx, deliver, temp, temp_of, owner, unit_to, add, synth, place_access, read_whole, copied}
+import self.oc_region.{open_scope, close_scope, declare}
 import self.oc_args.{producer}
 import self.oc_flow.{label, contents, contents_from, clone_dest}
 import self.oc_cond.{pattern_binds, either, chained, keeps, let_else, commit_else, split_scrutinee, fresh, own_region}

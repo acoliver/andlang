@@ -34,7 +34,8 @@ import self.og_graph.{Access}
 import self.og_types.{shape}
 import self.og_facts.{clone_access}
 import self.oc_mir.{Value, Rv, Dest, Op, Region}
-import self.oc_build.{Cx, Closure, deliver, temp, temp_of, owner, view_part, open_scope, close_scope, add, synth, place_access}
+import self.oc_build.{Cx, Closure, deliver, temp, temp_of, owner, view_part, add, synth, place_access}
+import self.oc_region.{open_scope, close_scope}
 import self.oc_match.{shared_access}
 import self.oc_flow.{label}
 import self.oc_view.{is_name}

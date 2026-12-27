@@ -123,9 +123,15 @@ destroyed at the same point even though the entry stays borrowed for
 the body. If a later operand of the condition returns early, the key is
 still live at that jump and is counted there too.
 
-The check does not count loop iterations or compare the order of
-source-local cleanup. Other normal exits and the C backend's drop flags
-remain outside the comparison. `oc-drops`
+`LOCALS` counts pairs of source locals that both sides destroy in the
+same order. At a jump, every two locals it destroys are compared. At the
+end of a scope, only two locals of that scope are. In
+`{ const a = make(); const b = make(); }`, `b` must go before `a`. Each
+pair found on only one side is a `LOCAL` line and fails the check. The
+graph does not retire `take` parameters, so they have no order here.
+
+The check does not count loop iterations. Other normal exits and the C
+backend's drop flags remain outside the comparison. `oc-drops`
 returns 1 for a difference or gap, 3 if the program was not accepted,
 and 0 if the compared sites and sequences agree.
 

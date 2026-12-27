@@ -25,7 +25,8 @@ import self.og_graph.{Tree, Access, Passing, Descriptor, Returns, Mode, Origins}
 import self.og_types.{shape, text_array}
 import self.og_facts.{clone_access, clone_ty}
 import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, Region, held, held_of, Site}
-import self.oc_build.{Cx, Loop, temp, temp_of, owner, stand, place_access, open_scope, close_scope, add, synth}
+import self.oc_build.{Cx, Loop, temp, temp_of, owner, stand, place_access, add, synth}
+import self.oc_region.{open_scope, close_scope}
 import self.oc_flow.{label, contents, full_expression}
 import self.oc_match.{matched_place, watched}
 import self.oc_slice.{leaf_shape, bounds}

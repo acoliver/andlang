@@ -1,7 +1,7 @@
-use super::decide;
+use super::{decide, drops};
 
 fn check(name: &str, source: &str, temps: usize, locals: usize) {
-    let (status, text) = decide("oc-drops", &format!("condition-{name}"), source);
+    let (status, text) = drops(&format!("condition-{name}"), source);
     assert_eq!(status, Some(0), "{name}: {text}");
     assert_eq!(
         text,

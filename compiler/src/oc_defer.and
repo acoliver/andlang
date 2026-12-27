@@ -25,7 +25,8 @@ import self.ir.{Block}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.oc_mir.{Op, Region}
-import self.oc_build.{Cx, open_scope, close_scope, synth}
+import self.oc_build.{Cx, synth}
+import self.oc_region.{open_scope, close_scope}
 import self.oc_cond.{either}
 import self.oc_flow.{contents, label}
 import self.oc_narrow.{close}

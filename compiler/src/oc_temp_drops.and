@@ -8,8 +8,9 @@ import self.diag.{line_col}
 import self.globals.{Globals}
 import self.ir.{Block}
 import self.oc_check.{Candidate}
-import self.oc_core_drops.{input_value}
+import self.oc_core_drops.{input_value, unnamed}
 import self.oc_drops.{Locals, end_expr_at, exit_at, exit_name, holds, leaving, shown}
+import self.oc_local_drops.{Retired, retired_locals}
 import self.oc_moves.{node_moves}
 import self.oc_site.{site_at, unrun_at}
 import self.oc_tested.{Tagged, Tested, is_tested, ruled_out, tagged_rows}
@@ -284,7 +285,7 @@ fn graph_temp(c: Candidate, i: usize, rows: [Row], l: Locals, slot: usize, ty: T
     }
 }
 
-pub fn graph_temps(c: Candidate, i: usize, d: Descriptor, rows: [Row], l: Locals) -> Result[TempSites, String] {
+pub fn graph_temps(c: Candidate, i: usize, d: Descriptor, rows: [Row], l: Locals, mut left: List[Retired]) -> Result[TempSites, String] {
     const path = tagged_rows(c, i, d, rows, l)?
     var out = no_temps()
     for start in 0..path.len() {
@@ -292,16 +293,16 @@ pub fn graph_temps(c: Candidate, i: usize, d: Descriptor, rows: [Row], l: Locals
             continue
         }
         const exit = graph_exit(c, l, rows[path[start].row].pc)
-        if exit == 0 {
-            continue
-        }
         // A jump must actually reach its return, break or continue. Walk
         // only validated successors, never adjacent entries in the table.
         var end = start
         while path[end].next is Some(next) {
             end = next
         }
-        if exit <= l.jumps.len() && leaving(c.lowered.program.code[rows[path[end].row].pc]) is .One {
+        const jump = exit != 0 && exit <= l.jumps.len()
+        const lands = leaving(c.lowered.program.code[rows[path[end].row].pc]) is .One
+        leave_locals(c, l, rows, path, start, if jump && !lands { exit } else { 0 }, mut left)?
+        if exit == 0 || (jump && lands) {
             continue
         }
         var order = String.new()
@@ -314,6 +315,23 @@ pub fn graph_temps(c: Candidate, i: usize, d: Descriptor, rows: [Row], l: Locals
         finish_order(mut out, take order)
     }
     Ok(out)
+}
+
+/// The locals retired from `start` on: in one sequence where that is a
+/// jump, else each row's in its own.
+fn leave_locals(c: Candidate, l: Locals, rows: [Row], path: List[Tagged], start: usize, exit: usize, mut left: List[Retired]) -> Result[(), String] {
+    var now = Retired { exit, locals: List.new() }
+    var at = start
+    loop {
+        retired_locals(c, l, rows[path[at].row], mut now.locals)?
+        if exit == 0 {
+            left.push(std.mem.replace(mut now, Retired { exit, locals: List.new() }))
+        }
+        const Some(next) = path[at].next else { break }
+        at = next
+    }
+    left.push(take now)
+    Ok(())
 }
 
 fn retire(c: Candidate, i: usize, d: Descriptor, rows: [Row], l: Locals, x: Tagged, exit: usize, mut out: TempSites, mut order: String) -> Result[(), String] {
@@ -398,6 +416,9 @@ pub fn core_temps(c: Candidate, f: CoreFn, l: Locals, visits: List[List[(u32, us
         var order = String.new()
         var last: usize = 0
         for (slot, exit) in visit {
+            if !unnamed(l, slot) {
+                continue
+            }
             if exit != last {
                 finish_order(mut out, std.mem.replace(mut order, String.new()))
                 last = exit

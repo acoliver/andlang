@@ -22,7 +22,8 @@ import self.og_graph.{Tree, Access}
 import self.og_types.{scoped_kind}
 import self.og_facts.{clone_access}
 import self.oc_mir.{Value, Rv, Dest, Op, Region}
-import self.oc_build.{Cx, deliver, owner, temp, unit_to, open_scope, close_scope, add, synth, declare, place_access}
+import self.oc_build.{Cx, deliver, owner, temp, unit_to, add, synth, place_access}
+import self.oc_region.{open_scope, close_scope, declare}
 import self.oc_index.{is_indexed}
 import self.oc_flow.{label, contents, region, condition, left_operand, clone_dest}
 import self.oc_match.{Source, copy_scrutinee, binds, select, Selection}
