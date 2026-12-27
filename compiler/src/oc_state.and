@@ -46,6 +46,7 @@ pub fn reset(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[(), String
     cx.frozen = frozen(b)
     cx.guarded = List.new()
     cx.defers = List.new()
+    cx.unrun = 0
     cx.dynamic = List.new()
     cx.lit = None
     cx.shadows = List.new()

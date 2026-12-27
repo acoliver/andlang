@@ -156,6 +156,9 @@ pub enum Op {
     /// The next operation ends this expression. At a return the second
     /// field separates its temporaries from those of enclosing scopes.
     EndExpr(u32, usize),
+    /// The operations from here on are inside this many paths no run takes
+    /// (oc_defer.registered). It emits nothing.
+    Unrun(usize),
 }
 
 /// One function: its source index, its operations, and the shapes of the

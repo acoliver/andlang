@@ -27,9 +27,11 @@ pub struct Sites {
     pub tags: List[(usize, u32)]
     /// Normal exits: PC, checked expression and first eligible temporary.
     pub end_exprs: List[(usize, u32, usize)]
+    /// From each PC on, how many paths no run takes enclose the nodes.
+    pub unrun: List[(usize, usize)]
 }
 
-pub fn no_sites() -> Sites { Sites { now: None, marked: None, placed: List.new(), temps: List.new(), made: List.new(), tags: List.new(), end_exprs: List.new() } }
+pub fn no_sites() -> Sites { Sites { now: None, marked: None, placed: List.new(), temps: List.new(), made: List.new(), tags: List.new(), end_exprs: List.new(), unrun: List.new() } }
 
 /// Expression `e` is lowered from here on. The site it replaces, for
 /// `leave`. A clause's expression is in the file the clause is written
@@ -91,6 +93,7 @@ pub fn place(mut sites: Sites, op: Op, pc: usize) {
         .At(s) => sites.placed.push((pc, Some(s))),
         .Tests(v) => sites.tags.push((pc, v)),
         .EndExpr(u, first) => sites.end_exprs.push((pc, u, first)),
+        .Unrun(n) => sites.unrun.push((pc, n)),
         _ => {},
     }
 }
@@ -109,6 +112,21 @@ pub fn site_at(placed: [(usize, Site?)], pc: usize) -> Site? {
         }
     }
     if lo == 0 { None } else { placed[lo - 1].1 }
+}
+
+/// Whether the node at `pc` is only checked: no run reaches it.
+pub fn unrun_at(unrun: [(usize, usize)], pc: usize) -> bool {
+    var lo: usize = 0
+    var hi = unrun.len()
+    while lo < hi {
+        const mid = lo + (hi - lo) / 2
+        if unrun[mid].0 <= pc {
+            lo = mid + 1
+        } else {
+            hi = mid
+        }
+    }
+    lo != 0 && unrun[lo - 1].1 != 0
 }
 
 fn same(a: Site, b: Site) -> bool {

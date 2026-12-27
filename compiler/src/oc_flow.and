@@ -26,7 +26,7 @@ import self.oc_each.{each}
 import self.oc_proto.{protocol_loop, protocol}
 import self.oc_bind.{single_ref_bind, owned_copies, owned_copies_only, bound_value, jump_out, leave_binds, is_bind, binds_in, scoped_scrutinee}
 import self.oc_named.{name_open}
-import self.oc_defer.{run, leave_loop}
+import self.oc_defer.{ended, registered, run, leave_loop}
 import self.oc_hand.{handing}
 import self.oc_build.{Cx, Loop, deliver, stmt, temp, temp_of, temp_at, owner, unit_to, stand, open_scope, close_scope, add, synth, declare, release_to, view_part}
 import self.oc_stmt.{begin_stmt, end_stmt, block_view, call_site}
@@ -255,6 +255,9 @@ pub fn contents_from(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Bloc
             if !cx.live {
                 return Err("oc: code after a `return`, `break` or `continue` (not yet)".to_string())
             }
+            if cx.rebuilt && cx.unended.contains(blk.index()) {
+                registered(g, src, b, mut cx, d)?
+            }
             cx.defers.push((d, cx.loops.len(), cx.guarded.clone()))
         } else {
             if cx.views.is_empty() && cx.defers.len() == mark {
@@ -294,7 +297,7 @@ fn finish_block(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block], m
     }
     var shared: (u32, usize)? = None
     if cx.defers.len() != mark {
-        deferred_tail(g, src, b, mut cx, bl.tail, take dest, mark)?
+        deferred_tail(g, src, b, mut cx, blk, take dest, mark)?
     } else if bl.tail is Some(t) {
         if !(dest is .Return) && block_view(cx) && call_site(b, t) is Some(_) {
             shared = Some((t.index() as! u32, cx.first_temp + cx.temps.len()))
@@ -355,12 +358,16 @@ fn tail_eval(g: Globals, src: Sources, b: Body, mut cx: Cx, t: Id[Expr], take de
 
 /// The value of a block with defers: computed into a temporary, then the
 /// defers run, then the destination takes it.
-fn deferred_tail(g: Globals, src: Sources, b: Body, mut cx: Cx, tail: Id[Expr]?, take dest: Dest, mark: usize) -> Result[(), String] {
+fn deferred_tail(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block], take dest: Dest, mark: usize) -> Result[(), String] {
+    const tail = b.blocks.get(blk).tail
     if dest is .Name(u) && tail is Some(t) {
         tail_eval(g, src, b, mut cx, t, take dest)?
-        reached(cx)?
+        const goes_on = ended(mut cx, blk)?
         run(g, src, b, mut cx, mark)?
         cx.defers.truncate(mark)
+        if !goes_on {
+            return Ok(())
+        }
         // The view leaves the block after the defers, so none may end it.
         return if u < b.locals.len() { touch(b, mut cx, u as! u32) } else { add(mut cx, Op.Touch(u)) }
     }
@@ -375,14 +382,15 @@ fn deferred_tail(g: Globals, src: Sources, b: Body, mut cx: Cx, tail: Id[Expr]?,
     }
     match tail {
         Some(t) => {
-            if dest is .Discard {
+            // A tail of type `Never` has no value to keep.
+            if dest is .Discard || b.exprs.get(t).ty is .Never {
                 tail_eval(g, src, b, mut cx, t, Dest.Discard)?
-                reached(cx)?
+                const _ = ended(mut cx, blk)?
                 run(g, src, b, mut cx, mark)?
             } else {
                 const v = temp_of(mut cx, shape(g, src, b.exprs.get(t).ty)?, b.exprs.get(t).ty)
                 tail_eval(g, src, b, mut cx, t, Dest.Init(owner(v)))?
-                reached(cx)?
+                const _ = ended(mut cx, blk)?
                 run(g, src, b, mut cx, mark)?
                 if cx.live {
                     add(mut cx, Op.Assign(take dest, Rv.Use(Value.Move(owner(v)))))?
@@ -390,20 +398,13 @@ fn deferred_tail(g: Globals, src: Sources, b: Body, mut cx: Cx, tail: Id[Expr]?,
             }
         },
         None => {
-            reached(cx)?
+            const _ = ended(mut cx, blk)?
             run(g, src, b, mut cx, mark)?
             unit_to(mut cx, take dest)?
         },
     }
     cx.defers.truncate(mark)
     Ok(())
-}
-
-/// Where a block with defers cannot reach its end, the source also checks
-/// each deferred block in the state where it was registered, which the
-/// graph does not show.
-fn reached(cx: Cx) -> Result[(), String] {
-    if cx.live { Ok(()) } else { Err("oc: a block with a `defer` whose end is not reached (not yet)".to_string()) }
 }
 
 /// Block `blk` as a region, then on to label `after`.

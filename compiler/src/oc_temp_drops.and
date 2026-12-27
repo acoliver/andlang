@@ -11,7 +11,7 @@ import self.oc_check.{Candidate}
 import self.oc_core_drops.{input_value}
 import self.oc_drops.{Locals, end_expr_at, exit_at, exit_name, holds, leaving, shown}
 import self.oc_moves.{node_moves}
-import self.oc_site.{site_at}
+import self.oc_site.{site_at, unrun_at}
 import self.oc_tested.{Tagged, Tested, is_tested, ruled_out, tagged_rows}
 import self.og_facts.{clear_facts, clone_facts, get}
 import self.og_graph.{Descriptor, Field, Node, Place as GPlace, Row, Sink, Tree}
@@ -288,7 +288,7 @@ pub fn graph_temps(c: Candidate, i: usize, d: Descriptor, rows: [Row], l: Locals
     const path = tagged_rows(c, i, d, rows, l)?
     var out = no_temps()
     for start in 0..path.len() {
-        if !path[start].start {
+        if !path[start].start || unrun_at(c.unrun[..], rows[path[start].row].pc) {
             continue
         }
         const exit = graph_exit(c, l, rows[path[start].row].pc)

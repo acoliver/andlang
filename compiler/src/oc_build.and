@@ -178,6 +178,12 @@ pub struct Cx {
     /// Whether the bindings being committed are declared already, outside
     /// the region of the value they are taken from (oc_cond.own_region).
     pub hoisted: bool
+    /// The blocks with defers whose end the first build of the function
+    /// did not reach, whether this is the second, and how many paths no
+    /// run takes enclose this point (oc_defer).
+    pub unended: List[usize]
+    pub rebuilt: bool
+    pub unrun: usize
     /// The source being lowered (oc_site).
     pub sites: Sites
 }
@@ -271,7 +277,28 @@ fn jumps(mut cx: Cx, op: Op) {
     }
 }
 
+/// Whether a block's end is reached is known only once it is built, and
+/// its defers are checked where they are registered if it is not
+/// (oc_defer.registered). A function with such a block is built again,
+/// with those checks.
 pub fn build_fn(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[MFn, String] {
+    const premises = cx.premises.len()
+    const temps = cx.sites.temps.len()
+    const made = cx.sites.made.len()
+    cx.unended = List.new()
+    cx.rebuilt = false
+    const m = build_once(g, src, b, mut cx)?
+    if cx.unended.is_empty() {
+        return Ok(m)
+    }
+    cx.premises.truncate(premises)
+    cx.sites.temps.truncate(temps)
+    cx.sites.made.truncate(made)
+    cx.rebuilt = true
+    build_once(g, src, b, mut cx)
+}
+
+fn build_once(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[MFn, String] {
     const root = match b.root {
         Some(r) => r,
         None => return Err("oc: a function without a body".to_string()),

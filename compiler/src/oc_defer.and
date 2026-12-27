@@ -13,16 +13,20 @@
 // a defer that ends the view is an error. A view returned is kept the
 // same way, by a name of its own (oc_give).
 //
-// The source checks more than these runs, so where it does the MIR
-// refuses: a block whose end is not reached (the source then checks each
-// defer in the state where it was registered), a defer that does not
-// finish, and one registered where no path reaches.
+// Where a block's end is not reached, the source also checks each of its
+// defers in the state where it was registered. The MIR builds that as a
+// path of its own, which runs the defer and stops (`registered`). No run
+// takes it, so comparisons of what runs leave it out (oc_site.unrun_at).
+//
+// The source checks more than this in two cases, which the MIR refuses:
+// a defer that does not finish, and one registered where no path reaches.
 
 import self.ir.{Block}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.oc_mir.{Op, Region}
 import self.oc_build.{Cx, open_scope, close_scope, synth}
+import self.oc_cond.{either}
 import self.oc_flow.{contents, label}
 import self.oc_mir.{Dest}
 
@@ -40,6 +44,42 @@ pub fn run(g: Globals, src: Sources, b: Body, mut cx: Cx, from: usize) -> Result
         }
     }
     Ok(())
+}
+
+/// Deferred block `d` checked where it is registered, on a path that then
+/// stops.
+pub fn registered(g: Globals, src: Sources, b: Body, mut cx: Cx, d: Id[Block]) -> Result[(), String] {
+    const checked = label(mut cx)
+    const on = label(mut cx)
+    either(mut cx, checked, on)?
+    synth(mut cx, Op.Label(checked))
+    const outer = cx.unrun
+    cx.unrun = outer + 1
+    synth(mut cx, Op.Unrun(outer + 1))
+    const guarded = cx.guarded.clone()
+    cleanup(g, src, b, mut cx, d, take guarded)?
+    if !cx.live {
+        return Err("oc: a `defer` that does not finish (not yet)".to_string())
+    }
+    synth(mut cx, Op.Stop)
+    cx.unrun = outer
+    synth(mut cx, Op.Label(on))
+    synth(mut cx, Op.Unrun(outer))
+    Ok(())
+}
+
+/// Whether the end of block `blk`, which has defers, is reached. If not,
+/// its defers must have been checked where they were registered: the
+/// first build notes the block, for the second to do so.
+pub fn ended(mut cx: Cx, blk: Id[Block]) -> Result[bool, String] {
+    const k = blk.index()
+    if !cx.live && !cx.unended.contains(k) {
+        if cx.rebuilt {
+            return Err("oc: a block with a `defer` whose end only one build reaches".to_string())
+        }
+        cx.unended.push(k)
+    }
+    Ok(cx.live)
 }
 
 /// Runs the defers a `break` or `continue` leaves: those registered

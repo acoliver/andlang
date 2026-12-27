@@ -25,7 +25,7 @@ import self.ir.{Expr}
 import self.oc_check.{BUDGET, Candidate, accepted, candidate, request}
 import self.oc_core_drops.{core_states}
 import self.oc_moves.{node_moves}
-import self.oc_site.{site_at}
+import self.oc_site.{site_at, unrun_at}
 import self.oc_stmt.{call_site}
 import self.oc_temp_drops.{core_temps, graph_temps, no_temps, tail_end}
 import self.og_evidence.{evidence_each}
@@ -419,7 +419,7 @@ fn graph_states(c: Candidate, rows: [Row], d: Descriptor, l: Locals, mut out: Li
     ref code = c.lowered.program.code
     for r in rows {
         const how = leaving(code[r.pc])
-        if how is .Stay {
+        if how is .Stay || unrun_at(c.unrun[..], r.pc) {
             continue
         }
         var facts = clone_facts(r.facts)

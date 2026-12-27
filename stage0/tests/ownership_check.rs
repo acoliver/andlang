@@ -31,9 +31,8 @@ fn runner() -> &'static Path {
 /// `incomplete` admits nothing: the candidate refused, or the type checker
 /// rejected the program before there was a graph (`receiver.bad`). The two
 /// `new-graph-rejection`s are illegal programs `check` accepts.
-const REVIEW: [(&str, &str); 11] = [
+const REVIEW: [(&str, &str); 10] = [
     ("break_value.bad", "incomplete"),
-    ("break_value.good", "incomplete"),
     ("challenges/assigned_field.bad", "incomplete"),
     ("challenges/assigned_field.good", "incomplete"),
     ("challenges/assigned_projection.bad", "incomplete"),
@@ -114,11 +113,11 @@ fn a_rejection_is_reported_at_the_conflict() {
 
 /// Every single-row change, a table missing or added, callback evidence, a
 /// missing report and every budget too small, on each accepted legal case:
-/// 24, and `UNSETTLED` when it is accepted.
+/// 25, and `UNSETTLED` when it is accepted.
 #[test]
 fn damaged_evidence_and_small_budgets_are_blocked() {
     let mut tried = 0;
-    let mut expected = 24;
+    let mut expected = 25;
     for (name, delta) in compared("oc-check") {
         if delta != "legal" {
             continue;
@@ -362,6 +361,50 @@ fn main() {}
     assert_eq!(
         text,
         "TEMPS\t0 same\t0 graph-only\t0 core-only\nDROPS\t2 same\t0 graph-only\t0 core-only\t0 skipped\n"
+    );
+}
+
+/// A defer in a block whose end is not reached is also checked on a path
+/// no run takes (oc_defer.registered). The comparison leaves that path
+/// out: only the exits that run are compared.
+#[test]
+fn a_path_no_run_takes_is_not_compared() {
+    let source = r#"fn see(s: String) {}
+fn eat(take s: String) {}
+fn returned() -> usize {
+    const s = "x".to_string()
+    defer { see(s) }
+    return 1
+}
+fn moved(c: bool) -> usize {
+    const s = "x".to_string()
+    defer { eat(take s) }
+    if c { return 1 } else { return 2 }
+}
+fn broken() {
+    const s = "x".to_string()
+    loop {
+        const t = "y".to_string()
+        defer { see(t) }
+        break
+    }
+}
+fn stopped() {
+    const s = "x".to_string()
+    defer { eat(take s) }
+    panic("stop")
+}
+fn main() {
+    println("{returned()} {moved(true)}")
+    broken()
+    stopped()
+}
+"#;
+    let (code, text) = decide("oc-drops", "unended-defers", source);
+    assert_eq!(code, Some(0), "{text}");
+    assert_eq!(
+        text,
+        "TEMPS\t0 same\t0 graph-only\t0 core-only\nDROPS\t4 same\t0 graph-only\t0 core-only\t0 skipped\n"
     );
 }
 
