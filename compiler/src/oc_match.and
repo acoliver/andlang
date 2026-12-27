@@ -32,7 +32,7 @@ import self.oc_statval.{value_temp, static_value}
 import self.oc_named.{split_result, named_hold, named_scrutinee}
 import self.og_facts.{clone_access, clone_path, clone_ty}
 import self.oc_mir.{Value, Rv, Dest, Op, Region, held, held_of}
-import self.oc_build.{Cx, deliver, temp, temp_of, owner, unit_to, open_scope, close_scope, add, synth, place_access, read_whole, copied, declare}
+import self.oc_build.{Cx, deliver, temp, temp_of, owner, unit_to, open_scope, close_scope, add, synth, place_access, copied, declare}
 import self.oc_flow.{label, contents, contents_from, clone_dest}
 import self.oc_cond.{pattern_binds, either, chained, keeps, let_else, commit_else, fresh, own_region}
 import self.oc_format.{literal_arms, pure_guards, text, match_text}
@@ -49,6 +49,7 @@ import self.oc_bind.{single_ref_bind, grant_hold, through_grant, scoped_scrutine
 import self.oc_proto.{protocol_binds}
 import self.oc_lent.{note_copy}
 import self.oc_mutref.{mut_ref}
+import self.oc_store.{read_whole}
 
 /// How the bindings of a scrutinee receive its parts.
 pub copy enum Source {

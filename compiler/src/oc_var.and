@@ -25,10 +25,11 @@ import self.og_facts.{clone_access}
 import self.core_place.{place_in}
 import self.oc_mir.{Op}
 import self.oc_build.{Cx, add, owner, place_access}
-import self.oc_args.{text_slot}
 import self.oc_index.{is_indexed}
 import self.oc_view.{Origin, is_name, fixed, touch, check_depth, note, bind, granted}
 import self.oc_leaf.{tuple_lets}
+import self.oc_static.{text_slot}
+import self.oc_scoped.{plan_slots}
 
 /// One `str` local's assignments, flow-insensitively: the places they
 /// view directly and the names they copy. `declared` is whether a `let`
@@ -77,7 +78,7 @@ pub fn plan(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[(), String]
             shadows(b, mut cx, u, info[..])?
         }
     }
-    Ok(())
+    plan_slots(g, src, b, mut cx)
 }
 
 fn assigned(g: Globals, src: Sources, b: Body, cx: Cx, u: u32, e: Id[Expr], mut info: List[Assigned]) {

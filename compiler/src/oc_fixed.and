@@ -17,13 +17,15 @@ import self.og_types.{fixed_shape, fixed_scoped, scoped_kind, copy_parts, shape,
 import self.og_facts.{clone_ty, clone_path, clone_access, path_overlap}
 import self.og_values.{default_value}
 import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, held_of}
-import self.oc_build.{Cx, add, temp, owner, deliver, stand, read_whole, temp_of}
-import self.oc_args.{Pend, pure, literal_arg, lent, hold_operand, text_slot}
+import self.oc_build.{Cx, add, temp, owner, deliver, stand, temp_of}
+import self.oc_args.{Pend, pure, literal_arg, lent, hold_operand}
 import self.oc_leaf.{viewing}
 import self.oc_view.{Origin, frozen_field, copy_origin, note, is_name, shared_grant, still_slot, check_depth}
 import self.oc_elem.{leaf_copy}
 import self.oc_match.{shared_access}
 import self.core_place.{place_in}
+import self.oc_store.{read_whole}
+import self.oc_static.{text_slot}
 
 /// Whether every view in the value of `e` is fixed: a text literal, a
 /// shared parameter of a view or fixed type, a tuple or variant of fixed

@@ -9,6 +9,7 @@ import self.oc_mir.{Value, Rv, Dest, Op}
 import self.oc_view.{param_origins}
 import self.oc_closure.{frozen}
 import self.oc_hand.{returns_scoped}
+import self.oc_touch.{no_slots}
 
 /// Clears `cx` for function `b`: no operations, holds, labels, loops or
 /// regions yet, and per-local tables sized to its locals.
@@ -60,6 +61,7 @@ pub fn reset(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[(), String
     cx.binds = List.new()
     cx.named = List.new()
     cx.released = List.new()
+    cx.slots = no_slots()
     cx.sites.now = None
     cx.sites.marked = None
     reset_locals(b, mut cx)

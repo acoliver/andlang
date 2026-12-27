@@ -23,11 +23,12 @@ import self.core_place.{place_in}
 import self.og_graph.{Access, Tree}
 import self.oc_mir.{Op, Dest, Rv, Value}
 import self.oc_build.{Cx, add, owner, deliver}
-import self.oc_args.{text_slot, static_text}
+import self.oc_args.{static_text}
 import self.oc_flow.{control, is_control}
 import self.oc_index.{index}
 import self.oc_view.{Origin, is_name, names, untrimmed, of_place, check_depth}
 import self.oc_slice.{slice_inert}
+import self.oc_static.{text_slot}
 
 /// A `var` text array: its local, how many loops enclose its declaration,
 /// and for each view put in it the value's expression and its name.

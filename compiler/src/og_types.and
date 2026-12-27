@@ -504,7 +504,38 @@ fn local_shape(g: Globals, src: Sources, b: Body, k: usize, mir: bool) -> Result
     if mir && named_kind(g, src, b, k) {
         return Ok(Tree.Unit(()))
     }
+    if mir && scoped_slot(g, src, b, k) {
+        return fixed_shape(g, src, l.ty)
+    }
     shape(g, src, l.ty)
+}
+
+/// Whether local `k` is a `var` or `const` tuple with `str` or slice
+/// parts, every other part a copy that holds no view: a slot whose shadow
+/// names keep what it views (oc_scoped).
+pub fn scoped_slot(g: Globals, src: Sources, b: Body, k: usize) -> bool {
+    ref l = b.locals[k]
+    !l.hidden && !mir_binding(b, k) && (l.kind is .Var || l.kind is .Const) && l.ty is .Tuple(_) && scoped_kind(g, src, l.ty) && view_parts(g, src, l.ty)
+}
+
+fn view_parts(g: Globals, src: Sources, t: Ty) -> bool {
+    if t is .Str || t is .Slice(_) {
+        return true
+    }
+    if !scoped_kind(g, src, t) {
+        return g.ir_is_copy(src, t)
+    }
+    match t {
+        .Tuple(id) => {
+            for e in g.tables.tuples[id as usize] {
+                if !view_parts(g, src, e) {
+                    return false
+                }
+            }
+            true
+        },
+        _ => false,
+    }
 }
 
 /// Whether local `k` is a `const` of an enum type holding views whose

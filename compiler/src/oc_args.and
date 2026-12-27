@@ -21,7 +21,7 @@ import self.oc_match.{extend, shared_access}
 import self.oc_mir.{Arg, Dest, Op, Rv, Site, Value}
 import self.oc_site.{site_of}
 import self.oc_slice.{is_slice, slice_inert, slice_lent, static_texts}
-import self.oc_static.{static_read}
+import self.oc_static.{static_read, text_slot}
 import self.oc_statval.{literal_choice}
 import self.oc_stmt.{completed}
 import self.oc_taken.{open_view}
@@ -33,6 +33,7 @@ import self.og_scoped.{str_scoped}
 import self.og_types.{access, leaves, project, ref_param, shape, signature}
 import self.og_values.{literal_bits}
 import self.types.{Ty}
+import self.oc_scoped.{slot_input}
 
 /// An argument while later ones are evaluated: a loan or move still
 /// pending, a text literal the callee only reads (static storage, no
@@ -73,19 +74,6 @@ pub fn known_builtin(name: str) -> bool {
         "AsPtr" | "PtrAddrOf" | "PtrNull" | "PtrIsNull" | "PtrAdd" | "PtrOffset" | "MemFree" => true,
         _ => false,
     }
-}
-
-/// Literal text can share one immutable slot, including the text watched
-/// by dynamic names (oc_var). Only the ownership graph needs this slot.
-pub fn text_slot(mut cx: Cx) -> usize {
-    const lit = cx.lit
-    if lit is Some(t) {
-        return t
-    }
-    const base = cx.base
-    const t = temp_at(mut cx, Tree.Int(()), base)
-    cx.lit = Some(t)
-    t
 }
 
 /// Only a typed string read can borrow a projected text receiver here.
@@ -795,6 +783,9 @@ pub fn place_lent(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, mut p
 /// receives its address), a fixed scoped value, a scoped struct, a
 /// `ref` or a box. None when it is an ordinary operand.
 fn function_input(g: Globals, src: Sources, b: Body, mut cx: Cx, f: u32, result: Ty, a: CallArg, mut ps: List[(Passing, Tree[()])], mut pend: List[Pend]) -> Result[Pend?, String] {
+    if slot_input(g, src, b, cx, f as usize, result, a, pend.len(), mut ps)? is Some(p) {
+        return Ok(Some(p))
+    }
     if viewable(g, src, b, f as usize, pend.len(), a, result) && a is .Borrow(e) {
         return Ok(Some(place_lent(g, src, b, mut cx, place_in(b, viewed(b, e)).unwrap(), mut ps, mut pend)?))
     }

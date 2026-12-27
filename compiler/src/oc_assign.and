@@ -10,10 +10,14 @@ import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op}
 import self.oc_view.{is_name, bind}
 import self.oc_index.{is_indexed, indexed, element_assign, into_place}
 import self.oc_store.{whole_ready, stepwise}
+import self.oc_scoped.{slot_root, assign_slot}
 import self.oc_build.{Cx, add, place_access, deliver, owner, temp, temp_of, stand}
 
 /// `p = e`.
 pub fn assign(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, e: Id[Expr]) -> Result[(), String] {
+    if slot_root(cx, p) is Some(u) {
+        return assign_slot(g, src, b, mut cx, u as usize, p, e)
+    }
     if is_indexed(b, p) {
         return element_assign(g, src, b, mut cx, p, e)
     }

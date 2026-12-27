@@ -1,0 +1,421 @@
+// Scoped tuple locals in the ownership MIR (oc_build): a `var` or `const`
+// tuple with `str` or slice parts (og_types.scoped_slot) is a slot of
+// integer leaves, and what its parts view is kept by shadow names, as for a
+// `var` view (oc_var): one for each place it may ever view, plus one for
+// text. A scoped value is one borrow of all its parts view ([own.origin]),
+// so any use of the slot uses every shadow (oc_touch).
+//
+// A value is built part by part, left to right. The view a part makes is
+// named as it is made and used again once the last part is built, so a
+// later part may not write what an earlier one views. Then the shadows are
+// bound: all of them when the whole local is set, and only those of the
+// places the new part views when a part is, since the other parts may still
+// view the rest. A place without a shadow is refused, as is any value other
+// than a tuple literal, a name, or a copy of such a local or of its part.
+
+import self.ir.{Expr, Place, CallArg}
+import self.body.{Body}
+import self.types.{Ty}
+import self.globals.{Globals, Sources}
+import self.og_graph.{Tree, Access, Mode, Passing}
+import self.og_rows.{access_eqb}
+import self.og_facts.{clone_access, clone_ty}
+import self.og_types.{scoped_slot, scoped_kind, fixed_shape, signature}
+import self.og_values.{default_value}
+import self.core_place.{place_in}
+import self.oc_mir.{Value, Rv, Dest, Op}
+import self.oc_build.{Cx, add, owner, deliver, place_access}
+import self.oc_args.{Pend}
+import self.oc_index.{is_indexed}
+import self.oc_leaf.{tuple_lets}
+import self.oc_slice.{viewable, bounds}
+import self.oc_view.{is_name, touch, check_depth, shared_grant, untrimmed}
+import self.oc_store.{read_whole}
+import self.oc_static.{text_slot}
+
+/// A view a part of the value being built makes: the place, the fresh name
+/// that watches it, and whether it does on every path (`sure`). A name
+/// copied from a shadow may watch the text slot instead.
+struct Part {
+    place: Access
+    name: usize
+    sure: bool
+}
+
+/// Registers the scoped slots and gives each its shadow names. Runs before
+/// the body is built, so the places hold for uses a loop or branch reaches
+/// before a later assignment in the text.
+pub fn plan_slots(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[(), String] {
+    cx.slots.of = List.new()
+    for u in 0..b.locals.len() {
+        cx.slots.of.push(scoped_slot(g, src, b, u))
+    }
+    for u in 0..b.locals.len() {
+        if !cx.slots.of[u] {
+            continue
+        }
+        var seen = List[u32].new()
+        var places = List[Access].new()
+        named_places(g, src, b, cx, u as! u32, mut seen, mut places)?
+        const t = text_slot(mut cx)
+        var out = List[(usize, Access)].new()
+        out.push((cx.names, owner(t)))
+        cx.names += 1
+        for a in places {
+            out.push((cx.names, clone_access(a)))
+            cx.names += 1
+        }
+        cx.shadows[u] = out
+    }
+    Ok(())
+}
+
+/// Whether local `u` is a scoped slot.
+pub fn is_slot(cx: Cx, u: u32) -> bool {
+    (u as usize) < cx.slots.of.len() && cx.slots.of[u as usize]
+}
+
+/// The scoped slot place `p` is in.
+pub fn slot_root(cx: Cx, p: Place) -> u32? {
+    match p.root {
+        .Local(u) => if is_slot(cx, u) { Some(u) } else { None },
+        _ => None,
+    }
+}
+
+/// The slot expression `e` reads whole or by fields.
+fn slot_read(b: Body, cx: Cx, e: Id[Expr]) -> u32? {
+    const p = place_in(b, e)?
+    if is_indexed(b, p) {
+        return None
+    }
+    slot_root(cx, p)
+}
+
+/// Adds what local `w`, a name or a slot, may view after any assignment.
+fn named_places(g: Globals, src: Sources, b: Body, cx: Cx, w: u32, mut seen: List[u32], mut out: List[Access]) -> Result[(), String] {
+    if seen.contains(w) {
+        return Ok(())
+    }
+    seen.push(w)
+    var values = List[Id[Expr]].new()
+    for (_, bl) in b.blocks {
+        for st in bl.stmts {
+            match st {
+                .Let(u, Some(e)) => if u == w {
+                    values.push(e)
+                },
+                .Assign(p, e) => if p.root is .Local(u) && u == w {
+                    values.push(e)
+                },
+                .Expr(e) => for (u, y) in tuple_lets(b, e) {
+                    if u == w {
+                        values.push(y)
+                    }
+                },
+                _ => {},
+            }
+        }
+    }
+    if values.is_empty() {
+        return Err("oc: a scoped tuple of a name no `let` binds (not yet)".to_string())
+    }
+    for e in values {
+        value_places(g, src, b, cx, e, mut seen, mut out)?
+    }
+    Ok(())
+}
+
+/// Adds the places value `e` may view.
+fn value_places(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr], mut seen: List[u32], mut out: List[Access]) -> Result[(), String] {
+    ref x = b.exprs.get(untrimmed(b, e))
+    if !views(g, src, x.ty) {
+        return Ok(())
+    }
+    match x.kind {
+        .Str(_) => Ok(()),
+        .Tuple(es) => {
+            for y in es {
+                value_places(g, src, b, cx, y, mut seen, mut out)?
+            }
+            Ok(())
+        },
+        .Local(w) if is_name(b, w) => {
+            if b.locals[w as usize].kind is .Param(.Borrow) {
+                return Ok(())
+            }
+            named_places(g, src, b, cx, w, mut seen, mut out)
+        },
+        .Local(_) | .Field(_, _) => match slot_read(b, cx, e) {
+            Some(w) => named_places(g, src, b, cx, w, mut seen, mut out),
+            None => Err("oc: a scoped tuple of a view read from this place (not yet)".to_string()),
+        },
+        .Slice(base, _, _, _) => {
+            if text_or_slice(b.exprs.get(base).ty) {
+                return value_places(g, src, b, cx, base, mut seen, mut out)
+            }
+            add_place(place_of(g, src, b, cx, base)?, mut out)
+            Ok(())
+        },
+        .Intrinsic("StringAsStr", args) if args.len() == 1 => {
+            match args[0] {
+                .Borrow(y) => add_place(place_of(g, src, b, cx, y)?, mut out),
+                _ => return Err("oc: a scoped tuple of a view from a built-in (not yet)".to_string()),
+            }
+            Ok(())
+        },
+        _ => Err("oc: a scoped tuple set to this kind of expression (not yet)".to_string()),
+    }
+}
+
+fn add_place(a: Access?, mut out: List[Access]) {
+    if a is Some(p) {
+        for x in out {
+            if access_eqb(x, p) {
+                return
+            }
+        }
+        out.push(clone_access(p))
+    }
+}
+
+fn text_or_slice(t: Ty) -> bool {
+    t is .Str || t is .Slice(_)
+}
+
+fn views(g: Globals, src: Sources, t: Ty) -> bool {
+    text_or_slice(t) || scoped_kind(g, src, t)
+}
+
+/// The owned place a view of `y` watches, or `None` for a part of a
+/// parameter lent shared, which nothing in the function changes. A view
+/// through a `ref` or pattern binding borrows from that binding too, and one
+/// of an element from what holds it: both are refused.
+fn place_of(g: Globals, src: Sources, b: Body, cx: Cx, y: Id[Expr]) -> Result[Access?, String] {
+    const p = match place_in(b, y) {
+        Some(p) => p,
+        None => return Err("oc: a scoped tuple of a view of a computed value (not yet)".to_string()),
+    }
+    const r = match p.root {
+        .Local(r) => r,
+        _ => return Err("oc: a scoped tuple of a view of a static (not yet)".to_string()),
+    }
+    ref l = b.locals[r as usize]
+    if is_indexed(b, p) || l.pattern || l.kind is .Ref(_) || l.ty is .Ref(_) || cx.aliases[r as usize] is Some(_) || is_slot(cx, r) {
+        return Err("oc: a scoped tuple of a view of an element, a binding or a reference (not yet)".to_string())
+    }
+    const (a, t) = place_access(g, src, b, cx, p)?
+    if text_or_slice(t) || scoped_kind(g, src, t) || !viewable(g, src, a, t)? {
+        return Err("oc: a scoped tuple of a view of a value of this type (not yet)".to_string())
+    }
+    match a {
+        .Owner(_) => Ok(Some(a)),
+        .Via(n, _) => if shared_grant(g, b, cx, n) { Ok(None) } else {
+            Err("oc: a scoped tuple of a view of a parameter passed `mut` (not yet)".to_string())
+        },
+    }
+}
+
+/// Builds value `e` in order: its other parts are evaluated, and each view
+/// is named as it is made.
+fn build(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut parts: List[Part]) -> Result[(), String] {
+    const v = untrimmed(b, e)
+    ref x = b.exprs.get(v)
+    if !views(g, src, x.ty) {
+        return deliver(g, src, b, mut cx, v, Dest.Discard)
+    }
+    match x.kind {
+        .Str(_) => Ok(()),
+        .Tuple(es) => {
+            for y in es {
+                build(g, src, b, mut cx, y, mut parts)?
+            }
+            Ok(())
+        },
+        .Local(w) if is_name(b, w) => name_part(b, mut cx, w, mut parts),
+        .Local(_) | .Field(_, _) => {
+            const w = match slot_read(b, cx, v) {
+                Some(w) => w as usize,
+                None => return Err("oc: a scoped tuple of a view read from this place (not yet)".to_string()),
+            }
+            read_whole(mut cx, owner(w))?
+            copy_names(mut cx, w, mut parts)
+        },
+        .Slice(base, lo, hi, _) => {
+            if text_or_slice(b.exprs.get(base).ty) {
+                build(g, src, b, mut cx, base, mut parts)?
+            } else {
+                const a = place_of(g, src, b, cx, base)?
+                watch(mut cx, a, mut parts)?
+            }
+            bounds(g, src, b, mut cx, lo, hi)
+        },
+        .Intrinsic("StringAsStr", args) if args.len() == 1 => match args[0] {
+            .Borrow(y) => {
+                const a = place_of(g, src, b, cx, y)?
+                watch(mut cx, a, mut parts)
+            },
+            _ => Err("oc: a scoped tuple of a view from a built-in (not yet)".to_string()),
+        },
+        _ => Err("oc: a scoped tuple set to this kind of expression (not yet)".to_string()),
+    }
+}
+
+fn fresh(mut cx: Cx) -> usize {
+    const n = cx.names
+    cx.names += 1
+    n
+}
+
+fn watch(mut cx: Cx, a: Access?, mut parts: List[Part]) -> Result[(), String] {
+    if a is Some(p) {
+        const n = fresh(mut cx)
+        add(mut cx, Op.Watch(n, clone_access(p)))?
+        parts.push(Part { place: clone_access(p), name: n, sure: true })
+    }
+    Ok(())
+}
+
+/// The part a `str` or slice name `w` is: it views what `w` does now.
+fn name_part(b: Body, mut cx: Cx, w: u32, mut parts: List[Part]) -> Result[(), String] {
+    const k = w as usize
+    touch(b, mut cx, w)?
+    if cx.dynamic[k] {
+        return copy_names(mut cx, k, mut parts)
+    }
+    var places = List[Access].new()
+    for o in cx.origins[k] {
+        match o {
+            .Text | .Element | .Param(_) => {},
+            .Place(a) => places.push(clone_access(a)),
+            .Grant(_) => return Err("oc: a scoped tuple of a call's result still held (not yet)".to_string()),
+        }
+    }
+    const sure = cx.origins[k].len() == 1
+    for a in places {
+        const n = fresh(mut cx)
+        add(mut cx, Op.Alias(n, k))?
+        parts.push(Part { place: clone_access(a), name: n, sure })
+    }
+    Ok(())
+}
+
+/// The part a copy of `w`, a slot or a `var` view, is: a name for each place
+/// `w` may view, viewing what `w`'s shadow for it does now.
+fn copy_names(mut cx: Cx, w: usize, mut parts: List[Part]) -> Result[(), String] {
+    for k in 1..cx.shadows[w].len() {
+        const m = cx.shadows[w][k].0
+        const a = clone_access(cx.shadows[w][k].1)
+        const n = fresh(mut cx)
+        add(mut cx, Op.Alias(n, m))?
+        parts.push(Part { place: a, name: n, sure: false })
+    }
+    Ok(())
+}
+
+/// Binds the shadows of slot `u` to the views `parts` made, each used once
+/// more first. `whole`: the parts are all `u` views now; otherwise the
+/// shadows of other places keep what they view.
+fn bind_shadows(mut cx: Cx, u: usize, parts: [Part], whole: bool) -> Result[(), String] {
+    for p in parts {
+        check_depth(cx, u, p.place)?
+        var found = false
+        for k in 1..cx.shadows[u].len() {
+            if access_eqb(cx.shadows[u][k].1, p.place) {
+                found = true
+            }
+        }
+        if !found {
+            return Err("oc: a scoped tuple viewing a place it was not planned for".to_string())
+        }
+        add(mut cx, Op.Touch(p.name))?
+    }
+    for k in 0..cx.shadows[u].len() {
+        const n = cx.shadows[u][k].0
+        var from: usize? = None
+        var count = 0
+        var sure = true
+        for p in parts {
+            if k > 0 && access_eqb(cx.shadows[u][k].1, p.place) {
+                from = Some(p.name)
+                count += 1
+                sure = sure && p.sure
+            }
+        }
+        // One name stands for several views only if each surely watches the
+        // place; one that may not would drop the others' hold.
+        if !sure && (count > 1 || !whole) {
+            return Err("oc: a scoped tuple with two views of a place, one copied (not yet)".to_string())
+        }
+        match from {
+            Some(m) => add(mut cx, Op.Alias(n, m))?,
+            None => if whole {
+                const t = clone_access(cx.shadows[u][0].1)
+                add(mut cx, Op.Watch(n, t))?
+            },
+        }
+    }
+    Ok(())
+}
+
+/// Writes `a`, slot `u` or a part of it, of type `t`, with a literal: its
+/// leaves hold no loan, and only its shadows say what it views.
+fn store(g: Globals, src: Sources, mut cx: Cx, u: usize, t: Ty, take dest: Dest) -> Result[(), String] {
+    const sh = fixed_shape(g, src, t)?
+    cx.slots.binding = Some(u)
+    const r = add(mut cx, Op.Assign(dest, Rv.Use(Value.Lit(default_value(sh)))))
+    cx.slots.binding = None
+    r
+}
+
+/// Slot `u` declared with the value of `e`.
+pub fn init_slot(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr]) -> Result[(), String] {
+    var parts = List[Part].new()
+    build(g, src, b, mut cx, e, mut parts)?
+    bind_shadows(mut cx, u, parts[..], true)?
+    store(g, src, mut cx, u, b.locals[u].ty, Dest.Init(owner(u)))
+}
+
+/// `p = e`, where `p` is slot `u` or a part of it by fields. A part is
+/// stored only while the local holds a value, and the rest of the local
+/// keeps its views, so the whole of it is used first.
+pub fn assign_slot(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, p: Place, e: Id[Expr]) -> Result[(), String] {
+    if is_indexed(b, p) {
+        return Err("oc: a write through a part of a scoped tuple (not yet)".to_string())
+    }
+    const (a, t) = place_access(g, src, b, cx, p)?
+    const whole = p.path.is_empty()
+    var parts = List[Part].new()
+    build(g, src, b, mut cx, e, mut parts)?
+    if !whole {
+        read_whole(mut cx, owner(u))?
+    }
+    bind_shadows(mut cx, u, parts[..], whole)?
+    store(g, src, mut cx, u, t, Dest.To(a))
+}
+
+/// Slot `arg` lent whole and shared to parameter `i` of graph function `f`,
+/// which returns an owned value; the call uses its shadows before and after
+/// (oc_touch).
+pub fn slot_input(g: Globals, src: Sources, b: Body, cx: Cx, f: usize, result: Ty, arg: CallArg, i: usize, mut ps: List[(Passing, Tree[()])]) -> Result[Pend?, String] {
+    const u = match arg {
+        .Borrow(e) => {
+            ref x = b.exprs.get(e)
+            match x.kind {
+                .Local(u) if is_slot(cx, u) => u as usize,
+                _ => return Ok(None),
+            }
+        },
+        _ => return Ok(None),
+    }
+    ref sig = g.sigs[f]
+    if cx.index[f] is None || !(result == sig.ret) || result is .Never || scoped_kind(g, src, result) {
+        return Err("oc: a scoped tuple lent to a call without an owned graph result (not yet)".to_string())
+    }
+    const d = signature(g, src, f)?
+    if !(d.returns is .Owned(_) && d.params[i].0 is .ByBorrow && sig.params[i].ty == b.locals[u].ty) {
+        return Err("oc: a scoped tuple lent to a parameter of another kind (not yet)".to_string())
+    }
+    ps.push((Passing.ByBorrow, clone_ty(d.params[i].1)))
+    Ok(Some(Pend.Lend(owner(u), Mode.Shared)))
+}

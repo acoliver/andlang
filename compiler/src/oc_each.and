@@ -30,12 +30,13 @@ import self.oc_flow.{label, contents, full_expression}
 import self.oc_match.{matched_place, watched}
 import self.oc_slice.{leaf_shape, bounds}
 import self.oc_index.{is_indexed, indexed}
-import self.oc_args.{viewed, text_slot, arguments, Consumer}
+import self.oc_args.{viewed, arguments, Consumer}
 import self.oc_texts.{text_var}
 import self.oc_view.{names, touch, fixed, element_name, param_name, grant_name, granted, bind_view, end_view, shared_grant}
 import self.oc_elem.{collapsed}
 import self.oc_leaf.{leafy}
 import self.oc_bind.{grant_shape}
+import self.oc_static.{text_slot}
 
 /// `for v in it { body }`, with the index local `idx` if enumerated.
 pub fn each(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v: u32, it: IterSrc, body: Id[Block]) -> Result[(), String] {

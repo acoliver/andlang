@@ -11,7 +11,8 @@ import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.ir.{Block, Expr}
 import self.oc_args.{static_text}
-import self.oc_build.{Cx, FixedLocal, deliver, owner, temp_of}
+import self.oc_build.{Cx, deliver, owner, temp_of}
+import self.oc_fixlocal.{FixedLocal}
 import self.oc_mir.{Dest}
 import self.oc_view.{Origin}
 import self.og_graph.{Field}

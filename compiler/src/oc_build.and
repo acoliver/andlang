@@ -15,7 +15,7 @@
 // So is a source operation no path reaches (`add`): the graph checks only
 // what is reachable, while the source checks all of it.
 
-import self.oc_fixlocal.{fixed_dest, fixed_into}
+import self.oc_fixlocal.{FixedLocal, fixed_dest, fixed_into}
 import self.ir.{Expr, Stmt, CallArg, Place, Block, Pat}
 import self.body.{Body}
 import self.types.{Ty}
@@ -28,6 +28,7 @@ import self.oc_statval.{static_value}
 import self.oc_fixed.{fixed_view, fixed_test}
 import self.oc_leaf.{read_through, copied_test, split_tuple, held_leaf, leafy, leaf_view, viewing, taken, rebound}
 import self.oc_state.{reset, seal}
+import self.oc_touch.{Slots, uses, use_before, use_after, use_branch}
 import self.oc_site.{Sites, enter, leave, mark, site_of}
 import self.oc_stmt.{branches, block_view, begin_stmt, end_stmt, completed}
 import self.oc_elem.{collapsed, leaf_copy, addr_place}
@@ -61,13 +62,6 @@ import self.oc_args.{Consumer, arguments, known_builtin, hold, through_call, sli
 
 /// The state of the function being built, and the program-wide table of
 /// stand-ins (library functions and built-in operations by signature).
-pub struct FixedLocal {
-    pub slot: usize
-    /// The depth of the innermost still `ref` (oc_still) a view in it was
-    /// made through, else 0: the value may not outlive that `ref`.
-    pub depth: usize
-}
-
 pub struct Cx {
     pub i: usize
     pub index: List[usize?]
@@ -191,6 +185,8 @@ pub struct Cx {
     pub unended: List[usize]
     pub rebuilt: bool
     pub unrun: usize
+    /// The scoped locals of this function and the holds of them (oc_touch).
+    pub slots: Slots
     /// The source being lowered (oc_site).
     pub sites: Sites
 }
@@ -233,9 +229,12 @@ pub fn add(mut cx: Cx, take op: Op) -> Result[(), String] {
     if moves_frozen(cx.guarded[..], op) {
         return Err("oc: a move, in a `match` guard, of a value declared outside it".to_string())
     }
+    const used = uses(cx, op)?
+    use_before(mut cx, used, op)
     jumps(mut cx, op)
     mark(mut cx, op)
     cx.ops.push(take op)
+    use_after(mut cx, used)
     Ok(())
 }
 
@@ -248,6 +247,7 @@ pub fn synth(mut cx: Cx, take op: Op) {
         return
     }
     if cx.live {
+        use_branch(mut cx, op)
         jumps(mut cx, op)
         mark(mut cx, op)
         cx.ops.push(take op)
@@ -498,13 +498,6 @@ fn effect(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[
             deliver(g, src, b, mut cx, e, Dest.Discard)
         },
     }
-}
-
-/// Reads place `a` whole: a shared loan of it begins and ends at once.
-pub fn read_whole(mut cx: Cx, take a: Access) -> Result[(), String] {
-    const before = cx.open.len()
-    hold(mut cx, Mode.Shared, take a, false)?
-    release_to(mut cx, before)
 }
 
 /// A contract failure, a panic or an exit: the path ends.

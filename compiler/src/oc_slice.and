@@ -23,10 +23,11 @@ import self.og_types.{shape, scoped_kind}
 import self.og_facts.{clone_access}
 import self.oc_mir.{Arg, Dest, held}
 import self.oc_build.{Cx, deliver, owner, temp, view_part}
-import self.oc_args.{Pend, evaluated, hold_operand, hold_parent, static_text, text_slot, through_call, viewed}
+import self.oc_args.{Pend, evaluated, hold_operand, hold_parent, static_text, through_call, viewed}
 import self.oc_view.{Origin, names, touch, lend}
 import self.oc_index.{is_indexed, literal_indices, indexed}
 import self.oc_match.{shared_access}
+import self.oc_static.{text_slot}
 
 /// Whether a range of a place of type `t` can be viewed: text, a list or
 /// an array, or the slice of one.

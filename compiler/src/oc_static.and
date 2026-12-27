@@ -7,7 +7,7 @@ import self.ir.{Expr}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Tree}
 import self.oc_mir.{Value, Rv, Dest, Op}
-import self.oc_build.{Cx, add, temp, owner, deliver}
+import self.oc_build.{Cx, add, temp, owner, deliver, temp_at}
 import self.oc_args.{plain_place}
 import self.oc_elem.{collapsed}
 import self.oc_match.{shared_access}
@@ -72,4 +72,17 @@ fn static_field(g: Globals, b: Body, e: Id[Expr]) -> bool {
         },
         _ => false,
     }
+}
+
+/// Literal text can share one immutable slot, including the text watched
+/// by dynamic names (oc_var). Only the ownership graph needs this slot.
+pub fn text_slot(mut cx: Cx) -> usize {
+    const lit = cx.lit
+    if lit is Some(t) {
+        return t
+    }
+    const base = cx.base
+    const t = temp_at(mut cx, Tree.Int(()), base)
+    cx.lit = Some(t)
+    t
 }

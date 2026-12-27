@@ -42,6 +42,7 @@ import self.oc_taken.{taken_scoped}
 import self.oc_fixlocal.{fixed_inits, scoped_local, fixed_init, const_init}
 import self.oc_proto.{protocol_calls}
 import self.oc_named.{names_call}
+import self.oc_scoped.{is_slot, init_slot}
 
 /// Whether function `i` returns a scoped value (og_types.mir_result).
 pub fn returns_scoped(g: Globals, src: Sources, i: usize) -> bool {
@@ -284,6 +285,9 @@ fn origin_root(g: Globals, src: Sources, b: Body, cx: Cx, k: usize) -> Result[bo
 pub fn init_local(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr]) -> Result[(), String] {
     if scoped_local(g, src, b, cx, u) {
         return fixed_init(g, src, b, mut cx, u, e)
+    }
+    if is_slot(cx, u as! u32) {
+        return init_slot(g, src, b, mut cx, u, e)
     }
     if fixed_const(g, src, b, u) {
         return const_init(g, src, b, mut cx, u, e)

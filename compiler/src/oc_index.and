@@ -16,10 +16,11 @@ import self.og_types.{shape, project}
 import self.og_facts.{clone_ty, clone_access}
 import self.oc_texts.{text_place, store_text}
 import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op}
-import self.oc_build.{Cx, deliver, temp, temp_of, owner, stand, place_access, read_whole, add, release_to}
+import self.oc_build.{Cx, deliver, temp, temp_of, owner, stand, place_access, add, release_to}
 import self.oc_args.{hold, evaluated}
 import self.oc_match.{shared_access}
 import self.oc_leaf.{leafy}
+import self.oc_store.{read_whole}
 
 /// Whether reaching `p` goes through an element of a list, array or box
 /// (a dereference that starts a `ref` local's place does not).
