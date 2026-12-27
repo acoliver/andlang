@@ -31,7 +31,7 @@ import self.oc_state.{reset, seal}
 import self.oc_site.{Sites, enter, leave, mark, site_of}
 import self.oc_stmt.{branches, block_view, begin_stmt, end_stmt, completed}
 import self.oc_elem.{collapsed, leaf_copy}
-import self.oc_cond.{path_blind}
+import self.oc_cond.{path_blind, variant_value, fresh}
 import self.oc_still.{still_call}
 import self.oc_hand.{handing, init_local}
 import self.og_facts.{clone_access, clone_ty, clone_value}
@@ -826,7 +826,11 @@ fn is_test(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], pat: Pat,
     }
     var wrapped = List[CallArg].new()
     wrapped.push(CallArg.Borrow(s))
-    builtin(g, src, b, mut cx, "", wrapped, ty)
+    const rv = builtin(g, src, b, mut cx, "", wrapped, ty)?
+    if pat is .Variant(_, _, _) && g.needs_drop(b.exprs.get(s).ty) && fresh(g, src, b, cx, s, pat) {
+        variant_value(g, mut cx, rv, pat)?
+    }
+    Ok(rv)
 }
 
 /// The expression `e` is a part of, and the fields that lead to the part.

@@ -1,0 +1,111 @@
+use super::decide;
+
+fn check(name: &str, source: &str, temps: usize, locals: usize) {
+    let (status, text) = decide("oc-drops", &format!("condition-{name}"), source);
+    assert_eq!(status, Some(0), "{name}: {text}");
+    assert_eq!(
+        text,
+        format!(
+            "TEMPS\t{temps} same\t0 graph-only\t0 core-only\nDROPS\t{locals} same\t0 graph-only\t0 core-only\t0 skipped\n"
+        ),
+        "{name}"
+    );
+}
+
+#[test]
+fn const_else_ends_arguments_before_either_arm() {
+    let source = r#"fn make() -> String { "a".to_string() }
+fn choose(s: String) -> usize? { Some(s.len()) }
+fn maybe(s: String) -> String? { if s.len() == 0 { None } else { Some(make()) } }
+fn probe() -> usize {
+    const Some(a) = CALL else { return 0 }; VALUE
+}
+fn main() { const n = probe() }
+"#;
+    check("ordinary", &source.replace("CALL", "choose(make())").replace("VALUE", "a"), 1, 0);
+    check("moving", &source.replace("CALL", "maybe(make())").replace("VALUE", "a.len()"), 1, 1);
+}
+
+#[test]
+fn variant_without_payload_leaves_just_the_arguments() {
+    let source = r#"fn make() -> String { "a".to_string() }
+fn wrap(s: String) -> String { if s.len() == 0 { make() } else { make() } }
+fn maybe(s: String) -> String? { if s.len() == 0 { None } else { Some(make()) } }
+fn probe() -> usize {
+    if maybe(wrap(make())) is PAT { return 0 }
+    1
+}
+fn main() { const n = probe() }
+"#;
+    check("none", &source.replace("PAT", "None"), 3, 0);
+    check("wild", &source.replace("PAT", "Some(_)"), 3, 0);
+}
+
+fn map(name: &str, ty: &str, body: &str, temps: usize) {
+    let source = r#"copy enum Entry { Value(usize), Other }
+fn make() -> String { "a".to_string() }
+fn probe(m: Map[String, TYPE]) -> usize {
+    BODY
+    0
+}
+fn main() { const n = probe(Map[String, TYPE].new()) }
+"#;
+    check(name, &source.replace("TYPE", ty).replace("BODY", body), temps, 0);
+}
+
+#[test]
+fn the_entry_grant_can_outlive_the_key() {
+    // Map.new is the other temporary, owned by main.
+    map("direct", "usize", "if m.get(make()) is Some(a) { return a }", 2);
+    map("named", "usize", "const n = m.get(make()); if n is Some(a) { return a }", 2);
+    map("right", "usize", "if make().len() > 0 && m.get(make()) is Some(a) { return a }", 3);
+    map("direct-else", "usize", "const Some(a) = m.get(make()) else { return 0 }; if a == 1 { return a }", 2);
+}
+
+#[test]
+fn deferred_and_ordinary_scoped_else_retire_the_key_at_the_condition() {
+    let body = "const Some(.Value(a)) = m.get(make()) else { return 0 }; if a == 1 { return a }";
+    map("copy-else", "Entry", body, 2);
+    map("copy-defer", "Entry", &format!("defer {{ const n = 1 }}; {body}"), 2);
+}
+
+#[test]
+fn a_jump_in_the_guard_still_owes_the_key() {
+    for (name, ty, pat) in [("entry", "Entry", "Some(.Value(a))"), ("loan", "usize", "Some(a)")] {
+        let body =
+            format!("if m.get(make()) is {pat} && {{ if a == 1 {{ return a }}; true }} {{ return a }}");
+        map(name, ty, &body, 3);
+    }
+}
+
+#[test]
+fn parentheses_determine_whether_the_jump_owes_both_keys() {
+    let first = "m.get(make()) is Some(.Value(a))";
+    let second = "m.get(make()) is Some(.Value(b))";
+    let jump = "{ if a == b { return b }; true }";
+    map("left-group", "Entry", &format!("if ({first} && {second}) && {jump} {{ return a }}"), 4);
+    map("right-group", "Entry", &format!("if {first} && ({second} && {jump}) {{ return a }}"), 5);
+}
+
+#[test]
+fn a_diverging_guard_operand_is_refused_as_never() {
+    let source = r#"fn probe(flag: bool) -> usize? {
+    var n: usize = 0
+    const v = match n { _ if GUARD => 1, _ => 2 }
+    Some(n)
+}
+fn main() { const v = probe(true) }
+"#;
+    for (i, guard) in
+        ["flag && { return None }", "flag || { return None }", "flag && (flag || { return None })"]
+            .iter()
+            .enumerate()
+    {
+        for cmd in ["oc-check", "oc-drops"] {
+            let (code, text) =
+                decide(cmd, &format!("guard-never-{i}-{cmd}"), &source.replace("GUARD", guard));
+            assert_eq!(code, Some(3), "{text}");
+            assert_eq!(text, "GATE3\trefused\ta value of type `Never` (in function 0)\n");
+        }
+    }
+}

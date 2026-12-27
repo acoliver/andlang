@@ -85,7 +85,7 @@ fn probe() -> usize? {
 }
 fn main() { const v = probe(); }
 "#;
-        check(&format!("jump-condition-{name}"), &source.replace("CONDITION", condition), 1, 0);
+        check(&format!("jump-condition-{name}"), &source.replace("CONDITION", condition), 2, 0);
     }
 }
 
@@ -156,18 +156,18 @@ fn a_question_mark_on_the_right_retires_both_calls_arguments() {
             "const v = match n { _ if test(make(), make()) && maybe(make(), make(), n)? => 1, _ => 2 }",
         ),
     ] {
-        logic(name, &format!("while n < 3 {{ n += 1; {condition} }}"), 4);
+        logic(name, &format!("while n < 3 {{ n += 1; {condition} }}"), 8);
     }
 }
 
 #[test]
 fn a_later_argument_sees_only_the_unfinished_operands() {
     // The later argument has two sites on each exit. The first call adds
-    // two per exit, two at block close, or none at these exits, respectively.
+    // two per exit, two at block close, or two where the right operand ends.
     for (name, first, temps) in [
         ("left", "test(make(), make()) && flag", 8),
         ("block", "{ test(make(), make()) } && flag", 6),
-        ("right", "flag && test(make(), make())", 4),
+        ("right", "flag && test(make(), make())", 6),
     ] {
         logic(name, &format!("const z = both({first}, maybe(make(), make(), n)?)"), temps);
     }
@@ -175,34 +175,34 @@ fn a_later_argument_sees_only_the_unfinished_operands() {
 
 #[test]
 fn short_circuit_owners_retire_on_loop_jumps() {
-    logic("break", "while flag { if test(make(), make()) && { if flag { break }; true } { n += 1 } }", 2);
+    logic("break", "while flag { if test(make(), make()) && { if flag { break }; true } { n += 1 } }", 4);
     logic(
         "continue",
         "while n < 2 { n += 1; if test(make(), make()) || { if flag { continue }; true } { n += 1 } }",
-        2,
+        4,
     );
 }
 
 #[test]
 fn copies_outlive_the_condition_but_its_temporaries_do_not() {
-    logic("copy-body", "if test(make(), make()) && Some(n) is Some(a) { return Some(a) }", 0);
+    logic("copy-body", "if test(make(), make()) && Some(n) is Some(a) { return Some(a) }", 2);
     logic(
         "copy-while",
         "while test(make(), make()) && Some(n) is Some(a) && maybe(make(), make(), a)? { n += a; break }",
-        4,
+        8,
     );
     logic(
         "copy-group",
         "if test(make(), make()) && (Some(n) is Some(a) && maybe(make(), make(), a)?) { return Some(a) }",
-        4,
+        8,
     );
 }
 
 #[test]
 fn grouping_determines_whether_the_middle_call_is_still_live() {
     for (name, last, temps) in [
-        ("chain", "test(make(), make()) && maybe(make(), make(), a)?", 4),
-        ("nested", "(test(make(), make()) && maybe(make(), make(), a)?)", 6),
+        ("chain", "test(make(), make()) && maybe(make(), make(), a)?", 10),
+        ("nested", "(test(make(), make()) && maybe(make(), make(), a)?)", 12),
     ] {
         logic(
             name,

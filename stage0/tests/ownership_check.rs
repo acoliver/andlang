@@ -927,3 +927,6 @@ mod jump_order;
 
 #[path = "ownership_check/named_order.rs"]
 mod named_order;
+
+#[path = "ownership_check/condition_order.rs"]
+mod condition_order;

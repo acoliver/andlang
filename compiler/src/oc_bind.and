@@ -36,6 +36,7 @@ import self.oc_flow.{label}
 import self.oc_cond.{either, chained}
 import self.oc_pat.{test, commit, refutable, goto, copy_slot}
 import self.oc_match.{Source, extend}
+import self.oc_release.{operand_start, operand_slots, end_args}
 import self.oc_view.{is_name, reads_view}
 import self.oc_released.{released, use_released, view_source, text_name}
 import self.oc_hand.{returns_scoped, handing}
@@ -163,7 +164,7 @@ pub fn scoped_is(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], p: 
 /// to a hidden slot, tested, and its copies read out under the pin; the
 /// binding then ends on both edges (on the failing one as a jump's), so
 /// nothing run after the test is under its loan.
-pub fn scoped_branch(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], p: Pat, yes: usize, no: usize) -> Result[(), String] {
+pub fn scoped_branch(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], p: Pat, yes: usize, no: usize, end: Id[Expr]?) -> Result[(), String] {
     var bound_us = List[u32].new()
     if !owned_copies(g, src, b, p, mut bound_us) {
         return Err("oc: a binding of a part of a scoped call result, in a condition, that is not an owned copy (not yet)".to_string())
@@ -174,13 +175,16 @@ pub fn scoped_branch(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr],
         const sh = shape(g, src, b.locals[u as usize].ty)?
         temps.push((u as usize, temp_of(mut cx, take sh, b.locals[u as usize].ty)))
     }
-    // The call's own temporaries end with the test ([own.drop]).
-    const apart = !reads_view(b, cx, s)
+    // A chain supplies its own region. Release the pin after reading the
+    // copies, but leave the arguments alive until that region closes.
+    const apart = end is Some(_) && !reads_view(b, cx, s)
     if apart {
         synth(mut cx, Op.Open(Region.Block))
         open_scope(mut cx)
     }
+    const start = operand_start(cx)
     const (base, how, loan) = bind_scrutinee(g, src, b, mut cx, s)?
+    const slots = if !apart && end is Some(_) { operand_slots(g, cx, start, Some(clone_access(base))) } else { List[usize].new() }
     const h = match loan {
         Some(h) => h,
         None => return Err("oc: a scoped test with no binding".to_string()),
@@ -197,14 +201,19 @@ pub fn scoped_branch(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr],
     if apart {
         const tested = label(mut cx)
         close_scope(mut cx)
+        if end is Some(e) { synth(mut cx, Op.EndExpr(e.index() as! u32, 0)) }
         synth(mut cx, Op.Fall(tested))
         synth(mut cx, Op.Label(tested))
+    } else if end is Some(e) {
+        end_args(mut cx, e, slots[..])
     }
     synth(mut cx, Op.Branch(owner(flag), ok, no))
     synth(mut cx, Op.Label(ok))
     for (u, t) in temps {
-        cx.depths[u] = cx.scopes.len()
-        add(mut cx, Op.Declare(u))?
+        if end is Some(_) {
+            cx.depths[u] = cx.scopes.len()
+            add(mut cx, Op.Declare(u))?
+        }
         add(mut cx, Op.Assign(Dest.Init(owner(u)), Rv.Use(Value.Move(owner(t)))))?
     }
     goto(mut cx, yes)

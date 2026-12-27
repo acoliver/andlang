@@ -9,7 +9,7 @@
 // grants (oc_live.flow_ok). An owned return, including the failure arm
 // of `?`, unwinds through the holds without reaching the enclosing call.
 
-import self.oc_release.{view_chain, if_view_chain, return_departs, block_departs, depart, returned}
+import self.oc_release.{operand_start, operand_slots, end_args, if_scoped_ref, view_chain, if_view_chain, return_departs, block_departs, depart, returned}
 import self.ir.{Stmt, Expr, ExprKind, Block}
 import self.ast.{BinOp}
 import self.body.{Body}
@@ -24,7 +24,7 @@ import self.oc_cond.{chained, scoped_chained, if_chain, chain_value, chain_condi
 import self.oc_view.{end_views, close_views, release_dead, touch}
 import self.oc_each.{each}
 import self.oc_proto.{protocol_loop, protocol}
-import self.oc_bind.{owned_copies, owned_copies_only, bound_value, jump_out, leave_binds, is_bind, binds_in, scoped_scrutinee}
+import self.oc_bind.{single_ref_bind, owned_copies, owned_copies_only, bound_value, jump_out, leave_binds, is_bind, binds_in, scoped_scrutinee}
 import self.oc_named.{name_open}
 import self.oc_defer.{run, leave_loop}
 import self.oc_hand.{handing}
@@ -258,8 +258,8 @@ pub fn contents_from(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Bloc
             cx.defers.push((d, cx.loops.len(), cx.guarded.clone()))
         } else {
             if cx.views.is_empty() && cx.defers.len() == mark {
-                if scoped_else_stmt(g, src, b, cx, bl.stmts[k]) is Some((t, els)) {
-                    if scoped_let_else(g, src, b, mut cx, t, els, blk, k + 1, clone_dest(dest))? {
+                if scoped_else_stmt(g, src, b, cx, bl.stmts[k]) is Some((c, t, els)) {
+                    if scoped_let_else(g, src, b, mut cx, c, t, els, blk, k + 1, clone_dest(dest))? {
                         leave(mut cx, site)
                         close_views(mut cx)
                         return Ok(())
@@ -468,7 +468,7 @@ fn if_any(g: Globals, src: Sources, b: Body, mut cx: Cx, c: Id[Expr], t: Id[Bloc
             return if_chain(g, src, b, mut cx, c, t, els, take dest)
         }
         if binds(pat) || (!moves && binds_in(b, pat) && scoped_scrutinee(g, src, b, cx, s)) {
-            return if_is(g, src, b, mut cx, s, pat, moves, t, els, take dest)
+            return if_is(g, src, b, mut cx, c, s, pat, moves, t, els, take dest)
         }
         var us = List[u32].new()
         if !moves && binds_in(b, pat) && through_call(b, s) && !field_of_view(b, s) && owned_copies(g, src, b, pat, mut us) {
@@ -476,7 +476,7 @@ fn if_any(g: Globals, src: Sources, b: Body, mut cx: Cx, c: Id[Expr], t: Id[Bloc
         }
     }
     if x.kind is .Binary(.And, l, r) {
-        if if_scoped_and(g, src, b, mut cx, l, r, t, els, clone_dest(dest))? {
+        if if_scoped_and(g, src, b, mut cx, c, l, r, t, els, clone_dest(dest))? {
             return Ok(())
         }
     }
@@ -553,24 +553,32 @@ fn view_read(mut cx: Cx, a: Access, lent: Tree[()], take out: Tree[()], to: usiz
 /// `if l && (s is pat)` or `if (s is pat) && r` where `s` is a scoped call
 /// whose bindings may borrow its grant (not only owned copies): keeps the
 /// binding open over `t` (and `r` when on the left), ending it on every exit.
-fn if_scoped_and(g: Globals, src: Sources, b: Body, mut cx: Cx, l: Id[Expr], r: Id[Expr], t: Id[Block], els: Id[Block]?, take dest: Dest) -> Result[bool, String] {
+fn if_scoped_and(g: Globals, src: Sources, b: Body, mut cx: Cx, c: Id[Expr], l: Id[Expr], r: Id[Expr], t: Id[Block], els: Id[Block]?, take dest: Dest) -> Result[bool, String] {
     ref xl = b.exprs.get(l)
     if xl.kind is .Is(s, pat, false) && binds_in(b, pat) && !owned_copies_only(g, src, b, pat) && scoped_scrutinee(g, src, b, cx, s) && !(pat is .Or(_)) && !chained(b, r) && !scoped_chained(g, src, b, cx, r) {
-        if_is_guarded(g, src, b, mut cx, s, pat, false, Some(r), t, els, take dest)?
+        if_is_guarded(g, src, b, mut cx, c, s, pat, false, Some(r), t, els, take dest)?
         return Ok(true)
     }
     ref xr = b.exprs.get(r)
     if xr.kind is .Is(s, pat, false) && binds_in(b, pat) && !owned_copies_only(g, src, b, pat) && scoped_scrutinee(g, src, b, cx, s) && !(pat is .Or(_)) && !chained(b, l) && !scoped_chained(g, src, b, cx, l) {
         const (mid, no, after) = (label(mut cx), label(mut cx), label(mut cx))
-        const cond = condition(g, src, b, mut cx, l)?
+        const start = operand_start(cx)
+        const single = single_ref_bind(b, pat)
+        const cond = if single is Some(_) { left_operand(g, src, b, mut cx, l)? } else { condition(g, src, b, mut cx, l)? }
+        const left = operand_slots(g, cx, start, None)
         synth(mut cx, Op.Branch(owner(cond), mid, no))
         synth(mut cx, Op.Label(mid))
         synth(mut cx, Op.Open(Region.Block))
         open_scope(mut cx)
-        if_is(g, src, b, mut cx, s, pat, false, t, els, clone_dest(dest))?
+        if single is Some(u) {
+            if_scoped_ref(g, src, b, mut cx, r, c, left[..], s, pat, u, t, els, clone_dest(dest))?
+        } else {
+            if_is(g, src, b, mut cx, r, s, pat, false, t, els, clone_dest(dest))?
+        }
         close_scope(mut cx)
         synth(mut cx, Op.Fall(after))
         synth(mut cx, Op.Label(no))
+        end_args(mut cx, c, left[..])
         match els {
             Some(z) => region(g, src, b, mut cx, z, take dest, after)?,
             None => unit_to(mut cx, take dest)?,
@@ -583,15 +591,17 @@ fn if_scoped_and(g: Globals, src: Sources, b: Body, mut cx: Cx, l: Id[Expr], r: 
 
 /// Whether statement `st` is `const pat = scoped_call else { els }` with a
 /// non-alternative binding pattern on a scoped call result.
-fn scoped_else_stmt(g: Globals, src: Sources, b: Body, cx: Cx, st: Stmt) -> (Id[Expr], Id[Block])? {
+fn scoped_else_stmt(g: Globals, src: Sources, b: Body, cx: Cx, st: Stmt) -> (Id[Expr], Id[Expr], Id[Block])? {
     const e = match st {
         .Expr(e) => e,
         _ => return None,
     }
     const (t, els) = let_else(b, e)?
+    ref x = b.exprs.get(e)
+    const .If(c, _, _) = x.kind else { return None }
     ref xt = b.exprs.get(t)
     match xt.kind {
-        .Is(s, pat, _) => if binds_in(b, pat) && !(pat is .Or(_)) && scoped_scrutinee(g, src, b, cx, s) { Some((t, els)) } else { None },
+        .Is(s, pat, _) => if binds_in(b, pat) && !(pat is .Or(_)) && scoped_scrutinee(g, src, b, cx, s) { Some((c, t, els)) } else { None },
         _ => None,
     }
 }
@@ -616,6 +626,7 @@ pub fn full_expression(g: Globals, src: Sources, b: Body, mut cx: Cx, c: Id[Expr
     open_scope(mut cx)
     operand_into(g, src, b, mut cx, c, take dest)?
     close_scope(mut cx)
+    synth(mut cx, Op.EndExpr(c.index() as! u32, 0))
     synth(mut cx, Op.Fall(after))
     synth(mut cx, Op.Label(after))
     Ok(())

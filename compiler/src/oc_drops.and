@@ -55,7 +55,7 @@ pub struct Locals {
     pub statement_drops: List[(Span, DropKind)?]
 }
 
-pub copy enum DropKind { Initializer, Assignment, Statement, BlockTail, ClosureCall }
+pub copy enum DropKind { Initializer, Assignment, Statement, BlockTail, ClosureCall, Condition }
 
 /// What a local holds where its scope is left by jump `exit - 1`, or at
 /// the scope's end if `exit` is 0.
@@ -298,6 +298,20 @@ fn statement_drops(b: Body) -> List[(Span, DropKind)?] {
     for _ in 0..b.exprs.len() {
         out.push(None)
     }
+    for (_, x) in b.exprs {
+        match x.kind {
+            .If(c, _, _) | .While(_, c, _) => { out[c.index()] = Some((b.exprs.get(c).span, DropKind.Condition)) },
+            .Binary(op, _, c) if op is .And || op is .Or => { out[c.index()] = Some((b.exprs.get(c).span, DropKind.Condition)) },
+            .Match(_, arms, _) => {
+                for a in arms {
+                    if a.guard is Some(c) {
+                        out[c.index()] = Some((b.exprs.get(c).span, DropKind.Condition))
+                    }
+                }
+            },
+            _ => {},
+        }
+    }
     for (_, blk) in b.blocks {
         for st in blk.stmts {
             match st {
@@ -380,6 +394,7 @@ pub fn exit_name(c: Candidate, l: Locals, exit: usize) -> String {
                 .Assignment => "assignment at {line}:{col}".to_string(),
                 .Statement => "statement at {line}:{col}".to_string(),
                 .BlockTail => "block tail at {line}:{col}".to_string(),
+                .Condition => "condition at {line}:{col}".to_string(),
                 .ClosureCall => "closure call at {line}:{col}".to_string(),
             }
         }
