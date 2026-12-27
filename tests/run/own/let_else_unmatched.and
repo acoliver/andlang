@@ -1,0 +1,67 @@
+// spec: own.move, own.drop, stmt.bind
+// since: v0.09
+// stdout-file: let_else_unmatched.out
+// A pattern that does not match moves nothing: the `else` block of a
+// `const ... else` may read or move the value, and it is destroyed once.
+struct Guard { name: String }
+
+impl Drop for Guard {
+    fn drop(mut self) { println("drop {self.name}") }
+}
+
+enum Either { Left(Guard), Right(Guard) }
+
+fn named(name: str) -> Guard { Guard { name: "{name}, long enough for the heap" } }
+
+fn eat(take e: Either) {
+    match e {
+        .Left(g) => println("ate left {g.name}"),
+        .Right(g) => println("ate right {g.name}"),
+    }
+}
+
+fn whole(take e: Either) {
+    const .Left(g) = e else {
+        eat(take e)
+        return
+    }
+    println("matched {g.name}")
+}
+
+fn other_variant(take e: Either) {
+    const .Left(g) = e else {
+        match take e {
+            .Left(_) => {},
+            .Right(r) => println("right {r.name}"),
+        }
+        return
+    }
+    println("matched {g.name}")
+}
+
+fn unread(take e: Either) {
+    const .Left(g) = e else { return }
+    println("matched {g.name}")
+}
+
+fn second_part(take p: (Guard?, Guard?)) {
+    const (Some(a), Some(b)) = p else {
+        if p.0 is Some(g) {
+            println("first {g.name}")
+        }
+        return
+    }
+    println("both {a.name} {b.name}")
+}
+
+fn main() {
+    whole(.Left(named("a")))
+    whole(.Right(named("b")))
+    other_variant(.Left(named("c")))
+    other_variant(.Right(named("d")))
+    unread(.Left(named("e")))
+    unread(.Right(named("f")))
+    second_part((Some(named("g")), Some(named("h"))))
+    second_part((Some(named("i")), None))
+    second_part((None, Some(named("j"))))
+}
