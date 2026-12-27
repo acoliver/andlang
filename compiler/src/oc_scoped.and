@@ -1,5 +1,6 @@
-// Scoped tuple locals in the ownership MIR (oc_build): a `var` or `const`
-// tuple with `str` or slice parts (og_types.scoped_slot) is a slot of
+// Scoped tuple, array and copy struct locals in the ownership MIR
+// (oc_build): a `var` or `const` one with `str` or slice parts
+// (og_types.scoped_slot) is a slot of
 // integer leaves, and what its parts view is kept by shadow names, as for a
 // `var` view (oc_var): one for each place it may ever view, plus one for
 // text. A scoped value is one borrow of all its parts view ([own.origin]),
@@ -17,6 +18,11 @@
 // own (oc_touch.Site) with shadows for the same places. Every path that
 // reaches its end binds them all; one that jumps binds nothing, and what
 // follows it is not built.
+//
+// An array holding views is one leaf: a store into an element is a store of
+// a part, and a read of one may view whatever the array does. A `ref(static)`
+// field views nothing; only a text literal or another such field is stored in
+// one, so a copy of it keeps no view.
 
 import self.ir.{Expr, Place, CallArg, Block}
 import self.body.{Body}
@@ -25,13 +31,13 @@ import self.globals.{Globals, Sources}
 import self.og_graph.{Tree, Access, Mode, Passing}
 import self.og_rows.{access_eqb}
 import self.og_facts.{clone_access, clone_ty}
-import self.og_types.{scoped_slot, scoped_kind, fixed_shape, signature}
+import self.og_types.{scoped_slot, scoped_kind, slot_shape, signature}
 import self.og_values.{default_value}
 import self.core_place.{place_in}
 import self.oc_mir.{Value, Rv, Dest, Op}
 import self.oc_build.{Cx, add, owner, deliver, place_access}
 import self.oc_args.{Pend}
-import self.oc_index.{is_indexed}
+import self.oc_index.{is_indexed, indexed, own_storage}
 import self.oc_leaf.{tuple_lets}
 import self.oc_slice.{viewable, bounds}
 import self.oc_view.{is_name, touch, check_depth, shared_grant, untrimmed}
@@ -92,13 +98,33 @@ pub fn slot_root(cx: Cx, p: Place) -> u32? {
     }
 }
 
-/// The slot expression `e` reads whole or by fields.
+/// The slot expression `e` reads, whole or by fields and indices.
 fn slot_read(b: Body, cx: Cx, e: Id[Expr]) -> u32? {
     const p = place_in(b, e)?
-    if is_indexed(b, p) {
-        return None
-    }
     slot_root(cx, p)
+}
+
+/// Whether `e` reads a `ref(static)` field of a slot, which views nothing.
+fn static_part(g: Globals, b: Body, cx: Cx, e: Id[Expr]) -> Result[bool, String] {
+    const p = match place_in(b, e) {
+        Some(p) => p,
+        None => return Ok(false),
+    }
+    if slot_root(cx, p) is None {
+        return Ok(false)
+    }
+    const (own, fixed) = own_storage(g, b, p)?
+    Ok(own && fixed)
+}
+
+/// Refuses a value of a `ref(static)` field other than a text literal or
+/// another such field.
+fn static_only(g: Globals, b: Body, cx: Cx, e: Id[Expr]) -> Result[(), String] {
+    ref x = b.exprs.get(e)
+    if x.kind is .Str(_) || static_part(g, b, cx, e)? {
+        return Ok(())
+    }
+    Err("oc: a `ref(static)` part of a scoped value set to other than text (not yet)".to_string())
 }
 
 /// Adds what local `w`, a name or a slot, may view after any assignment.
@@ -149,13 +175,28 @@ fn value_places(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr], mut seen
             }
             Ok(())
         },
+        .Array(es) => {
+            for y in es {
+                value_places(g, src, b, cx, y, mut seen, mut out)?
+            }
+            Ok(())
+        },
+        .Struct(_, fields) => {
+            for fe in fields {
+                value_places(g, src, b, cx, fe.1, mut seen, mut out)?
+            }
+            Ok(())
+        },
+        // An empty one views nothing, but its element is still built.
+        .Repeat(y, _) => value_places(g, src, b, cx, y, mut seen, mut out),
         .Local(w) if is_name(b, w) => {
             if b.locals[w as usize].kind is .Param(.Borrow) {
                 return Ok(())
             }
             named_places(g, src, b, cx, w, mut seen, mut out)
         },
-        .Local(_) | .Field(_, _) => match slot_read(b, cx, e) {
+        .Local(_) | .Field(_, _) | .Index(_, _) => match slot_read(b, cx, e) {
+            Some(_) if static_part(g, b, cx, e)? => Ok(()),
             Some(w) => named_places(g, src, b, cx, w, mut seen, mut out),
             None => Err("oc: a scoped tuple of a view read from this place (not yet)".to_string()),
         },
@@ -270,13 +311,54 @@ fn build(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr], m
             }
             Ok(())
         },
+        .Array(es) => {
+            for y in es {
+                build(g, src, b, mut cx, u, y, mut parts)?
+                if !cx.live {
+                    return Ok(())
+                }
+            }
+            Ok(())
+        },
+        .Struct(s, fields) => {
+            for fe in fields {
+                if g.structs[s as usize].fields[fe.0 as usize].static_ref {
+                    static_only(g, b, cx, fe.1)?
+                }
+                build(g, src, b, mut cx, u, fe.1, mut parts)?
+                if !cx.live {
+                    return Ok(())
+                }
+            }
+            Ok(())
+        },
+        .Repeat(y, n) => {
+            const before = parts.len()
+            build(g, src, b, mut cx, u, y, mut parts)?
+            if n == 0 {
+                while parts.len() > before {
+                    const _ = parts.pop()
+                }
+            }
+            Ok(())
+        },
         .Local(w) if is_name(b, w) => name_part(b, mut cx, w, mut parts),
-        .Local(_) | .Field(_, _) => {
+        .Local(_) | .Field(_, _) | .Index(_, _) => {
             const w = match slot_read(b, cx, v) {
                 Some(w) => w as usize,
                 None => return Err("oc: a scoped tuple of a view read from this place (not yet)".to_string()),
             }
+            const p = place_in(b, v).unwrap()
+            if is_indexed(b, p) {
+                const _ = indexed(g, src, b, mut cx, p, true)?
+                if !cx.live {
+                    return Ok(())
+                }
+            }
             read_whole(mut cx, owner(w))?
+            if static_part(g, b, cx, v)? {
+                return Ok(())
+            }
             copy_names(mut cx, w, mut parts)
         },
         .Slice(base, lo, hi, _) => {
@@ -480,10 +562,9 @@ fn bind_names(mut cx: Cx, u: usize, names: [(usize, Access)], parts: [Part], who
     Ok(())
 }
 
-/// Writes `a`, slot `u` or a part of it, of type `t`, with a literal: its
+/// Writes slot `u` or a part of it, of shape `sh`, with a literal: its
 /// leaves hold no loan, and only its shadows say what it views.
-fn store(g: Globals, src: Sources, mut cx: Cx, u: usize, t: Ty, take dest: Dest) -> Result[(), String] {
-    const sh = fixed_shape(g, src, t)?
+fn store(mut cx: Cx, u: usize, sh: Tree[()], take dest: Dest) -> Result[(), String] {
     cx.slots.binding = Some(u)
     const r = add(mut cx, Op.Assign(dest, Rv.Use(Value.Lit(default_value(sh)))))
     cx.slots.binding = None
@@ -498,28 +579,39 @@ pub fn init_slot(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[
         return Ok(())
     }
     bind_shadows(mut cx, u, parts[..], true)?
-    store(g, src, mut cx, u, b.locals[u].ty, Dest.Init(owner(u)))
+    const sh = slot_shape(g, src, b.locals[u].ty)?
+    store(mut cx, u, sh, Dest.Init(owner(u)))
 }
 
-/// `p = e`, where `p` is slot `u` or a part of it by fields. A part is
-/// stored only while the local holds a value, and the rest of the local
-/// keeps its views, so the whole of it is used first.
+/// `p = e`, where `p` is slot `u` or a part of it by fields and indices,
+/// which run after `e`. A part is stored only while the local holds a value,
+/// and the rest of the local keeps its views, so the whole of it is used
+/// first.
 pub fn assign_slot(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, p: Place, e: Id[Expr]) -> Result[(), String] {
-    if is_indexed(b, p) {
-        return Err("oc: a write through a part of a scoped tuple (not yet)".to_string())
+    const (own, fixed) = own_storage(g, b, p)?
+    if !own {
+        return Err("oc: a write through a view in a scoped value (not yet)".to_string())
     }
-    const (a, t) = place_access(g, src, b, cx, p)?
+    if fixed {
+        static_only(g, b, cx, e)?
+    }
     const whole = p.path.is_empty()
     var parts = List[Part].new()
     build(g, src, b, mut cx, u, e, mut parts)?
     if !cx.live {
         return Ok(())
     }
+    const inner = is_indexed(b, p)
+    const (a, t) = if inner { indexed(g, src, b, mut cx, p, false)? } else { place_access(g, src, b, cx, p)? }
+    if !cx.live {
+        return Ok(())
+    }
+    const sh = if inner { Tree.Int(()) } else { slot_shape(g, src, t)? }
     if !whole {
         read_whole(mut cx, owner(u))?
     }
     bind_shadows(mut cx, u, parts[..], whole)?
-    store(g, src, mut cx, u, t, Dest.To(a))
+    store(mut cx, u, sh, Dest.To(a))
 }
 
 /// Slot `arg` lent whole and shared to parameter `i` of graph function `f`,

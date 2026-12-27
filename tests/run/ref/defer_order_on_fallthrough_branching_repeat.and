@@ -4,7 +4,8 @@
 fn check(choose: bool) -> i64 {
     var first: [i64; 2] = [10, 11]
     var second: [i64; 2] = [20, 21]
-    var views = [[second[..]; 2]; 2]
+    const start: [i64; 2] = [0, 0]
+    var views = [[start[..]; 2]; 2]
     views[{ println("index"); 1 }] = [if { println("test"); choose } {
         defer { println("first"); }
         second = [40, 41];

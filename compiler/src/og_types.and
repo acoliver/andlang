@@ -505,27 +505,71 @@ fn local_shape(g: Globals, src: Sources, b: Body, k: usize, mir: bool) -> Result
         return Ok(Tree.Unit(()))
     }
     if mir && scoped_slot(g, src, b, k) {
-        return fixed_shape(g, src, l.ty)
+        return slot_shape(g, src, l.ty)
     }
     shape(g, src, l.ty)
 }
 
-/// Whether local `k` is a `var` or `const` tuple with `str` or slice
-/// parts, every other part a copy that holds no view: a slot whose shadow
-/// names keep what it views (oc_scoped).
+/// Whether local `k` is a `var` or `const` tuple, array or copy struct with
+/// `str` or slice parts, every other part a copy that holds no view: a slot
+/// whose shadow names keep what it views (oc_scoped). An array of text
+/// (oc_texts), a fixed `const` array and a struct whose views are all `str`
+/// (oc_fixlocal) have rules of their own.
 pub fn scoped_slot(g: Globals, src: Sources, b: Body, k: usize) -> bool {
     ref l = b.locals[k]
-    !l.hidden && !mir_binding(b, k) && (l.kind is .Var || l.kind is .Const) && l.ty is .Tuple(_) && scoped_kind(g, src, l.ty) && view_parts(g, src, l.ty)
+    if mir_binding(b, k) || !(l.kind is .Var || l.kind is .Const) || !scoped_kind(g, src, l.ty) {
+        return false
+    }
+    const kind = match l.ty {
+        .Tuple(_) => true,
+        .Array(_) => !text_array(g, l.ty) && !fixed_const(g, src, b, k),
+        .Struct(_) => l.hidden || !str_scoped(g, src, ParamMode.Borrow, l.ty),
+        _ => false,
+    }
+    kind && view_parts(g, src, l.ty)
+}
+
+/// The shape of a scoped slot, or of a part of one, of type `t`: each view
+/// is an integer leaf, as is an array holding views, whose elements the
+/// graph does not tell apart. A part that never finishes holds nothing.
+pub fn slot_shape(g: Globals, src: Sources, t: Ty) -> Result[Tree[()], String] {
+    var parts = List[Tree[()]].new()
+    match t {
+        .Never => return Ok(Tree.Unit(())),
+        .Str | .Slice(_) => return Ok(Tree.Int(())),
+        .Array(_) if scoped_kind(g, src, t) => return Ok(Tree.Int(())),
+        .Tuple(id) => for e in g.tables.tuples[id as usize] {
+            parts.push(slot_shape(g, src, e)?)
+        },
+        .Struct(s) if scoped_kind(g, src, t) => for f in g.structs[s as usize].fields {
+            parts.push(slot_shape(g, src, f.ty)?)
+        },
+        _ => return shape(g, src, t),
+    }
+    Ok(nest(take parts))
 }
 
 fn view_parts(g: Globals, src: Sources, t: Ty) -> bool {
-    if t is .Str || t is .Slice(_) {
+    if t is .Str || t is .Slice(_) || t is .Never {
         return true
     }
     if !scoped_kind(g, src, t) {
         return g.ir_is_copy(src, t)
     }
     match t {
+        .Array(a) => view_parts(g, src, g.tables.arrays[a as usize].0),
+        // A struct that is not a copy is moved, which a slot does not track.
+        .Struct(s) => {
+            if !g.ir_is_copy(src, t) || g.structs[s as usize].drop_fn is Some(_) {
+                return false
+            }
+            for f in g.structs[s as usize].fields {
+                if !view_parts(g, src, f.ty) {
+                    return false
+                }
+            }
+            true
+        },
         .Tuple(id) => {
             for e in g.tables.tuples[id as usize] {
                 if !view_parts(g, src, e) {

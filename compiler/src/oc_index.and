@@ -141,6 +141,36 @@ fn inner_indices(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, k: usi
     release_to(mut cx, before)
 }
 
+/// Whether every step of `p` stays in its local's own storage, going through
+/// no view, reference or box, and whether the last is a `ref(static)` field.
+pub fn own_storage(g: Globals, b: Body, p: Place) -> Result[(bool, bool), String] {
+    var ty = match p.root {
+        .Local(u) => b.locals[u as usize].ty,
+        _ => return Ok((false, false)),
+    }
+    var fixed = false
+    for pr in p.path {
+        if ty is .Slice(_) || ty is .Str || ty is .Ref(_) {
+            return Ok((false, false))
+        }
+        fixed = false
+        match pr {
+            .Index(_, _) => {
+                ty = element(g, ty)?
+            },
+            .Field(f) => {
+                if ty is .Struct(s) {
+                    fixed = g.structs[s as usize].fields[f as usize].static_ref
+                }
+                var ignored = List[Field].new()
+                ty = project(g, ty, f, mut ignored)?
+            },
+            .Deref => return Ok((false, false)),
+        }
+    }
+    Ok((true, fixed))
+}
+
 /// The type a box of type `t` owns.
 fn boxed(g: Globals, t: Ty) -> Result[Ty, String] {
     match t {
