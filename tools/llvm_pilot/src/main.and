@@ -1,16 +1,71 @@
-@link("LLVM")
-extern "C" {
-    fn LLVMGetVersion(major: *mut u32, minor: *mut u32, patch: *mut u32)
+import std.env
+import andlang.main as compiler_main
+import andlang.driver.{parse_options}
+import andlang.check_main.{program_sources, owned}
+import andlang.globals.{new_globals}
+import andlang.body.{Body}
+import andlang.core_lower.{lower_program}
+import andlang.core_check.{validate}
+import andlang.core.{CoreOp, CoreTerm, CoreProgram}
+
+fn op_name(op: CoreOp) -> str {
+    match op {
+        .Const(..) => "Const", .Load(..) => "Load", .Move(..) => "Move",
+        .Store(..) => "Store", .Get(..) => "Get", .Set(..) => "Set",
+        .AddrOf(..) => "AddrOf", .Compute(..) => "Compute", .Call(..) => "Call",
+        .CallValue(..) => "CallValue", .Drop(..) => "Drop",
+    }
+}
+
+fn term_name(term: CoreTerm) -> str {
+    match term {
+        .Ret(..) => "Ret", .Goto(..) => "Goto", .Branch(..) => "Branch",
+        .Abort(..) => "Abort", .Exit(..) => "Exit", .ContractFail(..) => "ContractFail",
+        .Unreachable => "Unreachable", .Refuse(..) => "Refuse",
+    }
+}
+
+fn print_core(p: CoreProgram) {
+    for (i, f) in p.fns.enumerate() {
+        println("fn {i} {f.name}")
+        for (b, block) in f.blocks.enumerate() {
+            println("  block {b}")
+            for op in block.ops {
+                println("    {op_name(op)}")
+            }
+            println("    term {term_name(block.term)}")
+        }
+    }
 }
 
 fn main() {
-    var major: u32 = 0
-    var minor: u32 = 0
-    var patch: u32 = 0
-    unsafe { LLVMGetVersion(std.ptr.addr_of_mut(mut major), std.ptr.addr_of_mut(mut minor), std.ptr.addr_of_mut(mut patch)) }
-    if major != 21 || minor != 1 || patch != 8 {
-        eprintln("llvm-pilot: expected LLVM 21.1.8, found {major}.{minor}.{patch}")
-        std.process.exit(1)
+    const args = env.args()
+    if args.len() != 2 {
+        eprintln("usage: llvm-pilot FILE.and")
+        std.process.exit(2)
     }
-    println("LLVM {major}.{minor}.{patch}")
+    var cli = List[String].new()
+    cli.push("core".to_string())
+    cli.push(args[1].clone())
+    const options = match parse_options(cli[..]) {
+        Ok(o) => o,
+        Err(e) => { eprintln("llvm-pilot: {e}"); std.process.exit(2) },
+    }
+    const src = match program_sources(options) {
+        Ok(s) => s,
+        Err(status) => std.process.exit(status),
+    }
+    var g = new_globals(src)
+    var bodies = List[Body?].new()
+    const entry = match owned(mut g, src, mut bodies) {
+        Ok(i) => i,
+        Err(status) => std.process.exit(status),
+    }
+    const p = lower_program(g, src, bodies[..], entry, false, None)
+    const problems = validate(p)
+    if !problems.is_empty() {
+        for problem in problems { eprintln("llvm-pilot: invalid Core: {problem}") }
+        std.process.exit(3)
+    }
+    print_core(p)
 }
