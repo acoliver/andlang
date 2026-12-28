@@ -1,5 +1,78 @@
-//! Temporary destruction at closure calls.
-use super::drops;
+//! Borrow lifetimes and temporary destruction at closure calls.
+use super::{check, drops};
+
+#[test]
+fn a_closure_slice_borrows_its_argument_until_last_use() {
+    let original = include_str!("../../../tests/run/closure/slice_result.and");
+    let mutable = original.replace("const w =", "var w =");
+    let write = "    w.a = [4, 3, 2, 1]\n";
+    let after = mutable.replace("    const u =", &format!("{write}    const u ="));
+    assert!(after.contains(write));
+    for (name, source) in [("slice_original", original), ("slice_after", after.as_str())] {
+        let (code, text) = check(name, source);
+        assert_eq!(code, Some(0), "{name}: {text}");
+        assert!(text.lines().last().unwrap_or_default().starts_with("GATE3\taccept\t"), "{name}: {text}");
+    }
+    let conflict = mutable.replacen("    println", &format!("{write}    println"), 1);
+    let alias =
+        conflict.replace("    w.a =", "    const other = t\n    w.a =").replace("t.len()", "other.len()");
+    for (name, source, line) in [("slice_live", conflict, 12), ("slice_alias", alias, 13)] {
+        let (code, text) = check(name, &source);
+        assert_eq!(code, Some(1), "{name}: {text}");
+        let last = text.lines().last().unwrap_or_default();
+        assert!(
+            last.starts_with("GATE3\treject\tPC ") && last.ends_with(&format!(":{line}:11\tE0603")),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn moving_a_noncopy_field_conflicts_with_the_slice() {
+    let source = r#"struct Wrap { a: [String; 2] }
+fn consume(take xs: [String; 2]) {}
+fn main() {
+    const w = Wrap { a: ["abc".to_string(), "a string long enough to need heap storage".to_string()] }
+    const tail = (x: Wrap) => x.a[1..]
+    const t = tail(w)
+    consume(take w.a)
+    println("{t[0].len()}")
+}
+"#;
+    let (code, text) = check("slice_projected_move", source);
+    assert_eq!(code, Some(1), "{text}");
+    let last = text.lines().last().unwrap_or_default();
+    assert!(last.starts_with("GATE3\treject\tPC ") && last.ends_with(":7:5\tE0603"), "{text}");
+}
+
+#[test]
+fn a_closure_slice_cannot_escape_its_owner_or_skip_a_conflict() {
+    let source = r#"struct Wrap { a: [i32; 4] }
+fn offset() -> usize { 1 }
+fn main() {
+    const tail = (x: Wrap) => x.a[1..]
+    var w = Wrap { a: [1, 2, 3, 4] }
+    BODY
+}
+"#;
+    let cases = [
+        ("temporary", "const v = tail(Wrap { a: [1, 2, 3, 4] })\n    println(\"{v.len()}\")"),
+        ("inner", "const v = { const z = Wrap { a: [1, 2, 3, 4] }; tail(z) }\n    println(\"{v.len()}\")"),
+        ("discard", "const gone = take w\n    const _ = tail(w)"),
+        ("computed", "const v = tail(w)\n    w.a = [4, 3, 2, 1]\n    println(\"{v.len()}\")"),
+    ];
+    for (name, body) in cases {
+        let mut program = source.replace("BODY", body);
+        if name == "computed" {
+            program = program.replace("x.a[1..]", "x.a[offset()..]");
+        }
+        let (code, text) = check(&format!("closure_slice_{name}"), &program);
+        let last = text.lines().last().unwrap_or_default();
+        let refused = code == Some(3) && last.starts_with("GATE3\trefused\t");
+        let rejected = code == Some(1) && last.starts_with("GATE3\treject\tPC ");
+        assert!(refused || rejected, "{name}: {text}");
+    }
+}
 
 #[test]
 fn a_closure_call_destroys_its_borrowed_computed_string_temporary() {

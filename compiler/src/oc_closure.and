@@ -39,10 +39,32 @@ import self.oc_build.{Cx, Closure, deliver, temp, temp_of, owner, view_part, add
 import self.oc_region.{open_scope, close_scope}
 import self.oc_match.{shared_access}
 import self.oc_flow.{label}
-import self.oc_view.{is_name}
+import self.oc_view.{is_name, check_depth, note, Origin}
+import self.oc_slice.{slice_inert}
 import self.oc_index.{is_indexed}
 import self.oc_args.{pure, literal_arg, static_text, evaluated, owned_call_field}
 import self.oc_site.{site_of}
+
+/// A closure whose entire body slices its borrowed argument's only
+/// field. The array and the whole argument are the same graph leaf.
+fn array_slice(g: Globals, b: Body, params: [u32], body: Id[Expr]) -> bool {
+    if params.len() != 1 || !slice_inert(b, body) {
+        return false
+    }
+    ref l = b.locals[params[0] as usize]
+    if !(l.kind is .Param(.Borrow) && l.ty is .Struct(s) && g.structs[s as usize].fields.len() == 1) {
+        return false
+    }
+    ref x = b.exprs.get(body)
+    if x.ty is .Slice(_) && x.kind is .Slice(base, _, _, _) {
+        ref field = b.exprs.get(base)
+        if field.ty is .Array(_) && field.kind is .Field(root, _) {
+            ref y = b.exprs.get(root)
+            return y.kind is .Local(u) && u == params[0]
+        }
+    }
+    false
+}
 
 /// `const c = closure`: a name for each capture.
 pub fn define(g: Globals, src: Sources, b: Body, mut cx: Cx, c: u32, e: Id[Expr]) -> Result[(), String] {
@@ -63,6 +85,10 @@ pub fn define(g: Globals, src: Sources, b: Body, mut cx: Cx, c: u32, e: Id[Expr]
     }
     if !called(b, c) {
         return Err("oc: a closure that is never called".to_string())
+    }
+    if caps.is_empty() && array_slice(g, b, params[..], body) {
+        cx.closures.push(Closure { local: c, caps, params, body })
+        return Ok(())
     }
     for p in params {
         ref l = b.locals[p as usize]
@@ -147,13 +173,47 @@ fn called(b: Body, c: u32) -> bool {
     false
 }
 
+/// Unlike a scalar closure call, a slice result borrows the caller's
+/// storage. There are no captures or bound effects to inline here.
+pub fn bind_slice(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, callee: Id[Expr], args: List[CallArg]) -> Result[(), String] {
+    const k = closure_of(b, cx, callee)?
+    ref c = cx.closures[k]
+    if !c.caps.is_empty() || !array_slice(g, b, c.params[..], c.body) || args.len() != 1 {
+        return Err("oc: a closure returning a view of this kind (not yet)".to_string())
+    }
+    const arg = match args[0] {
+        .Borrow(e) => e,
+        _ => return Err("oc: a closure argument that is not borrowed".to_string()),
+    }
+    ref x = b.exprs.get(arg)
+    if x.kind is .Local(w) && cx.aliases[w as usize] is None && x.ty == b.locals[c.params[0] as usize].ty {
+        const (a, _) = place_access(g, src, b, cx, Place { root: Root.Local(w), path: List.new() })?
+        if a is .Owner(_) && shape(g, src, x.ty)? is .Int(_) {
+            check_depth(cx, u, a)?
+            add(mut cx, Op.Watch(u, clone_access(a)))?
+            note(mut cx, u, Origin.Place(a))
+            return Ok(())
+        }
+    }
+    Err("oc: a closure slice borrowing other than an owned local (not yet)".to_string())
+}
+
+/// A slice must go through `bind_slice`, never through a copied parameter.
+fn value_closure(b: Body, cx: Cx, callee: Id[Expr], arity: usize) -> Result[usize, String] {
+    const k = closure_of(b, cx, callee)?
+    if b.exprs.get(cx.closures[k].body).ty is .Slice(_) {
+        return Err("oc: a closure slice not bound to a name (not yet)".to_string())
+    }
+    if cx.closures[k].params.len() != arity {
+        return Err("oc: a closure call with a different number of arguments".to_string())
+    }
+    Ok(k)
+}
+
 /// A call of the closure `callee` names, its value put at `dest`. Declare
 /// the result last so an unused result retires before its arguments.
 pub fn call(g: Globals, src: Sources, b: Body, mut cx: Cx, callee: Id[Expr], args: List[CallArg], e: Id[Expr], take dest: Dest) -> Result[(), String] {
-    const k = closure_of(b, cx, callee)?
-    if cx.closures[k].params.len() != args.len() {
-        return Err("oc: a closure call with a different number of arguments".to_string())
-    }
+    const k = value_closure(b, cx, callee, args.len())?
     const values = arguments(g, src, b, mut cx, args)?
     const result = temp_of(mut cx, shape(g, src, b.exprs.get(e).ty)?, b.exprs.get(e).ty)
     const after = label(mut cx)
