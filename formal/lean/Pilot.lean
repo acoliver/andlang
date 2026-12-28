@@ -329,3 +329,5 @@ import Pilot.BackfillOgUnusedDerivedBadCasesStatements
 import Pilot.BackfillOgVerdictStatements
 import Pilot.BackfillOgWhileLogicCases
 import Pilot.BackfillOgWhileLogicCasesStatements
+import Pilot.BackfillAuditProducts
+import Pilot.BackfillAuditProductsStatements
