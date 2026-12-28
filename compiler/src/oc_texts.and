@@ -41,6 +41,24 @@ pub struct TextVar {
     pub storage: usize?
 }
 
+/// `[e; 0]` evaluates `e` once. Keep its view through the defers of
+/// the operand, just as for a stored element. The empty leaf itself
+/// carries no view, so this touch is the name's last use.
+pub fn empty_repeat(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take dest: Dest) -> Result[(), String] {
+    const n = cx.names
+    cx.names += 1
+    const outer = cx.repeat_view
+    cx.repeat_view = Some((n, cx.scopes.len()))
+    const result = deliver(g, src, b, mut cx, e, Dest.Name(n))
+    cx.repeat_view = outer
+    result?
+    if !cx.live {
+        return Ok(())
+    }
+    add(mut cx, Op.Touch(n))?
+    add(mut cx, Op.Assign(take dest, Rv.Use(Value.Lit(Tree.Int(0)))))
+}
+
 /// `var w = ["", s.as_str()]`.
 pub fn declare_texts(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, init: Id[Expr]?) -> Result[(), String] {
     if cx.bodies > 0 {
@@ -353,6 +371,12 @@ fn watch_origin(mut cx: Cx, n: usize, o: Origin) -> Result[(), String] {
 
 /// What name `n` views must not end before the array it is in (E0614).
 fn outlived(cx: Cx, n: usize, a: Access) -> Result[(), String] {
+    if cx.repeat_view is Some((name, depth)) && name == n {
+        if a is .Owner(p) && cx.depths[p.slot] > depth {
+            return Err("oc: a text repeat operand viewing a local of its own (not yet)".to_string())
+        }
+        return Ok(())
+    }
     for v in cx.arrays {
         for s in v.sites {
             if s.1 == n {

@@ -32,7 +32,7 @@ import self.og_facts.{clone_access, clone_path, clone_ty, get_fields_ty}
 import self.og_graph.{Access, Field, Mode, Passing, Tree}
 import self.og_rows.{access_eqb}
 import self.og_scoped.{str_scoped}
-import self.og_types.{access, leaves, project, ref_param, shape, signature}
+import self.og_types.{access, leaves, project, ref_param, shape, signature, empty_texts}
 import self.og_values.{literal_bits}
 import self.types.{Ty}
 import self.oc_scoped.{slot_input, temp_input, part_access, computed_lent}
@@ -761,7 +761,7 @@ pub fn place_lent(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, mut p
         const (a, ty) = shared_access(g, src, b, mut cx, p)?
         const sh = match grant_hold(cx, a) {
             Some(h) => grant_shape(cx, h),
-            None => if collapsed(cx, p) || leafy(cx, a) { Tree.Int(()) } else { shape(g, src, ty)? },
+            None => if collapsed(cx, p) || leafy(cx, a) || empty_texts(g, ty) { Tree.Int(()) } else { shape(g, src, ty)? },
         }
         (a, sh)
     }

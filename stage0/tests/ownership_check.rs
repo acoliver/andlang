@@ -946,6 +946,9 @@ mod box_contents;
 #[path = "ownership_check/closure_return.rs"]
 mod closure_return;
 
+#[path = "ownership_check/empty_repeat.rs"]
+mod empty_repeat;
+
 #[path = "ownership_check/jump_order.rs"]
 mod jump_order;
 
