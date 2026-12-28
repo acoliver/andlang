@@ -32,14 +32,14 @@ import self.oc_args.{viewed, Pend, hold, scoped_param}
 import self.oc_static.{static_read}
 import self.oc_lent.{param_part, ended_view}
 import self.oc_named.{bound_result, named_grant, named_local}
-import self.oc_index.{is_indexed, indexed}
+import self.oc_index.{is_indexed, indexed, literal_indices}
 import self.og_live.{stmt_uses, expr_uses}
 import self.oc_defer.{deferred}
 import self.oc_flow.{is_control, control}
 import self.oc_bind.{own_hold, unbind}
 import self.oc_match.{shared_access, bind_addr}
 import self.oc_var.{bind_leaf, touch_all}
-import self.oc_slice.{slice_inert, viewable, bounds}
+import self.oc_slice.{slice_inert, viewable, bounds, literal}
 import self.oc_bind.{grant_shape}
 import self.oc_release.{views_through}
 import self.oc_payload.{payload, touch_payload}
@@ -132,6 +132,9 @@ fn bind_text(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr
         },
         // `p[lo..hi]` views all of `p`, read before its bounds run.
         .Slice(base, lo, hi, _) => {
+            if x.ty is .Str && literal(b, lo) && literal(b, hi) && text_subslice(b, cx, base) {
+                return bind(g, src, b, mut cx, u, base)
+            }
             if slice_inert(b, e) && names(b, base) is None {
                 return watch(g, src, b, mut cx, u, base)
             }
@@ -140,6 +143,23 @@ fn bind_text(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr
         .Call(_, _) => returned(g, src, b, mut cx, u, e),
         _ => Err("oc: a view from this kind of expression (not yet)".to_string()),
     }
+}
+
+/// A further literal slice of `s.as_str()[lo..hi]` watches the same
+/// string. A binding alias may need its parent watched through cleanup.
+/// For a `const ref`, the origin remembers only the underlying place.
+/// Depth one keeps the reference alive for every copy and excludes
+/// functions returning views, whose body starts at depth two (oc_state).
+fn text_subslice(b: Body, cx: Cx, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    if x.kind is .Slice(base, lo, hi, _) && literal(b, lo) && literal(b, hi) {
+        const s = viewed(b, base)
+        if b.exprs.get(s).ty is .String && place_in(b, s) is Some(p) && p.root is .Local(r) {
+            const k = r as usize
+            return literal_indices(b, p) && (cx.aliases[k] is None || (cx.stills[k] && cx.depths[k] == 1))
+        }
+    }
+    false
 }
 
 /// Name `u` views place `y`: an owned place is watched, and a part of a
