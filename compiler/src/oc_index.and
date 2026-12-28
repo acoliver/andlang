@@ -222,9 +222,9 @@ pub fn element_read(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) -> 
     read_element(g, src, mut cx, take a, ty)
 }
 
-/// `f(..)[i]`, a copy element of the list a call returns: the call's own
-/// value is evaluated into a fresh temporary, then the index, and the
-/// element is read from that temporary's list leaf as from a local's.
+/// Read a copy element from a temporary list or literal array. Each
+/// nested selection evaluates its whole base once before its index,
+/// including elements the index does not select.
 pub fn call_element(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[Rv?, String] {
     ref x = b.exprs.get(e)
     const (base, i) = match x.kind {
@@ -232,12 +232,27 @@ pub fn call_element(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) 
         _ => return Ok(None),
     }
     ref y = b.exprs.get(base)
-    if !(y.kind is .Call(_, _)) || y.ty is .Ref(_) || g.list_elem(y.ty) is None || !g.ir_is_copy(src, x.ty) {
+    const returned_list = y.kind is .Call(_, _) && !(y.ty is .Ref(_)) && g.list_elem(y.ty) is Some(_)
+    if !g.ir_is_copy(src, x.ty) || !(returned_list || literal_array_path(g, src, b, base)) {
         return Ok(None)
     }
     const t = evaluated(g, src, b, mut cx, base)?
     index(g, src, b, mut cx, i)?
     Ok(Some(read_element(g, src, mut cx, owner(t), x.ty)?))
+}
+
+/// Constants reach the MIR as literals. A nested index must lead back
+/// to such an array, with no stored views or moves along the path.
+fn literal_array_path(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    if !(x.ty is .Array(_)) || !g.ir_is_copy(src, x.ty) || g.is_scoped_in(src, x.ty) || g.bw_scoped(src, x.ty) {
+        return false
+    }
+    match x.kind {
+        .Array(_) => true,
+        .Index(base, _) => literal_array_path(g, src, b, base),
+        _ => false,
+    }
 }
 
 /// The value of copy element type `ty` of the list at `a`.
