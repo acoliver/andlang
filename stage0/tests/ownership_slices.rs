@@ -101,6 +101,28 @@ fn lent_view_protects_projections_and_argument_sources() {
     }
 }
 
+#[test]
+fn lent_view_must_not_reuse_a_stale_origin() {
+    let relay = "fn set(mut s: [i64]) { s[0] = 3 }\nfn relay(mut t: [i64]) { set(mut t) }\nfn main() {\n    var a = [1, 2]\n    var s = a[..]\n    relay(mut s)\n    println(\"{s[0]}\")\n}\n";
+    let out = pin::run("oc", "lent_relay", relay);
+    assert_eq!(pin::verdict("lent_relay", &out), "true");
+    let caller = relay
+        .replace(
+            "    relay(mut s)",
+            "    var b = [3, 4]\n    s = b[..]\n    const t = b[..]\n    relay(mut s)",
+        )
+        .replace("{s[0]}", "{t[0]}");
+    let callee = format!("static C: [i64; 2] = [1, 2]\n{}", relay.replace("s[0] = 3", "s = C[..]"));
+    for (name, source) in [("lent_rebound", caller), ("lent_replaced", callee)] {
+        let out = pin::run("oc", name, &source);
+        assert_ne!(pin::verdict(name, &out), "true", "{name}");
+    }
+    // Reading the backing array as a later argument conflicts with the loan.
+    let later = LENT_VIEW.replace("mut s, 9", "mut s, a[0]");
+    let out = pin::run("oc", "lent_backing_read", &later);
+    assert_eq!(pin::verdict("lent_backing_read", &out), "false");
+}
+
 /// Slices lent to calls, named, indexed, iterated and passed on.
 /// A slice keeps its whole base borrowed
 /// from where it is made to its last use.
