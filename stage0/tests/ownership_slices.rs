@@ -540,3 +540,93 @@ fn main() {
     }
     slice_decision("named_upper", &upper, Some(":6:21\tE0601"));
 }
+
+const CHAINED_TEXT: &str = include_str!("../../tests/run/ref/disjoint_field_during_chained_view_cleanup.and");
+
+#[test]
+fn chained_text_slice_keeps_its_origin_through_cleanup() {
+    let single = CHAINED_TEXT.replace("[1..][1..]", "[2..]");
+    let write = "    data.text = String.from(\"change\")\n";
+    let after = CHAINED_TEXT.replace("\n}", &format!("\n{write}}}"));
+    assert!(after.contains(write));
+    for (name, source) in
+        [("chain", CHAINED_TEXT), ("chain_single", single.as_str()), ("chain_after", after.as_str())]
+    {
+        let out = pin::run("oc-check", name, source);
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(out.status.code(), Some(0), "{name}: {text}");
+        assert!(text.lines().last().unwrap_or_default().starts_with("GATE3\taccept\t"), "{name}: {text}");
+    }
+
+    let cleanup = CHAINED_TEXT.replace("defer { data.other =", "defer { data.text =");
+    let before = CHAINED_TEXT.replace("    println", &format!("{write}    println"));
+    for (name, source, site) in [("chain_defer", cleanup, ":9:29"), ("chain_live", before, ":12:17")] {
+        let out = pin::run("oc-check", name, &source);
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(out.status.code(), Some(1), "{name}: {text}");
+        let last = text.lines().last().unwrap_or_default();
+        assert!(
+            last.starts_with("GATE3\treject\tPC ") && last.ends_with(&format!("{site}\tE0603")),
+            "{name}: {text}"
+        );
+    }
+}
+
+#[test]
+fn chained_text_bounds_cannot_hide_a_write() {
+    let write = r#"{ data.text = String.from("change"); 1 }"#;
+    for (name, bounds) in [
+        ("chain_inner", format!("[{write}..][1..]")),
+        ("chain_inner_upper", format!("[..{write}][..]")),
+        ("chain_lower", format!("[1..][{write}..]")),
+        ("chain_upper", format!("[1..][..{write}]")),
+    ] {
+        let source = CHAINED_TEXT.replace("[1..][1..]", &bounds);
+        let out = pin::run("oc", name, &source);
+        assert!(matches!(pin::verdict(name, &out), "refused" | "false"), "{name}");
+    }
+}
+
+#[test]
+fn chained_text_cannot_outlive_an_intermediate_reference() {
+    let program = r#"fn main() {
+    const s = String.from("abcde")
+    const tail = {
+        const r: ref String = s
+        r.as_str()[1..][1..]
+    }
+    println("{tail}")
+}
+"#;
+    let copied = program.replace("r.as_str()[1..][1..]", "const tmp = r.as_str()[1..][1..]\n        tmp");
+    let alias = CHAINED_TEXT.replace("const source: ref Data =", "ref source =");
+    for (name, source) in [
+        ("chain_escape", program),
+        ("chain_copy_escape", copied.as_str()),
+        ("chain_binding_alias", alias.as_str()),
+    ] {
+        let out = pin::run("oc", name, source);
+        assert!(matches!(pin::verdict(name, &out), "refused" | "false"), "{name}");
+    }
+}
+
+#[test]
+fn chained_text_return_distinguishes_a_parameter_from_a_local_reference() {
+    let direct = r#"fn tail(s: String) -> str {
+    const part = s.as_str()[1..][1..]
+    part
+}
+fn main() {
+    const s = String.from("abcde")
+    println("{tail(s)}")
+}
+"#;
+    let out = pin::run("oc", "chain_param", direct);
+    assert_eq!(pin::verdict("chain_param", &out), "true");
+    let local = direct.replace("const part = s.", "const r: ref String = s\n    const part = r.");
+    let copied = local.replace("    part\n", "    const tmp = part\n    tmp\n");
+    for (name, source) in [("chain_return", local), ("chain_return_copy", copied)] {
+        let out = pin::run("oc", name, &source);
+        assert!(matches!(pin::verdict(name, &out), "refused" | "false"), "{name}");
+    }
+}
