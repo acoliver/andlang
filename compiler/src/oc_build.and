@@ -18,7 +18,7 @@
 import self.oc_unwind.{opened}
 import self.oc_slice.{is_slice, slice_element}
 import self.oc_builtins.{known_builtin}
-import self.oc_mutview.{in_place}
+import self.oc_mutview.{in_place, bind_receiver}
 import self.oc_payload.{slot_scrutinee}
 import self.oc_fixlocal.{FixedLocal, fixed_dest, fixed_into}
 import self.ir.{Expr, Stmt, CallArg, Place, Block, Pat}
@@ -65,7 +65,7 @@ import self.oc_mutref.{mut_place, through}
 import self.oc_each.{name_texts}
 import self.oc_assign.{assign, compound}
 import self.oc_dead.{cut_short, stops_stmt}
-import self.oc_texts.{TextVar, declare_texts, new_texts, declare_list, bind_element, text_element, text_len}
+import self.oc_texts.{TextVar, array_method, declare_texts, new_texts, declare_list, bind_element, text_element, text_len}
 import self.oc_call.{call}
 import self.oc_taken.{open_view, taken_scoped}
 import self.oc_args.{Consumer, arguments, hold, through_call, sliced_call, scalar_literal, owned_part}
@@ -397,6 +397,9 @@ fn let_stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, init: Id[Expr
     if text_array(g, t) {
         return if b.locals[u as usize].kind is .Var { declare_texts(g, src, b, mut cx, u, init) } else { name_texts(g, src, b, mut cx, u, init) }
     } else if t is .Str || t is .Slice(_) {
+        if init is Some(e) && bind_receiver(g, src, b, mut cx, u, e)? {
+            return Ok(())
+        }
         if !is_name(b, u) {
             return Err("oc: a `str` or slice local of this kind (not yet)".to_string())
         }
@@ -964,6 +967,9 @@ fn moved(a: Access) -> Result[Rv, String] {
 fn builtin(g: Globals, src: Sources, b: Body, mut cx: Cx, name: str, args: List[CallArg], ty: Ty) -> Result[Rv, String] {
     if !(name == "" || known_builtin(name)) {
         return Err("oc: a built-in ({name}) (not yet)".to_string())
+    }
+    if array_method(b, mut cx, name, args[..])? is Some(rv) {
+        return Ok(rv)
     }
     operation(g, src, b, mut cx, if in_place(name) { Consumer.InPlace } else { Consumer.Builtin }, args, ty)
 }
