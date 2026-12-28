@@ -25,7 +25,7 @@ The Rocq model uses natural numbers bounded by `i64::MAX` for all three inputs. 
 - `wrong_counterexample_not_strong`: for `(100, 30, 2)`, the weak body returns 70, the weak contract holds, and the strong contract does not.
 - `correct_example`: the correct result for `(100, 30, 2)` is 68 and satisfies the strong contract.
 
-These theorems have not been kernel-checked in this run. No claim is made that the Andlang programs themselves are verified.
+Rocq 9.3.1 checked all four theorems. They concern only the mathematical model. No proof connects it to the Andlang programs or their emitted Core.
 
 ### Observed runs
 
@@ -48,10 +48,19 @@ Commands (from the worktree root, with temp variables set as required):
 ./.andlang-tmp/debit-weak
 ```
 
-Both `check` pairs exited 0. In the output order above, the run, interpreter and compiled execution commands printed `68`, `70` per engine. `cargo build` succeeded before those runs. The Rocq proof and its failure control have not been executed because neither host Rocq nor a usable container path is available in this environment.
+Both `check` pairs exited 0. In the output order above, the run, interpreter and compiled execution commands printed `68`, `70` per engine. `cargo build` succeeded before those runs.
 
+### Checking the model
 
-`ApplicationDebitAssumptions.v` asks Rocq to print assumptions for all four results. Since Rocq did not run, the output and assumption closure are unverified. No `Admitted` or `Axiom` appears in the source by inspection.
+Run these commands in `formal/cases/adequacy` with Rocq 9.3.1:
+
+```sh
+rocq compile ApplicationDebit.v
+rocq compile ApplicationDebitAssumptions.v
+rocq check -silent ApplicationDebit
+```
+
+The kernel check exited 0. Each of the four `Print Assumptions` queries printed `Closed under the global context`. The model expresses the signed maximum as `N.to_nat 9223372036854775807%N` so that `lia` can prove the three input bounds without evaluating a unary numeral of that size.
 
 ## Independent replay obligations
 
@@ -77,7 +86,7 @@ The distinction matters: the strong implementation theorem is not adequacy, and 
 
 ## Tamper control
 
-A proof of a fixed proposition cannot be reused after its type changes. The source contains a negative control asking Rocq to treat the weak-body theorem as evidence for the strong result. It is expected to fail at type checking, but has not been executed in this environment:
+A proof of a fixed proposition cannot be reused after its type changes. The source contains a negative control asking Rocq to treat the weak-body theorem as evidence for the strong result. Compiling a copy without `Fail` produced the expected type error: `wrong_meets_weak` proves `weak_contract`, where the declaration requires `strong_contract`.
 
 ```coq
 Fail Definition wrong_as_strong :
