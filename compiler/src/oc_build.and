@@ -17,7 +17,7 @@
 
 import self.oc_unwind.{opened}
 import self.oc_builtins.{known_builtin}
-import self.oc_mutview.{in_place}
+import self.oc_mutview.{in_place, lent_variable, watch_again}
 import self.oc_payload.{slot_scrutinee}
 import self.oc_fixlocal.{FixedLocal, fixed_dest, fixed_into}
 import self.ir.{Expr, Stmt, CallArg, Place, Block, Pat}
@@ -588,6 +588,11 @@ fn deliver_at(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take d
     }
     const before = cx.open.len()
     var rv = value(g, src, b, mut cx, e)?
+    if x.kind is .Call(_, args) && lent_variable(b, args[..]) {
+        finish(g, src, mut cx, x.ty, Dest.Discard, take rv, before)?
+        watch_again(b, mut cx, args[..])?
+        return unit_to(mut cx, take dest)
+    }
     // A call that never returns has no value to put anywhere.
     if x.ty is .Never {
         finish(g, src, mut cx, x.ty, Dest.Discard, take rv, before)?
