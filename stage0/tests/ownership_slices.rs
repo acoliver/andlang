@@ -284,6 +284,70 @@ fn slice_decision(name: &str, source: &str, conflict: Option<&str>) {
 }
 
 #[test]
+fn named_subslice_cannot_escape_a_local_reference() {
+    let block = r#"fn main() {
+    const s = [1, 2, 3, 4]
+    const tail = {
+        const r: ref [i32; 4] = s
+        r[..][1..]
+    }
+    println("{tail.len()}")
+}
+"#;
+    let returned = r#"fn test(s: [i32; 4]) -> [i32] {
+    const r: ref [i32; 4] = s
+    const tail = r[..][1..]
+    tail
+}
+fn main() {
+    const s = [1, 2, 3, 4]
+    println("{test(s).len()}")
+}
+"#;
+    let direct = returned.replace("    const r: ref [i32; 4] = s\n", "").replace("r[..]", "s[..]");
+    slice_decision("subslice_parameter", &direct, None);
+    let copy = block.replace("r[..][1..]", "const tmp = r[..][1..]\n        tmp");
+    let ret_copy = returned.replace("    tail\n", "    const tmp = tail\n    tmp\n");
+    let via = |source: &str| {
+        source.replace("r[..][1..]", "v[..][1..]").replace(" = s\n", " = s\n    const v = r[..]\n")
+    };
+    for (name, source) in [
+        ("subslice_block", block),
+        ("subslice_copy", copy.as_str()),
+        ("subslice_return", returned),
+        ("subslice_return_copy", ret_copy.as_str()),
+        ("subslice_block_via", via(block).as_str()),
+        ("subslice_return_via", via(returned).as_str()),
+    ] {
+        let out = pin::run("oc", name, source);
+        assert!(matches!(pin::verdict(name, &out), "refused" | "false"), "{name}");
+    }
+}
+
+#[test]
+fn slice_index_preserves_the_parent_loan() {
+    let typed = include_str!("../../tests/run/ref/disjoint_field_during_indexed_slice_from_reference.and");
+    let owner = typed.replace("const source: ref Data =", "ref source =");
+    slice_decision("index_alias_owner", &owner, Some(":9:31\tE0601"));
+    let bound = typed.replace("[..][reset(mut data.right)]", "[reset(mut data.right)..][0]");
+    let param = r#"struct Data { left: [i64; 2], right: [i64; 2] }
+fn reset(mut values: [i64; 2]) -> usize { values = [30, 31]; 0 }
+fn test(mut data: Data) {
+    ref source = data
+    println("{source.left[..][reset(mut data.right)]}")
+}
+fn main() {
+    var data = Data { left: [10, 11], right: [20, 21] }
+    test(mut data)
+}
+"#;
+    for (name, source) in [("index_alias_param", param), ("index_ref_bound", bound.as_str())] {
+        let out = pin::run("oc", name, source);
+        assert!(matches!(pin::verdict(name, &out), "refused" | "false"), "{name}");
+    }
+}
+
+#[test]
 fn temporary_slice_consumers() {
     let indexed = include_str!("../../tests/run/ref/disjoint_field_during_indexed_slice_from_reference.and");
     let sub = include_str!("../../tests/run/ref/disjoint_field_during_subview_bounds_from_reference.and");

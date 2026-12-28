@@ -127,6 +127,15 @@ pub fn slice_lent(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mu
 pub fn slice_element(g: Globals, src: Sources, b: Body, mut cx: Cx, slice: Id[Expr], i: Id[Expr]) -> Result[Rv, String] {
     var ps = List[(Passing, Tree[()])].new()
     var earlier = List[Pend].new()
+    // `hold_parent` can keep an owned alias through the index, but
+    // not an alias through a grant. A computed first bound through a
+    // reference may also need the parent while forming the slice.
+    const (base, _, _) = parts(b, slice).unwrap()
+    if place_in(b, base) is Some(p) && p.root is .Local(r) && cx.aliases[r as usize] is Some((a, _)) {
+        if !(a is .Owner(_)) || !slice_inert(b, slice) {
+            return Err("oc: indexing a slice that needs a parent loan (not yet)".to_string())
+        }
+    }
     var loan = slice_lent(g, src, b, mut cx, slice, mut ps, mut earlier)?
     const a = match take loan {
         .Lend(a, .Shared) => held(hold_operand(mut cx, mut earlier, take a)?, List.new()),

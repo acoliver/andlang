@@ -32,7 +32,7 @@ import self.oc_args.{viewed, Pend, hold, scoped_param}
 import self.oc_static.{static_read}
 import self.oc_lent.{param_part, ended_view}
 import self.oc_named.{bound_result, named_grant, named_local}
-import self.oc_index.{is_indexed, indexed}
+import self.oc_index.{is_indexed, indexed, literal_indices}
 import self.og_live.{stmt_uses, expr_uses}
 import self.oc_defer.{deferred}
 import self.oc_flow.{is_control, control}
@@ -533,8 +533,17 @@ fn slice_name(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, base: Id[
     // held and watched as for `xs[lo..hi]`. A projection through a
     // binding alias may also need its parent held during the bounds.
     if y.ty is .Slice(_) && y.kind is .Slice(inner, None, None, _) && place_in(b, inner) is Some(p) {
-        if p.root is .Local(r) && cx.aliases[r as usize] is Some(_) && !cx.stills[r as usize] {
-            return Err("oc: naming a subslice through a binding alias (not yet)".to_string())
+        // A slice name may already have lost an intermediate `ref`.
+        if !(b.exprs.get(inner).ty is .Array(_)) || !literal_indices(b, p) {
+            return Err("oc: naming a subslice of other than a direct array (not yet)".to_string())
+        }
+        if p.root is .Local(r) && cx.aliases[r as usize] is Some(_) {
+            // The origin forgets the intermediate reference. Only depth
+            // one survives all copies and excludes functions returning
+            // views, whose body starts at depth two (oc_state).
+            if !cx.stills[r as usize] || cx.depths[r as usize] != 1 {
+                return Err("oc: naming a subslice through this alias (not yet)".to_string())
+            }
         }
         return slice_name(g, src, b, mut cx, u, inner, lo, hi)
     }
