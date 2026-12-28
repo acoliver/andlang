@@ -15,6 +15,9 @@ import self.oc_index.{is_indexed, indexed}
 import self.oc_slice.{bounds, literal}
 import self.oc_build.{Cx, place_access, release_to}
 import self.oc_args.{Consumer, Pend, hold}
+import self.core_place.{place_in}
+import self.oc_mir.{held}
+import self.oc_view.{grant_name, granted}
 
 /// Whether local `u` is a slice parameter passed `mut`.
 pub fn mut_slice(b: Body, u: u32) -> bool {
@@ -35,11 +38,79 @@ pub fn in_place(name: str) -> bool {
     name == "SliceSwap" || name == "SliceFill" || name == "SliceReverse"
 }
 
+/// A `mut ref` range is a const slice in the IR. For in-place methods
+/// keep the exclusive grant from the binding through its last use.
+/// A copy would need a shared reborrow, not another name for that grant.
+pub fn bind_receiver(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, e: Id[Expr]) -> Result[bool, String] {
+    if !b.mut_views.contains(u) || !receiver(b, cx, u)? {
+        return Ok(false)
+    }
+    // A closure or defer can lower the same binding more than once.
+    // Its grant would need to belong to that instance, not to the local.
+    if cx.bodies > 0 {
+        return Err("oc: a mutable slice receiver bound in a closure or defer (not yet)".to_string())
+    }
+    ref x = b.exprs.get(e)
+    if x.kind is .Slice(base, _, _, _) && place_in(b, base) is Some(p) && p.root is .Local(r) {
+        if p.path.is_empty() && b.locals[r as usize].kind is .Var && b.exprs.get(base).ty is .Array(_) {
+            const a = ranged(g, src, b, mut cx, e, p)?
+            const h = hold(mut cx, Mode.Exclusive, take a, false)?
+            cx.writers.push(h)
+            cx.views.push((h, u))
+            grant_name(mut cx, u as usize, h)
+            return Ok(true)
+        }
+    }
+    Err("oc: a mutable slice receiver other than a range of a local array (not yet)".to_string())
+}
+
+/// Only direct methods in the binding block have a statement boundary
+/// where end_views can release this grant on every path.
+fn receiver(b: Body, cx: Cx, u: u32) -> Result[bool, String] {
+    var found = false
+    for (e, x) in b.exprs {
+        if x.kind is .Local(v) && v == u {
+            return Ok(false)
+        }
+        if x.kind is .Intrinsic(name, args) && in_place(name) && !args.is_empty() {
+            if args[0] is .Mut(p, _) && p.root is .Local(v) && v == u && p.path.is_empty() {
+                if !direct_method(b, cx, e) {
+                    return Err("oc: a mutable slice method outside its binding block (not yet)".to_string())
+                }
+                found = true
+            }
+        }
+    }
+    Ok(found)
+}
+
+fn direct_method(b: Body, cx: Cx, e: Id[Expr]) -> bool {
+    const (blk, next, _) = cx.at[cx.at.len() - 1]
+    ref bl = b.blocks.get(blk)
+    for k in next..bl.stmts.len() {
+        if bl.stmts[k] is .Expr(x) && x.index() == e.index() {
+            return true
+        }
+    }
+    bl.tail is Some(t) && t.index() == e.index()
+}
+
 /// Argument `a` where it lends a sequence's elements `mut` as a slice:
 /// `mut p[lo..hi]`, or a `mut` slice parameter passed on. Only a function
 /// of the graph, whose own body is checked not to replace its view, or a
 /// built-in that works in place may take one.
 pub fn mut_view(g: Globals, src: Sources, b: Body, mut cx: Cx, consumer: Consumer, a: CallArg, mut ps: List[(Passing, Tree[()])]) -> Result[Pend?, String] {
+    if consumer is .InPlace && a is .Mut(p, _) && p.path.is_empty() && p.root is .Local(u) && b.mut_views.contains(u) {
+        if granted(cx, u as usize) is Some(h) && cx.writers.contains(h) {
+            // A newer live loan would keep this one past its last use.
+            if cx.open.is_empty() || cx.open[cx.open.len() - 1] != h {
+                return Err("oc: crossing mutable slice receiver loans (not yet)".to_string())
+            }
+            ps.push((Passing.ByMut, Tree.Int(())))
+            return Ok(Some(Pend.Lend(held(h, List.new()), Mode.Exclusive)))
+        }
+        return Err("oc: a mutable slice receiver used as a value (not yet)".to_string())
+    }
     const whole = match a {
         .Mut(p, _) => whole_view(b, p),
         .MutView(_, _, _) => false,

@@ -8,6 +8,79 @@ mod fixtures;
 pub mod pin;
 use pin::{pin, Pin::*};
 
+fn method_decision(name: &str, source: &str, conflict: Option<&str>) {
+    let out = pin::run("oc-check", name, source);
+    let text = String::from_utf8_lossy(&out.stdout);
+    let last = text.lines().last().unwrap_or_default();
+    if let Some(site) = conflict {
+        assert_eq!(out.status.code(), Some(1), "{name}: {text}");
+        assert!(last.starts_with("GATE3\treject\tPC ") && last.ends_with(site), "{name}: {text}");
+    } else {
+        assert_eq!(out.status.code(), Some(0), "{name}: {text}");
+        assert!(last.starts_with("GATE3\taccept\t"), "{name}: {text}");
+    }
+}
+
+#[test]
+fn view_methods_borrow_the_array_until_the_last_method() {
+    let methods = include_str!("../../tests/run/array/view_methods.and");
+    let arrays = include_str!("../../tests/run/array/arrays.and");
+    method_decision("view_methods", methods, None);
+    method_decision("array_methods", arrays, None);
+    let before = methods.replace("    mid.reverse()", "    a.reverse()\n    mid.reverse()");
+    method_decision("before_reverse", &before, Some(":22:5\tE0601"));
+    let between = arrays.replace("    tail.swap", "    b.reverse()\n    tail.swap");
+    method_decision("before_swap", &between, Some(":52:5\tE0601"));
+    let after = arrays.replace("mid.fill(0)", "mid.fill(0)\n    f.reverse()");
+    assert_ne!(after, arrays);
+    method_decision("after_fill", &after, None);
+    let argument = methods.replace("mid.reverse()", "mid.swap({ a.reverse(); 0 }, 1)");
+    method_decision("during_swap", &argument, Some(":22:16\tE0601"));
+}
+
+#[test]
+fn view_methods_keep_the_search_key_live() {
+    let source = r#"fn main() {
+    var a = ["x", "y"]
+    var s = String.from("a")
+    const key = s.as_str()
+    a.reverse()
+    println("{a[..].contains(key)}")
+    s.clear()
+}
+"#;
+    method_decision("search_after", source, None);
+    let conflict = source.replace("    println", "    s.clear()\n    println");
+    method_decision("search_range", &conflict, Some(":6:5\tE0601"));
+    method_decision("search_whole", &conflict.replace("a[..]", "a"), Some(":6:5\tE0601"));
+}
+
+#[test]
+fn view_methods_respect_the_grant_stack() {
+    let prefix = "var a = [1,2,3]; mut ref m = a[..]; var b = [4,5,6]; mut ref n = b[..]";
+    let nested = format!("fn main() {{ {prefix}; n.reverse(); b.reverse(); m.reverse() }}\n");
+    method_decision("nested_methods", &nested, None);
+    let crossing = format!("fn main() {{ {prefix}; m.reverse(); a.reverse(); n.reverse() }}\n");
+    let branch = "fn main() { var a = [4,5]; mut ref m = a[..]; if true { m.reverse(); a.reverse() } }\n";
+    let live = branch.replace("a.reverse()", "a.reverse(); m.swap(0,1)");
+    let twice =
+        "fn main() { const f: fn() = () => { var a = [1,2]; mut ref m = a[..]; m.reverse() }; f(); f() }\n";
+    let cleanup =
+        "fn main() { var a = [1,2]; defer { mut ref m = a[..]; m.reverse() }; if a[0] == 2 { return } }\n";
+    for (name, source, reason) in [
+        ("crossing_methods", crossing.as_str(), "crossing mutable slice"),
+        ("branch_methods", branch, "outside its binding block"),
+        ("branch_live", live.as_str(), "outside its binding block"),
+        ("closure_methods", twice, "bound in a closure or defer"),
+        ("cleanup_methods", cleanup, "bound in a closure or defer"),
+    ] {
+        let out = pin::run("oc", name, source);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(3), "{name}: {err}");
+        assert!(out.stdout.is_empty() && err.contains(reason), "{name}: {err}");
+    }
+}
+
 /// Slices lent to calls, named, indexed, iterated and passed on.
 /// A slice keeps its whole base borrowed
 /// from where it is made to its last use.

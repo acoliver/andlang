@@ -1,4 +1,4 @@
-// `var` arrays of text in the ownership MIR. Such an array has no slot:
+// `var` arrays of text in the ownership MIR. The views in an array have no slot:
 // it is a set of names (oc_view), one for each element its declaration
 // sets to a view and one for each store in the text. Every name watches
 // static text (the slot `Cx.lit`) from the declaration, and a store binds
@@ -21,13 +21,13 @@ import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.og_facts.{clone_access}
 import self.core_place.{place_in}
-import self.og_graph.{Access, Tree}
-import self.oc_mir.{Op, Dest, Rv, Value}
-import self.oc_build.{Cx, add, owner, deliver}
+import self.og_graph.{Access, Tree, Descriptor, Passing, Returns}
+import self.oc_mir.{Op, Dest, Rv, Value, Arg, Callee}
+import self.oc_build.{Cx, add, owner, deliver, temp, stand}
 import self.oc_args.{static_text}
 import self.oc_flow.{control, is_control}
 import self.oc_index.{index}
-import self.oc_view.{Origin, is_name, names, untrimmed, of_place, check_depth}
+import self.oc_view.{Origin, is_name, names, untrimmed, of_place, check_depth, touch}
 import self.oc_slice.{slice_inert}
 import self.oc_static.{text_slot}
 
@@ -37,6 +37,8 @@ pub struct TextVar {
     pub local: u32
     pub loops: usize
     pub sites: List[(usize, usize)]
+    /// The array storage, distinct from the static strings it holds.
+    pub storage: usize?
 }
 
 /// `var w = ["", s.as_str()]`.
@@ -130,8 +132,55 @@ fn declare(b: Body, mut cx: Cx, u: u32, take given: List[usize]) -> Result[(), S
     for s in sites {
         add(mut cx, Op.Watch(s.1, owner(t)))?
     }
-    cx.arrays.push(TextVar { local: u, loops: cx.loops.len(), sites })
+    var storage: usize? = None
+    if b.locals[u as usize].ty is .Array(_) && sites.is_empty() {
+        const slot = temp(mut cx, Tree.Int(()))
+        add(mut cx, Op.Assign(Dest.Init(owner(slot)), Rv.Use(Value.Lit(Tree.Int(0)))))?
+        storage = Some(slot)
+    }
+    cx.arrays.push(TextVar { local: u, loops: cx.loops.len(), sites, storage })
     Ok(())
+}
+
+/// Reversing an array of static strings changes only their order. A
+/// search reads the same storage, even through a literal range. Neither
+/// operation can install a new view. Leave arrays with stores or borrowed
+/// elements to the text-name model, which has no array slot to lend.
+pub fn array_method(b: Body, mut cx: Cx, name: str, args: [CallArg]) -> Result[Rv?, String] {
+    const reverse = name == "SliceReverse"
+    const k = if reverse && args.len() == 1 {
+        receiver(b, cx, args)
+    } else if name == "SliceContains" && args.len() == 2 && args[0] is .Borrow(y) {
+        ref x = b.exprs.get(y)
+        if x.kind is .Slice(base, _, _, _) && slice_inert(b, y) && place_in(b, base) is Some(p) && p.path.is_empty() && p.root is .Local(u) {
+            text_var(cx, u)
+        } else {
+            receiver(b, cx, args)
+        }
+    } else {
+        None
+    }
+    const slot = match k {
+        Some(i) => match cx.arrays[i].storage {
+            Some(t) => t,
+            None => return Ok(None),
+        },
+        None => return Ok(None),
+    }
+    if !reverse {
+        if args[1] is .Borrow(needle) && names(b, needle) is Some(v) {
+            touch(b, mut cx, v)?
+        } else if !(args[1] is .Borrow(z) && static_text(b, z)) {
+            return Err("oc: a computed search key for a text array (not yet)".to_string())
+        }
+    }
+    var ps = List[(Passing, Tree[()])].new()
+    ps.push((if reverse { Passing.ByMut } else { Passing.ByBorrow }, Tree.Int(())))
+    const result = if reverse { Tree.Unit(()) } else { Tree.Int(()) }
+    const f = stand(mut cx, Descriptor { params: ps, returns: Returns.Owned(result), locals: List.new() })
+    var inputs = List[Arg].new()
+    inputs.push(Arg.Lend(owner(slot)))
+    Ok(Some(Rv.Call(Callee.Stand(f), inputs)))
 }
 
 /// Whether a call with `args` is lent local `u` whole as its `mut` receiver.
