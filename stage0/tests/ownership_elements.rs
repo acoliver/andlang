@@ -9,6 +9,46 @@ mod fixtures;
 pub mod pin;
 use pin::{pin, run, Pin::*};
 
+/// Writing in the index is legal until a later use keeps the view live.
+#[test]
+fn returned_array_element_index() {
+    let original = include_str!("../../tests/run/array/views_and_parts.and");
+    let write = original.replace("const a =", "var a =").replace("{pick()[2]}", "{pick()[{ a[1] = 3; 2 }]}");
+    for (name, source) in [("array_result", original), ("index_after_use", write.as_str())] {
+        let out = run("oc-check", name, source);
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(out.status.code(), Some(0), "{text}");
+        assert!(text.lines().last().unwrap().starts_with("GATE3\taccept\t"), "{text}");
+    }
+    let conflict = write.replace("    var pair =", "    println(\"{mid[0]}\")\n    var pair =");
+    let out = run("oc-check", "index_before_use", &conflict);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{text}");
+    let row = text.lines().last().unwrap();
+    assert!(row.starts_with("GATE3\treject\tPC ") && row.ends_with(":26:92\tE0603"), "{text}");
+}
+
+#[test]
+fn returned_array_element_order() {
+    let source = r#"fn make(mut a: [i64; 1]) -> [i64; 1] { a[0] = 2; [2] }
+fn pos(mut a: [i64; 1]) -> usize { a[0] = 3; 0 }
+fn main() {
+    var a = [1]
+    const v = make(mut a)[pos(mut a)]
+    println("{v}")
+}
+"#;
+    let out = run("oc-mir", "array_index_order", source);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{text}");
+    let main = text.split_once("fn 2 main").unwrap().1;
+    let calls: Vec<_> = main.lines().filter_map(|line| line.split_once(" = call ")).collect();
+    assert_eq!(calls.len(), 2, "{main}");
+    assert!(calls[0].1.starts_with("f0(") && calls[1].1.starts_with("f1("), "{main}");
+    let after = main.split_once(calls[1].1).unwrap().1;
+    assert!(after.contains(&format!(" = copy {}", calls[0].0.trim())), "{main}");
+}
+
 /// An element, a `for` binding or a pattern binding of an element, lent
 /// to a function taking the element whole, copied, or matched. The list
 /// stays borrowed while the element is used.
