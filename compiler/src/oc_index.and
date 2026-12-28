@@ -222,9 +222,9 @@ pub fn element_read(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) -> 
     read_element(g, src, mut cx, take a, ty)
 }
 
-/// `f(..)[i]`, a copy element of the list a call returns: the call's own
-/// value is evaluated into a fresh temporary, then the index, and the
-/// element is read from that temporary's list leaf as from a local's.
+/// `f(..)[i]` copies an element of a returned list or owned array. Evaluate
+/// the call into its own temporary before the index, then read the same
+/// single leaf that would represent a local collection.
 pub fn call_element(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[Rv?, String] {
     ref x = b.exprs.get(e)
     const (base, i) = match x.kind {
@@ -232,7 +232,8 @@ pub fn call_element(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) 
         _ => return Ok(None),
     }
     ref y = b.exprs.get(base)
-    if !(y.kind is .Call(_, _)) || y.ty is .Ref(_) || g.list_elem(y.ty) is None || !g.ir_is_copy(src, x.ty) {
+    const owned_array = y.ty is .Array(_) && !g.is_scoped_in(src, y.ty) && !g.bw_scoped(src, y.ty)
+    if !(y.kind is .Call(_, _)) || y.ty is .Ref(_) || (g.list_elem(y.ty) is None && !owned_array) || !g.ir_is_copy(src, x.ty) {
         return Ok(None)
     }
     const t = evaluated(g, src, b, mut cx, base)?
