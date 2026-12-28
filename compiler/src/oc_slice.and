@@ -22,11 +22,11 @@ import self.og_graph.{Tree, Access, Mode, Passing}
 import self.og_types.{shape, scoped_kind}
 import self.og_facts.{clone_access}
 import self.oc_scoped.{part_access}
-import self.oc_mir.{Arg, Dest, held}
+import self.oc_mir.{Arg, Dest, Rv, Value, held}
 import self.oc_build.{Cx, deliver, owner, temp, view_part}
 import self.oc_args.{Pend, evaluated, hold_operand, hold_parent, static_text, through_call, viewed}
 import self.oc_view.{Origin, names, touch, lend}
-import self.oc_index.{is_indexed, literal_indices, indexed}
+import self.oc_index.{is_indexed, literal_indices, indexed, index}
 import self.oc_match.{shared_access}
 import self.oc_static.{text_slot}
 import self.oc_payload.{payload}
@@ -120,6 +120,22 @@ pub fn slice_lent(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mu
     }
     bounds(g, src, b, mut cx, lo, hi)?
     Ok(take held)
+}
+
+/// A scalar read `xs[lo..hi][i]`. Keep the slice's loan through the
+/// index and copy. `finish` releases any new holds before the store.
+pub fn slice_element(g: Globals, src: Sources, b: Body, mut cx: Cx, slice: Id[Expr], i: Id[Expr]) -> Result[Rv, String] {
+    var ps = List[(Passing, Tree[()])].new()
+    var earlier = List[Pend].new()
+    var loan = slice_lent(g, src, b, mut cx, slice, mut ps, mut earlier)?
+    const a = match take loan {
+        .Lend(a, .Shared) => held(hold_operand(mut cx, mut earlier, take a)?, List.new()),
+        .Ready(.Held(h)) => held(h, List.new()),
+        .Ready(.Lend(a)) => a,
+        _ => return Err("oc: indexing a slice without a shared loan (not yet)".to_string()),
+    }
+    index(g, src, b, mut cx, i)?
+    Ok(Rv.Use(Value.Copy(a)))
 }
 
 /// The caller already protects the base. Bounds have effects even when

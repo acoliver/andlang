@@ -529,6 +529,15 @@ pub fn mentioned(b: Body, blk: Id[Block], next: usize, u: u32) -> bool {
 /// must be literal: they would run inside the hold.
 fn slice_name(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, base: Id[Expr], lo: Id[Expr]?, hi: Id[Expr]?) -> Result[(), String] {
     ref y = b.exprs.get(base)
+    // `xs[..][lo..hi]` has no inner bounds. A direct place can be
+    // held and watched as for `xs[lo..hi]`. A projection through a
+    // binding alias may also need its parent held during the bounds.
+    if y.ty is .Slice(_) && y.kind is .Slice(inner, None, None, _) && place_in(b, inner) is Some(p) {
+        if p.root is .Local(r) && cx.aliases[r as usize] is Some(_) && !cx.stills[r as usize] {
+            return Err("oc: naming a subslice through a binding alias (not yet)".to_string())
+        }
+        return slice_name(g, src, b, mut cx, u, inner, lo, hi)
+    }
     if names(b, base) is Some(_) {
         if !(y.kind is .Local(_)) {
             return Err("oc: a name for a slice of a view of this kind (not yet)".to_string())

@@ -266,3 +266,63 @@ fn main() {
         pin(name, &source, expected);
     }
 }
+
+/// The candidate must report an ownership decision, not just a refusal
+/// or a failure of the source checker.
+fn slice_decision(name: &str, source: &str, conflict: Option<&str>) {
+    let out = pin::run("oc-check", name, source);
+    let text = String::from_utf8_lossy(&out.stdout);
+    let last = text.lines().last().unwrap_or_default();
+    let err = String::from_utf8_lossy(&out.stderr);
+    if let Some(site) = conflict {
+        assert_eq!(out.status.code(), Some(1), "{name}: {text}{err}");
+        assert!(last.starts_with("GATE3\treject\tPC ") && last.ends_with(site), "{name}: {text}");
+    } else {
+        assert_eq!(out.status.code(), Some(0), "{name}: {text}{err}");
+        assert!(last.starts_with("GATE3\taccept\t"), "{name}: {text}");
+    }
+}
+
+#[test]
+fn temporary_slice_consumers() {
+    let indexed = include_str!("../../tests/run/ref/disjoint_field_during_indexed_slice_from_reference.and");
+    let sub = include_str!("../../tests/run/ref/disjoint_field_during_subview_bounds_from_reference.and");
+    let both = include_str!("../../tests/run/ref/disjoint_field_during_slice_consumers.and");
+    for (name, source, sibling, backing, site) in [
+        ("indexed", indexed, "data.right", "data.left", ":9:31\tE0601"),
+        ("sub", sub, "data.right", "data.left", ":9:33\tE0601"),
+        ("both", both, "data.other", "data.values", ":11:34\tE0601"),
+    ] {
+        slice_decision(name, source, None);
+        let bad = source.replacen(sibling, backing, 1);
+        slice_decision(&format!("{name}_conflict"), &bad, Some(site));
+    }
+    let later = sub.replace("    println", "    data.left = [44, 55]\n    println");
+    slice_decision("sub_live", &later, Some(":10:17\tE0603"));
+}
+
+/// Both bounds run under the loan, before the index. A scalar copy
+/// ends that loan before the next write, even if the copy is still live.
+#[test]
+fn scalar_index_of_temporary_slice() {
+    let source = r#"fn eat(take values: List[i64]) -> usize { 0 }
+fn grow(mut values: List[i64]) -> usize { values.push(3); 0 }
+fn main() {
+    var values = List[i64].new()
+    values.push(10)
+    const n = EXPR
+    values.push(12)
+    println("{n}")
+}
+"#;
+    for (name, expr, conflict) in [
+        ("after", "values[0..values.len()][0]", None),
+        ("shared", "values[..][values.len() - 1]", None),
+        ("lower", "values[grow(mut values)..][0]", Some(":6:22\tE0601")),
+        ("upper", "values[..grow(mut values)][0]", Some(":6:24\tE0601")),
+        ("index_grow", "values[..][grow(mut values)]", Some(":6:26\tE0601")),
+        ("index_move", "values[..][eat(take values)]", Some(":6:26\tE0603")),
+    ] {
+        slice_decision(name, &source.replace("EXPR", expr), conflict);
+    }
+}
