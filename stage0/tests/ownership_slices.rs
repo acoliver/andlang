@@ -326,3 +326,27 @@ fn main() {
         slice_decision(name, &source.replace("EXPR", expr), conflict);
     }
 }
+
+#[test]
+fn slice_bound_evaluation_order() {
+    let source = r#"fn size(xs: [i64]) -> usize { xs.len() }
+fn eat(take ys: List[i64]) -> usize { 0 }
+fn main() {
+    var xs = List[i64].new()
+    xs.push(10)
+    var ys = List[i64].new()
+    ys.push(20)
+    const n = EXPR
+}
+"#;
+    for (name, expr, conflict) in [
+        ("lower_before_upper", "xs[size(ys[..]) - 1..eat(take ys) + 1][0]", None),
+        ("upper_before_index", "xs[..size(ys[..])][eat(take ys)]", None),
+        ("lower_before_index", "xs[size(ys[..]) - 1..][eat(take ys)]", None),
+        ("lower_move_before_upper_read", "xs[eat(take ys)..size(ys[..])][0]", Some(":8:32\tE0505")),
+        ("upper_move_before_index_read", "xs[..eat(take ys)][size(ys[..]) - 1]", Some(":8:34\tE0505")),
+        ("lower_move_before_index_read", "xs[eat(take ys)..][size(ys[..]) - 1]", Some(":8:34\tE0505")),
+    ] {
+        slice_decision(name, &source.replace("EXPR", expr), conflict);
+    }
+}
