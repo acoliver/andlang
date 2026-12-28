@@ -14,6 +14,11 @@ impl Globals {
             Some(.Const(i)) => self.eval_const(src, i as usize),
             Some(.Static(i)) => self.eval_static(src, i as usize),
             Some(.Struct(_)) | Some(.Enum(_)) => return Err(Stop.NotPorted("a type used as a constant value", id.span)),
+            // An item shadows the prelude. Otherwise the expected Option
+            // supplies the instance for its nullary constructor.
+            None if id.name.as_str() == "None" && want is .Enum(e) && self.enums[e as usize].generic is Some((.Option, _)) => {
+                return self.variant_value(src, file, e, id, List.new())
+            },
             None => {
                 // A constant is checked on its own: no local is in scope.
                 match self.suggest(id.name.as_str(), false) {
