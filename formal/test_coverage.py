@@ -4,6 +4,8 @@ Scanner tests read real sources and mutate them in memory. Omission
 tests use a small synthetic git repository, so each mutation has one
 cause and nothing in the checkout is written.
 """
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 import json
 import os
 from pathlib import Path
@@ -472,6 +474,39 @@ class Omissions(unittest.TestCase):
     def assert_drift(self, message):
         with self.assertRaisesRegex(ValueError, message):
             self.check()
+
+    def require_all(self, invalidation_target):
+        path = "theories/OriginsAssumptions.v"
+        members = {"origin_safety": "Origins.originSafety",
+                   "invalidation_exact": invalidation_target}
+        output, errors = StringIO(), StringIO()
+        # The synthetic tree has no pilot report. Use its unaudited source.
+        with patch.object(port, "FORMAL", self.tree.root), \
+                patch.object(port, "REPORT", "theories/Origins.v"), \
+                patch.dict(port.MAP, clear=True), patch.dict(port.DIRECT, clear=True), \
+                patch.dict(port.GROUPS, {path: {"audited": members}}, clear=True), \
+                redirect_stdout(output), redirect_stderr(errors):
+            status = port.main(["--require-all", "--pending"])
+            records = port.audit_records(self.tree.root, port.manifest(self.tree.root))
+        self.assertEqual(errors.getvalue(), "")
+        missing = [(r["source_path"], r["audit_command"], r["member"])
+                   for r in records if r["status"] == "unmapped"]
+        return status, missing, output.getvalue().splitlines()
+
+    def test_require_all_rejects_one_missing_member(self):
+        status, missing, lines = self.require_all(None)
+        self.assertEqual(status, 1)
+        self.assertEqual(missing, [
+            ("theories/OriginsAssumptions.v", "audited", "invalidation_exact")])
+        self.assertIn("0 mapped Print Assumptions commands including aliases, 1 pending", lines)
+        self.assertIn("1 mapped audit members, 1 unmapped", lines)
+        self.assertIn("theories/OriginsAssumptions.v audited", lines)
+
+    def test_require_all_accepts_complete_mapping(self):
+        status, missing, lines = self.require_all("Origins.invalidationExact")
+        self.assertEqual((status, missing), (0, []))
+        self.assertIn("1 mapped Print Assumptions commands including aliases, 0 pending", lines)
+        self.assertIn("2 mapped audit members, 0 unmapped", lines)
 
     def test_stable_across_rewrite_build_products_and_commit(self):
         first = self.tree.baseline.read_bytes()

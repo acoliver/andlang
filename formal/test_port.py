@@ -4,7 +4,6 @@ from io import StringIO
 import os
 from pathlib import Path
 import subprocess
-import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -272,17 +271,6 @@ class Inventory(unittest.TestCase):
         self.assertEqual(status["invalidation_exact"], ("unmapped", []))
         self.assertEqual(status["origin_safety"],
                          ("mapped-audit", ["Origins.originSafety"]))
-
-    def test_require_all_reports_actual_source_gaps(self):
-        result = subprocess.run(
-            [sys.executable, str(Path(port.__file__).resolve()), "--require-all"],
-            cwd=Path(port.__file__).resolve().parent.parent,
-            capture_output=True, text=True, check=False)
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("pending", result.stdout)
-        self.assertIn("unmapped", result.stdout)
-        self.assertNotIn("unused mapping", result.stderr)
-        self.assertNotIn("Traceback", result.stderr)
 
     def test_ghost_mapping(self):
         with patch.dict(port.MAP, {"nobody_audits_this": "Core0.core0_safety"}):
