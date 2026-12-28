@@ -19,7 +19,7 @@
 import self.og_let.{moved_binding}
 import self.types.{Ty}
 import self.ast.{ParamMode}
-import self.ir.{Place, Proj, Root}
+import self.ir.{Place, Proj, Root, Local}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Tree, Field, Passing, Descriptor, Returns, Access, Mode, Origins, Place as GPlace}
@@ -463,12 +463,21 @@ pub fn descriptor(g: Globals, src: Sources, i: usize, b: Body) -> Result[Descrip
     described(g, src, i, b, false)
 }
 
-/// The MIR also names slices, and fills pattern slots from its own
-/// declarations (oc_emit), not the old lowering's `moved_binding` scan.
-/// An array of `str`. The MIR keeps it only to iterate it, as a name
-/// for a view of its elements (oc_each.name_texts); it has no slot.
+/// An empty text array has no element that could carry a borrow. Its
+/// operand still needs a name while it is being evaluated (oc_texts).
+pub fn empty_texts(g: Globals, t: Ty) -> bool {
+    t is .Array(a) && g.tables.arrays[a as usize] is (.Str, 0)
+}
+
+/// Iteration yields text even if there are no elements (oc_each).
 pub fn text_array(g: Globals, t: Ty) -> bool {
     t is .Array(a) && g.tables.arrays[a as usize].0 is .Str
+}
+
+/// An empty `const` can store the leaf returned by a call. Keep `var`
+/// arrays on the named path that checks element stores (oc_texts).
+pub fn named_text_array(g: Globals, l: Local) -> bool {
+    text_array(g, l.ty) && !(l.kind is .Const && empty_texts(g, l.ty))
 }
 
 /// Whether type `t` has no value: `Never`, or a tuple with such a part.
@@ -490,10 +499,13 @@ fn valueless(g: Globals, t: Ty) -> bool {
 /// own (og_frozen), or refused.
 fn local_shape(g: Globals, src: Sources, b: Body, k: usize, mir: bool) -> Result[Tree[()], String] {
     ref l = b.locals[k]
-    const named = l.ty is .Str || (mir && (l.ty is .Slice(_) || text_array(g, l.ty)))
+    const named = l.ty is .Str || (mir && (l.ty is .Slice(_) || named_text_array(g, l)))
     const binding = if mir { mir_binding(b, k) } else { is_view(g, src, b, k as! u32) }
     if named || l.ty is .Fn(_) || l.ty is .Ref(_) || binding || held(g, l.ty) || (mir && valueless(g, l.ty)) {
         return Ok(Tree.Unit(()))
+    }
+    if mir && l.kind is .Const && empty_texts(g, l.ty) {
+        return Ok(Tree.Int(()))
     }
     // A fixed scoped struct local (oc_fixlocal); oc_hand refuses any
     // other before this is reached.
@@ -667,6 +679,11 @@ fn held(g: Globals, t: Ty) -> bool {
 /// which the callee's ReturnView and the caller's binding are checked
 /// against like a shared one. The old lowering keeps refusing it.
 pub fn mir_result(g: Globals, src: Sources, t: Ty, method: bool) -> Result[Returns, String] {
+    // Only MIR builds the operand's watch. Calls with possible origins
+    // still refuse in oc_hand.owned_call.
+    if empty_texts(g, t) {
+        return Ok(Returns.Owned(Tree.Int(())))
+    }
     if t is .Ref(r) {
         const (inner, mutable) = g.tables.refs[r as usize]
         if mutable {

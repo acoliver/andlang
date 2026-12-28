@@ -23,6 +23,9 @@ fn og(file: &Path) -> Output {
         .unwrap()
 }
 
+#[path = "ownership_graph/empty_repeat.rs"]
+mod empty_repeat;
+
 /// The final read can be many statements away, or delayed until unwind.
 /// A write immediately after the last ordinary read is legal.
 #[test]

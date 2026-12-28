@@ -36,7 +36,7 @@ import self.og_graph.{Tree, Field, Access}
 import self.og_facts.{clone_access}
 import self.og_views_ok.{origin_indices}
 import self.oc_view.{untrimmed}
-import self.og_types.{signature, scoped_kind, scoped_shape}
+import self.og_types.{signature, scoped_kind, scoped_shape, empty_texts}
 import self.og_slots.{fixed_const, scoped_slot}
 import self.og_values.{scoped_value, default_value, put}
 import self.og_scoped.{str_scoped}
@@ -77,7 +77,10 @@ pub fn owned_call(g: Globals, src: Sources, callee: usize) -> Result[(), String]
     if returns_scoped(g, src, callee) {
         return Err("oc: a scoped call result (not yet)".to_string())
     }
-    if g.is_scoped_in(src, g.sigs[callee].ret) {
+    // Even an empty text array can borrow by signature. Limit this
+    // path to parameterless calls, which cannot have argument origins.
+    ref sig = g.sigs[callee]
+    if g.is_scoped_in(src, sig.ret) && !(sig.params.is_empty() && empty_texts(g, sig.ret)) {
         return Err("oc: a call whose result borrows (not yet)".to_string())
     }
     Ok(())

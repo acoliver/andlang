@@ -846,6 +846,9 @@ fn main() {}
     );
 }
 
+#[path = "ownership_check/empty_repeat.rs"]
+mod empty_repeat;
+
 #[path = "ownership_check/jump_order.rs"]
 mod jump_order;
 

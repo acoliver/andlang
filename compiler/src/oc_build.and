@@ -27,7 +27,7 @@ import self.globals.{Globals, Sources}
 import self.core_place.{place_in}
 import self.core_lower.{kind_name}
 import self.og_graph.{Tree, Access, Mode, Passing, Descriptor, Returns, Field, Place as GPlace}
-import self.og_types.{shape, stored_access, ref_lead, project, text_array, scoped_kind}
+import self.og_types.{shape, stored_access, ref_lead, project, named_text_array, empty_texts, scoped_kind}
 import self.og_slots.{fixed_const, named_kind}
 import self.oc_statval.{static_value}
 import self.oc_fixed.{fixed_view, fixed_test}
@@ -63,7 +63,7 @@ import self.oc_mutref.{mut_place, through}
 import self.oc_each.{name_texts}
 import self.oc_assign.{assign, compound}
 import self.oc_dead.{cut_short, stops_stmt}
-import self.oc_texts.{TextVar, declare_texts, new_texts, declare_list, bind_element, text_element, text_len}
+import self.oc_texts.{TextVar, empty_repeat, declare_texts, new_texts, declare_list, bind_element, text_element, text_len}
 import self.oc_call.{call}
 import self.oc_taken.{open_view, taken_scoped}
 import self.oc_args.{Consumer, arguments, hold, through_call, sliced_call, scalar_literal, owned_part}
@@ -162,6 +162,8 @@ pub struct Cx {
     pub narrowed: List[(u32, bool)]
     /// The `var` text arrays declared so far (oc_texts).
     pub arrays: List[TextVar]
+    /// The zero-count text operand being built: its name and scope depth.
+    pub repeat_view: (usize, usize)?
     /// Holds of views declared as a collapsed leaf (og_types.leaf_result):
     /// every part read through one is that leaf.
     pub leafy: List[usize]
@@ -375,7 +377,7 @@ fn expr_stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Resu
 fn let_stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, init: Id[Expr]?) -> Result[(), String] {
     cx.depths[u as usize] = cx.scopes.len()
     const t = b.locals[u as usize].ty
-    if text_array(g, t) {
+    if named_text_array(g, b.locals[u as usize]) {
         return if b.locals[u as usize].kind is .Var { declare_texts(g, src, b, mut cx, u, init) } else { name_texts(g, src, b, mut cx, u, init) }
     } else if t is .Str || t is .Slice(_) {
         if !is_name(b, u) {
@@ -475,7 +477,7 @@ pub fn place_access(g: Globals, src: Sources, b: Body, cx: Cx, p: Place) -> Resu
         if named_local(cx, u) is Some(_) {
             return Err("oc: a name for a scoped call result, used other than by a test or pattern (not yet)".to_string())
         }
-        if text_array(g, l.ty) || l.kind is .Ref(_) || (l.pattern && (cx.depths[u as usize] == 0 || cx.aliases[u as usize] is Some(_))) {
+        if named_text_array(g, l) || l.kind is .Ref(_) || (l.pattern && (cx.depths[u as usize] == 0 || cx.aliases[u as usize] is Some(_))) {
             return Err("oc: a pattern or `ref` alias, or a text array, used as its own storage".to_string())
         }
         if l.ty is .Ref(r) {
@@ -554,6 +556,12 @@ fn deliver_at(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take d
     }
     if is_control(x.kind) {
         return control(g, src, b, mut cx, e, take dest)
+    }
+    if x.kind is .Repeat(y, 0) && empty_texts(g, x.ty) {
+        return empty_repeat(g, src, b, mut cx, y, take dest)
+    }
+    if x.kind is .Array(es) && es.is_empty() && empty_texts(g, x.ty) {
+        return add(mut cx, Op.Assign(take dest, Rv.Use(Value.Lit(Tree.Int(0)))))
     }
     // A discarded value's views hold until its last part is built.
     if dest is .Discard && is_temp(g, src, b, e) && !static_value(g, src, b, e) {

@@ -22,7 +22,7 @@ import self.ast.{ParamMode}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Tree, Access, Passing, Descriptor, Returns, Mode, Origins}
-import self.og_types.{shape, text_array}
+import self.og_types.{shape, text_array, empty_texts}
 import self.og_facts.{clone_access, clone_ty}
 import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, Region, held, held_of, Site}
 import self.oc_build.{Cx, Loop, temp, temp_of, owner, stand, place_access, add, synth, deliver}
@@ -218,6 +218,16 @@ fn text_elements(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u3
     if p.root is .Local(u) {
         if text_var(cx, u) is Some(_) {
             return Err("oc: a `var` text array iterated (not yet)".to_string())
+        }
+        // Even the exhaustion test reads the array. An empty `const`
+        // has its own slot and may already have been moved.
+        ref local = b.locals[u as usize]
+        if local.kind is .Const && empty_texts(g, local.ty) {
+            const (a, _) = place_access(g, src, b, cx, p)?
+            var kept = List[usize].new()
+            keep(mut cx, a, mut kept)?
+            element_name(mut cx, v as usize)
+            return iterate(g, src, b, mut cx, id, None, v, take a, Tree.Int(()), Binding.Text, kept[..], body)
         }
         if granted(cx, u as usize) is Some(h) {
             grant_name(mut cx, v as usize, h)
