@@ -630,3 +630,96 @@ fn main() {
         assert!(matches!(pin::verdict(name, &out), "refused" | "false"), "{name}");
     }
 }
+
+const LENT_VIEW: &str = include_str!("../../tests/run/array/view_lent_as_mut.and");
+
+#[test]
+fn lent_view_writes_through_the_backing_array() {
+    let out = pin::run("oc-mir", "lent_view_mir", LENT_VIEW);
+    let mir = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{mir}");
+    let (set, main) = mir.split_once("fn 1 main").unwrap();
+    assert!(set.contains("p0 = move "), "{set}");
+    // Only the borrowed integer argument gets a fresh slot. The mutable
+    // argument must lend the array that both names read after the call.
+    let mut rest = main;
+    for step in [
+        "watch n1 s0",
+        "touch n1",
+        "end n1",
+        "hold #0 exclusive s0",
+        "call f0(held #0,",
+        "release #0",
+        "watch n1 s0",
+        "copy s0",
+        "touch n1",
+        "end n1",
+        "copy s0",
+    ] {
+        rest = rest.split_once(step).unwrap_or_else(|| panic!("missing {step} in {rest}")).1;
+    }
+}
+
+#[test]
+fn lent_view_keeps_other_borrows_and_resumes_its_own() {
+    let call = "    set(mut s, 9)";
+    let insert = |line: &str| LENT_VIEW.replace(call, &format!("{call}\n    {line}"));
+    let after = format!("{}    a.reverse()\n}}\n", LENT_VIEW.trim_end().strip_suffix('}').unwrap());
+    let twice = insert("set(mut s, 8)");
+    for (name, source) in [("lent_original", LENT_VIEW), ("lent_after", &after), ("lent_twice", &twice)] {
+        let out = pin::run("oc-check", name, source);
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(out.status.code(), Some(0), "{name}: {text}");
+        assert!(text.lines().last().unwrap().starts_with("GATE3\taccept\t"), "{name}: {text}");
+    }
+    let alias = LENT_VIEW.replace(call, &format!("    const t = s\n{call}\n    println(\"{{t[0]}}\")"));
+    let before = LENT_VIEW.replace(call, &format!("    a[0] = 7\n{call}"));
+    let during = LENT_VIEW.replace("mut s, 9", "mut s, { a.reverse(); 9 }");
+    for (name, source, site) in [
+        ("lent_before", before, ":13:12\tE0603"),
+        ("lent_alias", alias, ":14:5\tE0601"),
+        ("lent_argument", during, ":13:18\tE0601"),
+        ("lent_reverse", insert("a.reverse()"), ":14:5\tE0601"),
+        ("lent_element", insert("a[0] = 7"), ":14:12\tE0603"),
+        ("lent_replace", insert("a = [2, 3]"), ":14:9\tE0603"),
+    ] {
+        let out = pin::run("oc-check", name, &source);
+        let text = String::from_utf8_lossy(&out.stdout);
+        let last = text.lines().last().unwrap_or_default();
+        assert_eq!(out.status.code(), Some(1), "{name}: {text}");
+        assert!(last.starts_with("GATE3\treject\tPC ") && last.ends_with(site), "{name}: {text}");
+    }
+}
+
+#[test]
+fn lent_view_protects_projections_and_argument_sources() {
+    let project = "fn set(mut s: [i64]) { s[0] = 4 }\nfn main() {\n    var a = [1, 2]\n    var s = a[..]\n    const t = s[{ set(mut s); 0usize }..]\n    println(\"{t[0]}\")\n}\n";
+    let high = project.replace("{ set(mut s); 0usize }..", "..{ set(mut s); 1usize }");
+    let index = project.replace("}..]", "}]").replace("{t[0]}", "{t}");
+    let earlier = "fn set(x: i64, mut s: [i64]) { s[0] = x }\nfn main() {\n    var a = [1, 2]\n    var s = a[..]\n    ref r = a[0]\n    set(r, mut s)\n}\n";
+    let later =
+        earlier.replace("x: i64, mut s: [i64]", "mut s: [i64], x: i64").replace("r, mut s", "mut s, r");
+    for (name, source, site) in [
+        ("lent_low", project, ":5:19\tE0601"),
+        ("lent_high", &high, ":5:21\tE0601"),
+        ("lent_index", &index, ":5:19\tE0601"),
+        ("lent_later", &later, ":6:5\tE0601"),
+    ] {
+        let out = pin::run("oc-check", name, source);
+        let text = String::from_utf8_lossy(&out.stdout);
+        let last = text.lines().last().unwrap_or_default();
+        assert_eq!(out.status.code(), Some(1), "{name}: {text}");
+        assert!(last.starts_with("GATE3\treject\tPC ") && last.ends_with(site), "{name}: {text}");
+    }
+    // A preceding argument can lose its source when copied to a temporary.
+    // Either refuse the call or diagnose it. A separate copy is legal.
+    let out = pin::run("oc", "lent_earlier", earlier);
+    assert_ne!(pin::verdict("lent_earlier", &out), "true");
+    let copied = earlier.replace("set(r, mut s)", "const c = r\n    set(c, mut s)");
+    let read = project.replace("set(mut s); 0usize", "a.len() - 1");
+    let sole = project.replace("const t = s[{ set(mut s); 0usize }..]", "set(mut s)\n    const t = s[..]");
+    for (name, source) in [("lent_copied", copied), ("lent_read", read), ("lent_sole", sole)] {
+        let out = pin::run("oc", name, &source);
+        assert_eq!(pin::verdict(name, &out), "true", "{name}");
+    }
+}

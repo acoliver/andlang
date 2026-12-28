@@ -12,12 +12,12 @@ import self.globals.{Globals, Sources}
 import self.og_graph.{Tree, Mode, Passing, Access}
 import self.og_facts.{clone_access}
 import self.oc_index.{is_indexed, indexed}
-import self.oc_slice.{bounds, literal}
-import self.oc_build.{Cx, place_access, release_to}
-import self.oc_args.{Consumer, Pend, hold}
+import self.oc_slice.{bounds, literal, slice_access}
+import self.oc_build.{Cx, place_access, release_to, add}
+import self.oc_args.{Consumer, Pend, hold, literal_arg}
 import self.core_place.{place_in}
-import self.oc_mir.{held}
-import self.oc_view.{grant_name, granted}
+import self.oc_mir.{held, Op}
+import self.oc_view.{Origin, grant_name, granted}
 
 /// Whether local `u` is a slice parameter passed `mut`.
 pub fn mut_slice(b: Body, u: u32) -> bool {
@@ -95,11 +95,77 @@ fn direct_method(b: Body, cx: Cx, e: Id[Expr]) -> bool {
     bl.tail is Some(t) && t.index() == e.index()
 }
 
+/// The variable holds a view, not storage for its elements. The only
+/// non-dynamic slice variables here are single-origin ranges (oc_var).
+fn variable(b: Body, a: CallArg) -> u32? {
+    if a is .Mut(p, _) && p.path.is_empty() && p.root is .Local(u) {
+        ref l = b.locals[u as usize]
+        if l.kind is .Var && l.ty is .Slice(_) {
+            return Some(u)
+        }
+    }
+    None
+}
+
+pub fn lent_variable(b: Body, args: [CallArg]) -> bool {
+    for a in args {
+        if variable(b, a) is Some(_) {
+            return true
+        }
+    }
+    false
+}
+
+/// The touch in slice_access ends the old watch before the exclusive
+/// loan. After the call the name watches the same array again. Other
+/// names retain their own watches throughout, including copies of it.
+pub fn watch_again(b: Body, mut cx: Cx, args: [CallArg]) -> Result[(), String] {
+    for a in args {
+        if variable(b, a) is Some(u) {
+            const k = u as usize
+            if cx.origins[k][0] is .Place(acc) {
+                add(mut cx, Op.Watch(k, clone_access(acc)))?
+            } else {
+                return Err("oc: a mutable slice variable without an owned array".to_string())
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A computed index or bound can lend the very variable being read.
+/// Keep an independent hold across it, since lending ends the watch.
+pub fn protect_variable(b: Body, mut cx: Cx, u: u32) -> Result[(), String] {
+    ref l = b.locals[u as usize]
+    if l.kind is .Var && l.ty is .Slice(_) {
+        const (a, _) = slice_access(b, mut cx, u)?
+        hold(mut cx, Mode.Shared, take a, false)?;
+    }
+    Ok(())
+}
+
+/// Earlier arguments may already have been copied into temporaries.
+/// Until their source accesses are tracked, allow only independent
+/// scalar storage, literals, and other loans checked at the call.
+fn independent(b: Body, a: CallArg) -> bool {
+    const y = match a {
+        .Borrow(v) | .Take(v) => v,
+        _ => return variable(b, a) is Some(_),
+    }
+    ref x = b.exprs.get(y)
+    if x.kind is .Local(u) {
+        ref l = b.locals[u as usize]
+        const scalar = l.ty is .Int(_) || l.ty is .Bool || l.ty is .Float(_) || l.ty is .Char
+        return !l.pattern && (l.kind is .Const || l.kind is .Var) && scalar
+    }
+    literal_arg(b, y)
+}
+
 /// Argument `a` where it lends a sequence's elements `mut` as a slice:
-/// `mut p[lo..hi]`, or a `mut` slice parameter passed on. Only a function
+/// `mut p[lo..hi]`, a slice variable, or a `mut` parameter. Only a function
 /// of the graph, whose own body is checked not to replace its view, or a
 /// built-in that works in place may take one.
-pub fn mut_view(g: Globals, src: Sources, b: Body, mut cx: Cx, consumer: Consumer, a: CallArg, mut ps: List[(Passing, Tree[()])]) -> Result[Pend?, String] {
+pub fn mut_view(g: Globals, src: Sources, b: Body, mut cx: Cx, consumer: Consumer, earlier: [CallArg], a: CallArg, mut ps: List[(Passing, Tree[()])]) -> Result[Pend?, String] {
     if consumer is .InPlace && a is .Mut(p, _) && p.path.is_empty() && p.root is .Local(u) && b.mut_views.contains(u) {
         if granted(cx, u as usize) is Some(h) && cx.writers.contains(h) {
             // A newer live loan would keep this one past its last use.
@@ -110,6 +176,19 @@ pub fn mut_view(g: Globals, src: Sources, b: Body, mut cx: Cx, consumer: Consume
             return Ok(Some(Pend.Lend(held(h, List.new()), Mode.Exclusive)))
         }
         return Err("oc: a mutable slice receiver used as a value (not yet)".to_string())
+    }
+    if variable(b, a) is Some(u) {
+        if !(consumer is .Function(f, .Unit) && cx.index[f as usize] is Some(_)) {
+            return Err("oc: a slice variable lent outside a checked unit call (not yet)".to_string())
+        }
+        for prev in earlier {
+            if !independent(b, prev) {
+                return Err("oc: an earlier argument may use a mutable slice's array (not yet)".to_string())
+            }
+        }
+        const (acc, _) = slice_access(b, mut cx, u)?
+        ps.push((Passing.ByMut, Tree.Int(())))
+        return Ok(Some(Pend.Lend(acc, Mode.Exclusive)))
     }
     const whole = match a {
         .Mut(p, _) => whole_view(b, p),

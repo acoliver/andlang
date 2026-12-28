@@ -37,6 +37,8 @@ import self.oc_flow.{break_values}
 /// declares it, so that these are all it may view.
 struct Assigned {
     declared: bool
+    array_range: bool
+    reassigned: bool
     places: List[Access]
     params: List[u32]
     deps: List[u32]
@@ -47,7 +49,7 @@ struct Assigned {
 pub fn plan(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[(), String] {
     var info = List[Assigned].new()
     for _ in 0..b.locals.len() {
-        info.push(Assigned { declared: false, places: List.new(), params: List.new(), deps: List.new(), err: None })
+        info.push(Assigned { declared: false, array_range: false, reassigned: false, places: List.new(), params: List.new(), deps: List.new(), err: None })
     }
     for (_, bl) in b.blocks {
         for st in bl.stmts {
@@ -55,10 +57,12 @@ pub fn plan(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[(), String]
                 .Let(u, init) => {
                     info[u as usize].declared = true
                     if init is Some(e) && is_name(b, u) {
+                        info[u as usize].array_range = array_range(b, e)
                         assigned(g, src, b, cx, u, e, mut info)
                     }
                 },
                 .Assign(p, e) => if p.root is .Local(u) && p.path.is_empty() && is_name(b, u) {
+                    info[u as usize].reassigned = true
                     assigned(g, src, b, cx, u, e, mut info)
                 },
                 // A destructuring split into `const`s (oc_leaf.split_tuple)
@@ -201,11 +205,24 @@ fn add_place(mut out: List[Access], a: Access) {
     }
 }
 
-/// Which names are dynamic: `var` views and names copied from one.
+/// A slice variable initialized once from an owned local array keeps
+/// that one origin. A callee may change its elements, not rebind it.
+fn array_range(b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    if x.ty is .Slice(_) && x.kind is .Slice(y, _, _, _) {
+        ref base = b.exprs.get(y)
+        return base.kind is .Local(r) && base.ty is .Array(_) && b.locals[r as usize].kind is .Var && !b.locals[r as usize].pattern
+    }
+    false
+}
+
+/// Which names are dynamic: `var` views without a fixed array origin
+/// and names copied from one.
 fn closure(b: Body, info: [Assigned]) -> List[bool] {
     var dynamic = List[bool].new()
     for u in 0..b.locals.len() {
-        dynamic.push(is_name(b, u as! u32) && !fixed(b, u as! u32))
+        const single = info[u].array_range && !info[u].reassigned
+        dynamic.push(is_name(b, u as! u32) && !fixed(b, u as! u32) && !single)
     }
     var changed = true
     while changed {

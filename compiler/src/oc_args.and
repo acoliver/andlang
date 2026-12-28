@@ -86,7 +86,7 @@ pub fn arguments(g: Globals, src: Sources, b: Body, mut cx: Cx, args: List[CallA
         if !inert(g, src, b, a) {
             flush(mut cx, mut pend, method && !deferred, deferred, plain_read(g, src, b, a))?
         }
-        const viewed_mut = mut_view(g, src, b, mut cx, consumer, a, mut ps)?
+        const viewed_mut = mut_view(g, src, b, mut cx, consumer, args[..i], a, mut ps)?
         if viewed_mut is Some(_) {
             pend.push(viewed_mut.unwrap())
             continue

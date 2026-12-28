@@ -24,7 +24,7 @@ import self.og_facts.{clone_access, clone_path, path_eqb}
 import self.core_place.{place_in}
 import self.oc_mir.{Rv, Dest, Op, Arg, Callee, held_of, held}
 import self.oc_build.{Cx, add, place_access, stand, owner, release_to}
-import self.oc_mutview.{mut_slice}
+import self.oc_mutview.{mut_slice, protect_variable}
 import self.oc_call.{view_call}
 import self.oc_closure.{bind_slice}
 import self.oc_leaf.{leaf_view}
@@ -574,8 +574,8 @@ pub fn mentioned(b: Body, blk: Id[Block], next: usize, u: u32) -> bool {
     false
 }
 
-/// A name for `base[lo..hi]` with computed bounds. A name base is a
-/// name too: its own watch protects what it views while the bounds run.
+/// A name for `base[lo..hi]` with computed bounds. A fixed name's own
+/// watch protects its base. A slice variable needs a separate hold.
 /// A place base is held shared while they run, then watched, keeping the
 /// source's order (the base is read first). Indices in the base itself
 /// must be literal: they would run inside the hold.
@@ -599,11 +599,16 @@ fn slice_name(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, base: Id[
         }
         inner
     } else { base }
-    if names(b, base) is Some(_) {
+    if names(b, base) is Some(w) {
         if !(y.kind is .Local(_)) {
             return Err("oc: a name for a slice of a view of this kind (not yet)".to_string())
         }
+        const before = cx.open.len()
+        if !literal(b, lo) || !literal(b, hi) {
+            protect_variable(b, mut cx, w)?
+        }
         bounds(g, src, b, mut cx, lo, hi)?
+        release_to(mut cx, before)?
         return bind(g, src, b, mut cx, u, base)
     }
     if frozen_field(g, src, b, cx, base) {
