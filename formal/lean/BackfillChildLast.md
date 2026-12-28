@@ -276,6 +276,14 @@ Lean-only declarations check contracts or split the certificate proofs.
 `Core0.CallbackBridge.Contracts.Controls_literal_typed_iff_type`
 `Core0.CallbackBridge.Contracts.audited_eq`
 
+The [OperandFrame schemes](OperandFramePremiseOrder.md) generate two induction principles outside the declaration map. The inventory counts their interfaces and contracts as Lean-only declarations:
+`Core0.OperandFrame.expr_frame_ind`
+`Core0.OperandFrame.Contracts.expr_frame_ind_type`
+`Core0.OperandFrame.args_frame_ind`
+`Core0.OperandFrame.Contracts.args_frame_ind_type`
+
+The four replay roots add no historical theorem pairs.
+
 ## Declaration map
 
 ### `Core0.ChildLast` (30)

@@ -238,6 +238,7 @@ import Pilot.BackfillCaptureReady
 import Pilot.BackfillCaptureReadyStatements
 import Pilot.BackfillOperandFrame
 import Pilot.BackfillOperandFrameStatements
+import Pilot.BackfillOperandFrameSchemes
 import Pilot.BackfillCaptureTyped
 import Pilot.BackfillCaptureTypedStatements
 import Pilot.BackfillCaptureSuffix
