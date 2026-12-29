@@ -949,6 +949,9 @@ mod named_order;
 #[path = "ownership_check/condition_order.rs"]
 mod condition_order;
 
+#[path = "ownership_check/discard_read.rs"]
+mod discard_read;
+
 #[path = "ownership_check/closure_order.rs"]
 mod closure_order;
 
