@@ -53,6 +53,7 @@ import self.og_trust.{library_closed, trusted_fns, foreign_fns}
 import self.og_evidence.{Built, frame_alone}
 import self.oc_dump.{dump}
 import self.oc_emit.{context, function, stand_ins, symbol, add_symbol, receive_table, RAW_POINTER, generic_definition, unchecked_instance, definition_check, oc_included}
+import self.oc_hand.{tag_queries}
 import self.oc_build.{Cx}
 import self.emit_walk.{preorder, callees}
 
@@ -458,7 +459,8 @@ fn library(g: Globals, order: [usize]) -> usize {
 /// The graph of the functions `order`, each built on its own (`fates`).
 /// Node 0 is where every stub enters; no frame checked here reaches it.
 fn built(g: Globals, src: Sources, bodies: List[Body?], take index: List[usize?], take trusted: List[bool], order: [usize], only: String?, shard: (usize, usize)?, mut fates: List[Fate], mut own: List[List[String]]) -> Program {
-    var cx = context(take index, take trusted, foreign_fns(g, src))
+    const queries = tag_queries(g, src, bodies, trusted[..])
+    var cx = context(take index, take trusted, foreign_fns(g, src), take queries)
     var code = List[Node].new()
     code.push(Node.Eval(Expression.Atom(Atom.Lit(Tree.Unit(0))), Sink.Give))
     var functions = List[(Descriptor, usize)].new()

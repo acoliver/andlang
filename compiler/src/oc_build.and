@@ -59,6 +59,7 @@ import self.oc_match.{shared_access, bind_ref, binds, destructures, destructure,
 import self.oc_index.{is_indexed, indexed, element_read, call_element, index}
 import self.oc_closure.{define, call as call_closure, moves_frozen}
 import self.oc_bind.{scoped_scrutinee, scoped_is, binds_in, grant_hold, through_grant}
+import self.oc_hand.{tag_query}
 import self.oc_named.{names_call, name_scoped, named_local, named_hold}
 import self.oc_mutref.{mut_place, through}
 import self.oc_each.{name_texts}
@@ -76,6 +77,7 @@ pub struct Cx {
     pub i: usize
     pub index: List[usize?]
     pub trusted: List[bool]
+    pub tag_queries: List[u32?]
     /// The functions callable under foreign premises (og_trust.foreign_fns),
     /// and each such call built so far: the caller, the call and the
     /// callee. Kept across functions, since stand-ins are shared by
@@ -723,6 +725,7 @@ fn value(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[R
             const (a, _) = place_access(g, src, b, cx, p)?
             moved(a)
         },
+        .Call(f, args) if tag_query(g, src, b, cx, f, args[..]) is Some((s, en, v)) => scoped_is(g, src, b, mut cx, s, Pat.Variant(en, v, List.new())),
         .Call(callee, args) => call(g, src, b, mut cx, e, callee, args),
         .Intrinsic(name, args) => builtin(g, src, b, mut cx, name, args, x.ty),
         .Format(parts) => formatted(g, src, b, mut cx, parts),

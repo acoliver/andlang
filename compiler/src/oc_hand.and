@@ -28,10 +28,10 @@
 // `match` (oc_bind); any other use of one is refused (`owned_call`).
 
 import self.ast.{ParamMode}
-import self.ir.{Expr, Proj, Place, Block}
+import self.ir.{Expr, Proj, Place, Block, CallArg}
 import self.body.{Body}
 import self.types.{Ty}
-import self.globals.{Globals, Sources}
+import self.globals.{Globals, Sources, fn_decl}
 import self.og_graph.{Tree, Field, Access}
 import self.og_facts.{clone_access}
 import self.og_views_ok.{origin_indices}
@@ -52,6 +52,7 @@ import self.oc_taken.{taken_scoped}
 import self.oc_fixlocal.{fixed_inits, scoped_local, fixed_init, const_init}
 import self.oc_proto.{protocol_calls}
 import self.oc_named.{names_call}
+import self.oc_bind.{scoped_scrutinee}
 import self.oc_scoped.{is_slot, init_slot}
 
 /// Whether function `i` returns a scoped value (og_types.mir_result).
@@ -83,6 +84,62 @@ pub fn owned_call(g: Globals, src: Sources, callee: usize) -> Result[(), String]
     Ok(())
 }
 
+/// A query summarizes the resolved body, never the spelling of a method.
+/// Record the variant it tests, indexed by the concrete callee.
+pub fn tag_queries(g: Globals, src: Sources, bodies: List[Body?], trusted: [bool]) -> List[u32?] {
+    var out = List[u32?].new()
+    for i in 0..g.fns.len() {
+        if trusted[i] && g.is_std(g.fns[i].decl.file) && bodies[i] is Some(b) {
+            out.push(query_variant(g, src, i, b))
+        } else {
+            out.push(None)
+        }
+    }
+    out
+}
+
+fn query_variant(g: Globals, src: Sources, i: usize, b: Body) -> u32? {
+    ref sig = g.sigs[i]
+    if !(sig.ret is .Bool) || sig.params.len() != 1 || !(sig.params[0].mode is .Borrow) {
+        return None
+    }
+    const Some(.Enum(en)) = b.self_ty else { return None }
+    ref info = g.enums[en as usize]
+    if !(info.generic is Some((.Option, _))) || sig.params[0].ty != Ty.Enum(en) {
+        return None
+    }
+    ref decl = fn_decl(src, g.fns[i].decl, g.fns[i].member)
+    if !decl.pure_ || decl.self_param is None || !decl.contracts.is_empty() || !b.clause_checks.is_empty() {
+        return None
+    }
+    const Some(root) = b.root else { return None }
+    ref blk = b.blocks.get(root)
+    if !blk.stmts.is_empty() { return None }
+    const Some(tail) = blk.tail else { return None }
+    ref x = b.exprs.get(tail)
+    if x.kind is .Is(s, .Variant(found, v, fields), false) && found == en {
+        ref receiver = b.exprs.get(s)
+        if !(receiver.kind is .Local(0)) { return None }
+        for field in fields {
+            if !(field.1 is .Wild) { return None }
+        }
+        return Some(v)
+    }
+    None
+}
+
+/// The same consumer in preflight and lowering. A value with an owned
+/// remainder needs a later retirement, not release after the tag read.
+pub fn tag_query(g: Globals, src: Sources, b: Body, cx: Cx, f: u32, args: [CallArg]) -> (Id[Expr], u32, u32)? {
+    const Some(v) = cx.tag_queries[f as usize] else { return None }
+    const .Borrow(s) = args[0] else { return None }
+    const ty = b.exprs.get(s).ty
+    if ty is .Enum(en) && ty == g.sigs[f as usize].params[0].ty && !g.needs_drop(ty) && scoped_scrutinee(g, src, b, cx, s) {
+        return Some((s, en, v))
+    }
+    None
+}
+
 /// Function body `b` calls a function returning a scoped value only as
 /// the scrutinee of a `match` or an `is` test (oc_bind; a moving test,
 /// as of a `const ... else`, only where it binds copies). Any other such
@@ -91,12 +148,14 @@ pub fn owned_call(g: Globals, src: Sources, callee: usize) -> Result[(), String]
 /// built as well, including an `is` test oc_bind does not bind). A call
 /// setting a fixed scoped struct local (oc_fixlocal) or a scoped slot
 /// (oc_scoped.build_call) is allowed too.
+
 pub fn scoped_calls(g: Globals, src: Sources, b: Body, cx: Cx) -> Result[(), String] {
     var scrutinees = fixed_inits(g, src, b, cx)?
     protocol_calls(b, mut scrutinees)
     for (_, x) in b.exprs {
         match x.kind {
             .Match(s, _, false) | .Is(s, _, _) => scrutinees.push(s.index()),
+            .Call(f, args) if tag_query(g, src, b, cx, f, args[..]) is Some((s, _, _)) => scrutinees.push(s.index()),
             _ => {},
         }
     }

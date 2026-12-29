@@ -146,8 +146,19 @@ pub fn scoped_is(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], p: 
     const after = label(mut cx)
     synth(mut cx, Op.Open(Region.Block))
     open_scope(mut cx)
-    arm_test(g, src, b, base, how, p, yes, no, mut cx)?
-    for (l, v) in [(yes, 1), (no, 0)] {
+    // CallGraph.Test takes the first edge for a nonzero tag. For a
+    // nullary zero variant of Option, test the other variant and invert
+    // the result. Op.Tests must describe the actual first edge too.
+    const invert = if p is .Variant(en, v, fields) && fields.is_empty() && g.enums[en as usize].generic is Some((.Option, _)) && g.enums[en as usize].variants[v as usize].tag == 0 {
+        const other = Pat.Variant(en, 1 - v, List.new())
+        arm_test(g, src, b, base, how, other, yes, no, mut cx)?
+        true
+    } else {
+        arm_test(g, src, b, base, how, p, yes, no, mut cx)?
+        false
+    }
+    const hit: i64 = if invert { 0 } else { 1 }
+    for (l, v) in [(yes, hit), (no, 1 - hit)] {
         synth(mut cx, Op.Label(l))
         add(mut cx, Op.Assign(Dest.Init(owner(t)), Rv.Use(Value.Lit(Tree.Int(v)))))?
         synth(mut cx, Op.Fall(after))

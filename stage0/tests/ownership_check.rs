@@ -4,6 +4,9 @@
 //! are only checked: no case here is linked or run.
 mod fixtures;
 
+#[path = "ownership_check/option_query.rs"]
+mod option_query;
+
 #[path = "ownership_check/returned_index.rs"]
 mod returned_index;
 
