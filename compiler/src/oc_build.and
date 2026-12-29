@@ -55,7 +55,7 @@ import self.oc_live.{end_names}
 import self.oc_whole.{moved_whole}
 import self.og_box.{opaque_step}
 import self.oc_match.{shared_access, bind_ref, binds, destructures, destructure, extend}
-import self.oc_index.{is_indexed, indexed, element_read, call_element, index}
+import self.oc_index.{is_indexed, inside_owner, indexed, element_read, call_element, index}
 import self.oc_closure.{define, call as call_closure, moves_frozen}
 import self.oc_bind.{scoped_scrutinee, scoped_is, binds_in, grant_hold, through_grant}
 import self.oc_named.{names_call, name_scoped, named_local, named_hold}
@@ -506,8 +506,17 @@ fn effect(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[
                 return deliver(g, src, b, mut cx, e, Dest.Discard)
             }
             const t = shape(g, src, x.ty)?
+            // Both `d;` and `const _ = d` read the place, even when a
+            // one-field record has the shape of its sole field. A `take`
+            // is a value expression, not a place.
+            const direct = x.ty is .Struct(_) || x.ty is .Tuple(_) || x.ty is .String
+            if direct && place_in(b, e) is Some(p) && p.root is .Local(_) && !inside_owner(b, p) {
+                const was = enter(b, mut cx, e)
+                const result = discard_read(g, src, b, mut cx, p)
+                leave(mut cx, was)
+                return result
+            }
             // Ignore discards the owned result, not the call's effects.
-            // A discarded place instead reads without moving.
             if t is .Record(_, _) {
                 match x.kind {
                     .Call(f, _) if g.sigs[f as usize].ret == x.ty => {},
@@ -656,6 +665,15 @@ fn finish(g: Globals, src: Sources, mut cx: Cx, ty: Ty, take dest: Dest, take rv
     release_to(mut cx, before)?
     add(mut cx, Op.Assign(take dest, Rv.Use(Value.Move(owner(t)))))?
     Ok(())
+}
+
+/// A short shared hold checks the whole place without moving its fields
+/// or creating a temporary that would need destruction.
+fn discard_read(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) -> Result[(), String] {
+    const (a, _) = shared_access(g, src, b, mut cx, p)?
+    const before = cx.open.len()
+    const _ = hold(mut cx, Mode.Shared, clone_access(a), false)?
+    release_to(mut cx, before)
 }
 
 pub fn release_to(mut cx: Cx, before: usize) -> Result[(), String] {
