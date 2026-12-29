@@ -228,10 +228,10 @@ fn verify(exe: &Path, root: &Path, scratch: &Path) {
             }
         }
         for bound in [false, true] {
-            family(&format!("#326 depth {n}, bound={bound}"), slices(n, bound), false);
+            family(&format!("#326 depth {n}, bound={bound}"), slices(n, bound), true);
         }
     }
-    family("#217 returned closure slice", closure(), false);
+    family("#217 returned closure slice", closure(), true);
     std::fs::remove_file(file).unwrap();
     eprintln!("projection checks: {checked} matched, {pending} pending, {} failures", failures.len());
     assert!(failures.is_empty(), "{}", failures.join("\n"));
