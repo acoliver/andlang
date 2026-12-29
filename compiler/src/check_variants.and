@@ -55,14 +55,14 @@ impl Globals {
                 if n == 0 {
                     return self.add_expr(ExprKind.Variant(eid, v, List.new()), Ty.Enum(eid), span)
                 }
-                self.error("E0200", file, span, "using the constructor `{vname}` as a value is not yet supported by stage0")
+                self.error_help("E0200", file, span, "using the constructor `{vname}` as a value is not yet supported by stage0", "give its fields: `{vname}(...)`".as_str())
                 return self.error_expr(span)
             },
         }
         if n == 0 || xs.len() != n {
             self.skip_args(src, Some(xs))
             if n == 0 {
-                self.error("E0402", file, span, "`{vname}` has no fields")
+                self.error_help("E0402", file, span, "`{vname}` has no fields", "write `{vname}` without parentheses".as_str())
             } else {
                 const s = if n == 1 { "" } else { "s" }
                 const w = if xs.len() == 1 { "was" } else { "were" }
@@ -182,7 +182,7 @@ impl Globals {
         if !self.concrete(t) && !self.contains_error(t) {
             self.body.uninferred.push(t)
             const msg = "the type of this `{self.show_ty(src, t)}` cannot be inferred"
-            self.error("E0404", self.body.file, self.body.exprs.get(e).span, take msg)
+            self.error_help("E0404", self.body.file, self.body.exprs.get(e).span, take msg, "add a type annotation: `const x: T? = None`")
         }
     }
 }
@@ -202,7 +202,7 @@ impl Globals {
                     Some(t) if !(t is .Infer(_)) => "`.{name.name}` needs an enum here, but the expected type is `{self.show_ty(src, t)}`",
                     _ => "the enum of `.{name.name}` cannot be inferred here",
                 }
-                self.error("E0404", self.body.file, span, take msg)
+                self.error_help("E0404", self.body.file, span, take msg, "name the enum: `Type.{name.name}`".as_str())
                 self.skip_args(src, args)
                 return self.error_expr(span)
             },
@@ -293,7 +293,7 @@ impl Globals {
             self.skip_args(src, Some(args))
             const tname = self.show_ty(src, Ty.Enum(eid))
             if !c_like {
-                self.error("E0403", self.body.file, span, "`{tname}` has no associated function `from_tag`")
+                self.error_help("E0403", self.body.file, span, "`{tname}` has no associated function `from_tag`", "`from_tag` exists for enums with a tag type and no payloads: `enum E: u8 \{ ... \}`")
             } else {
                 self.error("E0402", self.body.file, span, "`{tname}.from_tag` takes 1 argument but {args.len()} were given")
             }

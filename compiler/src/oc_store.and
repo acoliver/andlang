@@ -1,0 +1,63 @@
+// Stores into a part of an owned local (oc_build.assign, compound): the
+// graph stores a part whatever its parent holds, so the rest of the local
+// is lent for a moment first, as the source requires it to hold a value.
+
+import self.ir.{Place, copy_place}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.og_graph.{Access, Mode, Field, Place as GPlace}
+import self.oc_mir.{Op}
+import self.oc_build.{Cx, add, place_access}
+
+/// Lends the local part `a` is of, shared, and ends the loan: the graph
+/// then knows the local holds all of its value. With `parts`, it lends
+/// each sibling on the path to `a` instead, so the part itself may have
+/// been moved out: a local, or a part on the way, moved whole has no
+/// sibling left to lend.
+pub fn whole_ready(mut cx: Cx, a: Access, parts: bool) -> Result[(), String] {
+    if a is .Owner(q) && !parts {
+        const h = cx.holds
+        cx.holds += 1
+        add(mut cx, Op.Hold(h, Mode.Shared, Access.Owner(GPlace { slot: q.slot, path: List.new() }), false))?
+        add(mut cx, Op.Release(h))?
+    } else if a is .Owner(q) {
+        for k in 0..q.path.len() {
+            var path = List[Field].new()
+            for j in 0..k {
+                path.push(q.path[j])
+            }
+            path.push(if q.path[k] is .Fst { Field.Snd } else { Field.Fst })
+            const h = cx.holds
+            cx.holds += 1
+            add(mut cx, Op.Hold(h, Mode.Shared, Access.Owner(GPlace { slot: q.slot, path }), false))?
+            add(mut cx, Op.Release(h))?
+        }
+    }
+    Ok(())
+}
+
+/// Whether each field of place `p` adds a step to its graph path, so a
+/// sibling stands beside every part on the way. A struct of one field
+/// is its field in the graph: a move of it would leave no sibling to
+/// show that the part on the way no longer holds a value.
+pub fn stepwise(g: Globals, src: Sources, b: Body, cx: Cx, p: Place) -> bool {
+    var last = 0
+    for k in 0..p.path.len() {
+        if !(p.path[k] is .Field(_)) {
+            return false
+        }
+        var q = copy_place(p)
+        while q.path.len() > k + 1 {
+            const _ = q.path.remove(q.path.len() - 1)
+        }
+        const n = match place_access(g, src, b, cx, q) {
+            Ok((.Owner(q), _)) => q.path.len(),
+            _ => return false,
+        }
+        if n <= last {
+            return false
+        }
+        last = n
+    }
+    true
+}

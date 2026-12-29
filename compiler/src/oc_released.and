@@ -1,0 +1,53 @@
+// Scoped bindings whose loan ended where they were bound (Cx.released):
+// the value's tags and copies are in a slot of the function's own, and a
+// name watches the one leaf its views view (oc_named.name_scoped).
+import self.og_graph.{Access}
+import self.og_facts.{clone_access}
+import self.oc_mir.{Op, held}
+import self.oc_build.{Cx, add}
+import self.oc_match.{Source}
+import self.oc_view.{grant_name, note, Origin}
+
+/// The name and place of binding `h`, if its loan ended where it was bound.
+pub fn released(cx: Cx, h: usize) -> (usize, Access)? {
+    for x in cx.released {
+        if x.hold == h {
+            return Some((x.name, clone_access(x.place)))
+        }
+    }
+    None
+}
+
+/// A test or pattern of a released binding uses its name, so what it
+/// views may not have changed since, even where only a tag is read.
+pub fn use_released(mut cx: Cx, h: usize) -> Result[(), String] {
+    if released(cx, h) is Some((n, _)) {
+        add(mut cx, Op.Use(n))?
+    }
+    Ok(())
+}
+
+/// Where the view parts of binding `h`'s value are read: through its
+/// grant, or, once released, in the place its name watches.
+pub fn view_source(cx: Cx, h: usize) -> (Access, Source) {
+    match released(cx, h) {
+        Some((n, a)) => (a, Source.TestedLeaf(n)),
+        None => (held(h, List.new()), Source.Granted(h)),
+    }
+}
+
+/// Name `u` for a `str` part of binding `h`'s value.
+pub fn text_name(mut cx: Cx, u: usize, h: usize) -> Result[(), String] {
+    cx.depths[u] = cx.scopes.len()
+    match released(cx, h) {
+        Some((_, a)) => {
+            if cx.dynamic[u] {
+                return Err("oc: a `var` view of a named scoped result (not yet)".to_string())
+            }
+            add(mut cx, Op.Watch(u, clone_access(a)))?
+            note(mut cx, u, Origin.Place(a))
+        },
+        None => grant_name(mut cx, u, h),
+    }
+    Ok(())
+}

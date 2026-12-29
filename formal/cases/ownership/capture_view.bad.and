@@ -1,0 +1,7 @@
+fn main() {
+    var s = "abc".to_string()
+    const f = () => { s.push_str("d") }
+    const v = s.as_str() // conflict
+    f()
+    println(v)
+}

@@ -126,7 +126,7 @@ impl Globals {
                             .Borrow(v) => self.body.exprs.get(v).span,
                             _ => panic("a closure argument is borrowed"),
                         }
-                        self.error("E0601", self.body.file, span, take msg)
+                        self.error_help("E0601", self.body.file, span, take msg, "a closure borrows what it captures for as long as it is alive ([expr.closure])")
                         return false
                     }
                 }
@@ -141,10 +141,14 @@ impl Globals {
     /// a C function pointer for one defined with the C ABI (stage0's
     /// `fn_value`); E0200 for a generic one.
     pub fn fn_value(mut self, src: Sources, i: u32, span: Span) -> Id[Expr] {
+        self.fn_ref_for(src, i, span, false)
+    }
+
+    pub fn fn_ref_for(mut self, src: Sources, i: u32, span: Span, vector: bool) -> Id[Expr] {
         if !self.fns[i as usize].generics.is_empty() {
             ref d = fn_decl(src, self.fns[i as usize].decl, self.fns[i as usize].member)
             const msg = "using the generic function `{d.name.name}` as a value is not yet supported by stage0"
-            self.error("E0200", self.body.file, span, take msg)
+            self.error_help("E0200", self.body.file, span, take msg, "wrap the function call in a closure")
             return self.error_expr(span)
         }
         var params = List[FnParam].new()
@@ -154,6 +158,10 @@ impl Globals {
         const ret = self.sigs[i as usize].ret
         ref info = self.fns[i as usize]
         ref fd = fn_decl(src, info.decl, info.member)
+        if fd.interrupt != vector {
+            self.error("E0901", self.body.file, span, "interrupt handlers can only be installed with set_vector".to_string())
+            return self.error_expr(span)
+        }
         const c_abi = fd.c_abi
         const ty = self.tables.function(FnTy { params, ret, c_abi })
         self.add_expr(ExprKind.FnRef(i), ty, span)

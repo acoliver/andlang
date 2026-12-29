@@ -1,0 +1,18 @@
+// spec: items.test
+// since: v0.08
+// command: test
+// args: nosuchtest
+// stdout:
+// stderr: error: no test matches `nosuchtest`\n
+// exit: 1
+// A filter that matches no test is an error, not a run of nothing.
+fn square(x: i64) -> i64 { x * x }
+
+fn main() {
+    println("{square(4)}")
+}
+
+@test
+fn square_of_three() {
+    assert_eq(square(3), 9)
+}

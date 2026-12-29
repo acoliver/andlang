@@ -1,0 +1,17 @@
+// `andlang og` lowers this into formal/theories/OgCopyTakeBad.v: `s` is
+// copied into a `take` argument while the closure `grow` still holds it
+// `mut`. The candidate and Rocq's validate10 reject the copy (stage0
+// and the self-hosted checker accept it).
+copy struct Span { lo: i64, hi: i64 }
+
+fn keep(take s: Span) -> i64 {
+    s.hi - s.lo
+}
+
+fn main() {
+    var s = Span { lo: 1, hi: 4 }
+    var grow = () => { s.hi += 1 }
+    const w = keep(s)
+    grow()
+    println("{w} {s.hi}")
+}

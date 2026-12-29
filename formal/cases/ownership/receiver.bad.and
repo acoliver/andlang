@@ -1,0 +1,6 @@
+fn main() {
+    var s = "abc".to_string()
+    const other = s.clone()
+    s.push_str(s.as_str()) // conflict
+    println("{s}")
+}

@@ -1,0 +1,20 @@
+// `andlang og` lowers this into formal/theories/OgViewReadBad.v: a field
+// is read through `nodes.get(a)` after `nodes` was moved to `sink`.
+// stage0, the self-hosted compiler, the candidate and Rocq's validate10
+// reject it.
+struct Node { kind: i64, span: u32, name: String }
+
+fn sink(take nodes: Arena[Node]) {
+    println("{nodes.len()}")
+}
+
+fn late() -> u32 {
+    var nodes = Arena[Node].new()
+    const a = nodes.add(Node { kind: 3, span: 7, name: "a".to_string() })
+    sink(take nodes)
+    nodes.get(a).span
+}
+
+fn main() {
+    println("{late()}")
+}

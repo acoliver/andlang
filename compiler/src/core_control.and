@@ -4,12 +4,13 @@
 
 import self.ast.{Span, BinOp}
 import self.types.{Ty, IntTy}
-import self.ir.{Block, Expr, IterSrc}
+import self.ir.{Block, Expr, IterSrc, Place}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
-import self.core.{CoreOp, CoreTerm, Rule, Lit, Prim, Input}
+import self.core.{CoreOp, CoreTerm, Rule, Lit, Prim, Input, Step}
 import self.core_lower.{Lower, Out, LoopTarget, Unsupported, kind_name}
 import self.value.{wide}
+import self.core_place.{Located}
 
 impl Lower {
     /// Loops, jumps, `panic` and `exit`.
@@ -24,12 +25,23 @@ impl Lower {
             .Break(id, v) => self.break_expr(g, src, b, span, id, v),
             .Continue(id) => {
                 const t = self.target(id, span)?
-                if self.run_defers(g, src, b, t.defers)? {
+                if self.cleanup(g, src, b, t.frames, span)? {
                     self.end(CoreTerm.Goto(t.cont), span, Rule.Jump)
                 }
                 Ok(Out.Never)
             },
             .Return(v) => self.return_expr(g, src, b, span, v),
+            .ContractsOn(safety) => Ok(Out.Value(self.compute(Prim.ContractsOn(if safety { 1 } else { 2 }), [][..], span, Rule.Intrinsic))),
+            .ContractFail(side, text, function) => {
+                const Some(c) = b.clause_check(e) else {
+                    return Err(self.refuse(span, "a contract check without its clause"))
+                }
+                const clause = self.intern_clause(g, src, c, text.as_str())
+                // The failure is reported in the clause's file.
+                const site = self.fb.origin.site(self.file(src, c.file), span, Rule.Panic)
+                self.fb.finish(CoreTerm.ContractFail(side, clause, function.clone()), site)
+                Ok(Out.Never)
+            },
             .Panic(parts) => {
                 var inputs = List[Input].new()
                 if !self.parts(g, src, b, span, parts[..], mut inputs)? {
@@ -54,10 +66,21 @@ impl Lower {
     /// `if`: the condition, then one branch, its value kept in a slot
     /// that the join reads (`sem.desugar.if`). A branch that never
     /// completes does not reach the join.
+    /// The condition's `is` bindings belong to a scope left after the
+    /// join; a negated one (`const P = x else { ... }`) binds in the
+    /// enclosing scope.
     pub fn if_expr(mut self, g: Globals, src: Sources, b: Body, ty: Ty, span: Span, c: Id[Expr], then: Id[Block], els: Id[Block]?) -> Result[Out, Unsupported] {
-        const cond = match self.operand(g, src, b, c)? {
-            Some(v) => self.fb.here(v, span),
-            None => return Ok(Out.Never),
+        const depth = self.frames.len()
+        ref cx = b.exprs.get(c)
+        if !(cx.kind is .Unary(.Not, _)) {
+            const _ = self.push_scope()
+        }
+        const cond = match self.condition(g, src, b, c)? {
+            Some(v) => v,
+            None => {
+                self.frames.truncate(depth)
+                return Ok(Out.Never)
+            },
         }
         const (tb, eb, join) = (self.fb.new_block(), self.fb.new_block(), self.fb.new_block())
         self.end(CoreTerm.Branch(cond, tb, eb), span, Rule.If)
@@ -72,9 +95,13 @@ impl Lower {
         }
         const e_done = self.branch_end(e, result, join, span)
         if !t_done && !e_done {
+            self.frames.truncate(depth)
             return Ok(Out.Never)
         }
         self.fb.start(join)
+        if !self.close(g, src, b, depth, span)? {
+            return Ok(Out.Never)
+        }
         match result {
             Some(slot) => {
                 const v = self.fb.value()
@@ -115,7 +142,7 @@ impl Lower {
         const term = if op is .And { CoreTerm.Branch(c, rhs, join) } else { CoreTerm.Branch(c, join, rhs) }
         self.end(take term, span, Rule.Logic)
         self.fb.start(rhs)
-        if self.operand(g, src, b, r)? is Some(rv) {
+        if self.condition(g, src, b, r)? is Some(rv) {
             self.store(result, rv, span, Rule.Logic)
             self.end(CoreTerm.Goto(join), span, Rule.Logic)
         }
@@ -156,7 +183,7 @@ impl Lower {
         const result = if ty is .Unit || ty is .Never { None } else { Some(self.fb.slot()) }
         self.end(CoreTerm.Goto(head), span, Rule.Loop)
         self.fb.start(head)
-        self.loop_body(g, src, b, span, LoopTarget { id, brk: exit, cont: head, result, defers: self.defers.len() }, body, head, Rule.Loop)?
+        self.loop_body(g, src, b, span, LoopTarget { id, brk: exit, cont: head, result, frames: self.frames.len() }, body, head, Rule.Loop)?
         if ty is .Never {
             return Ok(Out.Never)
         }
@@ -173,19 +200,48 @@ impl Lower {
 
     /// `while`: the condition, evaluated again before each trip
     /// (`sem.desugar.while`).
+    /// The condition's `is` bindings belong to a scope left after each
+    /// trip and when the loop ends.
     pub fn while_expr(mut self, g: Globals, src: Sources, b: Body, span: Span, id: u32, c: Id[Expr], body: Id[Block]) -> Result[Out, Unsupported] {
-        const (head, trip, exit) = (self.fb.new_block(), self.fb.new_block(), self.fb.new_block())
+        const (head, trip, done, cont, exit) = (self.fb.new_block(), self.fb.new_block(), self.fb.new_block(), self.fb.new_block(), self.fb.new_block())
         self.end(CoreTerm.Goto(head), span, Rule.While)
         self.fb.start(head)
-        const cond = match self.operand(g, src, b, c)? {
-            Some(v) => self.fb.here(v, span),
-            None => return Ok(Out.Never),
+        const depth = self.push_scope()
+        const cond = match self.condition(g, src, b, c)? {
+            Some(v) => v,
+            None => {
+                self.frames.truncate(depth)
+                return Ok(Out.Never)
+            },
         }
-        self.end(CoreTerm.Branch(cond, trip, exit), span, Rule.While)
+        self.end(CoreTerm.Branch(cond, trip, done), span, Rule.While)
+        self.fb.start(done)
+        if self.cleanup(g, src, b, depth, span)? {
+            self.end(CoreTerm.Goto(exit), span, Rule.While)
+        }
         self.fb.start(trip)
-        self.loop_body(g, src, b, span, LoopTarget { id, brk: exit, cont: head, result: None, defers: self.defers.len() }, body, head, Rule.While)?
+        self.loop_body(g, src, b, span, LoopTarget { id, brk: exit, cont, result: None, frames: depth }, body, cont, Rule.While)?
+        self.fb.start(cont)
+        if self.close(g, src, b, depth, span)? {
+            self.end(CoreTerm.Goto(head), span, Rule.While)
+        }
         self.fb.start(exit)
         Ok(Out.Unit)
+    }
+
+    /// A condition with its own temporaries, destroyed once it is
+    /// computed; its value. None if it never completes.
+    pub fn condition(mut self, g: Globals, src: Sources, b: Body, c: Id[Expr]) -> Result[u32?, Unsupported] {
+        const span = b.exprs.get(c).span
+        const td = self.push_temps()
+        const v = match self.operand(g, src, b, c)? {
+            Some(v) => self.fb.here(v, span),
+            None => return Ok(None),
+        }
+        if !self.close(g, src, b, td, span)? {
+            return Ok(None)
+        }
+        Ok(Some(self.fb.here(v, span)))
     }
 
     /// The comparison `prim` of the values in slots `l` and `r`.
@@ -227,7 +283,7 @@ impl Lower {
         const x = self.fb.value()
         self.emit(CoreOp.Load(x, it), span, Rule.For)
         self.emit(CoreOp.Store(var_, Input.Copy(x)), span, Rule.For)
-        self.loop_body(g, src, b, span, LoopTarget { id, brk: exit, cont: step, result: None, defers: self.defers.len() }, body, step, Rule.For)?
+        self.loop_body(g, src, b, span, LoopTarget { id, brk: exit, cont: step, result: None, frames: self.frames.len() }, body, step, Rule.For)?
         self.fb.start(step)
         if inclusive {
             const done = self.compare_slots(Prim.Compare(BinOp.Eq), it, last, span)
@@ -246,36 +302,68 @@ impl Lower {
     }
 
     /// `for x in source`: the source's elements taken once before the
-    /// loop, as a value, then each in turn (`sem.desugar.for-each`). The
-    /// pieces of a `split` or the bytes of a `str` are all found first:
-    /// the text is a value that the loop cannot change. A `for` that
-    /// changes elements in place (`mut`) is refused.
+    /// loop, then each in turn (`sem.desugar.for-each`); the pieces of a
+    /// text as a value, the elements of a sequence where they are
+    /// (`for_elems`).
     pub fn for_each(mut self, g: Globals, src: Sources, b: Body, span: Span, id: u32, index: u32?, var_: u32, it: IterSrc, body: Id[Block]) -> Result[Out, Unsupported] {
-        const seq = match it {
-            .Elems(p, false, _) => match self.read_place(g, src, b, p, span)? {
-                .Value(v) => v,
-                _ => return Ok(Out.Never),
-            },
-            .Split(x, sep) => {
-                const t = match self.operand(g, src, b, x)? {
-                    Some(v) => v,
-                    None => return Ok(Out.Never),
-                }
-                const s = match self.operand(g, src, b, sep)? {
-                    Some(v) => v,
-                    None => return Ok(Out.Never),
-                }
-                self.compute(Prim.Split, [self.fb.here(t, span), self.fb.here(s, span)][..], span, Rule.ForEach)
-            },
-            .Bytes(x) => match self.operand(g, src, b, x)? {
-                Some(v) => self.compute(Prim.Bytes, [self.fb.here(v, span)][..], span, Rule.ForEach),
-                None => return Ok(Out.Never),
-            },
-            _ => return Err(self.refuse(span, "a `for` over this source")),
+        if it is .Elems(p, _, _) {
+            return self.for_elems(g, src, b, span, id, index, var_, p, body)
+        }
+        const (seq, starts) = match self.iter_source(g, src, b, span, it)? {
+            Some(x) => x,
+            None => return Ok(Out.Never),
         }
         const n = self.count(seq, span)
         const (items, len, pos) = (self.fb.slot(), self.fb.slot(), self.fb.slot())
         self.store(items, seq, span, Rule.ForEach)
+        self.store(len, n, span, Rule.ForEach)
+        self.store(pos, self.lit(Lit.Int(wide(false, 0), IntTy.Usize), span), span, Rule.ForEach)
+        // `char_indices` gives each character's byte offset.
+        var offsets: u32? = None
+        if starts is Some(st) {
+            const slot = self.fb.slot()
+            self.store(slot, st, span, Rule.ForEach)
+            offsets = Some(slot)
+        }
+        const (head, trip, step, exit) = (self.fb.new_block(), self.fb.new_block(), self.fb.new_block(), self.fb.new_block())
+        self.end(CoreTerm.Goto(head), span, Rule.ForEach)
+        self.fb.start(head)
+        const more = self.compare_slots(Prim.Compare(BinOp.Lt), pos, len, span)
+        self.end(CoreTerm.Branch(more, trip, exit), span, Rule.ForEach)
+        self.fb.start(trip)
+        const k = self.fb.value()
+        self.emit(CoreOp.Load(k, pos), span, Rule.ForEach)
+        if !(b.locals[var_ as usize].ty is .Unit) {
+            self.store(var_, self.element_of(items, k, span), span, Rule.ForEach)
+        }
+        // The elements are counted from 0 in order, so the index is the
+        // position, except a character's, which is its byte offset.
+        if index is Some(i) {
+            const at = if offsets is Some(slot) { self.element_of(slot, k, span) } else { k }
+            self.store(i, at, span, Rule.ForEach)
+        }
+        self.loop_body(g, src, b, span, LoopTarget { id, brk: exit, cont: step, result: None, frames: self.frames.len() }, body, step, Rule.ForEach)?
+        self.fb.start(step)
+        self.increment(pos, IntTy.Usize, span)
+        self.end(CoreTerm.Goto(head), span, Rule.ForEach)
+        self.fb.start(exit)
+        Ok(Out.Unit)
+    }
+
+    /// `for x in xs` over the elements of an array, a view or a `List`:
+    /// the pointer to the first and the count, once; then the variable
+    /// names each element in turn, as the compiled program points it at
+    /// one (emit_for.and `em_seq_head`), so that a borrow of it is of the
+    /// element and `for x in mut xs` changes the elements in place.
+    fn for_elems(mut self, g: Globals, src: Sources, b: Body, span: Span, id: u32, index: u32?, var_: u32, p: Place, body: Id[Block]) -> Result[Out, Unsupported] {
+        var found = self.locate(g, src, b, p, span)?
+        const at = match take found {
+            Some(x) => x,
+            None => return Ok(Out.Never),
+        }
+        const (ptr, n) = self.seq_parts(g, at.slot, at.steps[..], at.ty, span)
+        const (first, len, pos) = (self.fb.slot(), self.fb.slot(), self.fb.slot())
+        self.store(first, ptr, span, Rule.ForEach)
         self.store(len, n, span, Rule.ForEach)
         self.store(pos, self.lit(Lit.Int(wide(false, 0), IntTy.Usize), span), span, Rule.ForEach)
         const (head, trip, step, exit) = (self.fb.new_block(), self.fb.new_block(), self.fb.new_block(), self.fb.new_block())
@@ -284,24 +372,70 @@ impl Lower {
         const more = self.compare_slots(Prim.Compare(BinOp.Lt), pos, len, span)
         self.end(CoreTerm.Branch(more, trip, exit), span, Rule.ForEach)
         self.fb.start(trip)
-        const (all, k) = (self.fb.value(), self.fb.value())
-        self.emit(CoreOp.Load(all, items), span, Rule.ForEach)
+        const (k, base) = (self.fb.value(), self.fb.value())
         self.emit(CoreOp.Load(k, pos), span, Rule.ForEach)
-        if !(b.locals[var_ as usize].ty is .Unit) {
-            const x = self.compute(Prim.Element, [all, k][..], span, Rule.ForEach)
-            self.store(var_, x, span, Rule.ForEach)
+        const vt = b.locals[var_ as usize].ty
+        if !(vt is .Unit) {
+            self.emit(CoreOp.Load(base, first), span, Rule.ForEach)
+            self.store(var_, self.compute(Prim.Raw("PtrAdd"), [base, k][..], span, Rule.ForEach), span, Rule.ForEach)
+            var steps = List[Step].new()
+            steps.push(Step.Deref)
+            self.bind_alias(var_, Located { slot: var_, steps, ty: vt })
         }
-        // The elements are counted from 0 in order, so the index is the
-        // position.
         if index is Some(i) {
             self.store(i, k, span, Rule.ForEach)
         }
-        self.loop_body(g, src, b, span, LoopTarget { id, brk: exit, cont: step, result: None, defers: self.defers.len() }, body, step, Rule.ForEach)?
+        self.loop_body(g, src, b, span, LoopTarget { id, brk: exit, cont: step, result: None, frames: self.frames.len() }, body, step, Rule.ForEach)?
         self.fb.start(step)
         self.increment(pos, IntTy.Usize, span)
         self.end(CoreTerm.Goto(head), span, Rule.ForEach)
         self.fb.start(exit)
         Ok(Out.Unit)
+    }
+
+    /// Element `k` of the sequence in slot `items`.
+    fn element_of(mut self, items: u32, k: u32, span: Span) -> u32 {
+        const v = self.fb.value()
+        var path = List[Step].new()
+        path.push(Step.Index(k))
+        self.emit(CoreOp.Get(v, items, take path), span, Rule.ForEach)
+        v
+    }
+
+    /// The elements a `for` visits, and for `char_indices` their byte
+    /// offsets; None if the source never completes. The pieces of a
+    /// `split`, and the bytes, characters or lines of a `str`, are all
+    /// found first: the text is a value the loop cannot change.
+    fn iter_source(mut self, g: Globals, src: Sources, b: Body, span: Span, it: IterSrc) -> Result[(u32, u32?)?, Unsupported] {
+        match it {
+            .Elems(_, _, _) => panic("`for_elems` lowers a loop over elements"),
+            .Split(x, sep) => {
+                const t = match self.operand(g, src, b, x)? {
+                    Some(v) => v,
+                    None => return Ok(None),
+                }
+                const s = match self.operand(g, src, b, sep)? {
+                    Some(v) => v,
+                    None => return Ok(None),
+                }
+                const here0 = self.fb.here(t, span)
+                const here1 = self.fb.here(s, span)
+                Ok(Some((self.compute(Prim.Split, [here0, here1][..], span, Rule.ForEach), None)))
+            },
+            .Bytes(x) | .Chars(x) | .CharIndices(x) | .Lines(x) => {
+                const v = match self.operand(g, src, b, x)? {
+                    Some(v) => self.fb.here(v, span),
+                    None => return Ok(None),
+                }
+                const starts = if it is .CharIndices(_) { Some(self.compute(Prim.CharStarts, [v][..], span, Rule.ForEach)) } else { None }
+                const prim = match it {
+                    .Bytes(_) => Prim.Bytes,
+                    .Lines(_) => Prim.Lines,
+                    _ => Prim.Chars,
+                }
+                Ok(Some((self.compute(prim, [v][..], span, Rule.ForEach), starts)))
+            },
+        }
     }
 
     /// Adds one to the integer of type `t` in slot `it`; the loop's tests
@@ -332,7 +466,7 @@ impl Lower {
                 .Never => return Ok(Out.Never),
             }
         }
-        if self.run_defers(g, src, b, t.defers)? {
+        if self.cleanup(g, src, b, t.frames, span)? {
             self.end(CoreTerm.Goto(t.brk), span, Rule.Jump)
         }
         Ok(Out.Never)
@@ -348,7 +482,7 @@ impl Lower {
                 .Never => return Ok(Out.Never),
             }
         }
-        if !self.run_defers(g, src, b, 0)? {
+        if !self.cleanup(g, src, b, 0, span)? {
             return Ok(Out.Never)
         }
         const here = if r is Some(x) { Some(self.fb.here(x, span)) } else { None }

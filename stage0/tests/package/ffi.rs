@@ -1,4 +1,4 @@
-use super::Fixture;
+use super::{fixtures, Fixture};
 use std::process::Command;
 
 fn cc(f: &Fixture, args: &[&str]) {
@@ -18,7 +18,7 @@ fn link_attribute_links_a_static_library() {
         "uselink.and",
         "@link(\"frob\")\nextern \"C\" {\n    @safe fn frob(x: i32) -> i32\n}\nfn main() { println(\"{frob(4)}\") }\n",
     );
-    let output = Command::new(env!("CARGO_BIN_EXE_andlang"))
+    let output = fixtures::compiler::selected_command()
         .args(["run"])
         .arg(f.0.join("uselink.and"))
         .env("ANDLANG_CACHE_DIR", f.0.join("cache"))
@@ -62,7 +62,7 @@ fn main() {
 }
 "#,
     );
-    let output = Command::new(env!("CARGO_BIN_EXE_andlang"))
+    let output = fixtures::compiler::selected_command()
         .args(["run"])
         .arg(f.0.join("export.and"))
         .env("ANDLANG_CACHE_DIR", f.0.join("cache"))

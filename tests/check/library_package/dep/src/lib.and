@@ -1,0 +1,9 @@
+pub fn count(text: str) -> usize {
+    var n: usize = 0
+    for word in text.split(" ") {
+        if !word.is_empty() {
+            n += 1
+        }
+    }
+    n
+}

@@ -1,0 +1,39 @@
+// `andlang og` lowers this into formal/theories/OgStoreHeld.v: a call
+// lending `digits` with a computed argument, its result stored back to
+// `digits`. The loan held while the argument is computed ends when the
+// call returns, before the store, so the result goes through a temporary.
+// stage0, the self-hosted compiler, the candidate and Rocq's validate10
+// accept it.
+fn width(a: i64, b: i64) -> i64 {
+    a - b
+}
+
+fn trim(d: List[i64], r: i64) -> List[i64] {
+    var kept = List[i64].new()
+    for x in d {
+        if x >= r {
+            kept.push(x)
+        }
+    }
+    kept
+}
+
+fn sum(d: List[i64], r: i64) -> i64 {
+    var n = r
+    for x in d {
+        n += x
+    }
+    n
+}
+
+fn main() {
+    var digits = List[i64].new()
+    digits.push(3)
+    digits.push(7)
+    const k = 6
+    const p = 2
+    digits = trim(digits, width(k, p))
+    var total = 1
+    total = sum(digits, width(k, p))
+    println("{digits.len()} {total}")
+}

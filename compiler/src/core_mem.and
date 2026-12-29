@@ -1,0 +1,482 @@
+// Raw memory in the executable core ([mem.manual]; docs/design/
+// executable-core.md, section 9, slice 4): the standard library's own
+// bodies run over allocations the interpreter models, rather than
+// `List` and `Map` being special cases. An allocation is a sequence of
+// elements, and a pointer an allocation and an element in it
+// (`value.Value.Ptr`), so a program can only reach memory through what
+// it allocated. A view and a `List` are indexed, sliced and iterated
+// through their pointer and length, as the compiled program does
+// (`seq_parts`, `Step.Cell`).
+
+import self.ast.{Span}
+import self.types.{Ty, IntTy, FloatTy}
+import self.ir.{CallArg, Place, Expr}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.core.{CoreOp, Rule, Lit, Prim, Input, Step}
+import self.core_lower.{Lower, Out, Unsupported}
+import self.value.{wide, Value}
+
+/// The type of place `p` of body `b`.
+pub fn place_type(g: Globals, b: Body, p: Place) -> Ty {
+    var t = match p.root {
+        .Local(id) => b.locals[id as usize].ty,
+        .Static(i) => match g.static_state[i as usize] {
+            .Done(t, _) => t,
+            _ => Ty.Error,
+        },
+    }
+    for pr in p.path {
+        t = g.proj_ty(t, pr)
+    }
+    t
+}
+
+/// Whether a value of type `t` may own a `String`'s buffer, directly or
+/// through a box or raw memory.
+fn owns_text(g: Globals, t: Ty, mut seen: List[Ty]) -> bool {
+    for s in seen {
+        if s == t {
+            return false
+        }
+    }
+    seen.push(t)
+    match t {
+        .String => true,
+        .Array(a) => owns_text(g, g.tables.arrays[a as usize].0, mut seen),
+        .Boxed(x) => owns_text(g, g.tables.boxes[x as usize], mut seen),
+        .Ptr(r) => owns_text(g, g.tables.refs[r as usize].0, mut seen),
+        .Tuple(id) => {
+            for e in g.tables.tuples[id as usize] {
+                if owns_text(g, e, mut seen) {
+                    return true
+                }
+            }
+            false
+        },
+        .Struct(s) => {
+            for f in g.structs[s as usize].fields {
+                if owns_text(g, f.ty, mut seen) {
+                    return true
+                }
+            }
+            false
+        },
+        .Enum(e) => {
+            for v in g.enums[e as usize].variants {
+                for f in v.fields {
+                    if owns_text(g, f.ty, mut seen) {
+                        return true
+                    }
+                }
+            }
+            false
+        },
+        _ => false,
+    }
+}
+
+/// The raw operations the interpreter runs.
+pub fn raw_builtin(n: str) -> bool {
+    match n {
+        "PtrNull" | "PtrIsNull" | "PtrAdd" | "PtrOffset" | "PtrRead" | "PtrWrite" => true,
+        "PtrCopy" | "PtrCopyNonoverlapping" | "MemAlloc" | "MemRealloc" | "MemFree" => true,
+        "MemSwap" | "MemReplace" | "MemForget" | "PtrAddrOf" => true,
+        _ => false,
+    }
+}
+
+fn round_up(n: u64, align: u64) -> u64 { (n + align - 1) / align * align }
+
+/// The size and alignment of the C type of `t` (LP64, as the C emitter
+/// lays it out: fields in order, an enum as its tag and a union of its
+/// payloads); (0, 1) for a type with no storage, None for one not
+/// computed.
+pub fn c_layout(g: Globals, t: Ty) -> (u64, u64)? {
+    match t {
+        .Int(i) => Some(match i {
+            .I8 | .U8 => (1, 1),
+            .I16 | .U16 => (2, 2),
+            .I32 | .U32 => (4, 4),
+            _ => (8, 8),
+        }),
+        .Float(f) => Some(if f is .F32 { (4, 4) } else { (8, 8) }),
+        .Bool => Some((1, 1)),
+        .Char => Some((4, 4)),
+        .Ptr(_) | .Ref(_) | .Boxed(_) => Some((8, 8)),
+        .Str | .Slice(_) => Some((16, 8)),
+        .String => Some((24, 8)),
+        .Unit | .Never => Some((0, 1)),
+        .Array(a) => {
+            const (et, n) = g.tables.arrays[a as usize]
+            const (s, al) = c_layout(g, et)?
+            Some((s * n, al))
+        },
+        .Struct(_) | .Tuple(_) => {
+            var tys = List[Ty].new()
+            const n = match t {
+                .Struct(s) => g.structs[s as usize].fields.len(),
+                .Tuple(id) => g.tables.tuples[id as usize].len(),
+                _ => 0,
+            }
+            for i in 0..n {
+                tys.push(g.ir_field_ty(t, i as! u32))
+            }
+            const (s, al) = record(g, tys[..])?
+            // C has no empty structs: one placeholder byte.
+            Some(if s == 0 { (1, 1) } else { (s, al) })
+        },
+        .Enum(e) => {
+            const tag = c_layout(g, Ty.Int(g.enums[e as usize].tag_ty))?
+            var (u, ua): (u64, u64) = (0, 1)
+            for v in g.enums[e as usize].variants {
+                var tys = List[Ty].new()
+                for f in v.fields {
+                    tys.push(f.ty)
+                }
+                const (s, al) = record(g, tys[..])?
+                if s > u {
+                    u = s
+                }
+                if al > ua {
+                    ua = al
+                }
+            }
+            const al = if ua > tag.1 { ua } else { tag.1 }
+            if u == 0 {
+                return Some(tag)
+            }
+            Some((round_up(round_up(tag.0, ua) + round_up(u, ua), al), al))
+        },
+        _ => None,
+    }
+}
+
+/// A C struct of the fields of types `tys` that have storage.
+fn record(g: Globals, tys: [Ty]) -> (u64, u64)? {
+    var (off, al): (u64, u64) = (0, 1)
+    for t in tys {
+        const (s, a) = c_layout(g, t)?
+        if s == 0 {
+            continue
+        }
+        off = round_up(off, a) + s
+        if a > al {
+            al = a
+        }
+    }
+    Some((round_up(off, al), al))
+}
+
+impl Lower {
+    /// The pointer to the first element and the length of the sequence
+    /// of type `t` at `steps` into `slot` (emit_fn.and `em_seq_parts`):
+    /// an array's are the address of its first element and its type's
+    /// length; a view's and a `List`'s are its first two parts.
+    pub fn seq_parts(mut self, g: Globals, slot: u32, steps: [Step], t: Ty, span: Span) -> (u32, u32) {
+        var path = List[Step].new()
+        for st in steps {
+            path.push(st)
+        }
+        if t is .Array(a) {
+            path.push(Step.Index(self.lit(Lit.Int(wide(false, 0), IntTy.Usize), span)))
+            const ptr = self.addr_at(slot, path[..], span)
+            return (ptr, self.lit(Lit.Int(wide(false, g.tables.arrays[a as usize].1), IntTy.Usize), span))
+        }
+        path.push(Step.Field(0))
+        const ptr = self.get_at(slot, path[..], span)
+        path[path.len() - 1] = Step.Field(1)
+        (ptr, self.get_at(slot, path[..], span))
+    }
+
+    /// A raw operation: its arguments left to right, then the operation;
+    /// `std.mem.swap` and `std.mem.replace` read and write their places
+    /// as the C program does through their addresses, destroying nothing.
+    pub fn raw(mut self, g: Globals, src: Sources, b: Body, ty: Ty, span: Span, prim: Prim, args: [CallArg]) -> Result[Out, Unsupported] {
+        const n = match prim {
+            .Raw(n) => n,
+            _ => panic("a raw operation of another primitive"),
+        }
+        if n == "MemSwap" || n == "MemReplace" {
+            return self.exchange(g, src, b, span, n == "MemSwap", args)
+        }
+        if n == "PtrAddrOf" {
+            return self.addr_of(g, src, b, span, args[0])
+        }
+        // The interpreter counts the allocations of boxes and of raw
+        // memory, not a `String`'s, which the C program also counts.
+        var seen = List[Ty].new()
+        if n == "MemForget" && args[0] is .Take(x) && owns_text(g, b.exprs.get(x).ty, mut seen) {
+            return Err(self.refuse(span, "forgetting a value that owns text"))
+        }
+        var vals = List[u32].new()
+        for a in args {
+            match a {
+                .Borrow(e) | .Take(e) => match self.expr(g, src, b, e)? {
+                    .Value(v) => vals.push(v),
+                    // `Box.new(())` and `std.mem.forget(())` take the one
+                    // value of `()`. Any other raw operation on a `()` (a
+                    // write through a `*mut ()`, say) stays refused.
+                    .Unit if n == "BoxNew" || n == "MemForget" => vals.push(self.lit(Lit.Static(Value.Unit), span)),
+                    .Unit => return Err(self.refuse(b.exprs.get(e).span, "a `()` operand")),
+                    .Never => return Ok(Out.Never),
+                },
+                _ => return Err(self.refuse(span, "a raw operation on a place")),
+            }
+        }
+        if n == "MemAlloc" || n == "MemRealloc" {
+            // The element's size, as `sizeof` gives it.
+            const elem = match ty {
+                .Ptr(r) => g.tables.refs[r as usize].0,
+                _ => Ty.Unit,
+            }
+            const size = match c_layout(g, elem) {
+                Some(l) => l.0,
+                None => return Err(self.refuse(span, "an allocation of type `{g.ty_name(src, elem)}`".as_str())),
+            }
+            vals.push(self.lit(Lit.Int(wide(false, size), IntTy.Usize), span))
+        }
+        var inputs = List[Input].new()
+        for v in vals {
+            inputs.push(Input.Copy(self.fb.here(v, span)))
+        }
+        const out = if ty is .Unit { None } else { Some(self.fb.value()) }
+        self.emit(CoreOp.Compute(out, prim, take inputs), span, Rule.Intrinsic)
+        Ok(if out is Some(v) { Out.Value(v) } else { Out.Unit })
+    }
+
+    /// `swap(mut a, mut b)` or `replace(mut a, v)` (the old value).
+    fn exchange(mut self, g: Globals, src: Sources, b: Body, span: Span, swap: bool, args: [CallArg]) -> Result[Out, Unsupported] {
+        var pa = match args[0] {
+            .Mut(p, _) => self.locate(g, src, b, p, span)?,
+            _ => return Err(self.refuse(span, "an exchange of a view")),
+        }
+        var a = match take pa {
+            Some(x) => x,
+            None => return Ok(Out.Never),
+        }
+        // A place of type `()` holds nothing: its indices are checked and
+        // the other operand evaluated, and nothing is exchanged.
+        if a.ty is .Unit {
+            return self.exchange_nothing(g, src, b, span, args[1])
+        }
+        var second: u32 = 0
+        var other: (u32, List[Step])? = None
+        match args[1] {
+            .Mut(p, _) if swap => {
+                var at = match self.locate(g, src, b, p, span)? {
+                    Some(x) => x,
+                    None => return Ok(Out.Never),
+                }
+                second = self.get_at(at.slot, at.steps[..], span)
+                other = Some((at.slot, std.mem.replace(mut at.steps, List.new())))
+            },
+            .Borrow(e) | .Take(e) if !swap => {
+                second = match self.operand(g, src, b, e)? {
+                    Some(v) => v,
+                    None => return Ok(Out.Never),
+                }
+            },
+            _ => return Err(self.refuse(span, "an exchange of a view")),
+        }
+        const first = self.get_at(a.slot, a.steps[..], span)
+        self.set_at(a.slot, a.steps[..], second, span)
+        match other {
+            Some(o) => {
+                self.set_at(o.0, o.1[..], first, span)
+                Ok(Out.Unit)
+            },
+            None => Ok(Out.Value(first)),
+        }
+    }
+
+    /// `std.ptr.addr_of(place)` and `addr_of_mut(mut place)`: the address
+    /// of the place, its indices checked as a read of it would check
+    /// them. A static is held as a copy and a place with no storage has
+    /// no address of its own in the compiled program; neither is given
+    /// one here.
+    fn addr_of(mut self, g: Globals, src: Sources, b: Body, span: Span, a: CallArg) -> Result[Out, Unsupported] {
+        var found = match a {
+            .Mut(p, at) => self.locate(g, src, b, p, at)?,
+            _ => return Err(self.refuse(span, "the address of a value")),
+        }
+        const x = match take found {
+            Some(x) => x,
+            None => return Ok(Out.Never),
+        }
+        match c_layout(g, x.ty) {
+            Some(l) if l.0 > 0 => Ok(Out.Value(self.addr_at(x.slot, x.steps[..], span))),
+            _ => Err(self.refuse(span, "the address of a place of type `{g.ty_name(src, x.ty)}`".as_str())),
+        }
+    }
+
+    /// `mut ref` to place `p`: its address, the indices of the place
+    /// evaluated now.
+    pub fn mut_ref(mut self, g: Globals, src: Sources, b: Body, p: Place, span: Span) -> Result[Out, Unsupported] {
+        var found = self.locate(g, src, b, p, span)?
+        match take found {
+            Some(x) => Ok(Out.Value(self.addr_at(x.slot, x.steps[..], span))),
+            None => Ok(Out.Never),
+        }
+    }
+
+    /// A pointer conversion. A `*mut T` where a `*T` is expected is the
+    /// same address, and so is a reference to what a raw pointer points
+    /// at.
+    pub fn ptr_cast(mut self, g: Globals, src: Sources, b: Body, ty: Ty, span: Span, x: Id[Expr]) -> Result[Out, Unsupported] {
+        const pointee = match b.exprs.get(x).ty {
+            .Ptr(r) => g.tables.refs[r as usize].0,
+            _ => return Err(self.refuse(span, "a pointer made from a value of another type")),
+        }
+        match ty {
+            .Ptr(r) if g.tables.refs[r as usize].0 == pointee => self.expr(g, src, b, x),
+            .Ref(r) if g.tables.refs[r as usize].0 == pointee => self.expr(g, src, b, x),
+            _ => Err(self.refuse(span, "a pointer cast that changes what is pointed at")),
+        }
+    }
+
+    /// The address of the part at `steps` of `slot`.
+    pub fn addr_at(mut self, slot: u32, steps: [Step], span: Span) -> u32 {
+        const v = self.fb.value()
+        const path = self.steps_here(steps, span)
+        self.emit(CoreOp.AddrOf(v, slot, take path), span, Rule.Place)
+        v
+    }
+
+    /// The second operand of an exchange with a place of type `()`.
+    fn exchange_nothing(mut self, g: Globals, src: Sources, b: Body, span: Span, other: CallArg) -> Result[Out, Unsupported] {
+        match other {
+            .Mut(p, _) => match self.locate(g, src, b, p, span)? {
+                Some(_) => Ok(Out.Unit),
+                None => Ok(Out.Never),
+            },
+            .Borrow(e) | .Take(e) => match self.expr(g, src, b, e)? {
+                .Never => Ok(Out.Never),
+                _ => Ok(Out.Unit),
+            },
+            _ => Err(self.refuse(span, "an exchange of a view")),
+        }
+    }
+
+    /// The pointer to the first element and the length of the receiver of
+    /// a built-in method of an array or a view, then the method's other
+    /// arguments, left to right. None if one never completes.
+    fn view_operands(mut self, g: Globals, src: Sources, b: Body, span: Span, args: [CallArg]) -> Result[List[u32]?, Unsupported] {
+        var parts: (u32, u32)? = None
+        match args[0] {
+            .Mut(p, at) => {
+                var found = self.locate(g, src, b, p, at)?
+                if found is Some(x) {
+                    parts = Some(self.seq_parts(g, x.slot, x.steps[..], x.ty, at))
+                }
+            },
+            .Borrow(e) | .MutView(e, _, _) => {
+                parts = self.view_parts(g, src, b, e, span)?
+            },
+            _ => return Err(self.refuse(span, "a view method of this receiver")),
+        }
+        var vals = List[u32].new()
+        match parts {
+            Some(x) => {
+                vals.push(x.0)
+                vals.push(x.1)
+            },
+            None => return Ok(None),
+        }
+        for k in 1..args.len() {
+            match args[k] {
+                .Borrow(e) | .Take(e) => match self.operand(g, src, b, e)? {
+                    Some(v) => vals.push(v),
+                    None => return Ok(None),
+                },
+                _ => return Err(self.refuse(span, "a view method of this argument")),
+            }
+        }
+        var here = List[u32].new()
+        for v in vals {
+            here.push(self.fb.here(v, span))
+        }
+        Ok(Some(take here))
+    }
+
+    /// `contains`, `reverse` or `fill` of an array or a view, done over
+    /// its pointer and length as the compiled program does it
+    /// (emit_intrinsic.and `em_slice_query`, `em_slice_update`).
+    pub fn view_method(mut self, g: Globals, src: Sources, b: Body, ty: Ty, span: Span, prim: Prim, args: [CallArg]) -> Result[Out, Unsupported] {
+        const vals = match self.view_operands(g, src, b, span, args)? {
+            Some(x) => x,
+            None => return Ok(Out.Never),
+        }
+        var inputs = List[Input].new()
+        for v in vals {
+            inputs.push(Input.Copy(v))
+        }
+        const out = if ty is .Unit { None } else { Some(self.fb.value()) }
+        self.emit(CoreOp.Compute(out, prim, take inputs), span, Rule.Intrinsic)
+        Ok(if out is Some(v) { Out.Value(v) } else { Out.Unit })
+    }
+
+    /// `swap(i, j)` of an array or a view: both indices checked against
+    /// the length, at the call, then the two elements exchanged.
+    pub fn view_swap(mut self, g: Globals, src: Sources, b: Body, span: Span, args: [CallArg]) -> Result[Out, Unsupported] {
+        const vals = match self.view_operands(g, src, b, span, args)? {
+            Some(x) => x,
+            None => return Ok(Out.Never),
+        }
+        const (ptr, len) = (vals[0], vals[1])
+        const i = self.compute(Prim.Bound, [vals[2], len][..], span, Rule.Intrinsic)
+        const j = self.compute(Prim.Bound, [vals[3], len][..], span, Rule.Intrinsic)
+        const at_i = self.compute(Prim.Raw("PtrAdd"), [ptr, i][..], span, Rule.Intrinsic)
+        const at_j = self.compute(Prim.Raw("PtrAdd"), [ptr, j][..], span, Rule.Intrinsic)
+        const x = self.compute(Prim.Raw("PtrRead"), [at_i][..], span, Rule.Intrinsic)
+        const y = self.compute(Prim.Raw("PtrRead"), [at_j][..], span, Rule.Intrinsic)
+        self.write_at(at_i, y, span)
+        self.write_at(at_j, x, span)
+        Ok(Out.Unit)
+    }
+
+    /// `as_ptr()` or `as_mut_ptr()` of an array or a view: the pointer to
+    /// its first element (emit_intrinsic.and `em_as_ptr`). The text of a
+    /// `str` or a `String` is held as a value, not as bytes at an
+    /// address, so a pointer to it is refused.
+    pub fn as_ptr(mut self, g: Globals, src: Sources, b: Body, span: Span, args: [CallArg]) -> Result[Out, Unsupported] {
+        if args[0] is .Borrow(e) && (b.exprs.get(e).ty is .Str || b.exprs.get(e).ty is .String) {
+            return Err(self.refuse(span, "a pointer to the bytes of text"))
+        }
+        Ok(match self.view_operands(g, src, b, span, args)? {
+            Some(vals) => Out.Value(vals[0]),
+            None => Out.Never,
+        })
+    }
+
+    /// Writes value `v` at address `at`.
+    fn write_at(mut self, at: u32, v: u32, span: Span) {
+        var inputs = List[Input].new()
+        inputs.push(Input.Copy(at))
+        inputs.push(Input.Copy(v))
+        self.emit(CoreOp.Compute(None, Prim.Raw("PtrWrite"), take inputs), span, Rule.Intrinsic)
+    }
+
+    /// The value at `steps` into `slot`.
+    pub fn get_at(mut self, slot: u32, steps: [Step], span: Span) -> u32 {
+        const v = self.fb.value()
+        if steps.is_empty() {
+            self.emit(CoreOp.Load(v, slot), span, Rule.Read)
+        } else {
+            const path = self.steps_here(steps, span)
+            self.emit(CoreOp.Get(v, slot, take path), span, Rule.Place)
+        }
+        v
+    }
+
+    /// Sets the part at `steps` into `slot` to `v`, destroying nothing.
+    pub fn set_at(mut self, slot: u32, steps: [Step], v: u32, span: Span) {
+        const x = self.fb.here(v, span)
+        if steps.is_empty() {
+            self.emit(CoreOp.Store(slot, Input.Copy(x)), span, Rule.Assign)
+        } else {
+            const path = self.steps_here(steps, span)
+            self.emit(CoreOp.Set(slot, take path, Input.Copy(x)), span, Rule.Assign)
+        }
+    }
+}

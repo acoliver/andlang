@@ -1,0 +1,18 @@
+// `andlang og` lowers this into formal/theories/OgComputedIndex.v: lists
+// of the function's own indexed by integer locals, arithmetic and casts.
+// Each element stands for its whole list. The candidate and Rocq's
+// validate10 accept it.
+fn main() {
+    var xs = List[i64].new()
+    xs.push(3)
+    xs.push(4)
+    var names = List[String].new()
+    names.push("a".to_string())
+    const k: i64 = 1
+    var t = xs[k as! usize] + xs[(k - 1) as! usize]
+    const j = 0
+    xs[j] = t
+    t += xs[j * 1]
+    const w = names[k as! usize - 1].as_str()
+    println("{t} {w}")
+}

@@ -7,7 +7,7 @@ import self.types.{Ty}
 import self.ir.{Expr, Arm, copy_place}
 import self.globals.{Globals, Sources}
 import self.emit_fn.{Val, TempDrop, Except}
-import self.emit_pat.{Scrut}
+import self.emit_pat.{Scrut, PartBind, except_rules}
 import self.token.{clone_opt}
 
 impl Globals {
@@ -17,7 +17,7 @@ impl Globals {
             None => return Val.Never,
         }
         const owned = s.place is None || moves
-        var binds = List[List[(u32, List[u32])]].new()
+        var binds = List[List[PartBind]].new()
         for a in arms {
             binds.push(if owned { self.em_owned_binds(a.pat) } else { List.new() })
         }
@@ -36,7 +36,7 @@ impl Globals {
             const outer = std.mem.replace(mut self.em.alias_binds, !owned)
             var may_fail = self.em_pat_code(src, arm.pat, s.val.as_str(), s.ty, fail.as_str())
             self.em.alias_binds = outer
-            const guard = self.em_guard(src, arm.guard, fail.as_str())
+            const guard = self.em_guard(src, arm.guard, depth, fail.as_str())
             may_fail = may_fail || guard == Some(true)
             if guard is Some(_) {
                 if sel is Some(x) {
@@ -73,24 +73,21 @@ impl Globals {
 
     /// For a temporary scrutinee that needs dropping: a variable recording
     /// which arm matched, so that the drop skips what that arm moved out.
-    fn em_drop_selector(mut self, s: Scrut, binds: [List[(u32, List[u32])]]) -> String {
+    fn em_drop_selector(mut self, s: Scrut, binds: [List[PartBind]]) -> String {
         const x = self.em_temp()
         self.em_line("int {x} = -1;".as_str())
-        var arms = List[List[List[u32]]].new()
+        var arms = List[List[(List[u32], String?)]].new()
         for b in binds {
-            var paths = List[List[u32]].new()
-            for p in b {
-                paths.push(p.1.clone())
-            }
-            arms.push(take paths)
+            arms.push(except_rules(b[..]))
         }
         self.em_register_temp(TempDrop { val: s.val.clone(), ty: s.ty, except: Except.Dynamic(x.clone(), arms) })
         x
     }
 
-    /// An arm's guard, jumping to `fail` when it is false: whether it can
-    /// fail, or None if evaluating it diverges.
-    fn em_guard(mut self, src: Sources, guard: Id[Expr]?, fail: str) -> bool? {
+    /// An arm's guard, jumping to `fail` when it is false, after dropping
+    /// what its `is` tests bound in the arm's scope at `depth`: whether it
+    /// can fail, or None if evaluating it diverges.
+    fn em_guard(mut self, src: Sources, guard: Id[Expr]?, depth: usize, fail: str) -> bool? {
         const g = match guard {
             Some(g) => g,
             None => return Some(false),
@@ -99,7 +96,17 @@ impl Globals {
         match self.em_expr(src, g) {
             .C(c) => {
                 self.em_close(src, td)
-                self.em_line("if (!{c}) goto {fail};".as_str())
+                const steps = self.em_steps(depth)
+                if steps.is_empty() {
+                    self.em_line("if (!{c}) goto {fail};".as_str())
+                    return Some(true)
+                }
+                self.em_line("if (!{c}) {{".as_str())
+                self.em.indent += 1
+                self.em_run_steps(src, take steps)
+                self.em_line("goto {fail};".as_str())
+                self.em.indent -= 1
+                self.em_line("}}")
                 Some(true)
             },
             _ => None,

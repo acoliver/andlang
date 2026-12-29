@@ -4,7 +4,8 @@
 
 import self.lex_strings
 import self.token.{Kw, StrKind, StrPart, Token, TokenKind, Diag, keyword}
-import self.diag.{escape_default}
+import self.diag.{escape_default, Edit}
+import self.ast.{Span}
 
 /// A decoded character and its length in bytes.
 copy struct Decoded {
@@ -81,6 +82,15 @@ fn hex_value(s: str) -> u32 {
         v = v * 16 + d
     }
     v
+}
+
+/// The bytes of `p` from `k` on are those of `s` from `i + k` on. This is
+/// what `Lexer.bytes_at` is specified by (formal plan, v0.2 gate 4): it
+/// is defined one byte at a time, without the loop it describes.
+pure fn same_bytes(s: str, i: usize, p: str, k: usize) -> bool
+    requires k <= p.len() && i <= s.len() && p.len() <= s.len() - i
+{
+    k == p.len() || (s.byte_at(i + k) == p.byte_at(k) && same_bytes(s, i, p, k + 1))
 }
 
 pub scoped struct Lexer {
@@ -163,12 +173,21 @@ impl Lexer {
         }
     }
 
-    pkg fn byte_is(self, i: usize, b: u8) -> bool {
+    /// The byte at `i` is `b`; false at or past the end (`i` need not
+    /// start a character).
+    pkg fn byte_is(self, i: usize, b: u8) -> bool
+        ensures result == (i < self.src.len() && self.src.byte_at(i) == b)
+    {
         i < self.src.len() && self.src.byte_at(i) == b
     }
 
     /// The bytes at `i` are those of `p` (`i` need not start a character).
-    pkg fn bytes_at(self, i: usize, p: str) -> bool {
+    /// `i + p.len()` is computed before it is compared with the length, so
+    /// it must not overflow: each caller's loop keeps it within the source.
+    pkg fn bytes_at(self, i: usize, p: str) -> bool
+        requires i <= usize.MAX - p.len()
+        ensures result == (i + p.len() <= self.src.len() && same_bytes(self.src, i, p, 0))
+    {
         if i + p.len() > self.src.len() {
             return false
         }
@@ -203,7 +222,29 @@ impl Lexer {
     }
 
     pkg fn err(mut self, code: str, start: usize, end: usize, message: str) {
-        self.diags.push(Diag { code: code.to_string(), start, end, message: message.to_string() })
+        self.diags.push(Diag { code: code.to_string(), start, end, message: message.to_string(), help: None, fix: None })
+    }
+
+    /// E0108 for `let` at `start..pos`, with its fix ([lex.keyword]):
+    /// `let mut` becomes `var`, and `let` becomes `const`.
+    fn let_error(mut self, start: usize) {
+        var gap: usize = 0
+        while self.pos + gap < self.src.len() && (self.src.byte_at(self.pos + gap) == b' ' || self.src.byte_at(self.pos + gap) == b'\t') {
+            gap += 1
+        }
+        const after = self.src[self.pos + gap..self.src.len()]
+        const more = after.len() > 3 && is_ident_continue(after.byte_at(3) as char)
+        const is_mut = gap > 0 && after.starts_with("mut") && !more
+        const (end, replacement) = if is_mut { (self.pos + gap + 3, "var") } else { (self.pos, "const") }
+        const fix = Edit { span: Span { start, end }, replacement: replacement.to_string() }
+        const message = "`let` is not an Andlang keyword".to_string()
+        const help = "use `const` for an immutable binding or `var` for a mutable one".to_string()
+        self.diags.push(Diag { code: "E0108".to_string(), start, end: self.pos, message, help: Some(help), fix: Some(fix) })
+    }
+
+    /// An error with advice.
+    pkg fn err_help(mut self, code: str, start: usize, end: usize, message: str, help: str) {
+        self.diags.push(Diag { code: code.to_string(), start, end, message: message.to_string(), help: Some(help.to_string()), fix: None })
     }
 
     fn push(mut self, take kind: TokenKind, start: usize, nl: bool) {
@@ -306,6 +347,30 @@ impl Lexer {
     }
 
     fn token(mut self, c: char, start: usize) -> TokenKind? {
+        const quoted = self.quoted_token(c, start)
+        if quoted is Some(_) {
+            return quoted
+        }
+        if c.is_ascii_digit() {
+            return Some(self.number(start))
+        }
+        if is_ident_start(c) || (c == 'r' && self.peek_at_is(1, '#')) {
+            return Some(self.ident(start))
+        }
+        if !c.is_ascii() && c.is_alphabetic() {
+            return Some(self.non_ascii_ident(start))
+        }
+        if self.punct() is Some(p) {
+            return Some(TokenKind.Punct(p))
+        }
+        self.advance()
+        self.err("E0203", start, self.pos, "unexpected character `{escape_default(c)}`".as_str())
+        None
+    }
+
+    /// A string, byte or character literal starting with `c` here, if
+    /// one does.
+    fn quoted_token(mut self, c: char, start: usize) -> TokenKind? {
         if c == 'r' && (self.peek_at_is(1, '"') || (self.peek_at_is(1, '#') && self.raw_string_ahead())) {
             return Some(self.raw_string(start))
         }
@@ -330,29 +395,20 @@ impl Lexer {
         if c == '\'' {
             return Some(self.char_literal(start))
         }
-        if c.is_ascii_digit() {
-            return Some(self.number(start))
-        }
-        if is_ident_start(c) || (c == 'r' && self.peek_at_is(1, '#')) {
-            return Some(self.ident(start))
-        }
-        if !c.is_ascii() && c.is_alphabetic() {
-            // Non-ASCII identifiers are full-profile ([lex.ident]).
-            loop {
-                match self.peek() {
-                    Some(n) if n.is_alphanumeric() || n == '_' => { self.advance() },
-                    _ => break,
-                }
-            }
-            self.err("E0200", start, self.pos, "non-ASCII identifiers are not yet supported by stage0")
-            return Some(TokenKind.Ident(self.src[start..self.pos].to_string()))
-        }
-        if self.punct() is Some(p) {
-            return Some(TokenKind.Punct(p))
-        }
-        self.advance()
-        self.err("E0203", start, self.pos, "unexpected character `{escape_default(c)}`".as_str())
         None
+    }
+
+    /// A non-ASCII identifier, which is full-profile ([lex.ident]):
+    /// moved past and reported.
+    fn non_ascii_ident(mut self, start: usize) -> TokenKind {
+        loop {
+            match self.peek() {
+                Some(n) if n.is_alphanumeric() || n == '_' => { self.advance() },
+                _ => break,
+            }
+        }
+        self.err("E0200", start, self.pos, "non-ASCII identifiers are not yet supported by stage0")
+        TokenKind.Ident(self.src[start..self.pos].to_string())
     }
 
     /// The longest punctuation token here, moved past.
@@ -423,7 +479,7 @@ impl Lexer {
         }
         if reserved(word) {
             if word == "let" {
-                self.err("E0108", start, self.pos, "`let` is not an Andlang keyword")
+                self.let_error(start)
             } else {
                 self.err("E0104", start, self.pos, "`{word}` is reserved for future use".as_str())
             }

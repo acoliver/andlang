@@ -1,0 +1,13 @@
+// spec: mem.manual, err.panic
+// since: v0.09
+// exit: 101
+// stdout: before\n
+// stderr: panic: capacity overflow\n  at alloc_capacity.and:9:29\n
+fn main() {
+    println("before")
+    unsafe {
+        const p: *mut i64 = std.mem.alloc[i64](usize.MAX)
+        std.mem.free(p)
+    }
+    println("after")
+}

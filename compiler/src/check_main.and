@@ -9,27 +9,40 @@
 // Programs that need them exit with status 3 and a `not yet ported`
 // message, so a comparison can tell them apart from real differences.
 
+import self.dos.{needs_host}
 import self.testgen.{run_tests}
 import self.globals.{Globals, Sources, Problem, new_globals, fn_decl}
 import self.body.{Body, new_body}
-import self.types.{Ty}
+import self.types.{Ty, IntTy}
 import self.ast.{Span}
-import self.loader.{sources}
-import self.diag.{short}
+import self.loader.{sources_version, syntax_edits}
+import self.diag.{Format, rendered, driver_text, clone_extra, clone_note}
 import self.token.{clone_opt}
 import self.emit_names.{c_string}
 import self.emit_unit.{runtime_header}
-import self.driver.{Options, build_executable, build_units, build_library, unit_name}
+import self.driver.{Options, exit_code, build_executable, build_units, build_library, executable_name, unit_name, unit_text, cc_flags, link_flags}
 import self.emit_split.{CUnits, split_build}
-import std.process.{Command, ExitStatus}
+import std.process.{Command}
+import std.process
 import std.path
 import std.fs
+import self.og_lower.{lower_program}
+import self.oc_emit.{RAW_POINTER, oc_program}
+import self.oc_census.{oc_census}
+import self.og_graph.{Request}
+import self.og_evidence.{evidence_each, first_failure, validate11}
+import self.og_census.{frames}
+import self.og_rocq
 
 /// The checker's passes up to the resolved type tables, in stage0's order.
 /// An unsupported declaration (E0200) among the modules stops it there.
 fn check_types(src: Sources) -> Globals {
     var g = new_globals(src)
     g.collect_modules(src)
+    // The resolver's errors are reported alone (stage0's `check_graph`).
+    if g.stopped {
+        return g
+    }
     g.check_exposure(src)
     if g.has_code("E0200") {
         g.stopped = true
@@ -50,53 +63,99 @@ fn check_decls(mut g: Globals, src: Sources) -> u32? {
     g.register_impls(src)
     g.register_invariants(src)
     g.check_assoc_bounds(src)
+    g.check_supertraits(src)
     g.check_derives(src)
     g.compute_sigs(src)
-    const main = if src.library { g.library_root(src) } else { g.find_main(src) }
+    g.check_impl_sigs(src)
+    // A library package checked on its own has no entry point and needs
+    // none. Function 0 stands in for it; `check` emits nothing, so nothing
+    // reads it.
+    const main = if src.library { g.library_root(src) } else if src.no_main { Some(0) } else { g.find_main(src) }
     g.eval_items(src)
     main
 }
 
 /// The sources of `file`, or the exit status after reporting why not.
 pub fn program_sources(o: Options) -> Result[Sources, i32] {
-    match sources(o.file.as_str(), !o.release, o.command.as_str() == "test") {
+    var fixes = syntax_edits(o.fix && o.lib is None)
+    match sources_version(o.file.as_str(), !o.release, o.command.as_str() == "test" || o.test, o.command.as_str(), o.lib is Some(_), o.format, o.package_dirs[..], o.angle, mut fixes) {
         Ok(s) => {
             var s = s
-            s.human = !o.short
             s.library = o.lib is Some(_)
+            s.kernel = o.kernel
+            for file in s.files {
+                for item in file.items {
+                    if !o.kernel && ((item.kind is .Static(st) && st.mutable) || (item.kind is .Fn(f) && f.interrupt)) {
+                        return Err(driver_error(o.format, "E0200", "static mut and @interrupt require the experimental --kernel profile", o.file.as_str()))
+                    }
+                }
+            }
             Ok(s)
         },
         Err(msg) => {
-            // A driver error reads the same in both formats; rendered
-            // diagnostics are short.
-            if !o.short && !msg.as_str().starts_with("error[") && !msg.as_str().starts_with("not yet ported") {
-                eprintln(HUMAN_NOT_PORTED)
-                return Err(3)
+            const unported = msg.as_str().starts_with("not yet ported")
+            // Driver errors are plain `error[CODE]: message` lines with
+            // no place, unrendered in every format. In human format
+            // they are plain messages too, so the human path below
+            // prints them as written and fix application still runs.
+            // In short and JSON, driver_text converts the line (JSON
+            // escaping a filename with a newline), which rendered
+            // diagnostics, that never start with `error[`, cannot do.
+            if !(o.format is .Human) && driver_line(msg.as_str()) is Some((code, message)) {
+                eprint(driver_text(o.format, "error[{code}]: {message}".as_str(), o.file.as_str()))
+                return Err(1)
             }
             // Rendered diagnostics end with a newline already.
             if msg.as_str().ends_with("\n") { eprint(msg) } else { eprintln(msg) }
-            Err(if msg.as_str().starts_with("not yet ported") { 3 } else { 1 })
+            // A lexer error stops loading before the checker can apply fixes.
+            if !unported && !fixes.edits.is_empty() {
+                const file = o.file.as_str()
+                if apply_file_fixes(o.format, file, file, fixes.text.as_str(), mut fixes.edits) is Some(failed) {
+                    return Err(failed)
+                }
+            }
+            Err(if unported { 3 } else { 1 })
         },
     }
 }
 
-const HUMAN_NOT_PORTED: str = "not yet ported: human-readable diagnostics (use --error-format=short)"
-
-/// A driver error (stage0's `render_driver_error`), status 1.
-fn driver_error(code: str, msg: str) -> i32 {
-    eprintln("error[{code}]: {msg}")
+/// A driver error (stage0's `render_driver_error`), status 1. `path` is
+/// the file it concerns, which the JSON form names.
+fn driver_error(format: Format, code: str, msg: str, path: str) -> i32 {
+    eprint(driver_text(format, "error[{code}]: {msg}".as_str(), path))
     1
+}
+
+/// The code and message of a driver error line (`error[CODE]: message`,
+/// no place), or `None` for anything else. Short and JSON rendered
+/// diagnostics never start with `error[`, so this only matches the
+/// loader's unrendered lines. The message may contain newlines, from a
+/// filename carried in the line.
+fn driver_line(msg: str) -> (String, String)? {
+    if !msg.starts_with("error[") {
+        return None
+    }
+    const close = match msg.find("]: ") {
+        Some(c) => c,
+        None => return None,
+    }
+    if close < 6 {
+        return None
+    }
+    Some((msg[6..close].to_string(), msg[close + 3..msg.len()].to_string()))
 }
 
 /// `andlang build` and `andlang run`: the C compiled to an executable in
 /// the cache; `build` copies it to `-o` (or the program's name), `run`
 /// runs it with the arguments after the file and exits with its status.
 pub fn exec_command(o: Options) -> i32 {
-    var built = match build_c(o) {
+    var (built, entry) = match build_c(o) {
         Ok(b) => b,
         Err(status) => return status,
     }
-    const source = if o.file.as_str().ends_with(".and") { o.file.clone() } else { path.join(o.file.as_str(), "src/main.and") }
+    // A package's entry, from its root: `src/main.and`, or `src/lib.and`
+    // for the tests of a library package.
+    const source = if o.file.as_str().ends_with(".and") { o.file.clone() } else { path.join(o.file.as_str(), entry.as_str()) }
     const contracts = match o.contracts {
         Some(c) => c,
         None => if o.release { 1 } else { 2 },
@@ -104,7 +163,7 @@ pub fn exec_command(o: Options) -> i32 {
     if o.lib is Some(kind) {
         const out = match o.out {
             Some(p) => p.clone(),
-            None => return driver_error("E0003", "`--lib` needs `-o` with the library to write"),
+            None => return driver_error(o.format, "E0003", "`--lib` needs `-o` with the library to write", o.file.as_str()),
         }
         var made_lib = match take built {
             .One(u) => build_library(kind, u.c.as_str(), u.libraries[..], o.release, contracts, out.as_str()),
@@ -112,7 +171,7 @@ pub fn exec_command(o: Options) -> i32 {
         }
         return match take made_lib {
             Ok(_) => 0,
-            Err(msg) => driver_error("E0002", msg.as_str()),
+            Err(msg) => driver_error(o.format, "E0002", msg.as_str(), o.file.as_str()),
         }
     }
     var made = match take built {
@@ -121,23 +180,23 @@ pub fn exec_command(o: Options) -> i32 {
     }
     const exe = match take made {
         Ok(e) => e,
-        Err(msg) => return driver_error("E0002", msg.as_str()),
+        Err(msg) => return driver_error(o.format, "E0002", msg.as_str(), o.file.as_str()),
     }
     if o.command.as_str() == "build" {
         const out = match o.out {
             Some(p) => p.clone(),
-            None => unit_name(source.as_str()),
+            None => executable_name(unit_name(source.as_str()).as_str()),
         }
         return match fs.copy_file(exe.as_str(), out.as_str()) {
             Ok(_) => 0,
-            Err(e) => driver_error("E0003", "cannot write `{out}`: {e}".as_str()),
+            Err(e) => driver_error(o.format, "E0003", "cannot write `{out}`: {e}".as_str(), out.as_str()),
         }
     }
     if o.command.as_str() == "test" {
         const filter = if o.run_args.is_empty() { "" } else { o.run_args[0].as_str() }
-        return match run_tests(exe.as_str(), filter) {
+        return match run_tests(exe.as_str(), [][..], filter, o.test_format) {
             Ok(status) => status,
-            Err(msg) => driver_error("E0002", msg.as_str()),
+            Err(msg) => driver_error(o.format, "E0002", msg.as_str(), exe.as_str()),
         }
     }
     var cmd = Command.new(exe.as_str())
@@ -146,23 +205,8 @@ pub fn exec_command(o: Options) -> i32 {
     }
     match cmd.status() {
         Ok(st) => exit_code(st),
-        Err(e) => driver_error("E0002", "cannot run `{exe}`: {e}".as_str()),
+        Err(e) => driver_error(o.format, "E0002", "cannot run `{exe}`: {e}".as_str(), exe.as_str()),
     }
-}
-
-/// The status to exit with for a program that ended with `st`: its exit
-/// code, or 128 plus the signal that ended it, as a byte.
-fn exit_code(st: ExitStatus) -> i32 {
-    if st.code() is Some(c) {
-        return c & 255
-    }
-    // `ExitStatus` shows a signal as `signal: N`.
-    const shown = "{st}"
-    var n: i32 = 0
-    for k in 8..shown.len() {
-        n = n * 10 + (shown.as_str().byte_at(k) as i32 - 48)
-    }
-    (128 + n) & 255
 }
 
 /// Runs `andlang types FILE`; returns the exit status.
@@ -304,41 +348,49 @@ fn apply_fixes(g: Globals, src: Sources) -> i32? {
                 fixes.push((x.span.start, x.span.end, x.replacement.clone()))
             }
         }
-        if fixes.is_empty() {
-            continue
+        if apply_file_fixes(src.format, src.disk[f].as_str(), src.paths[f].as_str(), src.texts[f].as_str(), mut fixes) is Some(failed) {
+            return Some(failed)
         }
-        fixes.sort()
-        ref text = src.texts[f]
-        var out = String.new()
-        var at: usize = 0
-        var applied: usize = 0
-        var last: (usize, usize)? = None
-        for x in fixes {
-            const (start, end) = (x.0, x.1)
-            // The same fix reported twice (a generic body checked for two
-            // instances) is applied once.
-            const again = last is Some(l) && l.0 == start && l.1 == end
-            if !again && start >= at && end <= text.len() {
-                last = Some((start, end))
-                out.push_str(text.as_str()[at..start])
-                out.push_str(x.2.as_str())
-                at = end
-                applied += 1
-            }
-        }
-        out.push_str(text.as_str()[at..text.len()])
-        const disk = src.disk[f].as_str()
-        match fs.write_file(disk, out.as_str()) {
-            Ok(_) => {},
-            Err(e) => return Some(driver_error("E0003", "cannot write `{disk}`: {e}".as_str())),
-        }
-        eprintln("andlang: applied {applied} fix(es) to {src.paths[f]}; check again")
     }
     None
 }
 
+/// Sorts, filters overlaps, applies and writes one source file's edits.
+fn apply_file_fixes(format: Format, disk: str, shown: str, text: str, mut fixes: List[(usize, usize, String)]) -> i32? {
+    if fixes.is_empty() {
+        return None
+    }
+    fixes.sort()
+    var out = String.new()
+    var at: usize = 0
+    var applied: usize = 0
+    var last: (usize, usize)? = None
+    for x in fixes {
+        const (start, end) = (x.0, x.1)
+        // Duplicate fixes can be reported by multiple generic instances.
+        const again = last is Some(l) && l.0 == start && l.1 == end
+        if !again && start >= at && end <= text.len() {
+            last = Some((start, end))
+            out.push_str(text[at..start])
+            out.push_str(x.2.as_str())
+            at = end
+            applied += 1
+        }
+    }
+    if applied == 0 {
+        return None
+    }
+    out.push_str(text[at..text.len()])
+    match fs.write_file(disk, out.as_str()) {
+        Ok(_) => {},
+        Err(e) => return Some(driver_error(format, "E0003", "cannot write `{disk}`: {e}".as_str(), disk)),
+    }
+    eprintln("andlang: applied {applied} fix(es) to {shown}; check again")
+    None
+}
+
 /// The checker, move checking and the borrow check, as every command but
-/// `ir` and `flow` runs them (stage0's `check_ownership`): the main
+/// `ir`, `flow` and `og` runs them (stage0's `check_ownership`): the main
 /// function, or the exit status after reporting errors.
 pub fn owned(mut g: Globals, src: Sources, mut bodies: List[Body?]) -> Result[u32, i32] {
     var fns = String.new()
@@ -392,24 +444,94 @@ pub fn flow_command(o: Options) -> i32 {
     0
 }
 
+/// Runs `andlang og FILE`: the program's ownership graph, lowered from
+/// the checked bodies before move checking (og_lower), with the evidence
+/// tables the ported validator builds and its verdict, as a Rocq file
+/// asserting that `GraphHandoff.validate11` gives the same verdict
+/// (og_evidence, og_rocq). Exit status 3 names the first form the
+/// lowering does not handle yet. This is the graph's verdict only: the
+/// command does not run move checking, whose rules the graph does not
+/// replace.
+pub fn og_command(o: Options) -> i32 {
+    const src = match program_sources(o) {
+        Ok(s) => s,
+        Err(status) => return status,
+    }
+    var g = new_globals(src)
+    var bodies = List[Body?].new()
+    var fns = String.new()
+    const main = match elaborated(mut g, src, mut bodies, mut fns) {
+        Ok(m) => m,
+        Err(status) => return status,
+    }
+    // `oc-census` reports what the MIR pilot makes of each function.
+    if o.command == "oc-census" {
+        return match oc_census(g, src, bodies, o.function, o.blockers, o.shard) {
+            Ok(_) => 0,
+            Err(why) => not_ported(why.as_str()),
+        }
+    }
+    // `og-census` lowers every function it can, standing in for the rest.
+    const census = o.command == "og-census"
+    // `oc` lowers through the ownership MIR instead (oc_emit, in shadow);
+    // `oc-mir` prints that MIR.
+    var mir = String.new()
+    var premises = List[String].new()
+    var lowered = if o.command == "oc" || o.command == "oc-mir" { oc_program(g, src, bodies, main, mut mir, mut premises) } else { lower_program(g, src, bodies, main, census) }
+    if o.command == "oc-mir" {
+        print(mir.as_str())
+        match take lowered {
+            Ok(_) => return 0,
+            Err(why) => return not_ported(why.as_str()),
+        }
+    }
+    match take lowered {
+        Ok(l) => {
+            premise_notes(premises)
+            const req = Request { pc: 0, start: List.new(), result: l.result, after: List.new() }
+            // The oracle records the admitting check's own answer on the
+            // printed tables; why a table did not build is only reported.
+            const (ev, built) = evidence_each(l.program, req, 5000)
+            if census {
+                frames(built[..])
+            }
+            if first_failure(built[..]) is Some(w) {
+                eprintln("ownership: {w}")
+            }
+            print(og_rocq.oracle_file(l.program, req, ev, validate11(l.program, ev, req)))
+            0
+        },
+        Err(why) => not_ported(why.as_str()),
+    }
+}
+
+/// Says what the verdict rests on that the graph does not check.
+fn premise_notes(premises: List[String]) {
+    var symbols = List[String].new()
+    for p in premises {
+        if p.as_str() == RAW_POINTER {
+            eprintln("ownership: under the premise that every use of a raw pointer is defined")
+        } else {
+            symbols.push(p.clone())
+        }
+    }
+    if !symbols.is_empty() {
+        const names = symbols.join(", ")
+        eprintln("ownership: under premises about the foreign functions {names}")
+    }
+}
+
+/// Reports the first form the lowering does not handle, with its status.
+fn not_ported(why: str) -> i32 {
+    eprintln("not yet ported: {why}")
+    3
+}
+
 /// Checks the program and runs move checking on every body, keeping the
 /// bodies, and with `dump` adds each function's IR to `fns`. Returns
 /// `main`, or the exit status after reporting why not.
 fn flowed(mut g: Globals, src: Sources, mut bodies: List[Body?], dump: bool, mut fns: String) -> Result[u32, i32] {
-    g = check_types(src)
-    if g.stopped || g.has_code("X0001") {
-        return Err(report(g, src))
-    }
-    const main = check_decls(mut g, src)
-    if g.has_code("X0001") {
-        return Err(report(g, src))
-    }
-    if check_bodies(mut g, src, true, mut bodies, mut fns) is Some(status) {
-        return Err(status)
-    }
-    if main is None || g.has_errors() {
-        return Err(report(g, src))
-    }
+    const main = elaborated(mut g, src, mut bodies, mut fns)?
     // As in stage0, after every body is checked: the drops of the
     // instances bodies add are known.
     for i in 0..bodies.len() {
@@ -429,12 +551,33 @@ fn flowed(mut g: Globals, src: Sources, mut bodies: List[Body?], dump: bool, mut
     if g.has_errors() {
         return Err(report(g, src))
     }
+    Ok(main)
+}
+
+/// Checks the program and keeps every finished body, before move
+/// checking annotates them; `fns` receives what `check_bodies` adds.
+/// Returns `main`, or the exit status after reporting why not.
+fn elaborated(mut g: Globals, src: Sources, mut bodies: List[Body?], mut fns: String) -> Result[u32, i32] {
+    g = check_types(src)
+    if g.stopped || g.has_code("X0001") {
+        return Err(report(g, src))
+    }
+    const main = check_decls(mut g, src)
+    if g.has_code("X0001") {
+        return Err(report(g, src))
+    }
+    if check_bodies(mut g, src, true, mut bodies, mut fns) is Some(status) {
+        return Err(status)
+    }
+    if main is None || g.has_errors() {
+        return Err(report(g, src))
+    }
     Ok(main.unwrap())
 }
 
-/// Prints the diagnostics as stage0's short format does (the syntax
-/// warnings, then the checker's), status 1; or, if one marks a missing
-/// port, only that, status 3.
+/// Prints the diagnostics as stage0 does (the syntax warnings, then the
+/// checker's), status 1; or, if one marks a missing port, only that,
+/// status 3.
 fn report(g: Globals, src: Sources) -> i32 {
     const problems = remap_derived(g, src)
     for p in problems {
@@ -447,11 +590,7 @@ fn report(g: Globals, src: Sources) -> i32 {
     for p in problems {
         const f = p.file as usize
         const shown = src.paths[f].as_str()
-        out.push_str(short(shown, src.texts[f].as_str(), p.code.as_str(), p.span.start, p.message.as_str()).as_str())
-    }
-    if src.human && !out.is_empty() {
-        eprintln(HUMAN_NOT_PORTED)
-        return 3
+        out.push_str(rendered(src.format, shown, src.texts[f].as_str(), p.code.as_str(), p.span.start, p.span.end, p.message.as_str(), p.help, p.extra).as_str())
     }
     eprint(out)
     1
@@ -459,22 +598,54 @@ fn report(g: Globals, src: Sources) -> i32 {
 
 /// The problems as stage0's driver reports them (`remap_derived`): one in
 /// a derived impl is shown at its `@derive` attribute, as "in the derived
-/// `T` impl: ...", or dropped if an E0715 there explains it already.
+/// `T` impl: ...", or dropped if an E0715 there explains it already. Its
+/// secondary spans in derived code are shown there too.
 fn remap_derived(g: Globals, src: Sources) -> List[Problem] {
     var out = List[Problem].new()
     for p in g.problems {
+        var extra = clone_extra(p.extra)
+        if extra.borrow is Some(b) {
+            var note = clone_note(b)
+            note.owner_decl = shown_span(g, src, p.file, note.owner_decl)
+            note.binding_decl = shown_opt(g, src, p.file, note.binding_decl)
+            note.creation = shown_opt(g, src, p.file, note.creation)
+            note.later_use = shown_opt(g, src, p.file, note.later_use)
+            extra.borrow = Some(note)
+        }
+        for k in 0..extra.related.len() {
+            extra.related[k].span = shown_span(g, src, p.file, extra.related[k].span)
+        }
+        for k in 0..extra.fixes.len() {
+            extra.fixes[k].span = shown_span(g, src, p.file, extra.fixes[k].span)
+        }
         match derived_at(g, src, p.file, p.span) {
             Some(k) => {
                 if !explained(g, src, k) {
                     ref d = src.derived[k]
                     const message = "in {d.context}: {p.message}"
-                    out.push(Problem { code: p.code.clone(), file: 0, span: d.attr, message })
+                    out.push(Problem { code: p.code.clone(), file: 0, span: d.attr, message, help: clone_opt(p.help), extra })
                 }
             },
-            None => out.push(Problem { code: p.code.clone(), file: p.file, span: p.span, message: p.message.clone() }),
+            None => out.push(Problem { code: p.code.clone(), file: p.file, span: p.span, message: p.message.clone(), help: clone_opt(p.help), extra }),
         }
     }
     out
+}
+
+fn shown_opt(g: Globals, src: Sources, file: u32, span: Span?) -> Span? {
+    match span {
+        Some(s) => Some(shown_span(g, src, file, s)),
+        None => None,
+    }
+}
+
+/// `span` of `file`, or the `@derive` attribute of the derived impl it
+/// lies in (stage0's `remap_secondary`).
+fn shown_span(g: Globals, src: Sources, file: u32, span: Span) -> Span {
+    match derived_at(g, src, file, span) {
+        Some(k) => src.derived[k].attr,
+        None => span,
+    }
 }
 
 /// The derived impl `span` of `file` lies in, if any.
@@ -515,6 +686,9 @@ fn explained(g: Globals, src: Sources, k: usize) -> bool {
 
 /// Runs `andlang emit-c FILE`: the C translation unit.
 pub fn emit_c_command(o: Options) -> i32 {
+    if o.units {
+        return emit_units_command(o)
+    }
     const unit = match compile_c(o) {
         Ok(u) => u,
         Err(status) => return status,
@@ -522,13 +696,125 @@ pub fn emit_c_command(o: Options) -> i32 {
     match o.out {
         Some(p) => match fs.write_file(p.as_str(), unit.c.as_str()) {
             Ok(_) => 0,
-            Err(e) => driver_error("E0003", "cannot write `{p}`: {e}".as_str()),
+            Err(e) => driver_error(o.format, "E0003", "cannot write `{p}`: {e}".as_str(), p.as_str()),
         },
         None => {
             print(unit.c)
             0
         },
     }
+}
+
+/// The version of what `emit-c --units` writes; raised when a file's
+/// meaning changes.
+const UNITS_VERSION: str = "1"
+
+/// `emit-c --units -o DIR`: the C as `andlang build` compiles it, and how
+/// it compiles and links it, for another build driver. In `DIR`:
+///
+/// - `version`: `UNITS_VERSION`;
+/// - `common.h`: the header every unit includes (empty for a program
+///   built as one unit);
+/// - `unit-NNNN.c`: the units, listed in link order in `units`;
+/// - `cflags`: the C compiler arguments `build` uses for this profile and
+///   contract level, before `-c UNIT -o OBJECT`;
+/// - `ldflags`: the linker arguments after the objects (`-l` for each
+///   `@link` library, then `-lm`);
+/// - `libraries`: the `@link` libraries alone.
+///
+/// One entry per line. The files are written to a new directory beside
+/// `DIR` that is then renamed to it, so `DIR` must not exist or must be
+/// empty, and a reader never sees units of two programs.
+fn emit_units_command(o: Options) -> i32 {
+    const (built, _) = match build_c(o) {
+        Ok(b) => b,
+        Err(status) => return status,
+    }
+    const dir = match o.out {
+        Some(d) => d.clone(),
+        None => return driver_error(o.format, "E0003", "`--units` needs `-o` with the directory to write", o.file.as_str()),
+    }
+    const contracts = match o.contracts {
+        Some(c) => c,
+        None => if o.release { 1 } else { 2 },
+    }
+    var files = List[(String, String)].new()
+    var names = String.new()
+    var libraries = List[String].new()
+    match built {
+        .One(u) => {
+            files.push(("common.h".to_string(), String.new()))
+            files.push(("unit-0000.c".to_string(), u.c.clone()))
+            names.push_str("unit-0000.c\n")
+            for l in u.libraries {
+                libraries.push(l.clone())
+            }
+        },
+        .Units(u) => {
+            files.push(("common.h".to_string(), u.common.clone()))
+            for k in 0..u.units.len() {
+                const name = "unit-{k:04}.c"
+                files.push((name.clone(), unit_text(k, "common.h", u.units[k].as_str())))
+                names.push_str("{name}\n")
+            }
+            for l in u.libraries {
+                libraries.push(l.clone())
+            }
+        },
+    }
+    files.push(("version".to_string(), "{UNITS_VERSION}\n"))
+    files.push(("units".to_string(), names))
+    files.push(("cflags".to_string(), lines_of(cc_flags(o.release, contracts)[..])))
+    files.push(("ldflags".to_string(), lines_of(link_flags(libraries[..])[..])))
+    files.push(("libraries".to_string(), lines_of(libraries[..])))
+    write_dir(o.format, dir.as_str(), files[..])
+}
+
+/// Each string followed by a newline.
+fn lines_of(items: [String]) -> String {
+    var out = String.new()
+    for i in items {
+        out.push_str("{i}\n")
+    }
+    out
+}
+
+/// Writes `files` into a new directory beside `dir`, then renames it to
+/// `dir`. The rename fails if `dir` holds anything, and the new directory
+/// is then removed.
+fn write_dir(format: Format, given: str, files: [(String, String)]) -> i32 {
+    // `out/` names the directory `out`: without this the temporary
+    // directory `out/.tmpN` would be inside the target.
+    var dir = given
+    while dir.len() > 1 && dir.ends_with("/") {
+        dir = dir[0..dir.len() - 1]
+    }
+    const tmp = "{dir}.tmp{process.id()}"
+    match fs.create_dir_all(tmp.as_str()) {
+        Ok(_) => {},
+        Err(e) => return driver_error(format, "E0003", "cannot create `{tmp}`: {e}".as_str(), tmp.as_str()),
+    }
+    var failure: String? = None
+    for f in files {
+        if failure is None {
+            const p = path.join(tmp.as_str(), f.0.as_str())
+            match fs.write_file(p.as_str(), f.1.as_str()) {
+                Ok(_) => {},
+                Err(e) => { failure = Some("cannot write `{p}`: {e}") },
+            }
+        }
+    }
+    if failure is None {
+        match fs.rename(tmp.as_str(), dir) {
+            Ok(_) => return 0,
+            Err(e) => { failure = Some("cannot write `{dir}`: {e}; it must not exist or must be empty") },
+        }
+    }
+    for f in files {
+        const _ = fs.remove_file(path.join(tmp.as_str(), f.0.as_str()).as_str())
+    }
+    const _ = fs.remove_dir(tmp.as_str())
+    driver_error(format, "E0003", failure.unwrap().as_str(), dir)
 }
 
 /// A program compiled to C: the translation unit and the libraries it
@@ -539,22 +825,51 @@ pub struct CUnit {
 }
 
 /// Compiles the program `o` names to C, for its build. Diagnostics are
-/// printed in stage0's short format (only that format is ported); the
-/// status of a failure, after reporting it.
+/// printed in the chosen format; the status of a failure, after
+/// reporting it.
 pub fn compile_c(o: Options) -> Result[CUnit, i32] {
     const src = program_sources(o)?
     var g = new_globals(src)
     var bodies = List[Body?].new()
     const main = owned(mut g, src, mut bodies)?
     const live = g.live_fns(src, bodies[..], main)
+    if src.kernel {
+        if g.sigs[main as usize].ret != Ty.Unit {
+            return Err(driver_error(o.format, "E0200", "kernel main must return unit", o.file.as_str()))
+        }
+        if runtime_header("andlang_kernel.h") is None {
+            return Err(driver_error(o.format, "E0003", "missing andlang_kernel.h in runtime directory", o.file.as_str()))
+        }
+        for a in g.tables.arrays {
+            if a.1 > 65535 {
+                return Err(driver_error(o.format, "E0200", "kernel array exceeds a 16-bit element count", o.file.as_str()))
+            }
+        }
+        for i in 0..live.len() {
+            ref f = fn_decl(src, g.fns[i].decl, g.fns[i].member)
+            if f.interrupt {
+                ref sig = g.sigs[i]
+                if i == main as usize || f.export is Some(_) || sig.params.len() != 1 ||
+                   !(sig.params[0].mode is .Borrow) || !g.frame_type(src, sig.params[0].ty, 14, true) ||
+                   sig.ret != Ty.Int(IntTy.U16) {
+                    return Err(driver_error(o.format, "E0901", "invalid interrupt entry signature", o.file.as_str()))
+                }
+            }
+            if live[i] && (g.fn_kind(src, i) == "extern" || (bodies[i] is Some(b) && needs_host(b))) {
+                return Err(driver_error(o.format, "E0200", "unsupported operation or 16-bit constant in kernel function {g.fn_ir_name(src, i)}".as_str(), o.file.as_str()))
+            }
+        }
+    }
     one_unit(mut g, src, mut bodies, live[..], main)
 }
 
 /// The program as C to compile for a build: one unit, as `emit-c` prints
 /// it, or for a program with many functions, units compiled separately
-/// (emit_split.and).
-fn build_c(o: Options) -> Result[BuildC, i32] {
+/// (emit_split.and). With it, how the entry file is named: a standalone
+/// file by its name, a package's by its path from the package root.
+fn build_c(o: Options) -> Result[(BuildC, String), i32] {
     const src = program_sources(o)?
+    const entry = src.file_name.clone()
     var g = new_globals(src)
     var bodies = List[Body?].new()
     const main = owned(mut g, src, mut bodies)?
@@ -567,13 +882,13 @@ fn build_c(o: Options) -> Result[BuildC, i32] {
     }
     // A library is one unit, so far.
     if src.library || !split_build(n) {
-        return Ok(BuildC.One(one_unit(mut g, src, mut bodies, live[..], main)?))
+        return Ok((BuildC.One(one_unit(mut g, src, mut bodies, live[..], main)?), entry))
     }
     const units = g.split_units(src, mut bodies, live[..], main as usize)?
     if warned_unported(g, src) {
         return Err(3)
     }
-    Ok(BuildC.Units(units))
+    Ok((BuildC.Units(units), entry))
 }
 
 /// The C of a build.
@@ -582,8 +897,8 @@ enum BuildC {
     Units(CUnits),
 }
 
-/// Prints the warnings of a program that compiles, as stage0 prints them;
-/// true if printing them is not ported.
+/// Prints the warnings of a program that compiles, as stage0 prints
+/// them; true if reporting them stops the command (an unported form).
 pub fn warned_unported(g: Globals, src: Sources) -> bool {
     (!src.warnings.is_empty() || !g.problems.is_empty()) && report(g, src) == 3
 }
@@ -592,6 +907,7 @@ pub fn warned_unported(g: Globals, src: Sources) -> bool {
 fn one_unit(mut g: Globals, src: Sources, mut bodies: List[Body?], live: [bool], main: u32) -> Result[CUnit, i32] {
     var head = "static const char AND_FILE[] = {c_string(src.file_name.as_str())};\n"
     head.push_str("static AND_UNUSED and_location and_caller;\n")
+    if src.kernel { head = String.new() }
     g.em.strings = g.emit_strings(bodies[..], live, mut head)
     head.push_str("\n")
     g.emit_types(src, mut head)
@@ -612,6 +928,9 @@ fn one_unit(mut g: Globals, src: Sources, mut bodies: List[Body?], live: [bool],
     const glue_defs = g.em_glue_defs(src)
     if warned_unported(g, src) {
         return Err(3)
+    }
+    if src.kernel && (g.em.unicode || !g.em.glue.is_empty() || !g.em.thunks.is_empty() || !g.link_library_list(src).is_empty()) {
+        return Err(driver_error(src.format, "E0200", "kernel profile excludes hosted libraries, Unicode, drop glue and closures", src.file_name.as_str()))
     }
     Ok(CUnit { c: c_unit(g, src, head, protos, glue_defs, defs, main as usize), libraries: g.link_library_list(src) })
 }
@@ -646,7 +965,12 @@ fn c_unit(g: Globals, src: Sources, head: String, protos: String, glue_defs: Str
         // The runtime keeps its state private to the library.
         out.push_str("#define AND_LIBRARY\n")
     }
-    out.push_str(runtime_header("andlang_rt.h").unwrap().as_str())
+    if src.kernel {
+        out = "/* Andlang freestanding C for OpenWatcom 16. */\n".to_string()
+        out.push_str(runtime_header("andlang_kernel.h").unwrap().as_str())
+    } else {
+        out.push_str(runtime_header("andlang_rt.h").unwrap().as_str())
+    }
     if g.em.unicode {
         out.push_str(runtime_header("andlang_unicode.h").unwrap().as_str())
     }
@@ -659,7 +983,9 @@ fn c_unit(g: Globals, src: Sources, head: String, protos: String, glue_defs: Str
     out.push_str(glue_defs.as_str())
     out.push_str(g.em.lifted_defs.as_str())
     out.push_str(defs.as_str())
-    if !src.library {
+    if src.kernel {
+        out.push_str("int main(void) {{ {g.mangle(src, main)}(); return 0; }}\n")
+    } else if !src.library {
         out.push_str(g.em_c_main(src, main).as_str())
     }
     out

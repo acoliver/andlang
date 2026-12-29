@@ -1,0 +1,36 @@
+// `andlang og` lowers this into formal/theories/OgViewRead.v: copy reads
+// of fields of the view `Arena.get` returns, as a value and as an
+// operand, and one under `&&`, which runs only when the left side
+// holds. stage0, the self-hosted compiler, the candidate and Rocq's
+// validate10 accept it.
+struct Node { kind: i64, span: u32, name: String }
+
+fn span_of(nodes: Arena[Node], id: Id[Node]) -> u32 {
+    nodes.get(id).span
+}
+
+fn total(nodes: Arena[Node], ids: List[Id[Node]]) -> i64 {
+    var n = 0
+    for id in ids {
+        n += nodes.get(id).kind
+    }
+    n
+}
+
+struct Flag { on: bool }
+
+fn check(on: bool, mut m: Map[i64, Flag], take f: Flag) -> bool {
+    on && m.entry_or_insert(0, take f).on
+}
+
+fn main() {
+    var nodes = Arena[Node].new()
+    const a = nodes.add(Node { kind: 3, span: 7, name: "a".to_string() })
+    const b = nodes.add(Node { kind: 4, span: 9, name: "b".to_string() })
+    var ids = List[Id[Node]].new()
+    ids.push(a)
+    ids.push(b)
+    var m = Map[i64, Flag].new()
+    const c = check(true, mut m, Flag { on: true })
+    println("{span_of(nodes, a)} {total(nodes, ids)} {c}")
+}

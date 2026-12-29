@@ -1,0 +1,14 @@
+// spec: mod.import, pkg.manifest
+// since: v0.09
+// expect-error: E0305 at 9:8
+// expect-error: E0305 at 10:8
+// An import names a direct dependency of its own package, by the alias in
+// that package's manifest. `far` is a dependency of `near`, not of this
+// package, and `missing` is no dependency at all.
+import near
+import far
+import missing.part
+
+fn main() {
+    println("{near.two()}")
+}

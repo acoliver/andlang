@@ -1,0 +1,16 @@
+// spec: own.excl, stmt.assign
+// since: v0.2
+// no-other-diagnostics
+// Reassignment releases the old field even though both share an owner.
+struct Pair { a: String, b: String }
+
+fn main() {
+    var p = Pair { a: "abc".to_string(), b: "xyz".to_string() }
+    var v = p.b.as_str()
+    println(v)
+    v = p.a.as_str()
+    println("before")
+    p.b.clear()
+    println(v)
+    p.a.clear()
+}

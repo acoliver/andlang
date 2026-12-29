@@ -1,0 +1,50 @@
+// spec: trait.impl
+// since: v0.07
+// expect-error: E0717 at 14:13
+// expect-error: E0717 at 15:14
+// expect-error: E0703 at 23:18
+// expect-error: E0703 at 26:22
+// expect-error: E0703 at 30:21
+// expect-error: E0703 at 32:9
+// expect-error: E0703 at 35:9
+// expect-error: E0703 at 45:17
+
+// A trait is not its own supertrait.
+trait Ping: Pong { fn ping(self) }
+trait Pong: Ping { fn pong(self) }
+trait Alone: Alone { fn alone(self) }
+
+trait Base { fn base(self) }
+trait Derived: Base { fn derived(self) }
+trait From2[X] { fn from2(self) -> X }
+trait Into2[X]: From2[X] { fn into2(self) }
+
+struct Missing {}
+impl Derived for Missing { fn derived(self) {} }
+struct WrongArgs {}
+impl From2[i64] for WrongArgs { fn from2(self) -> i64 { 1 } }
+impl Into2[bool] for WrongArgs { fn into2(self) {} }
+struct Wrap[T] { t: T }
+impl[T: Base] Base for Wrap[T] { fn base(self) {} }
+// The supertrait's impl needs a bound that this one lacks.
+impl[T] Derived for Wrap[T] { fn derived(self) {} }
+
+@derive(Eq)
+struct NoPartialEq { x: i64 }
+
+@derive(Ord, PartialEq, Eq)
+struct NoPartialOrd { x: i64 }
+
+// The supertrait's argument is the impl's associated type.
+trait Source: From2[Self.Item] {
+    type Item
+    fn source(self)
+}
+struct WrongItem {}
+impl From2[bool] for WrongItem { fn from2(self) -> bool { true } }
+impl Source for WrongItem {
+    type Item = i64
+    fn source(self) {}
+}
+
+fn main() {}

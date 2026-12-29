@@ -12,20 +12,25 @@
 
 import self.ast.{Span, BinOp, UnOp}
 import self.types.{Ty, IntTy}
-import self.ir.{Block, Expr, ExprKind, Stmt, FmtPart, Builtin, CallArg, Place}
+import self.ir.{Block, Expr, ExprKind, Stmt, FmtPart, Builtin, CallArg, Place, ClauseCheck}
 import self.body.{Body}
 import self.globals.{Globals, Sources, source_id}
 import self.emit_def.{runtime_path}
-import self.core.{CoreProgram, CoreFn, CoreOp, CoreTerm, Site, SourceFile, Rule, Lit, Prim, Input}
-import self.core_build.{FnBuilder, new_builder}
-import self.core_place.{held, WriteBack}
-import self.value.{wide}
+import self.core_contract.{CapturePlan}
+import self.core.{CoreProgram, CoreFn, CoreBlock, CoreClause, CoreClauseId, CoreAnchor, CoreOp, CoreTerm, Site, SourceFile, Rule, Lit, Prim, Input, FmtClass, Glue}
+import self.core_drop.{Frame}
+import self.interp_text.{str_name, char_name}
+import self.core_mem.{raw_builtin, c_layout}
+import self.core_build.{FnBuilder, SiteOrigin, local_origin, new_builder}
+import self.core_place.{held, WriteBack, Located}
+import self.core_fn.{borrowed_by_address}
+import self.value.{wide, signed, bits, Value}
 
 /// A form the lowering does not handle yet, where it is.
 pub struct Unsupported {
-    pub fn_index: usize
     pub span: Span
     pub what: String
+    pub origin: SiteOrigin
 }
 
 /// What evaluating an expression leaves: a value, nothing (`()`), or no
@@ -33,47 +38,90 @@ pub struct Unsupported {
 pub copy enum Out { Value(u32), Unit, Never }
 
 /// Where a `break` or `continue` of loop `id` goes, the slot a `break`
-/// with a value writes, and how many deferred blocks were registered
-/// outside the loop (`sem.desugar.jump`).
+/// with a value writes, and how many frames are outside the loop, which
+/// a jump does not leave (`sem.desugar.jump`).
 pub copy struct LoopTarget {
     pub id: u32
     pub brk: u32
     pub cont: u32
     pub result: u32?
-    pub defers: usize
+    pub frames: usize
 }
 
 /// The program as it is lowered.
+/// A checked function, or a closure or predicate specialized to its body.
+pub enum Pending {
+    Fn(usize),
+    Closure(usize, Id[Expr]),
+    Predicate(usize, ClauseCheck, CoreClauseId, CapturePlan),
+}
+
 pub struct Lower {
-    /// The checked functions lowered or waiting, in core order.
-    pub pending: List[usize]
+    pub observing: bool
+    /// The checked declaration covered by the optional `libc.abs.i32` premise.
+    pub libc_abs: usize?
+    /// The functions lowered or waiting, in core order.
+    pub pending: List[Pending]
     pub lits: List[Lit]
+    /// The checked static of each of the core program's statics, and
+    /// their values.
+    pub statics: List[u32]
+    pub static_vals: List[Value]
     /// The checked file of each of the core program's files.
     pub file_ids: List[u32]
     pub files: List[SourceFile]
+    /// Checked file indices until the anchors are transferred to CoreProgram.
+    pub anchors: List[CoreAnchor]
+    /// External anchors keyed by (is struct, checked declaration index).
+    pub clause_anchors: Map[(bool, u32), u32]
+    /// Naming provenance indexed by original expression in the current body.
+    pub expr_origins: List[SiteOrigin]
+    pub fn_anchor: u32
     /// The function being lowered, and its blocks.
     pub cur_fn: usize
     pub fb: FnBuilder
     /// The loops around the expression being lowered, innermost last.
     pub loops: List[LoopTarget]
-    /// The deferred blocks registered and not yet left, in order.
-    pub defers: List[Id[Block]]
+    /// The frames of cleanup around the expression being lowered,
+    /// innermost last (`core_drop.and`).
+    pub frames: List[Frame]
+    /// The drop glue made so far, and the type of each.
+    pub glues: List[Glue]
+    pub glue_tys: List[Ty]
+    /// The `mut ref` bindings of the function and the places they name,
+    /// their indices evaluated where they were bound.
+    pub aliases: List[(u32, Located)]
+    /// Of the pattern lowered last: for each or-pattern that binds owned
+    /// parts, outermost first, the slot holding which alternative matched.
+    pub chosen: List[u32]
+    /// The clauses the contract checks lowered so far refer to.
+    pub clauses: List[CoreClause]
+    /// Candidate checks indexed by exact condition in the current parent.
+    pub predicate_conditions: Map[Id[Expr], ClauseCheck]
+    /// Specialized helper targets by checked function and exact condition.
+    pub predicate_targets: Map[(usize, Id[Expr]), u32]
+    /// Index of the pending helper whose captures map into its compact parameter slots.
+    pub predicate_helper: usize?
 }
 
 /// The core of the program starting at `main`, given every function's
 /// checked body (in function order).
-pub fn lower_program(g: Globals, src: Sources, bodies: [Body?], main: u32) -> Result[CoreProgram, Unsupported] {
-    var cx = Lower { pending: List.new(), lits: List.new(), file_ids: List.new(), files: List.new(), cur_fn: main as usize, fb: new_builder(0), loops: List.new(), defers: List.new() }
-    cx.pending.push(main as usize)
+pub fn lower_program(g: Globals, src: Sources, bodies: [Body?], main: u32, observing: bool, libc_abs: usize?) -> CoreProgram {
+    var cx = Lower { observing, libc_abs, pending: List.new(), lits: List.new(), statics: List.new(), static_vals: List.new(), file_ids: List.new(), files: List.new(), anchors: List.new(), clause_anchors: Map.new(), expr_origins: List.new(), fn_anchor: 0, cur_fn: main as usize, fb: new_builder(0), loops: List.new(), frames: List.new(), glues: List.new(), glue_tys: List.new(), aliases: List.new(), chosen: List.new(), clauses: List.new(), predicate_conditions: Map.new(), predicate_targets: Map.new(), predicate_helper: None }
+    cx.pending.push(Pending.Fn(main as usize))
     var fns = List[CoreFn].new()
     var k: usize = 0
     while k < cx.pending.len() {
-        const i = cx.pending[k]
-        cx.cur_fn = i
-        fns.push(cx.function(g, src, bodies, i)?)
+        fns.push(cx.next(g, src, bodies, k))
         k += 1
     }
-    Ok(CoreProgram { fns, lits: std.mem.replace(mut cx.lits, List.new()), files: std.mem.replace(mut cx.files, List.new()), entry: 0 })
+    const main_error = match g.sigs[main as usize].ret {
+        // The checker allows only a displayable primitive error type.
+        .Enum(e) => fmt_class(g.enums[e as usize].variants[1].fields[0].ty),
+        _ => None,
+    }
+    const anchors = cx.take_anchors(src)
+    CoreProgram { fns, anchors, lits: std.mem.replace(mut cx.lits, List.new()), statics: std.mem.replace(mut cx.static_vals, List.new()), files: std.mem.replace(mut cx.files, List.new()), glues: std.mem.replace(mut cx.glues, List.new()), count_allocs: false, entry: 0, contracts: 2, main_error, args: List.new(), clauses: std.mem.replace(mut cx.clauses, List.new()) }
 }
 
 /// The name of an expression kind, for a refusal.
@@ -99,47 +147,130 @@ pub fn kind_name(k: ExprKind) -> str {
     }
 }
 
-/// A type whose values the core holds so far. All but `String` are
-/// copied freely. A `String` is moved, and changed in place through a
-/// `Loan`; it is not dropped, because nothing the core runs can observe
-/// that: a debug build reports memory still allocated at exit, but only a
-/// program that leaks (`forget`, a `Box`, raw memory) can have any, and
-/// none of those is lowered yet.
-pub fn scalar(t: Ty) -> bool { t is .Int(_) || t is .Bool || t is .Str || t is .String }
+/// A scalar type the core holds. All but `String` are copied freely. A
+/// `String` is moved, and changed in place through a `Loan`; destroying
+/// one does nothing the interpreter can observe (`core_drop.and`).
+pub fn scalar(t: Ty) -> bool { t is .Int(_) || t is .Float(_) || t is .Bool || t is .Char || t is .Str || t is .String }
+
+/// How formatting writes a value of primitive type `t`; None for any
+/// other type.
+fn fmt_class(t: Ty) -> FmtClass? {
+    match t {
+        .Int(it) => Some(FmtClass.Int(signed(it), bits(it) as! u32)),
+        .Float(.F64) => Some(FmtClass.F64),
+        .Float(.F32) => Some(FmtClass.F32),
+        .Str | .String => Some(FmtClass.Text),
+        .Bool => Some(FmtClass.Bool),
+        .Char => Some(FmtClass.Char),
+        _ => None,
+    }
+}
+
+/// The integer methods the interpreter runs (`int_methods.int_method`).
+fn int_builtin(n: str) -> bool {
+    match n {
+        "IntAbs" | "IntPow" | "IntMin" | "IntMax" | "CountOnes" | "LeadingZeros" | "TrailingZeros" => true,
+        _ => n.starts_with("Wrapping") || n.starts_with("Checked") || n.starts_with("Saturating"),
+    }
+}
 
 /// The text built-ins the interpreter runs (`interp.and` `text_op`).
 pub fn text_builtin(n: str) -> bool {
     match n {
         "StringNew" | "StringWithCapacity" | "StringFrom" | "ToString" | "StringAsStr" | "StringClone" => true,
         "StringPushStr" | "StringClear" | "StringTruncate" | "Len" | "IsEmpty" | "ByteAt" => true,
-        _ => false,
+        "StringPush" | "StringPop" | "IntToString" | "ToDigit" | "FormatterWriteStr" => true,
+        "Trim" | "TrimStart" | "TrimEnd" | "CharFromU32" => true,
+        _ => str_name(n) || char_name(n),
     }
 }
 
 impl Lower {
     pub fn refuse(self, span: Span, what: str) -> Unsupported {
-        Unsupported { fn_index: self.cur_fn, span, what: what.to_string() }
+        Unsupported { span, what: what.to_string(), origin: self.fb.origin }
+    }
+
+    /// Pending function `k` as a core function. One with a form the
+    /// interpreter does not run yet becomes a function that stops the
+    /// run when it is called, so a program is refused where it reaches
+    /// such a function, and not for having one.
+    fn next(mut self, g: Globals, src: Sources, bodies: [Body?], k: usize) -> CoreFn {
+        self.predicate_conditions.clear()
+        self.predicate_helper = None
+        const (i, closure) = match self.pending[k] {
+            .Fn(i) => (i, None),
+            .Closure(i, e) => (i, Some(e)),
+            .Predicate(i, c, clause, plan) => {
+                const argc = plan.inputs.len()
+                self.cur_fn = i
+                self.predicate_helper = Some(k)
+                if bodies[i] is Some(b) {
+                    return self.predicate_function(g, src, b, c, clause, argc)
+                }
+                panic("a predicate in a function without a body")
+            },
+        }
+        self.cur_fn = i
+        self.fb.origin = local_origin()
+        self.prepare_anchors(g, src, bodies[i], closure)
+        var made = match closure {
+            None => self.function(g, src, bodies, i),
+            Some(e) => match bodies[i] {
+                Some(b) => self.lifted(g, src, b, e),
+                None => panic("a closure in a function without a body"),
+            },
+        }
+        match take made {
+            Ok(f) => f,
+            Err(u) => self.refused(g, src, bodies, i, closure, take u),
+        }
+    }
+
+    /// What stands for function `i`, or for its closure `closure`, which
+    /// `u` kept from being lowered: the same parameters, and one block
+    /// that refuses.
+    fn refused(mut self, g: Globals, src: Sources, bodies: [Body?], i: usize, closure: Id[Expr]?, take u: Unsupported) -> CoreFn {
+        var n = g.sigs[i].params.len()
+        var name = g.fn_ir_name(src, i)
+        if closure is Some(e) && bodies[i] is Some(b) {
+            // The environment, then the closure's own parameters.
+            ref x = b.exprs.get(e)
+            n = match x.kind {
+                .Closure(ps, _, _, _, _) => ps.len() + 1,
+                _ => panic("a lifted closure of another kind"),
+            }
+            name = "{name}.closure"
+        }
+        var params = List[u32].new()
+        for s in 0..n {
+            params.push(s as! u32)
+        }
+        var sites = List[Site].new()
+        sites.push(u.origin.site(self.file(src, g.fns[i].decl.file), u.span, Rule.Jump))
+        var blocks = List[CoreBlock].new()
+        blocks.push(CoreBlock { ops: List.new(), sites, term: CoreTerm.Refuse(u.what) })
+        CoreFn { source: i as! u32, owner: self.anchor_owner(), anchor: self.fn_anchor, name, params, env: closure is Some(_), slots: n as! u32, values: 0, blocks, entry: 0, library: false, predicate: None, observed_ensures: None }
     }
 
     pub fn emit(mut self, take op: CoreOp, span: Span, rule: Rule) {
-        const site = Site { file: self.fb.file, span, rule }
-        self.fb.op(take op, take site)
+        const site = self.fb.origin.site(self.fb.file, span, rule)
+        self.fb.op(take op, site)
     }
 
     pub fn end(mut self, take term: CoreTerm, span: Span, rule: Rule) {
-        const site = Site { file: self.fb.file, span, rule }
-        self.fb.finish(take term, take site)
+        const site = self.fb.origin.site(self.fb.file, span, rule)
+        self.fb.finish(take term, site)
     }
 
     /// The core index of checked function `i`, lowered later if it has
     /// not been met.
     pub fn callee(mut self, i: usize) -> u32 {
         for (k, p) in self.pending.enumerate() {
-            if p == i {
+            if p is .Fn(j) && j == i {
                 return k as! u32
             }
         }
-        self.pending.push(i)
+        self.pending.push(Pending.Fn(i))
         (self.pending.len() - 1) as! u32
     }
 
@@ -165,20 +296,12 @@ impl Lower {
         v
     }
 
-    /// Function `i` of the checked program. Only the program's own
-    /// functions without preconditions: a call into the library records
-    /// the caller for panic locations, which is a later slice.
+    /// Function `i` of the checked program.
     pub fn function(mut self, g: Globals, src: Sources, bodies: [Body?], i: usize) -> Result[CoreFn, Unsupported] {
         const none = Span { start: 0, end: 0 }
         const kind = g.fn_kind(src, i)
         if kind != "normal" && kind != "instance" {
             return Err(self.refuse(none, "a foreign or generic function"))
-        }
-        if g.module_label(src, g.fns[i].decl.file).as_str().starts_with("std:") {
-            return Err(self.refuse(none, "a call of `{g.fn_ir_name(src, i)}` in the standard library".as_str()))
-        }
-        if g.has_preconditions(src, i) {
-            return Err(self.refuse(none, "a function with preconditions"))
         }
         const ret = g.sigs[i].ret
         if !(held(g, ret) || ret is .Never) {
@@ -195,103 +318,115 @@ impl Lower {
             if !held(g, l.ty) {
                 return Err(self.refuse(l.decl, "a local of type `{g.ty_name(src, l.ty)}`".as_str()))
             }
-            if l.kind is .Ref(true) {
-                return Err(self.refuse(l.decl, "a `mut ref` binding"))
-            }
         }
         const file = self.file(src, b.file)
         self.fb = new_builder(file)
-        self.defers.clear()
+        self.frames.clear()
+        self.aliases.clear()
         self.fb.slots = b.locals.len() as! u32
         const end = Span { start: 0, end: 0 }
+        var params = List[u32].new()
+        for k in 0..g.sigs[i].params.len() {
+            params.push(k as! u32)
+        }
+        self.by_address(b, params[..], g.holds_ref(g.sigs[i].ret))
+        const library = g.module_label(src, g.fns[i].decl.file).as_str().starts_with("std:")
+        if !library {
+            self.index_predicates(b, i)
+        }
+        // The `take` parameters are owned by the function.
+        const depth = self.push_scope()
+        for k in params {
+            self.scope_add(g, b, k)
+        }
         if b.root is Some(root) {
-            match self.block(g, src, b, root)? {
-                .Value(v) => {
-                    const r = self.fb.here(v, end)
-                    self.end(CoreTerm.Ret(Some(r)), end, Rule.Jump)
-                },
-                .Unit => self.end(CoreTerm.Ret(None), end, Rule.Jump),
-                .Never => {},
+            const out = self.block(g, src, b, root)?
+            if !(out is .Never) && self.close(g, src, b, depth, end)? {
+                match out {
+                    .Value(v) => {
+                        const r = self.fb.here(v, end)
+                        self.end(CoreTerm.Ret(Some(r)), end, Rule.Jump)
+                    },
+                    _ => self.end(CoreTerm.Ret(None), end, Rule.Jump),
+                }
             }
         }
         const blocks = self.fb.take_blocks()
-        Ok(CoreFn { source: i as! u32, name: g.fn_ir_name(src, i), params: g.sigs[i].params.len() as! u32, slots: self.fb.slots, values: self.fb.values, blocks, entry: 0 })
+        Ok(CoreFn { source: i as! u32, owner: self.anchor_owner(), anchor: self.fn_anchor, name: g.fn_ir_name(src, i), params, env: false, slots: self.fb.slots, values: self.fb.values, blocks, entry: 0, library, predicate: None, observed_ensures: if self.observing { self.observed_ensures(g, src, b) } else { None } })
     }
 
-    /// A block: its statements, then its value (`sem.desugar.block`).
+    /// A block, a scope: its statements, each with its temporaries, then
+    /// its value with its own; leaving it runs its deferred blocks, last
+    /// first, then destroys its owned locals, last first
+    /// (`sem.desugar.block`, `sem.desugar.defer`, `sem.desugar.drop`).
     /// What follows a statement that never completes is not lowered.
-    /// A block that completes runs the blocks it deferred, last first,
-    /// after its value (`sem.desugar.defer`).
     pub fn block(mut self, g: Globals, src: Sources, b: Body, id: Id[Block]) -> Result[Out, Unsupported] {
-        const mark = self.defers.len()
-        const out = self.block_body(g, src, b, id)
-        if out is Ok(.Value(_)) || out is Ok(.Unit) {
-            if !self.run_defers(g, src, b, mark)? {
-                self.defers.truncate(mark)
-                return Ok(Out.Never)
-            }
+        const depth = self.push_scope()
+        const out = self.block_body(g, src, b, id)?
+        // A destruction reports no location of its own.
+        const none = Span { start: 0, end: 0 }
+        if out is .Never || !self.close(g, src, b, depth, none)? {
+            self.frames.truncate(depth)
+            return Ok(Out.Never)
         }
-        self.defers.truncate(mark)
-        out
+        Ok(out)
     }
 
-    pub fn block_body(mut self, g: Globals, src: Sources, b: Body, id: Id[Block]) -> Result[Out, Unsupported] {
+    fn block_body(mut self, g: Globals, src: Sources, b: Body, id: Id[Block]) -> Result[Out, Unsupported] {
         ref blk = b.blocks.get(id)
         for s in blk.stmts {
-            if self.stmt(g, src, b, s)? is .Never {
+            if s is .Defer(body) {
+                self.add_defer(body)
+                continue
+            }
+            const td = self.push_temps()
+            if self.stmt(g, src, b, s)? is .Never || !self.close(g, src, b, td, Span { start: 0, end: 0 })? {
                 return Ok(Out.Never)
             }
         }
         match blk.tail {
-            Some(e) => self.expr(g, src, b, e),
+            Some(e) => self.block_tail(g, src, b, e),
             None => Ok(Out.Unit),
         }
     }
 
-    /// The deferred blocks registered since `mark`, last first, each
-    /// lowered as if those after it were not registered; the
-    /// registrations stay for other exits. False if one never completes
-    /// (it panics or exits).
-    pub fn run_defers(mut self, g: Globals, src: Sources, b: Body, mark: usize) -> Result[bool, Unsupported] {
-        const saved = self.defers.clone()
-        var k = saved.len()
-        while k > mark {
-            k -= 1
-            self.defers.truncate(k)
-            const out = self.block(g, src, b, saved[k])
-            self.defers = saved.clone()
-            if out? is .Never {
-                return Ok(false)
-            }
-        }
-        Ok(true)
+    /// The tail value and its cleanup have the same checked origin.
+    pub fn block_tail(mut self, g: Globals, src: Sources, b: Body, e: Id[Expr]) -> Result[Out, Unsupported] {
+        const saved = self.enter_expr(b, e)
+        const td = self.push_temps()
+        const out = self.expr_here(g, src, b, e)?
+        const done = !(out is .Never) && self.close(g, src, b, td, b.exprs.get(e).span)?
+        self.fb.origin = saved
+        Ok(if done { out } else { Out.Never })
     }
 
     pub fn stmt(mut self, g: Globals, src: Sources, b: Body, s: Stmt) -> Result[Out, Unsupported] {
         match s {
             .Expr(e) => Ok(if self.expr(g, src, b, e)? is .Never { Out.Never } else { Out.Unit }),
             .Let(id, init) => {
-                const e = match init {
-                    Some(e) => e,
-                    // Declared without a value: assigned before it is read.
-                    None => return Ok(Out.Unit),
+                if init is Some(e) {
+                    const saved = self.enter_expr(b, e)
+                    const out = self.expr_here(g, src, b, e)?
+                    if out is .Value(v) {
+                        self.store(id, v, b.exprs.get(e).span, Rule.Let)
+                    }
+                    self.fb.origin = saved
+                    if out is .Never {
+                        return Ok(Out.Never)
+                    }
                 }
-                const span = b.exprs.get(e).span
-                match self.expr(g, src, b, e)? {
-                    .Value(v) => self.store(id, v, span, Rule.Let),
-                    .Unit => {},
-                    .Never => return Ok(Out.Never),
-                }
+                // Declared without a value, it holds `()` until assigned.
+                self.scope_add(g, b, id)
                 Ok(Out.Unit)
             },
-            // A shared `ref` binding holds a copy of the place: the law of
-            // exclusivity keeps the place unchanged while it is live.
+            // A `ref` or `mut ref` binding names its place: its uses are
+            // the place's, with the indices of the place as they were when
+            // it was bound, as the compiled program holds a pointer to it
+            // (emit_block.and `LetRef`).
             .LetRef(id, p) => {
-                const span = b.locals[id as usize].decl
-                match self.read_place(g, src, b, p, span)? {
-                    .Value(v) => self.store(id, v, span, Rule.Let),
-                    .Unit => {},
-                    .Never => return Ok(Out.Never),
+                match self.locate(g, src, b, p, b.locals[id as usize].decl)? {
+                    Some(at) => self.bind_alias(id, take at),
+                    None => return Ok(Out.Never),
                 }
                 Ok(Out.Unit)
             },
@@ -310,7 +445,7 @@ impl Lower {
             },
             .CompoundAssign(p, op, e, span) => self.compound(g, src, b, p, op, e, span),
             .Defer(body) => {
-                self.defers.push(body)
+                self.add_defer(body)
                 Ok(Out.Unit)
             },
         }
@@ -333,11 +468,11 @@ impl Lower {
             Some(x) => x,
             None => return Ok(Out.Never),
         }
-        const t = match at.ty {
-            .Int(t) => t,
+        const prim = match at.ty {
+            .Int(t) => self.arith(op, t, span)?,
+            .Float(t) if op is .Add || op is .Sub || op is .Mul || op is .Div || op is .Rem => Prim.FloatArith(op, t is .F32),
             _ => return Err(self.refuse(span, "a compound assignment to this type")),
         }
-        const prim = self.arith(op, t, span)?
         const old = self.fb.value()
         if at.steps.is_empty() {
             self.emit(CoreOp.Load(old, at.slot), span, Rule.CompoundAssign)
@@ -354,10 +489,16 @@ impl Lower {
         Ok(Out.Unit)
     }
 
-    /// The checked arithmetic primitive of `op` on `t`.
+    /// The arithmetic primitive of `op` on `t`.
     pub fn arith(self, op: BinOp, t: IntTy, span: Span) -> Result[Prim, Unsupported] {
         match op {
             .Add | .Sub | .Mul | .Div | .Rem | .Shl | .Shr | .BitAnd | .BitOr | .BitXor => Ok(Prim.Arith(op, t)),
+            // The operators of `@unchecked` code wrap ([attr.unchecked]).
+            .WrappingAdd => Ok(Prim.IntMethod("WrappingAdd", t)),
+            .WrappingSub => Ok(Prim.IntMethod("WrappingSub", t)),
+            .WrappingMul => Ok(Prim.IntMethod("WrappingMul", t)),
+            .WrappingShl => Ok(Prim.IntMethod("WrappingShl", t)),
+            .WrappingShr => Ok(Prim.IntMethod("WrappingShr", t)),
             _ => Err(self.refuse(span, "this operator")),
         }
     }
@@ -372,10 +513,22 @@ impl Lower {
     }
 
     pub fn expr(mut self, g: Globals, src: Sources, b: Body, e: Id[Expr]) -> Result[Out, Unsupported] {
+        const saved = self.enter_expr(b, e)
+        const out = self.expr_here(g, src, b, e)
+        self.fb.origin = saved
+        out
+    }
+
+    fn expr_here(mut self, g: Globals, src: Sources, b: Body, e: Id[Expr]) -> Result[Out, Unsupported] {
         ref x = b.exprs.get(e)
         const (ty, span) = (x.ty, x.span)
         if !(held(g, ty) || ty is .Never) {
             return Err(self.refuse(span, "a value of type `{g.ty_name(src, ty)}`".as_str()))
+        }
+        if !self.predicate_conditions.is_empty() && self.predicate_conditions.get(e) is Some(c) {
+            if self.predicate_call(g, src, b, c) is Some(v) {
+                return Ok(Out.Value(v))
+            }
         }
         match x.kind {
             .Int(w) => match ty {
@@ -383,14 +536,19 @@ impl Lower {
                 _ => Err(self.refuse(span, "an integer literal of another type")),
             },
             .Bool(v) => Ok(Out.Value(self.lit(Lit.Bool(v), span))),
+            .Char(c) => Ok(Out.Value(self.lit(Lit.Char(c as u32), span))),
+            // The checker has already rounded an `f32` literal.
+            .Float(f) => Ok(Out.Value(self.lit(Lit.Float(f), span))),
             .Str(s) => Ok(Out.Value(self.lit(Lit.Str(s.clone()), span))),
             .Unit => Ok(Out.Unit),
+            .Local(id) if self.is_alias(id) => self.read_place(g, src, b, Place { root: .Local(id), path: List.new() }, span),
             .Local(id) => {
                 if ty is .Unit {
                     return Ok(Out.Unit)
                 }
+                const slot = self.predicate_slot(id, None)
                 const v = self.fb.value()
-                self.emit(CoreOp.Load(v, id), span, Rule.Read)
+                self.emit(CoreOp.Load(v, slot), span, Rule.Read)
                 Ok(Out.Value(v))
             },
             .Block(id) => self.block(g, src, b, id),
@@ -402,8 +560,71 @@ impl Lower {
             .Call(f, args) => self.call(g, src, b, ty, span, f as usize, args[..]),
             .Print(builtin, parts) => self.print(g, src, b, span, builtin, parts[..]),
             .Loop(..) | .While(..) | .For(..) | .ForEach(..) | .Break(..) | .Continue(_) | .Return(_) | .Panic(_) | .Exit(_) => self.control(g, src, b, e),
+            .ContractsOn(_) | .ContractFail(..) => self.control(g, src, b, e),
             _ => self.value_form(g, src, b, e),
         }
+    }
+
+    /// A call of a built-in function.
+    fn intrinsic(mut self, g: Globals, src: Sources, b: Body, ty: Ty, span: Span, e: Id[Expr]) -> Result[Out, Unsupported] {
+        ref x = b.exprs.get(e)
+        // The name is static text, bound apart from the borrowed arguments.
+        const n = match x.kind {
+            .Intrinsic(n, _) => n,
+            _ => panic("a built-in call of another kind"),
+        }
+        const args = match x.kind {
+            .Intrinsic(_, args) => args[..],
+            _ => panic("a built-in call of another kind"),
+        }
+        match n {
+            "SliceLen" | "SliceIsEmpty" => self.seq_length(g, src, b, span, n == "SliceIsEmpty", args[0]),
+            "SliceContains" => self.view_method(g, src, b, ty, span, Prim.Raw("ViewContains"), args),
+            "SliceReverse" => self.view_method(g, src, b, ty, span, Prim.Raw("ViewReverse"), args),
+            "SliceFill" => self.view_method(g, src, b, ty, span, Prim.Raw("ViewFill"), args),
+            "SliceSwap" => self.view_swap(g, src, b, span, args),
+            "AsPtr" => self.as_ptr(g, src, b, span, args),
+            // A box is held as its contents (`held`); its allocation is
+            // counted (`interp_mem.raw`).
+            "BoxNew" | "BoxIntoInner" if args.len() == 1 => self.raw(g, src, b, ty, span, Prim.Raw(n), args),
+            _ if text_builtin(n) => self.text(g, src, b, ty, span, Prim.Text(n), args),
+            // An `f32` is written with the digits of an `f32`.
+            "FloatToString" if !args.is_empty() => match args[0] {
+                .Borrow(r) | .Take(r) if b.exprs.get(r).ty is .Float(.F32) => self.text(g, src, b, ty, span, Prim.Text("F32ToString"), args),
+                _ => self.text(g, src, b, ty, span, Prim.Text("FloatToString"), args),
+            },
+            _ if raw_builtin(n) => self.raw(g, src, b, ty, span, Prim.Raw(n), args),
+            "Powi" | "Powf" if !args.is_empty() => match args[0] {
+                .Borrow(r) | .Take(r) if b.exprs.get(r).ty is .Float(t) => {
+                    self.text(g, src, b, ty, span, Prim.FloatMethod(n, t is .F32), args)
+                },
+                _ => Err(self.refuse(span, "a power of a non-float")),
+            },
+            _ if int_builtin(n) && !args.is_empty() => match args[0] {
+                .Borrow(r) | .Take(r) if b.exprs.get(r).ty is .Int(t) => self.text(g, src, b, ty, span, Prim.IntMethod(n, t), args),
+                _ => Err(self.refuse(span, "an integer method of this receiver")),
+            },
+            _ => Err(self.refuse(span, "the built-in `{n}`".as_str())),
+        }
+    }
+
+    /// A temporary: held until its statement ends, if it needs
+    /// destroying (`sem.desugar.temp`).
+    /// A part of a temporary (`make().name`, `*r`) holds the temporary
+    /// it is part of instead (emit_expr.and `em_part_of_temp`).
+    fn temporary(mut self, g: Globals, src: Sources, b: Body, inner: Id[Expr], ty: Ty, span: Span) -> Result[Out, Unsupported] {
+        ref x = b.exprs.get(inner)
+        if x.kind is .Field(..) || x.kind is .Index(..) || x.kind is .Deref(_) {
+            const saved = self.enter_expr(b, inner)
+            const out = self.projection(g, src, b, inner, true)
+            self.fb.origin = saved
+            return out
+        }
+        const out = self.expr(g, src, b, inner)?
+        if out is .Value(v) && g.needs_drop(ty) {
+            const _ = self.temp_slot(v, ty, span)
+        }
+        Ok(out)
     }
 
     /// Moves, temporaries, text built-ins and formatted strings.
@@ -415,25 +636,36 @@ impl Lower {
             .Move(p) | .Take(p) if g.is_copy(src, ty) => self.read_place(g, src, b, p, span),
             .Move(p) | .Take(p) => {
                 const id = match p.root {
-                    .Local(id) if p.path.is_empty() => id,
-                    _ => return Err(self.refuse(span, "a move out of part of a value")),
+                    .Local(id) if p.path.is_empty() && !self.is_alias(id) => id,
+                    _ => return self.move_part(g, src, b, p, span),
                 }
                 const v = self.fb.value()
                 self.emit(CoreOp.Move(v, id), span, Rule.Move)
                 Ok(Out.Value(v))
             },
-            .Field(..) | .Index(..) | .Deref(_) => self.projection(g, src, b, e),
-            .AddrOf(p, false) => self.read_place(g, src, b, p, span),
-            .Struct(_, fields) => self.build_struct(g, src, b, span, fields[..]),
+            .Field(..) | .Index(..) | .Deref(_) | .Static(_) => self.projection(g, src, b, e, false),
+            // A reference, shared or `mut`, is the address of its place.
+            .AddrOf(p, _) => self.mut_ref(g, src, b, p, span),
+            .Struct(_, fields) => self.build_struct(g, src, b, span, Prim.Build, fields[..]),
+            .Variant(_, v, fields) => self.build_struct(g, src, b, span, Prim.Variant(v), fields[..]),
             .Match(scrut, arms, moves) => self.match_expr(g, src, b, ty, span, scrut, arms[..], moves),
             .Is(scrut, p, moves) => self.is_expr(g, src, b, span, scrut, p, moves),
             .Tuple(xs) | .Array(xs) => self.build(g, src, b, span, xs[..]),
             .Repeat(x, n) => self.apply(g, src, b, span, Prim.Repeat(n), x, Rule.Aggregate),
             .Slice(base, lo, hi, inclusive) => self.slice(g, src, b, span, base, lo, hi, inclusive),
-            .Intrinsic(n, args) if n == "SliceLen" || n == "SliceIsEmpty" => self.seq_length(g, src, b, span, n == "SliceIsEmpty", args[0]),
-            // The temporary's end is not observable for these types.
-            .Temp(inner) => self.expr(g, src, b, inner),
-            .Intrinsic(n, args) if text_builtin(n) => self.text(g, src, b, ty, span, Prim.Text(n), args[..]),
+            .Intrinsic(_, _) => self.intrinsic(g, src, b, ty, span, e),
+            .Temp(inner) => self.temporary(g, src, b, inner, ty, span),
+            .FnRef(f) => self.fn_ref(g, src, span, f),
+            .PtrCast(x) => self.ptr_cast(g, src, b, ty, span, x),
+            .Tag(x, tags) => self.tag(g, src, b, span, x, tags[..]),
+            .FromTag(eid, x) => self.from_tag(g, src, b, span, eid, x),
+            .FloatCall(_, _) => self.float_call(g, src, b, span, e),
+            .Closure(_, _, captures, _, _) => self.closure(g, b, span, e, captures[..]),
+            .CallValue(c, args) => self.call_value(g, src, b, ty, span, c, args[..]),
+            .SizeOf(t, align) => match c_layout(g, t) {
+                Some(l) => Ok(Out.Value(self.lit(Lit.Int(wide(false, if align { l.1 } else { l.0 }), IntTy.Usize), span))),
+                None => Err(self.refuse(span, "the size of type `{g.ty_name(src, t)}`".as_str())),
+            },
             .StrCall(n, args) if text_builtin(n) => {
                 var call_args = List[CallArg].new()
                 for a in args {
@@ -450,7 +682,6 @@ impl Lower {
                 self.emit(CoreOp.Compute(Some(out), Prim.Format, take inputs), span, Rule.Format)
                 Ok(Out.Value(out))
             },
-            .Intrinsic(n, _) => Err(self.refuse(span, "the built-in `{n}`".as_str())),
             .StrCall(n, _) => Err(self.refuse(span, "the `str` method `{n}`".as_str())),
             k => Err(self.refuse(span, "the expression `{kind_name(k)}`".as_str())),
         }
@@ -463,8 +694,11 @@ impl Lower {
         const lt = b.exprs.get(l).ty
         const compare = op is .Eq || op is .Ne || op is .Lt || op is .Gt || op is .Le || op is .Ge
         const prim = match lt {
-            .Int(_) | .Bool | .Str | .String if compare => Prim.Compare(op),
+            .Int(_) | .Float(_) | .Bool | .Char | .Str | .String if compare => Prim.Compare(op),
+            // Pointers are equal when they are the same address.
+            .Ptr(_) if op is .Eq || op is .Ne => Prim.Raw("PtrEq"),
             .Int(t) => self.arith(op, t, span)?,
+            .Float(t) if op is .Add || op is .Sub || op is .Mul || op is .Div || op is .Rem => Prim.FloatArith(op, t is .F32),
             _ => return Err(self.refuse(span, "this operator on this type")),
         }
         const lv = match self.operand(g, src, b, l)? {
@@ -480,6 +714,9 @@ impl Lower {
         inputs.push(Input.Copy(self.fb.here(rv, span)))
         const out = self.fb.value()
         self.emit(CoreOp.Compute(Some(out), prim, take inputs), span, Rule.Ops)
+        if lt is .Ptr(_) && op is .Ne {
+            return Ok(Out.Value(self.compute(Prim.Not, [out][..], span, Rule.Ops)))
+        }
         Ok(Out.Value(out))
     }
 
@@ -501,20 +738,10 @@ impl Lower {
         const prim = match (op, ty) {
             (.Not, .Bool) => Prim.Not,
             (.Neg, .Int(t)) | (.WrappingNeg, .Int(t)) | (.BitNot, .Int(t)) => Prim.Unary(op, t),
+            (.Neg, .Float(_)) => Prim.FloatNeg,
             _ => return Err(self.refuse(span, "this unary operator on this type")),
         }
         self.apply(g, src, b, span, prim, x, Rule.Ops)
-    }
-
-    /// `as` and `as!` to an integer type, from an integer or a boolean
-    /// (`sem.desugar.convert`).
-    pub fn convert(mut self, g: Globals, src: Sources, b: Body, ty: Ty, span: Span, wrapping: bool, x: Id[Expr]) -> Result[Out, Unsupported] {
-        const from = b.exprs.get(x).ty
-        const t = match (from, ty) {
-            (.Int(_), .Int(t)) | (.Bool, .Int(t)) => t,
-            _ => return Err(self.refuse(span, "a conversion of this type")),
-        }
-        self.apply(g, src, b, span, Prim.Convert(wrapping, t), x, Rule.Convert)
     }
 
     /// A text built-in: its arguments left to right, a `mut` one lent as
@@ -531,9 +758,9 @@ impl Lower {
         Ok(if out is Some(v) { Out.Value(v) } else { Out.Unit })
     }
 
-    /// The arguments of a call or built-in, left to right: each a value,
-    /// or (`mut`) the slot lent for it, with what to write back after.
-    /// None if one never completes.
+    /// The arguments of a text built-in, left to right: each a value, or
+    /// (`mut`) the slot lent for it, with what to write back after. None
+    /// if one never completes.
     pub fn arguments(mut self, g: Globals, src: Sources, b: Body, span: Span, args: [CallArg], mut back: List[WriteBack]) -> Result[List[Input]?, Unsupported] {
         var vals = List[Input].new()
         for a in args {
@@ -561,22 +788,29 @@ impl Lower {
 
     /// A call of a function of the program: the arguments left to right,
     /// then the call (`sem.desugar.call`, `sem.desugar.args`). Values of
-    /// these types are copied, whether the parameter borrows or takes.
+    /// these types are copied, whether the parameter borrows or takes; a
+    /// `mut` argument is the address of its place (`call_arguments`).
     pub fn call(mut self, g: Globals, src: Sources, b: Body, ty: Ty, span: Span, f: usize, args: [CallArg]) -> Result[Out, Unsupported] {
+        if g.fn_kind(src, f) == "extern" {
+            return self.foreign(g, src, b, ty, span, f, args)
+        }
         for p in g.sigs[f].params {
             if !held(g, p.ty) {
                 return Err(self.refuse(span, "a parameter of type `{g.ty_name(src, p.ty)}`".as_str()))
             }
         }
-        var back = List[WriteBack].new()
-        const inputs = match self.arguments(g, src, b, span, args, mut back)? {
+        const ret_ref = g.holds_ref(g.sigs[f].ret)
+        var by_addr = List[bool].new()
+        for p in g.sigs[f].params {
+            by_addr.push(borrowed_by_address(p.mode, p.ty, ret_ref))
+        }
+        const inputs = match self.call_arguments(g, src, b, span, args, by_addr[..])? {
             Some(x) => x,
             None => return Ok(Out.Never),
         }
         const callee = self.callee(f)
         const out = if ty is .Unit || ty is .Never { None } else { Some(self.fb.value()) }
         self.emit(CoreOp.Call(out, callee, inputs), span, Rule.Call)
-        self.write_back(back[..], span)
         if ty is .Never {
             self.end(CoreTerm.Unreachable, span, Rule.Call)
             return Ok(Out.Never)
@@ -604,24 +838,104 @@ impl Lower {
     /// evaluated, left to right, before anything is written, so a value
     /// that panics leaves no partial output. False if one never
     /// completes.
+    /// The text of a `Debug` or specified part of a primitive value, or
+    /// None if it never completes. A float with a precision or the
+    /// exponent form is written from its exact value.
+    fn formatted(mut self, g: Globals, src: Sources, b: Body, span: Span, p: FmtPart) -> Result[u32?, Unsupported] {
+        const (e, prim) = match p {
+            .Debug(e) => (e, None),
+            .Spec(e, s) => (e, Some(s)),
+            _ => return Err(self.refuse(span, "this kind of formatting")),
+        }
+        const class = match fmt_class(b.exprs.get(e).ty) {
+            Some(c) => c,
+            None => return Err(self.refuse(span, "formatting a value of this type")),
+        }
+        const v = match self.operand(g, src, b, e)? {
+            Some(v) => self.fb.here(v, span),
+            None => return Ok(None),
+        }
+        const op = if prim is Some(s) { Prim.Spec(s, class) } else { Prim.Debug(class) }
+        Ok(Some(self.compute(op, [v][..], span, Rule.Format)))
+    }
+
+    /// The text user function `f` (a `fmt(self, mut f: Formatter)`)
+    /// writes for value `v`: a formatter is a slot holding the text so
+    /// far, whose address the call is given. Its result is not looked
+    /// at, as in the compiled program.
+    fn user_fmt(mut self, g: Globals, f: usize, v: u32, span: Span) -> Result[u32, Unsupported] {
+        const slot = self.fb.slot()
+        const empty = self.lit(Lit.Str(String.new()), span)
+        self.store(slot, empty, span, Rule.Format)
+        var inputs = List[Input].new()
+        // No `fmt` takes `self` by address today: its result holds no
+        // borrow, and a program cannot implement a formatting trait for an
+        // array (E0713).
+        const (mode, ty) = (g.sigs[f].params[0].mode, g.sigs[f].params[0].ty)
+        if borrowed_by_address(mode, ty, g.holds_ref(g.sigs[f].ret)) {
+            return Err(self.refuse(span, "formatting a value its `fmt` takes by address"))
+        }
+        if !(ty is .Unit) {
+            inputs.push(Input.Copy(self.fb.here(v, span)))
+        }
+        inputs.push(Input.Copy(self.addr_at(slot, [][..], span)))
+        const r = self.fb.value()
+        const callee = self.callee(f)
+        self.emit(CoreOp.Call(Some(r), callee, inputs), span, Rule.Format)
+        const out = self.fb.value()
+        self.emit(CoreOp.Load(out, slot), span, Rule.Format)
+        Ok(out)
+    }
+
     pub fn parts(mut self, g: Globals, src: Sources, b: Body, span: Span, parts: [FmtPart], mut inputs: List[Input]) -> Result[bool, Unsupported] {
         var vals = List[u32].new()
         for p in parts {
             match p {
                 .Text(_) => {},
+                .Debug(e) | .Spec(e, _) => match self.formatted(g, src, b, span, p)? {
+                    Some(v) => vals.push(v),
+                    None => return Ok(false),
+                },
                 .Value(e) => {
                     if !scalar(b.exprs.get(e).ty) {
                         return Err(self.refuse(span, "formatting a value of this type"))
                     }
                     match self.operand(g, src, b, e)? {
+                        // A `char` is held as its scalar value; its text is
+                        // the character.
+                        Some(v) if b.exprs.get(e).ty is .Char => {
+                            const here0 = self.fb.here(v, span)
+                            vals.push(self.compute(Prim.Text("CharToString"), [here0][..], span, Rule.Format))
+                        },
+                        // An `f32` is written with the digits of an `f32`.
+                        Some(v) if b.exprs.get(e).ty is .Float(.F32) => {
+                            const here0 = self.fb.here(v, span)
+                            vals.push(self.compute(Prim.Text("F32ToString"), [here0][..], span, Rule.Format))
+                        },
                         Some(v) => vals.push(v),
                         None => return Ok(false),
                     }
+                },
+                // Its value now; its `fmt` once every value is computed, as
+                // the compiled program calls it while writing the message.
+                .User(e, _, targs) if targs.is_empty() => match self.operand(g, src, b, e)? {
+                    Some(v) => vals.push(v),
+                    None => return Ok(false),
                 },
                 _ => return Err(self.refuse(span, "this kind of formatting")),
             }
         }
         var k: usize = 0
+        for p in parts {
+            if p is .Text(_) {
+                continue
+            }
+            if p is .User(_, f, _) {
+                vals[k] = self.user_fmt(g, f as usize, vals[k], span)?
+            }
+            k += 1
+        }
+        k = 0
         for p in parts {
             match p {
                 .Text(t) => inputs.push(Input.Copy(self.lit(Lit.Str(t.clone()), span))),

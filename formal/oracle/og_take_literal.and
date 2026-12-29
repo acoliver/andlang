@@ -1,0 +1,36 @@
+// `andlang og` lowers this into formal/theories/OgTakeLiteral.v: `take`
+// arguments that are a variant, struct or tuple built from literals
+// (passed as literals the callee takes) and integers or `bool`s computed
+// by operators and conversions (the operator's result, evaluated where
+// the argument stands). stage0, the self-hosted compiler, the candidate
+// and Rocq's validate10 accept it.
+enum Mode { Plain, Wide(i64), Pair(i64, bool) }
+
+struct Span { lo: i64, hi: i64 }
+
+fn keep(take m: Mode, take n: i64, take s: Span, take ok: bool) -> i64 {
+    match m {
+        .Plain => n + s.lo,
+        .Wide(k) => k + n + s.hi,
+        .Pair(k, b) => if b && ok { k } else { n },
+    }
+}
+
+fn pair(take p: (i64, bool)) -> i64 {
+    if p.1 { p.0 } else { 0 }
+}
+
+fn run(xs: [i64], i: usize) -> i64 {
+    var out = List[Mode].new()
+    out.push(Mode.Plain)
+    out.push(Mode.Pair(3, true))
+    const a = keep(Mode.Wide(2), xs[i] * 2 + 1, Span { lo: 1, hi: 2 }, !(i > 3))
+    const c = keep(Mode.Plain, i as! i64, Span { lo: 0, hi: 0 }, i < 2)
+    a + c + (out.len() as! i64) + pair((4, true))
+}
+
+fn main() {
+    var xs = List[i64].new()
+    xs.push(5)
+    println("{run(xs[..], 0)}")
+}

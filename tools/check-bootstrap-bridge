@@ -1,0 +1,92 @@
+#!/bin/sh
+# Compare the Rust bridge and C seed paths without changing either snapshot.
+set -eu
+
+usage() {
+    echo "usage: $0 BRIDGE_DIR CURRENT_DIR [--keep]" >&2
+    exit 2
+}
+
+case $# in
+    2) ;;
+    3) [ "$3" = --keep ] || usage ;;
+    *) usage ;;
+esac
+
+bridge_src=$(CDPATH='' cd -- "$1" && pwd -P)
+current_src=$(CDPATH='' cd -- "$2" && pwd -P)
+mode='cutover rehearsal'
+if [ "$bridge_src" = "$current_src" ]; then mode=preflight; fi
+printf 'Checking bootstrap paths (%s)\n' "$mode"
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/check-bootstrap-bridge.XXXXXX")
+work=$(cd "$work" && pwd -P)
+if [ "${3:-}" = --keep ]; then
+    echo "Keeping $work" >&2
+else
+    trap 'rm -rf -- "$work"' EXIT
+fi
+trap 'exit 1' INT TERM HUP
+
+# Limit each copy to build inputs. In particular, leave any other worktrees
+# in .scratch and Cargo's target directory out of the rehearsal.
+snapshot() {
+    src=$1
+    dest=$2
+    shift 2
+    for path in "$@"; do
+        # cp -P still follows links in the parents of its source operand.
+        parent=$path
+        while [ "${parent%/*}" != "$parent" ]; do
+            parent=${parent%/*}
+            if [ -L "$src/$parent" ]; then
+                echo "Unexpected symlink: $src/$parent" >&2
+                exit 1
+            fi
+        done
+        mkdir -p "$dest/$(dirname "$path")"
+        cp -RP "$src/$path" "$dest/$path"
+    done
+    find "$dest" -type d -name .andlang-cache -prune -exec rm -rf -- {} +
+    if [ -n "$(find "$dest" -type l -print)" ]; then
+        echo "Unexpected symlink in snapshot of $src" >&2
+        exit 1
+    fi
+}
+
+bridge=$work/bridge
+current=$work/current
+snapshot "$bridge_src" "$bridge" compiler/andlang.toml compiler/src std runtime \
+    Cargo.toml Cargo.lock rust-toolchain.toml stage0/Cargo.toml stage0/src docs/spec
+snapshot "$current_src" "$current" compiler/andlang.toml compiler/src std runtime \
+    andlang.toml andlang.lock tests/run/hello.and
+
+# Neither private snapshot contains a seed during the Rust bootstrap.
+script_dir=$(CDPATH='' cd -- "$(dirname "$0")" && pwd -P)
+mkdir "$work/rust"
+"$script_dir/bootstrap-rust" "$bridge" "$current" "$work/rust"
+
+snapshot "$current_src" "$current" bootstrap/andlang.c tools/bootstrap
+cd "$current"
+export ANDLANG_STD_DIR="$current/std" ANDLANG_RUNTIME_DIR="$current/runtime"
+./tools/bootstrap "$work/seed" --verify
+cmp "$work/rust/current.c" "$work/seed/stage3.c"
+
+printf 'Hello, world!\n' > "$work/expected"
+hello() {
+    ANDLANG_CACHE_DIR="${1}-cache" "$1" run tests/run/hello.and > "$work/hello"
+    cmp "$work/expected" "$work/hello"
+}
+hello "$work/rust/current-compiler"
+hello "$work/rust/next-compiler"
+hello "$work/seed/andlang3"
+
+# Only the private copy switches seeds. The new seed must no longer
+# depend on the old arena declaration or any earlier build cache.
+printf 'Rebuilding from generated stage3.c without std/arena.and\n'
+cp "$work/seed/stage3.c" "$current/bootstrap/andlang.c"
+rm -f "$current/std/arena.and"
+./tools/bootstrap "$work/candidate" --verify
+cmp "$work/seed/stage3.c" "$work/candidate/stage3.c"
+hello "$work/candidate/andlang3"
+printf 'Bootstrap paths agree (%s)\n' "$mode"

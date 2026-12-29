@@ -51,7 +51,7 @@ impl<'a> FnEmitter<'a> {
         let fields: Option<Path> =
             chain.iter().rev().map(|p| if let P::F(i, _) = p { Some(*i) } else { None }).collect();
         let except = match fields {
-            Some(path) if !borrowed && !self.prog.is_copy(e.ty) => Except::Static(vec![path]),
+            Some(path) if !borrowed && !self.prog.is_copy(e.ty) => Except::Static(vec![(path, None)]),
             _ => Except::None,
         };
         self.register_temp(TempDrop { val: r.clone(), ty: cur.ty, except });
@@ -159,10 +159,6 @@ impl<'a> FnEmitter<'a> {
                 self.enum_expr(e)
             }
             ExprKind::Match { scrutinee, arms, moves } => self.match_code(e, scrutinee, arms, *moves),
-            ExprKind::Asm(template) => {
-                self.asm_code(template);
-                Val::Unit
-            }
         }
     }
 
@@ -484,23 +480,9 @@ impl<'a> FnEmitter<'a> {
                     None => Val::Unit,
                 };
                 self.unwind(None);
-                if self.interrupt {
-                    // An `@interrupt` handler's value reaches the
-                    // interrupted program through the saved-AX slot, not
-                    // a C `return`, which the `iret` epilogue discards.
-                    // The handler's fall-through exit (`fn_definition`)
-                    // uses the same path; a bare `return;` here only
-                    // skips the rest of the body.
-                    match v {
-                        Val::C(c) => self.emit_interrupt_return(Some(&c)),
-                        _ => self.emit_interrupt_return(None),
-                    }
-                    self.line("return;");
-                } else {
-                    match v {
-                        Val::C(c) => self.line(&format!("return {};", c)),
-                        _ => self.line("return;"),
-                    }
+                match v {
+                    Val::C(c) => self.line(&format!("return {};", c)),
+                    _ => self.line("return;"),
                 }
                 Val::Never
             }
@@ -707,13 +689,12 @@ impl<'a> FnEmitter<'a> {
                 let owned = place.is_none() || *moves;
                 let binds = if owned { self.owned_binds(pat) } else { Vec::new() };
                 if place.is_none() && self.needs_drop(ty) {
-                    let paths = binds.iter().map(|(_, p)| p.clone()).collect();
                     let t0 = self.temp();
                     self.line(&format!("int {} = -1;", t0));
                     self.register_temp(TempDrop {
                         val: val.clone(),
                         ty,
-                        except: Except::Dynamic(t0.clone(), vec![paths]),
+                        except: Except::Dynamic(t0.clone(), vec![except_rules(&binds)]),
                     });
                     let t = self.is_code(&val, ty, pat, &binds, place.as_ref(), *moves);
                     self.line(&format!("if ({}) {} = 0;", t, t0));

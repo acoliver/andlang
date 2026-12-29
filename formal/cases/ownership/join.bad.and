@@ -1,0 +1,8 @@
+fn show(n: i64) {
+    var s = "abc".to_string()
+    var v = "initial"
+    v = match n { 0 => s.as_str(), _ => "literal" }
+    s.clear() // conflict
+    println(v)
+}
+fn main() { show(0); show(1) }

@@ -1,0 +1,11 @@
+struct Pair { a: String, b: String }
+
+fn view(s: String) -> str { s.as_str() }
+
+fn main() {
+    var p = Pair { a: "abc".to_string(), b: "xyz".to_string() }
+    var v = "literal"
+    v = view(p.a)
+    p.a.clear() // conflict
+    println(v)
+}

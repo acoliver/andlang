@@ -8,17 +8,20 @@
 
 import std.fs
 import self.lexer.{lex}
-import self.parser.{parse, is_continuation, punct_of}
+import self.parser.{parse_version, is_continuation, punct_of}
 import self.token.{Diag, Kw, Token, TokenKind}
 import self.ast.{Ast, Marks}
 import self.ast_dump
 import self.fmt_print.{Roles, render}
 
-/// Runs `andlang fmt [--check] FILE...`: rewrites each file in its
-/// canonical form; with `--check`, prints the names of those that would
-/// change instead. The status is 1 if a file would change (`--check`) or
-/// cannot be formatted, 2 for a usage or I/O error.
-pub fn fmt_command(args: [String]) -> i32 {
+/// Runs `andlang fmt [--check] FILE...` in language version `angle`
+/// (v0.2, angle-bracket generics; v0.1 by default): rewrites each file
+/// in its canonical form; with `--check`, prints the names of those
+/// that would change instead. `args` excludes the version selector,
+/// which `main` has validated and passed as `angle`. The status is 1
+/// if a file would change (`--check`) or cannot be formatted, 2 for a
+/// usage or I/O error.
+pub fn fmt_command(args: [String], angle: bool) -> i32 {
     var check = false
     for a in args {
         if a.as_str() == "--check" {
@@ -29,20 +32,20 @@ pub fn fmt_command(args: [String]) -> i32 {
     for a in args {
         if a.as_str() != "--check" {
             files += 1
-            const s = fmt_file(a.as_str(), check)
+            const s = fmt_file(a.as_str(), check, angle)
             if s > status {
                 status = s
             }
         }
     }
     if files == 0 {
-        eprintln("usage: andlang fmt [--check] FILE...")
+        eprintln("usage: andlang fmt [--check] [--language-version=v0.1|v0.2] FILE...")
         return 2
     }
     status
 }
 
-fn fmt_file(path: str, check: bool) -> i32 {
+fn fmt_file(path: str, check: bool, angle: bool) -> i32 {
     const text = match fs.read_to_string(path) {
         Ok(t) => t,
         Err(e) => {
@@ -50,7 +53,7 @@ fn fmt_file(path: str, check: bool) -> i32 {
             return 2
         },
     }
-    const out = match format_source(text.as_str()) {
+    const out = match format_source(text.as_str(), angle) {
         Ok(o) => o,
         Err(why) => {
             eprintln("andlang fmt: {path} is not formatted: {why}")
@@ -73,21 +76,22 @@ fn fmt_file(path: str, check: bool) -> i32 {
     }
 }
 
-/// The canonical form of `text`, or why it cannot be formatted.
-pub fn format_source(text: str) -> Result[String, String] {
+/// The canonical form of `text` in language version `angle` (v0.2, or
+/// v0.1 by default), or why it cannot be formatted.
+pub fn format_source(text: str, angle: bool) -> Result[String, String] {
     const src = if text.starts_with("\u{feff}") { text[3..text.len()] } else { text }
     const (toks, ldiags) = lex(src)
     if !ldiags.is_empty() {
         return Err("it has lexical errors".to_string())
     }
     const (toks2, _) = lex(src)
-    const (ast, pdiags) = parse(take toks2)
+    const (ast, pdiags) = parse_version(take toks2, angle)
     if has_errors(pdiags[..]) {
         return Err("it has syntax errors".to_string())
     }
-    const roles = roles_of(toks[..], ast.marks)
-    const body = render(src, toks[..], roles)
-    if !same_program(src, ast, pdiags[..], body.as_str()) {
+    const roles = roles_of(toks[..], ast.marks, angle)
+    const body = render(src, toks[..], roles, angle)
+    if !same_program(src, ast, pdiags[..], body.as_str(), angle) {
         return Err("internal error: the formatted text would change the program".to_string())
     }
     // A byte order mark is kept: it is not part of the source ([lex.source]).
@@ -97,6 +101,13 @@ pub fn format_source(text: str) -> Result[String, String] {
         return Ok(out)
     }
     Ok(body)
+}
+
+/// The canonical form of `text` in language version `angle` (v0.2, or
+/// v0.1 by default), for the rewrite tool: the same as `format_source`,
+/// kept under this name so callers need not know the CLI spelling.
+pub fn format_version(text: str, angle: bool) -> Result[String, String] {
+    format_source(text, angle)
 }
 
 fn has_errors(diags: [Diag]) -> bool {
@@ -109,15 +120,27 @@ fn has_errors(diags: [Diag]) -> bool {
 }
 
 /// The parser's marks, as flags per token (both are in source order).
-fn roles_of(toks: [Token], marks: Marks) -> Roles {
+/// Generic marks are only trusted in v0.2 and only on angle
+/// punctuation: in v0.1 the parser records `[`/`]` generic lists, and
+/// interpolation sub-parses record marks inside a string token's byte
+/// range. Neither may reach the printer, so a v0.1 file gets empty
+/// generic flags and a string token never gets a close count.
+fn roles_of(toks: [Token], marks: Marks, angle: bool) -> Roles {
     var attached = marks.attached.clone()
     var prefix = marks.prefix.clone()
     var starts = marks.starts.clone()
+    var gen_opens = marks.generic_opens.clone()
+    var gen_closes = marks.generic_closes.clone()
     attached.sort()
     prefix.sort()
     starts.sort()
-    var r = Roles { attached: List.new(), prefix: List.new(), starts: List.new(), tight: List.new() }
-    var (a, p, s) = (0usize, 0usize, 0usize)
+    gen_opens.sort()
+    gen_closes.sort()
+    var r = Roles {
+        attached: List.new(), prefix: List.new(), starts: List.new(), tight: List.new(),
+        gen_open: List.new(), gen_closes: List.new(), gen_suffix: List[String].new(),
+    }
+    var (a, p, s, go, gc) = (0usize, 0usize, 0usize, 0usize, 0usize)
     var braces = List[bool].new()
     for i in 0..toks.len() {
         const at = toks[i].start
@@ -130,12 +153,82 @@ fn roles_of(toks: [Token], marks: Marks) -> Roles {
         while s < starts.len() && starts[s] < at {
             s += 1
         }
+        while go < gen_opens.len() && gen_opens[go] < at {
+            go += 1
+        }
+        while gc < gen_closes.len() && gen_closes[gc] < at {
+            gc += 1
+        }
         r.starts.push(s < starts.len() && starts[s] == at)
         r.attached.push(a < attached.len() && attached[a] == at)
         r.prefix.push(p < prefix.len() && prefix[p] == at)
+        r.gen_open.push(angle && is_angle_open(toks[i]) && go < gen_opens.len() && gen_opens[go] == at)
+        r.gen_closes.push(if angle && is_angle_close(toks[i]) { gen_close_count(toks[i], gen_closes[..], gc) } else { 0 })
+        r.gen_suffix.push(if angle && is_angle_close(toks[i]) { gen_suffix_of(toks[i], gen_closes[..], gc) } else { String.new() })
         r.tight.push(tight_brace(toks, i, mut braces))
     }
     r
+}
+
+/// Whether `t` is an angle open token (`<`).
+fn is_angle_open(t: Token) -> bool {
+    match t.kind {
+        .Punct(p) => p.as_str() == "<",
+        _ => false,
+    }
+}
+
+/// Whether `t` is an angle close token (`>`, `>>`, `>=`, `>>=`).
+fn is_angle_close(t: Token) -> bool {
+    match t.kind {
+        .Punct(p) => p.as_str() == ">" || p.as_str() == ">>" || p.as_str() == ">=" || p.as_str() == ">>=",
+        _ => false,
+    }
+}
+
+/// How many leading `>` bytes of `t` close a generic list, from the
+/// sorted close marks `closes` starting at index `gc` (the first mark
+/// `>= t.start`). A plain `>` closes one; `>>`, `>=` and `>>=` may close
+/// one or two, decided by how many marks fall inside the token's range.
+fn gen_close_count(t: Token, closes: [usize], gc: usize) -> usize {
+    var n: usize = 0
+    var i = gc
+    while i < closes.len() && closes[i] >= t.start && closes[i] < t.end {
+        n += 1
+        i += 1
+    }
+    n
+}
+
+/// The operator left after a generic close splits a token, re-lexed from
+/// the bytes after the closing `>` bytes: `=` for `>=`, `>=` for `>>=`,
+/// `>` for `>>` when only one close is marked, and "" otherwise. The
+/// parser splits the same way when it consumes the close, so a token
+/// with a suffix is never printed whole: `>=` and `>>=` need a space
+/// after the close, or the close and operator join into one token.
+/// Re-lexing the remainder rather than looking it up keeps the rule
+/// honest for any split token the parser may record.
+fn gen_suffix_of(t: Token, closes: [usize], gc: usize) -> String {
+    const n = gen_close_count(t, closes, gc)
+    if n == 0 {
+        return String.new()
+    }
+    const p = match t.kind {
+        .Punct(x) => x.as_str(),
+        _ => return String.new(),
+    }
+    if p != ">>" && p != ">=" && p != ">>=" {
+        return String.new()
+    }
+    const rest = p[n..p.len()]
+    const (toks, _) = lex(rest)
+    if toks.is_empty() || toks[0].kind is .Eof {
+        return String.new()
+    }
+    match toks[0].kind {
+        .Punct(x) => x.clone(),
+        _ => String.new(),
+    }
 }
 
 /// Whether token `i` is a brace of an import group; `braces` holds, for
@@ -155,12 +248,12 @@ fn tight_brace(toks: [Token], i: usize, mut braces: List[bool]) -> bool {
 
 /// Whether the syntax tree of `out` is the original's, apart from source
 /// positions, with the same comments.
-fn same_program(src: str, ast: Ast, diags: [Diag], out: str) -> bool {
+fn same_program(src: str, ast: Ast, diags: [Diag], out: str, angle: bool) -> bool {
     const (toks, ldiags) = lex(out)
     if !ldiags.is_empty() {
         return false
     }
-    const (ast2, diags2) = parse(take toks)
+    const (ast2, diags2) = parse_version(take toks, angle)
     const a = canonical_dump(ast_dump.dump(ast, diags).as_str())
     const b = canonical_dump(ast_dump.dump(ast2, diags2[..]).as_str())
     a == b && comments(src) == comments(out)

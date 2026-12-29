@@ -1,0 +1,3 @@
+fn hidden() -> i32 { 0 }
+
+pub fn shown() -> i32 { 2 }

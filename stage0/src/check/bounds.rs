@@ -126,7 +126,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         match rt {
             Ty::Param(p) => {
                 for b in self.g.params[p as usize].bounds.clone() {
-                    self.g.bound_closure(&b, &mut cands);
+                    self.g.bound_closure(rt, &b, &mut cands);
                 }
             }
             Ty::Infer(_) | Ty::Error => return None,
@@ -143,7 +143,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                         args: b.args.iter().map(|&a| self.g.subst(a, &binds)).collect(),
                     };
                     let mut all = Vec::new();
-                    self.g.bound_closure(&b, &mut all);
+                    self.g.bound_closure(rt, &b, &mut all);
                     // `bound_closure` lists each bound once.
                     all.retain(|x| !cands.contains(x));
                     cands.extend(all);

@@ -1,0 +1,136 @@
+// spec: mem.collections, std.determinism, trait.iter
+// since: v0.09
+// stdout: steps 2000 inserted 500 replaced 527 removed 469 missed 504\nfinal 31 entries, order ok\nstrings 3 [b, d, a] set 2 {3, 1}\ncleared 0 then {"z": "last", "y": "after"}\n
+// `Map` against a model: after each of 2000 inserts and removes of keys
+// drawn from 64, the map has the model's entries in the model's order
+// (insertion order; a removed key leaves the order of the others alone,
+// and comes back at the end), and finds exactly the model's keys.
+
+fn next(seed: u64) -> u64 {
+    var x = seed
+    x = x ^ (x << 13)
+    x = x ^ (x >> 7)
+    x = x ^ (x << 17)
+    x
+}
+
+fn position(keys: List[u64], k: u64) -> usize? {
+    for (i, x) in keys.enumerate() {
+        if x == k {
+            return Some(i)
+        }
+    }
+    None
+}
+
+/// Whether `m` has exactly the model's entries, in its order.
+fn agrees(m: Map[u64, u64], keys: List[u64], vals: List[u64]) -> bool {
+    if m.len() != keys.len() || m.is_empty() != keys.is_empty() {
+        return false
+    }
+    var i: usize = 0
+    for (k, v) in m.iter() {
+        if i >= keys.len() || k != keys[i] || v != vals[i] {
+            return false
+        }
+        i += 1
+    }
+    if i != keys.len() {
+        return false
+    }
+    for k in 0..64u64 {
+        const at = position(keys, k)
+        if m.contains_key(k) != at.is_some() {
+            return false
+        }
+        if at is Some(j) && m[k] != vals[j] {
+            return false
+        }
+    }
+    true
+}
+
+fn main() {
+    var m: Map[u64, u64] = Map.new()
+    var keys = List[u64].new()
+    var vals = List[u64].new()
+    var x: u64 = 88172645463325252
+    var (inserted, replaced, removed, missed) = (0, 0, 0, 0)
+    for step in 0..2000u64 {
+        x = next(x)
+        const k = (x >> 20) % 64
+        const at = position(keys, k)
+        if (x >> 40) % 2 == 0 {
+            const old = m.insert(k, step)
+            if at is Some(i) {
+                if old != Some(vals[i]) {
+                    panic("insert returned the wrong old value")
+                }
+                vals[i] = step
+                replaced += 1
+            } else {
+                if old.is_some() {
+                    panic("insert found a key the model does not have")
+                }
+                keys.push(k)
+                vals.push(step)
+                inserted += 1
+            }
+        } else {
+            const old = m.remove(k)
+            if at is Some(i) {
+                if old != Some(vals[i]) {
+                    panic("remove returned the wrong value")
+                }
+                keys.remove(i)
+                vals.remove(i)
+                removed += 1
+            } else {
+                if old.is_some() {
+                    panic("remove found a key the model does not have")
+                }
+                missed += 1
+            }
+        }
+        if !agrees(m, keys, vals) {
+            panic("the map and the model differ after step {step}")
+        }
+    }
+    println("steps 2000 inserted {inserted} replaced {replaced} removed {removed} missed {missed}")
+    println("final {m.len()} entries, order ok")
+
+    // Keys and values that own memory, removed from the front, the middle
+    // and the end; a debug build reports any that leak.
+    var names: Map[String, String] = Map.new()
+    for w in "a b c d e".split(" ") {
+        names.insert(String.from(w), w.to_upper());
+    }
+    const (a, c, e) = ("a", "c", "e")
+    names.remove(a)
+    names.remove(c)
+    names.remove(e)
+    names.insert(String.from("a"), String.from("again"))
+    var order = List[String].new()
+    for k in names.keys() {
+        order.push(k.clone())
+    }
+    var s: Set[i32] = Set.new()
+    for v in [1, 2, 3] {
+        s.insert(v);
+    }
+    s.remove(1)
+    s.remove(2)
+    s.insert(1)
+    const sep = ", "
+    println("strings {names.len()} [{order.join(sep)}] set {s.len()} {s:?}")
+
+    // A cleared map is empty to iterate, and starts a new order.
+    names.clear()
+    var left = 0
+    for _ in names.keys() {
+        left += 1
+    }
+    names.insert(String.from("z"), String.from("last"))
+    names.insert(String.from("y"), String.from("after"))
+    println("cleared {left} then {names:?}")
+}

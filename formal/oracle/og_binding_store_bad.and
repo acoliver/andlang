@@ -1,0 +1,21 @@
+// `andlang og` lowers this into formal/theories/OgBindingStoreBad.v:
+// `it.kind` is replaced while `s`, bound to its payload, is still lent
+// later. The candidate and Rocq's validate10 reject the store.
+enum Kind { Name(String), Gone }
+
+struct Item { kind: Kind }
+
+fn width(s: String) -> i64 {
+    s.len() as! i64
+}
+
+fn main() {
+    var it = Item { kind: Kind.Name("ab".to_string()) }
+    match it.kind {
+        .Name(s) => {
+            it.kind = Kind.Gone
+            println("{width(s)}")
+        },
+        .Gone => {},
+    }
+}

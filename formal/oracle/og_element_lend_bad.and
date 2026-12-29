@@ -1,0 +1,16 @@
+// `andlang og` lowers this into formal/theories/OgElementLendBad.v: an
+// element of `ks` lent after `ks` has moved. stage0, the self-hosted
+// compiler, the candidate and Rocq's validate10 reject it.
+copy struct Key { a: i64, b: i64 }
+
+fn total(k: Key, extra: i64) -> i64 {
+    k.a + k.b + extra
+}
+
+fn main() {
+    var ks = List[Key].new()
+    ks.push(Key { a: 1, b: 2 })
+    const moved = ks
+    const s = total(ks[0], 1)
+    println("{s} {moved.len()}")
+}

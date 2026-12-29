@@ -33,6 +33,7 @@ mod finish;
 mod for_loop;
 mod gen;
 mod globals;
+mod impl_sigs;
 mod impls;
 mod index;
 mod infer;
@@ -46,6 +47,7 @@ mod pat;
 mod paths;
 mod program;
 mod stmt;
+mod supertraits;
 mod unsafe_;
 use gen::{ImplInfo, ParamInfo, TraitInfo};
 use lang::Lang;
@@ -392,6 +394,8 @@ struct FnChecker<'g, 'a> {
     invariant_of: Option<u32>,
     /// `mut ref` bindings of slice views: views that allow writing.
     mut_views: Vec<LocalId>,
+    /// Resolved method identities for receiver moves in this body.
+    receiver_moves: Vec<ir::ReceiverMove>,
 }
 
 /// A closure being checked: its first local and its captures.

@@ -1,0 +1,53 @@
+// `andlang og` lowers this into formal/theories/OgUnusedBinding.v:
+// pattern bindings, in an `if` chain, a `match` arm and an `is`, that the
+// code they are in scope for never uses. Their names end where that code
+// starts, so the scrutinee may be written or lent `mut` there. stage0,
+// the self-hosted compiler, the candidate and Rocq's validate10 accept
+// it.
+struct Place { root: u32, path: List[u32] }
+
+enum Shape {
+    One(Place),
+    Two(Place, Place),
+}
+
+fn ok(p: Place) -> bool {
+    p.root > 0
+}
+
+fn take_out(mut x: Place?) -> Place? {
+    std.mem.replace(mut x, None)
+}
+
+fn chained() {
+    var path = List[u32].new()
+    path.push(1)
+    var place: Place? = Some(Place { root: 1, path })
+    if place is Some(p) && ok(p) {
+        const q = take_out(mut place)
+        if q is Some(r) {
+            println("{r.root}")
+        }
+    }
+}
+
+fn arms() {
+    var s = Shape.One(Place { root: 1, path: List[u32].new() })
+    match s {
+        .One(p) => {
+            s = Shape.Two(Place { root: 2, path: List[u32].new() }, Place { root: 3, path: List[u32].new() })
+        },
+        .Two(a, b) => {
+            println("{a.root}")
+        },
+    }
+    if s is .Two(x, _) {
+        s = Shape.One(Place { root: 4, path: List[u32].new() })
+    }
+    println("done")
+}
+
+fn main() {
+    chained()
+    arms()
+}

@@ -56,8 +56,6 @@ struct Attrs {
     inline: Option<(InlineHint, Span)>,
     /// The span of `@cold`.
     cold: Option<Span>,
-    /// The span of `@interrupt`: an 8086 interrupt handler ([unsafe.x86]).
-    interrupt: Option<Span>,
 }
 
 struct Parser {

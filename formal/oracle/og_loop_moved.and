@@ -1,0 +1,14 @@
+// A move inside a loop body, which the second iteration repeats: rejected
+// by the candidate and by Rocq's validate10 (formal/theories/OgLoopMoved.v).
+// Its table is complete but for the row of the repeated move.
+struct Pair { a: i64, b: i64 }
+
+fn eat(take q: Pair) -> i64 { q.b }
+
+fn main() {
+    var p = Pair { a: 1, b: 1 }
+    var n = 0
+    while n < 2 {
+        n = eat(take p)
+    }
+}

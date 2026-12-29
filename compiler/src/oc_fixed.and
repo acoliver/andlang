@@ -1,0 +1,652 @@
+// Fixed scoped values in the MIR lowering (oc_build): a value of a scoped
+// type, such as `(str, str)` or `[Arg]?`, every view of which is fixed for
+// the whole function. A view is fixed when it is static text, which is
+// never freed, or a view a shared parameter holds or is, which nothing in
+// the function can write: the og_scoped premise for the `str` fields of a
+// shared scoped parameter, applied to tuples and enums. Such a value is
+// built into a temporary of integer leaves with no loans
+// (og_types.fixed_shape). A view of a local is never fixed: the local
+// can change or die while the view is held.
+import self.oc_fixlocal.{fixed_slot}
+import self.body.{Body}
+import self.ir.{Expr, Block, CallArg}
+import self.types.{Ty}
+import self.globals.{Globals, Sources, SigParam}
+import self.og_graph.{Tree, Access, Field, Mode, Passing, Descriptor, Returns}
+import self.og_types.{fixed_shape, fixed_scoped, scoped_kind, copy_parts, shape, text_array, index_path, variant_path}
+import self.og_facts.{clone_ty, clone_path, clone_access, path_overlap}
+import self.og_values.{default_value}
+import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, held_of}
+import self.oc_build.{Cx, add, temp, owner, deliver, stand, read_whole}
+import self.oc_args.{Pend, pure, literal_arg, lent, hold_operand, text_slot}
+import self.oc_leaf.{viewing}
+import self.oc_view.{Origin, frozen_field, copy_origin, note, is_name, shared_grant, still_slot, check_depth}
+import self.oc_elem.{leaf_copy}
+import self.oc_match.{shared_access}
+import self.core_place.{place_in}
+
+/// Whether every view in the value of `e` is fixed: a text literal, a
+/// shared parameter of a view or fixed type, a tuple or variant of fixed
+/// views and pure non-scoped parts, or an `if` or `match` on a pure
+/// condition each result of which is fixed.
+pub fn fixed_view(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr]) -> bool {
+    fixed(g, src, b, cx, e, false)
+}
+
+/// `fixed_view`; in a result of a choice (`chosen`), whose parts the
+/// temporary reads before the branch that takes them, a non-scoped part
+/// must read no pattern binding.
+fn fixed(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr], chosen: bool) -> bool {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Str(_) => true,
+        // A value made from a parameter copies it: one with a non-copy,
+        // non-view part (a `String`) would be moved out of its caller's
+        // storage, which no fixed value stands for. Forwarding the
+        // parameter itself lends its grant (`fixed_arg`).
+        .Local(u) => (fixed_param(g, src, b, cx, u as usize) is Some(_) && x.ty == b.locals[u as usize].ty && copy_parts(g, src, x.ty)) || fixed_name(g, b, cx, u) || fixed_slot(cx, u as usize) is Some(_),
+        .Tuple(es) => {
+            for y in es {
+                if !fixed_part(g, src, b, cx, y, chosen) {
+                    return false
+                }
+            }
+            true
+        },
+        .Variant(_, _, fs) => {
+            for f in fs {
+                if !fixed_part(g, src, b, cx, f.1, chosen) {
+                    return false
+                }
+            }
+            true
+        },
+        .If(c, t, Some(els)) => pure(g, src, b, c) && fixed_block(g, src, b, cx, t) && fixed_block(g, src, b, cx, els),
+        .Match(s, arms, _) => {
+            if arms.is_empty() || !pure(g, src, b, s) {
+                return false
+            }
+            for a in arms {
+                if a.guard is Some(_) || !fixed(g, src, b, cx, a.body, true) {
+                    return false
+                }
+            }
+            true
+        },
+        .Block(blk) => fixed_block(g, src, b, cx, blk),
+        // A slice of the text a `str` field of a `mut` parameter views
+        // (oc_view.frozen_slice): that text stays fixed for the call.
+        // So does a slice, or the text, of a part of a parameter lent shared.
+        .Slice(base, lo, hi, _) => (frozen_field(g, src, b, cx, base) || shared_part(g, src, b, cx, base, chosen)) && fixed_bound(g, src, b, lo) && fixed_bound(g, src, b, hi),
+        .Intrinsic(name, args) => match text_of(name, args[..]) {
+            Some(y) => shared_part(g, src, b, cx, y, chosen),
+            None => false,
+        },
+        _ => false,
+    }
+}
+
+/// The `String` whose text built-in `name` views, if it is `as_str()`.
+fn text_of(name: str, args: [CallArg]) -> Id[Expr]? {
+    if name != "StringAsStr" || args.len() != 1 {
+        return None
+    }
+    match args[0] {
+        .Borrow(y) => Some(y),
+        _ => None,
+    }
+}
+
+/// Whether `e` is a parameter lent shared or a field path in one, by its
+/// own name or by an alias of such a part (a pattern or loop binding):
+/// its caller lends it for the whole call, so nothing here can write it.
+/// Or the same of a still slot (oc_still), which holds what a `ref`
+/// derived only from such parameters views, and is never written either.
+/// In a result of a choice (`chosen`) a pattern binding may not be set
+/// yet when the temporary is built.
+fn shared_part(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr], chosen: bool) -> bool {
+    const p = match place_in(b, e) {
+        Some(p) => p,
+        None => return false,
+    }
+    for step in p.path {
+        if !(step is .Field(_)) {
+            return false
+        }
+    }
+    const u = match p.root {
+        .Local(u) => u as usize,
+        _ => return false,
+    }
+    ref l = b.locals[u]
+    if chosen && l.pattern {
+        return false
+    }
+    // A view inside a scoped value is not the parameter's own storage.
+    if scoped_kind(g, src, l.ty) && !((l.ty is .Str || l.ty is .Slice(_)) && p.path.is_empty()) {
+        return false
+    }
+    match cx.aliases[u] {
+        Some(a) => match a.0 {
+            .Via(n, _) => held_of(n) is None && shared_grant(g, b, cx, n),
+            .Owner(q) => q.slot >= cx.first_temp && still_slot(cx, q.slot),
+        },
+        None => shared_grant(g, b, cx, u),
+    }
+}
+
+fn fixed_bound(g: Globals, src: Sources, b: Body, e: Id[Expr]?) -> bool {
+    match e {
+        Some(y) => pure(g, src, b, y) && unbound(b, y),
+        None => true,
+    }
+}
+
+/// Whether pure `e` reads no pattern binding: the temporary reads it
+/// now, on every path, where a binding of a choice is not yet set.
+fn unbound(b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Local(u) => !b.locals[u as usize].pattern,
+        .Field(y, _) | .Unary(_, y) | .Convert(_, y) => unbound(b, y),
+        .Binary(_, l, r) => unbound(b, l) && unbound(b, r),
+        .Int(_) | .Bool(_) => true,
+        _ => false,
+    }
+}
+
+fn fixed_part(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr], chosen: bool) -> bool {
+    if fixed(g, src, b, cx, e, chosen) {
+        return true
+    }
+    !scoped_kind(g, src, b.exprs.get(e).ty) && (literal_arg(b, e) || (pure(g, src, b, e) && (!chosen || unbound(b, e))))
+}
+
+fn fixed_block(g: Globals, src: Sources, b: Body, cx: Cx, blk: Id[Block]) -> bool {
+    ref bl = b.blocks.get(blk)
+    match bl.tail {
+        Some(y) => bl.stmts.is_empty() && fixed(g, src, b, cx, y, true),
+        None => false,
+    }
+}
+
+/// Whether local `k` is a `const` name (oc_view.is_name) every view of
+/// which is static text or a part of a parameter lent shared: bound once,
+/// it views only what is fixed for the whole function. A part of a
+/// parameter passed `mut` (oc_view.frozen_slice) does not count.
+fn fixed_name(g: Globals, b: Body, cx: Cx, k: u32) -> bool {
+    const u = k as usize
+    if !is_name(b, k) || !(b.locals[u].kind is .Const) || cx.dynamic[u] || cx.aliases[u] is Some(_) || cx.origins[u].is_empty() {
+        return false
+    }
+    for o in cx.origins[u] {
+        const ok = match o {
+            .Text | .Element => true,
+            .Param(a) => if a is .Via(n, _) { shared_grant(g, b, cx, n) } else { false },
+            _ => false,
+        }
+        if !ok {
+            return false
+        }
+    }
+    true
+}
+
+/// Local `k` if it is a shared parameter of its declared type whose views
+/// are fixed: a `str` or slice, a fixed tuple or enum, or no view at all.
+fn fixed_param(g: Globals, src: Sources, b: Body, cx: Cx, k: usize) -> usize? {
+    ref l = b.locals[k]
+    if k >= g.sigs[cx.i].params.len() || l.hidden || l.pattern || cx.aliases[k] is Some(_) {
+        return None
+    }
+    ref formal = g.sigs[cx.i].params[k]
+    if !(l.kind is .Param(.Borrow) && formal.mode is .Borrow && formal.ty == l.ty) {
+        return None
+    }
+    const t = l.ty
+    if t is .Str || t is .Slice(_) || fixed_scoped(g, src, formal.mode, t) || !scoped_kind(g, src, t) {
+        return Some(k)
+    }
+    None
+}
+
+/// Fixed value `e` built into a fresh temporary: the condition of its
+/// choice runs now (a pure read), then the temporary is set whole to a
+/// literal of its integer leaves, which holds no loan.
+pub fn fixed_temp(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[usize, String] {
+    const sh = fixed_shape(g, src, b.exprs.get(e).ty)?
+    reads(g, src, b, mut cx, e)?
+    const t = temp(mut cx, clone_ty(sh))
+    add(mut cx, Op.Assign(Dest.Init(owner(t)), Rv.Use(Value.Lit(default_value(sh)))))?
+    // A shared parameter's temporary has the parameter's shape: its part
+    // at a path views what the parameter's part there views.
+    ref x = b.exprs.get(e)
+    if x.kind is .Local(u) && fixed_param(g, src, b, cx, u as usize) is Some(_) {
+        cx.param_temps.push((t, u as usize))
+        return Ok(t)
+    }
+    var os = List[(List[Field], Origin)].new()
+    if view_origins(g, src, b, mut cx, e, List.new(), mut os)? {
+        cx.text_temps.push((t, os))
+    }
+    Ok(t)
+}
+
+/// Whether `part` is in a fixed temporary every view of which is of a
+/// known origin (`fixed_temp`).
+pub fn in_fixed_temp(cx: Cx, part: Access) -> bool {
+    text_temp(cx, part) is Some(_) || param_temp(cx, part) is Some(_)
+}
+
+fn text_temp(cx: Cx, part: Access) -> usize? {
+    if part is .Owner(q) {
+        for k in 0..cx.text_temps.len() {
+            if cx.text_temps[k].0 == q.slot {
+                return Some(k)
+            }
+        }
+    }
+    None
+}
+
+fn param_temp(cx: Cx, part: Access) -> usize? {
+    if part is .Owner(q) {
+        for (t, u) in cx.param_temps {
+            if t == q.slot {
+                return Some(u)
+            }
+        }
+    }
+    None
+}
+
+/// A `const` name `u` bound to a `str` or slice part of such a temporary
+/// views what that part does: static text, as a name of a text literal
+/// does (oc_pat.static_bound), a frozen slice (oc_view.frozen_slice), or
+/// the same part of the shared parameter. A part of a still slot is watched,
+/// as a name of it bound directly is (oc_view.watch). The part is still read
+/// where it is bound (`leaf`: as a list's leaf), so a moved scrutinee is caught.
+pub fn named_part(mut cx: Cx, u: usize, take part: Access, leaf: bool) -> Result[(), String] {
+    var os = List[Origin].new()
+    if param_temp(cx, part) is Some(p) && part is .Owner(q) {
+        os.push(Origin.Param(Access.Via(p, clone_path(q.path))))
+    } else {
+        const k = text_temp(cx, part).unwrap()
+        part_origins(cx, k, part, mut os)
+    }
+    const still = still_origin(os[..])?
+    const t = temp(mut cx, Tree.Int(()))
+    const rv = if leaf { leaf_copy(mut cx, take part, Tree.Int(())) } else { Rv.Use(Value.Copy(part)) }
+    add(mut cx, Op.Assign(Dest.Init(owner(t)), rv))?
+    // In scope to the end of the region it is bound in, as any name is.
+    cx.depths[u] = cx.scopes.len()
+    if still is Some(a) {
+        check_depth(cx, u, a)?
+        add(mut cx, Op.Watch(u, clone_access(a)))?
+    }
+    while !os.is_empty() {
+        note(mut cx, u, os.pop().unwrap())
+    }
+    Ok(())
+}
+
+/// The origins a name of `part` of fixed temporary `k` takes. A scoped
+/// value has no origins per field ([own.origin]): a part borrows from all
+/// its value does, so it takes them all. If they are parts of one parameter
+/// or slot, what the name may leave is the same for each (nothing here can
+/// be written), and it takes those of its own part.
+fn part_origins(cx: Cx, k: usize, part: Access, mut os: List[Origin]) {
+    ref all = cx.text_temps[k].1
+    const one = one_root(all[..])
+    if part is .Owner(q) {
+        for x in all {
+            if !one || path_overlap(x.0[..], q.path[..]) {
+                os.push(copy_origin(x.1))
+            }
+        }
+    }
+}
+
+/// Whether every origin in `all` is a part of the same parameter or slot.
+fn one_root(all: [(List[Field], Origin)]) -> bool {
+    for x in all {
+        if !same_root(all[0].1, x.1) {
+            return false
+        }
+    }
+    true
+}
+
+fn same_root(a: Origin, b: Origin) -> bool {
+    match a {
+        .Param(.Via(n, _)) => b is .Param(.Via(m, _)) && n == m,
+        .Place(.Owner(p)) => b is .Place(.Owner(q)) && p.slot == q.slot,
+        _ => false,
+    }
+}
+
+/// The one still slot's part among `os`, `None` if there is none. A name
+/// that may view it or something else is refused: it has one watch.
+fn still_origin(os: [Origin]) -> Result[Access?, String] {
+    for o in os {
+        if o is .Place(a) {
+            if os.len() != 1 {
+                return Err("oc: a part of a scoped value that may view more than one place (not yet)".to_string())
+            }
+            return Ok(Some(clone_access(a)))
+        }
+    }
+    Ok(None)
+}
+
+/// Adds what the views of `e`, put in part `at` of a fixed slot, are views
+/// of to the origins that slot's names take (`named_part`), if it keeps any.
+pub fn note_origins(g: Globals, src: Sources, b: Body, mut cx: Cx, at: Access, e: Id[Expr]) -> Result[(), String] {
+    const k = match text_temp(cx, at) {
+        Some(k) => k,
+        None => return Ok(()),
+    }
+    const path = match at {
+        .Owner(q) => clone_path(q.path),
+        .Via(_, _) => return Ok(()),
+    }
+    var os = List[(List[Field], Origin)].new()
+    if !view_origins(g, src, b, mut cx, e, path, mut os)? {
+        return Err("oc: a part of a scoped value that views no known place (not yet)".to_string())
+    }
+    while os.pop() is Some(o) {
+        cx.text_temps[k].1.push(take o)
+    }
+    Ok(())
+}
+
+/// Collects into `os` the origin of every scoped leaf of fixed value `e`
+/// if each is a text literal, a frozen slice or a view of a still slot, with
+/// its path in the temporary (`e` is at `at`), so a `str` or slice part of
+/// the temporary is a name of that part's origins (oc_match.bind_part).
+fn view_origins(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], at: List[Field], mut os: List[(List[Field], Origin)]) -> Result[bool, String] {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Str(_) => {
+            os.push((clone_path(at), Origin.Text))
+            Ok(true)
+        },
+        .Intrinsic(name, args) => match text_of(name, args[..]) {
+            Some(y) => {
+                const (a, _) = shared_access(g, src, b, mut cx, place_in(b, y).unwrap())?
+                Ok(param_origin(cx, take a, at, mut os))
+            },
+            None => Ok(false),
+        },
+        .Slice(base, _, _, _) => {
+            const (a, _) = shared_access(g, src, b, mut cx, place_in(b, base).unwrap())?
+            Ok(param_origin(cx, take a, at, mut os))
+        },
+        .Tuple(es) => {
+            for i in 0..es.len() {
+                var path = clone_path(at)
+                index_path(i, es.len(), mut path)
+                if scoped_kind(g, src, b.exprs.get(es[i]).ty) && !view_origins(g, src, b, mut cx, es[i], path, mut os)? {
+                    return Ok(false)
+                }
+            }
+            Ok(true)
+        },
+        .Variant(en, v, fs) => {
+            for f in fs {
+                var path = clone_path(at)
+                variant_path(g, en, v, f.0, mut path)
+                if scoped_kind(g, src, b.exprs.get(f.1).ty) && !view_origins(g, src, b, mut cx, f.1, path, mut os)? {
+                    return Ok(false)
+                }
+            }
+            Ok(true)
+        },
+        .If(_, t, Some(els)) => Ok(tail_origins(g, src, b, mut cx, t, at, mut os)? && tail_origins(g, src, b, mut cx, els, at, mut os)?),
+        .Match(_, arms, _) => {
+            for a in arms {
+                if !view_origins(g, src, b, mut cx, a.body, at, mut os)? {
+                    return Ok(false)
+                }
+            }
+            Ok(true)
+        },
+        .Block(blk) => tail_origins(g, src, b, mut cx, blk, at, mut os),
+        _ => Ok(false),
+    }
+}
+
+/// Adds the origin, at `at`, of a view of `a`: a parameter's part, or a
+/// part of a still slot, which lasts for its binding's scope.
+fn param_origin(cx: Cx, take a: Access, at: List[Field], mut os: List[(List[Field], Origin)]) -> bool {
+    const slot = match a {
+        .Owner(q) => Some(q.slot),
+        .Via(_, _) => None,
+    }
+    if slot is Some(s) {
+        if !still_slot(cx, s) {
+            return false
+        }
+        os.push((clone_path(at), Origin.Place(a)))
+        return true
+    }
+    os.push((clone_path(at), Origin.Param(a)))
+    true
+}
+
+fn tail_origins(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block], at: List[Field], mut os: List[(List[Field], Origin)]) -> Result[bool, String] {
+    match b.blocks.get(blk).tail {
+        Some(y) => view_origins(g, src, b, mut cx, y, at, mut os),
+        None => Ok(false),
+    }
+}
+
+/// The reads a fixed value makes, run now: each condition of a choice
+/// and each non-scoped part, so an unset or moved place is still caught.
+pub fn reads(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(), String] {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        // Every condition and scrutinee in the choice, nested ones too, is
+        // read now: reading one a path would not reach over-approximates.
+        .If(c, t, els) => {
+            deliver(g, src, b, mut cx, c, Dest.Discard)?
+            tail_reads(g, src, b, mut cx, t)?
+            match els {
+                Some(blk) => tail_reads(g, src, b, mut cx, blk),
+                None => Ok(()),
+            }
+        },
+        .Match(s, arms, _) => {
+            deliver(g, src, b, mut cx, s, Dest.Discard)?
+            for a in arms {
+                reads(g, src, b, mut cx, a.body)?
+            }
+            Ok(())
+        },
+        .Block(blk) => tail_reads(g, src, b, mut cx, blk),
+        .Local(u) if fixed_slot(cx, u as usize) is Some(_) => read_whole(mut cx, owner(u as usize)),
+        .Intrinsic(name, args) if text_of(name, args[..]) is Some(y) => part_read(g, src, b, mut cx, y),
+        .Slice(base, lo, hi, _) => {
+            if !frozen_field(g, src, b, cx, base) {
+                part_read(g, src, b, mut cx, base)?
+            }
+            bound_reads(g, src, b, mut cx, lo)?
+            bound_reads(g, src, b, mut cx, hi)
+        },
+        .Tuple(es) => {
+            for y in es {
+                part_reads(g, src, b, mut cx, y)?
+            }
+            Ok(())
+        },
+        .Variant(_, _, fs) => {
+            for f in fs {
+                part_reads(g, src, b, mut cx, f.1)?
+            }
+            Ok(())
+        },
+        // Anything else is read with no effect only if it owns nothing: a
+        // non-copy, non-view part would be moved to make the value.
+        _ if !copy_parts(g, src, x.ty) => Err("oc: a fixed value that would move a non-copy part (not yet)".to_string()),
+        _ => Ok(()),
+    }
+}
+
+fn tail_reads(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block]) -> Result[(), String] {
+    match b.blocks.get(blk).tail {
+        Some(y) => reads(g, src, b, mut cx, y),
+        None => Ok(()),
+    }
+}
+
+/// Part `y` of a parameter lent shared, read where a view of it is made.
+fn part_read(g: Globals, src: Sources, b: Body, mut cx: Cx, y: Id[Expr]) -> Result[(), String] {
+    const (a, _) = shared_access(g, src, b, mut cx, place_in(b, y).unwrap())?
+    read_whole(mut cx, take a)
+}
+
+fn bound_reads(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]?) -> Result[(), String] {
+    match e {
+        Some(y) => deliver(g, src, b, mut cx, y, Dest.Discard),
+        None => Ok(()),
+    }
+}
+
+fn part_reads(g: Globals, src: Sources, b: Body, mut cx: Cx, y: Id[Expr]) -> Result[(), String] {
+    if scoped_kind(g, src, b.exprs.get(y).ty) {
+        return reads(g, src, b, mut cx, y)
+    }
+    deliver(g, src, b, mut cx, y, Dest.Discard)
+}
+
+/// A fixed argument `e` lent to a fixed shared parameter
+/// (og_types.fixed_scoped): a forwarded parameter of that type through
+/// its grant, anything else through a fixed temporary.
+pub fn fixed_arg(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps: List[(Passing, Tree[()])]) -> Result[Pend, String] {
+    ref x = b.exprs.get(e)
+    ps.push((Passing.ByBorrow, fixed_shape(g, src, x.ty)?))
+    if x.kind is .Local(u) && fixed_scoped(g, src, .Borrow, x.ty) {
+        if fixed_param(g, src, b, cx, u as usize) is Some(k) {
+            return Ok(Pend.Lend(Access.Via(k, List.new()), Mode.Shared))
+        }
+    }
+    const t = fixed_temp(g, src, b, mut cx, e)?
+    Ok(Pend.Ready(Arg.Lend(owner(t))))
+}
+
+/// The argument expression of `a` if it is fixed and lent to a fixed
+/// shared parameter `formal`.
+pub fn fixed_lent(g: Globals, src: Sources, b: Body, cx: Cx, formal: SigParam, a: CallArg) -> Id[Expr]? {
+    if !fixed_scoped(g, src, formal.mode, formal.ty) {
+        return None
+    }
+    match a {
+        .Borrow(e) => if fixed_view(g, src, b, cx, e) || forwarded(g, src, b, cx, e) { Some(e) } else { None },
+        _ => None,
+    }
+}
+
+/// Whether `e` is a shared parameter of a fixed type passed on whole:
+/// `fixed_arg` lends its grant, which moves nothing, whatever it owns.
+fn forwarded(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Local(u) => fixed_scoped(g, src, .Borrow, x.ty) && fixed_param(g, src, b, cx, u as usize) is Some(_) && x.ty == b.locals[u as usize].ty,
+        _ => false,
+    }
+}
+
+/// `s is p` with no bindings, of fixed value `s` (`fixed_view`): the test
+/// reads the fixed temporary it is built into, whose views need no loan.
+pub fn fixed_test(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], ty: Ty) -> Result[Rv, String] {
+    const t = fixed_temp(g, src, b, mut cx, s)?
+    var ps = List[(Passing, Tree[()])].new()
+    ps.push((Passing.ByBorrow, fixed_shape(g, src, b.exprs.get(s).ty)?))
+    const k = stand(mut cx, Descriptor { params: ps, returns: Returns.Owned(shape(g, src, ty)?), locals: List.new() })
+    var args = List[Arg].new()
+    args.push(Arg.Lend(owner(t)))
+    Ok(Rv.Call(Callee.Stand(k), args))
+}
+
+/// A variant of one view given for a shared parameter of a fixed type of
+/// function `f`, where the view is not fixed, such as `Some(xs[..])` of a
+/// local list. The view is lent as an argument of its own would be and
+/// held until the call ends, which makes it fixed for the callee. The
+/// callee's result must own all it has: nothing could then still view
+/// what was held.
+pub fn held_variant(g: Globals, src: Sources, b: Body, mut cx: Cx, f: u32, a: CallArg, mut ps: List[(Passing, Tree[()])], mut earlier: List[Pend]) -> Result[Pend?, String] {
+    ref sig = g.sigs[f as usize]
+    ref formal = sig.params[earlier.len()]
+    if !fixed_scoped(g, src, formal.mode, formal.ty) || viewing(g, sig.ret) || scoped_kind(g, src, sig.ret) {
+        return Ok(None)
+    }
+    const e = match a {
+        .Borrow(e) => e,
+        _ => return Ok(None),
+    }
+    ref x = b.exprs.get(e)
+    const y = match x.kind {
+        .Variant(_, _, fs) => if fs.len() == 1 { fs[0].1 } else { return Ok(None) },
+        _ => return Ok(None),
+    }
+    if !(b.exprs.get(y).ty is .Str || b.exprs.get(y).ty is .Slice(_)) {
+        return Ok(None)
+    }
+    const sh = fixed_shape(g, src, x.ty)?
+    held_part(g, src, b, mut cx, y, mut earlier)?
+    const t = temp(mut cx, clone_ty(sh))
+    add(mut cx, Op.Assign(Dest.Init(owner(t)), Rv.Use(Value.Lit(default_value(sh)))))?
+    ps.push((Passing.ByBorrow, sh))
+    Ok(Some(Pend.Ready(Arg.Lend(owner(t)))))
+}
+
+/// View `y`, a part of an argument, lent as an argument of its own would
+/// be and held from now until the call ends.
+fn held_part(g: Globals, src: Sources, b: Body, mut cx: Cx, y: Id[Expr], mut earlier: List[Pend]) -> Result[(), String] {
+    var own = List[(Passing, Tree[()])].new()
+    const part = lent(g, src, b, mut cx, y, mut own, mut earlier)?
+    match part {
+        .Static | .Ready(.Held(_)) => {},
+        .Lend(p, .Shared) | .Ready(.Lend(p)) => {
+            const _ = hold_operand(mut cx, mut earlier, clone_access(p))?
+        },
+        _ => return Err("oc: a part of other than a shared view lent (not yet)".to_string()),
+    }
+    Ok(())
+}
+
+/// A whole array literal of text given as a slice, `[a.as_str(), t][..]`,
+/// for a shared `[str]` parameter of function `f`. Each element is held
+/// until the call ends (`held_part`), so the callee reads the array as
+/// static text. As for `held_variant`, the result must own all it has.
+pub fn held_texts(g: Globals, src: Sources, b: Body, mut cx: Cx, f: u32, a: CallArg, mut ps: List[(Passing, Tree[()])], mut earlier: List[Pend]) -> Result[Pend?, String] {
+    ref sig = g.sigs[f as usize]
+    ref formal = sig.params[earlier.len()]
+    if !(formal.mode is .Borrow && formal.ty is .Slice(_)) || viewing(g, sig.ret) || scoped_kind(g, src, sig.ret) {
+        return Ok(None)
+    }
+    const e = match a {
+        .Borrow(e) => e,
+        _ => return Ok(None),
+    }
+    ref view = b.exprs.get(e)
+    const base = match view.kind {
+        .Slice(base, None, None, _) => base,
+        _ => return Ok(None),
+    }
+    ref x = b.exprs.get(base)
+    if !text_array(g, x.ty) {
+        return Ok(None)
+    }
+    match x.kind {
+        .Array(es) => {
+            for y in es {
+                held_part(g, src, b, mut cx, y, mut earlier)?
+            }
+        },
+        _ => return Ok(None),
+    }
+    const t = text_slot(mut cx)
+    ps.push((Passing.ByBorrow, Tree.Int(())))
+    Ok(Some(Pend.Ready(Arg.Lend(owner(t)))))
+}

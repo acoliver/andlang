@@ -18,7 +18,7 @@ impl Globals {
             Some((place, span)) => {
                 const n = self.place_name(src, place)
                 const file = self.body.file
-                self.error("E0601", file, span, "`{n}` is passed as `mut` and also used by another argument of the same call")
+                self.error_help("E0601", file, span, "`{n}` is passed as `mut` and also used by another argument of the same call", "copy the value first: `const copy = {n}`".as_str())
                 false
             },
             None => true,

@@ -1,0 +1,48 @@
+// `andlang og` lowers this into formal/theories/OgAssignBuilt.v: a
+// struct, tuple or variant built from computed values assigned to a
+// place that already holds one (`best = Some(n)`, `e = Entry {..}`,
+// `slot = (k, e.count)`) is built in a fresh temporary and moved in; a
+// value of a `copy` struct or enum returned or passed by reading its place
+// is copied whole by a stand-in that lends it. stage0, the self-hosted
+// compiler, the candidate and Rocq's validate10 accept it.
+copy struct Pt { x: i64, y: i64 }
+
+fn shift(p: Pt, d: i64) -> Pt {
+    Pt { x: p.x + d, y: p.y }
+}
+
+fn walk(mut at: Pt, steps: i64) -> Pt {
+    var i = 0
+    while i < steps {
+        at = shift(at, 1)
+        i += 1
+    }
+    at
+}
+
+struct Entry { name: String, count: i64 }
+
+fn pick(n: i64) -> i64? {
+    var best: i64? = None
+    if n > 2 {
+        best = Some(n)
+    }
+    best
+}
+
+fn rename(mut e: Entry, n: i64) {
+    var t = "b".to_string()
+    t.push_str("c")
+    e = Entry { name: t, count: e.count + n }
+}
+
+fn main() {
+    var e = Entry { name: "a".to_string(), count: 1 }
+    rename(mut e, 1)
+    var slot = (0, 0)
+    const k = pick(3).unwrap()
+    slot = (k, e.count)
+    var p = Pt { x: 1, y: 2 }
+    const q = walk(mut p, 3)
+    println("{e.name} {e.count} {slot.0} {slot.1} {q.x} {p.y}")
+}

@@ -191,5 +191,8 @@ fn parses_empty_input() {
 ```
 
 `@test` functions take no parameters and return `()` or
-`Result[(), E]`. They are compiled only by `andlang test`.
+`Result[(), E]`. They are compiled only by `andlang test`, and only
+those of the package under test: a package it depends on is compiled as
+`andlang build` compiles it, so that package's `@test` functions are not
+compiled, run or counted, and are not an error.
 `@test(should_panic)` expects a panic and is run in a subprocess.

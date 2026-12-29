@@ -1,0 +1,20 @@
+// `andlang og` lowers this into formal/theories/OgBuiltinTempBad.v: the
+// element `v[k]` is lent to `starts_with` before `drain(mut v)`, computed
+// for its second argument, pops it, so the element is read after it is
+// freed. stage0 and the self-hosted compiler accept it (#217); the
+// candidate and Rocq's validate10 reject the `mut` lend under the held
+// loan of `v`.
+fn drain(mut v: List[String]) -> String {
+    match v.pop() {
+        Some(s) => s,
+        None => "".to_string(),
+    }
+}
+
+fn main() {
+    var v = List[String].new()
+    v.push("a".to_string())
+    const k: usize = 0
+    const ok = v[k].starts_with(drain(mut v).as_str())
+    println("{ok}")
+}

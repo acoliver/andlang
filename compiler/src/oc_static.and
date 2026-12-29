@@ -1,0 +1,75 @@
+// Static text in the MIR lowering (oc_build): a `ref(static) str` field,
+// which E0611 keeps static, read as a text literal is, and a value stored
+// into such a field. Static text is in no slot the graph tracks; only the
+// place a field is read from is read, so a moved owner is still caught.
+import self.body.{Body}
+import self.ir.{Expr}
+import self.globals.{Globals, Sources}
+import self.og_graph.{Tree}
+import self.oc_mir.{Value, Rv, Dest, Op}
+import self.oc_build.{Cx, add, temp, owner, deliver}
+import self.oc_args.{plain_place}
+import self.oc_elem.{collapsed}
+import self.oc_match.{shared_access}
+import self.oc_view.{Origin, names, is_name}
+import self.core_place.{place_in}
+
+/// Whether `e` reads a `ref(static) str` field of a struct place, which
+/// E0611 keeps static; if so the field is read now, where it is, so a
+/// moved or unset owner is still caught.
+pub fn static_read(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[bool, String] {
+    if !static_field(g, b, e) || !plain_place(g, src, b, e, true) {
+        return Ok(false)
+    }
+    const p = place_in(b, e).unwrap()
+    if collapsed(cx, p) {
+        return Ok(false)
+    }
+    const (acc, _) = shared_access(g, src, b, mut cx, p)?
+    const t = temp(mut cx, Tree.Int(()))
+    add(mut cx, Op.Assign(Dest.Init(owner(t)), Rv.Use(Value.Copy(acc))))?
+    Ok(true)
+}
+
+/// Field value `e` stored to `dest`: a name that views only static
+/// text, given to a `ref(static) str` field, stores that text as a text
+/// literal does.
+pub fn field_into(g: Globals, src: Sources, b: Body, mut cx: Cx, static_ref: bool, e: Id[Expr], take dest: Dest) -> Result[(), String] {
+    if static_ref && (only_text(b, cx, e) || static_read(g, src, b, mut cx, e)?) {
+        return add(mut cx, Op.Assign(take dest, Rv.Use(Value.Lit(Tree.Int(0)))))
+    }
+    deliver(g, src, b, mut cx, e, take dest)
+}
+
+/// Whether `e` reads a fixed name every view of which is static text.
+fn only_text(b: Body, cx: Cx, e: Id[Expr]) -> bool {
+    const u = match names(b, e) {
+        Some(u) => u,
+        None => return false,
+    }
+    const k = u as usize
+    if !is_name(b, u) || cx.dynamic[k] || cx.origins[k].is_empty() || !(b.locals[k].ty is .Str) {
+        return false
+    }
+    for o in cx.origins[k] {
+        if !(o is .Text) {
+            return false
+        }
+    }
+    true
+}
+
+/// Whether `e` reads a `ref(static) str` field of a struct.
+fn static_field(g: Globals, b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    if !(x.ty is .Str) {
+        return false
+    }
+    match x.kind {
+        .Field(y, i) => match b.exprs.get(y).ty {
+            .Struct(s) => g.structs[s as usize].fields[i as usize].static_ref,
+            _ => false,
+        },
+        _ => false,
+    }
+}

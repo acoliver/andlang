@@ -103,6 +103,7 @@ pub fn check(p: &mut Program, src: &SourceMap) -> Diagnostics {
                 loop_defers: vec![0; f.loops],
                 captured: Vec::new(),
                 frozen: vec![None; f.locals.len()],
+                guard: None,
             };
             let mut st = vec![St::Uninit; f.locals.len()];
             for &p in &f.params {
@@ -148,6 +149,9 @@ struct Analyzer<'a> {
     /// Locals captured by a closure bound to a local: the closure's name and
     /// where it was bound. They cannot be moved while it may be called.
     frozen: Vec<Option<(String, Span)>>,
+    /// The innermost `match` guard being analyzed. It moves only what it
+    /// declares ([own.move]).
+    guard: Option<Span>,
 }
 
 /// The bindings of a pattern with their paths relative to the matched
@@ -233,6 +237,37 @@ impl Analyzer<'_> {
 
     pub(super) fn line_of(&self, span: Span) -> u32 {
         self.src.get(span.source).line_col(span.start).0
+    }
+
+    /// Only the move witness selected by flow analysis may explain a later use.
+    fn receiver_move(&self, id: LocalId, path: &[u32], at: Span) -> Option<&str> {
+        self.f
+            .receiver_moves
+            .iter()
+            .find(|m| m.local == id && m.path == path && m.span == at)
+            .map(|m| m.method.as_str())
+    }
+
+    fn moved_error(
+        &self,
+        id: LocalId,
+        path: &[u32],
+        at: Span,
+        what: &str,
+        d: Diagnostic,
+        assign: bool,
+    ) -> Diagnostic {
+        let line = self.line_of(at);
+        if let Some(method) = self.receiver_move(id, path, at) {
+            let why = format!("`{what}` was moved by `{method}` (which takes `self`) on line {line}");
+            let help = if assign { format!("{why}; assign the whole value first") } else { why };
+            return d.with_help(help).with_related(at, format!("receiver consumed by `{method}` here"));
+        }
+        if assign {
+            return d.with_help(format!("`{what}` was moved on line {line}; assign the whole value first"));
+        }
+        d.with_help(format!("`{what}` was moved on line {line}; move `{what}.clone()` there instead, or assign `{what}` a new value first"))
+            .with_related(at, "moved here")
     }
 
     /// Reports `d` once per root (later errors on the same variable are
@@ -346,13 +381,7 @@ impl Analyzer<'_> {
                 if let Some((p, at)) = m.iter().find(|(p, _)| is_prefix(p, path)) {
                     let (what, at) = (self.show(place.root, p), *at);
                     let msg = format!("use of moved value `{}`", self.show_place(place));
-                    let help = format!(
-                        "`{0}` was moved on line {1}; move `{0}.clone()` there instead, or assign `{0}` a new value first",
-                        what,
-                        self.line_of(at)
-                    );
-                    let d =
-                        Diagnostic::error("E0505", span, msg).with_help(help).with_related(at, "moved here");
+                    let d = self.moved_error(id, p, at, &what, Diagnostic::error("E0505", span, msg), false);
                     self.report(place.root, d);
                     return false;
                 }
@@ -441,8 +470,24 @@ impl Analyzer<'_> {
             };
             return Some(Diagnostic::error("E0530", span, msg).with_help(help));
         }
-        // Moving a part out of a value whose type has a destructor would
-        // leave `drop` a partial value ([own.move]).
+        self.guard_move_error(place, id, span).or_else(|| self.partial_move_error(place, id, path, span))
+    }
+
+    /// A `match` guard moves only what it declares ([own.move]).
+    fn guard_move_error(&self, place: &Place, id: LocalId, span: Span) -> Option<Diagnostic> {
+        let decl = self.f.locals[id].decl;
+        if !self.guard.is_some_and(|g| decl.start < g.start || decl.end > g.end) {
+            return None;
+        }
+        let msg = format!("cannot move `{}` in a `match` guard", self.show_place(place));
+        let d = Diagnostic::error("E0530", span, msg)
+            .with_help("a guard moves only what it declares: borrow the value for the test, `.clone()` it, or move it in the arm's body");
+        Some(d)
+    }
+
+    /// Moving a part out of a value whose type has a destructor would
+    /// leave `drop` a partial value ([own.move]).
+    fn partial_move_error(&self, place: &Place, id: LocalId, path: &[u32], span: Span) -> Option<Diagnostic> {
         let mut t = self.f.locals[id].ty;
         for &i in path {
             if self.p.has_drop_impl(t) {
@@ -540,12 +585,8 @@ impl Analyzer<'_> {
                         "E0505",
                         span,
                         format!("cannot assign to `{}`: `{}` was moved", self.show_place(place), what),
-                    )
-                    .with_help(format!(
-                        "`{}` was moved on line {}; assign the whole value first",
-                        what,
-                        self.line_of(at)
-                    ));
+                    );
+                    let d = self.moved_error(id, p, at, &what, d, true);
                     self.report(place.root, d);
                     return;
                 }

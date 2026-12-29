@@ -44,7 +44,7 @@ impl Globals {
         ref decl = struct_decl(src, self.structs[sid as usize].decl)
         const tname = decl.name.name.clone()
         if decl.kind is .Tuple(_) {
-            self.error("E0403", self.body.file, path[0].span, "`{tname}` is a tuple struct")
+            self.error_help("E0403", self.body.file, path[0].span, "`{tname}` is a tuple struct", "construct it by calling it: `{tname}(...)`".as_str())
             return self.error_expr(span)
         }
         var out = List[(u32, Id[Expr])].new()
@@ -169,7 +169,7 @@ impl Globals {
             ref decl = struct_decl(src, self.structs[sid as usize].decl)
             const s = if missing.len() == 1 { "" } else { "s" }
             const msg = "missing field{s} {join_list(missing[..])} in the struct literal of `{decl.name.name}`"
-            self.error("E0511", self.body.file, pspan, take msg)
+            self.error_help("E0511", self.body.file, pspan, take msg, "give every field a value, or use `..base` to take the rest from another value")
             return false
         }
         ok
@@ -250,6 +250,7 @@ impl Globals {
             .Str(s) => self.add_expr(ExprKind.Str(s.clone()), ty, span),
             .Unit => self.add_expr(ExprKind.Unit, ty, span),
             .Agg(vals) => self.aggregate_value(ty, vals[..], span),
+            .Ptr(..) | .ObservedText(_) | .Unwritten => panic("an interpreter storage value is not a compile-time value"),
             .Variant(v, vals) => {
                 const eid = match ty {
                     .Enum(e) => e,
@@ -303,12 +304,9 @@ impl Globals {
     pub fn field_expr(mut self, src: Sources, base: Id[AstExpr], name: Ident, span: Span) -> Id[Expr] {
         const b0 = cexpr(src, self.body.file, base)
         // `m.f`: a function of an imported module, as a value.
-        match self.qualified_function(src, base, name.name.as_str()) {
+        match self.qualified_function(src, base, name) {
             .Fn(f) => return self.fn_value(src, f, span),
-            .Other => {
-                self.unported("E0305, E0306 or E0200 for a qualified function")
-                return self.error_expr(span)
-            },
+            .Other => return self.error_expr(span),
             .NotModule => {},
         }
         if self.unbound_path(src, base) is Some(p) && p[0].as_str() == "std" {
@@ -359,7 +357,11 @@ impl Globals {
                     return Some((i as! u32, self.structs[sid as usize].fields[i].ty))
                 }
                 ref decl = struct_decl(src, self.structs[sid as usize].decl)
-                self.error("E0403", file, name.span, "`{decl.name.name}` has no field `{name.name}`")
+                const msg = "`{decl.name.name}` has no field `{name.name}`"
+                match self.field_advice(sid, name.name.as_str()) {
+                    Some(help) => self.error_help("E0403", file, name.span, take msg, help.as_str()),
+                    None => self.error("E0403", file, name.span, take msg),
+                }
                 None
             },
             .Infer(_) if self.class_of(t) is Some(.Any) => {
@@ -396,7 +398,12 @@ impl Globals {
         ref d = struct_decl(src, self.structs[sid as usize].decl)
         const tuple = d.kind is .Tuple(_)
         if !tuple {
-            self.error("E0401", self.body.file, span, "`{name}` is a struct type, not a function")
+            const help = if d.kind is .Unit {
+                "`{name}` is a unit struct; write `{name}` without parentheses"
+            } else {
+                "construct it with braces: `{name} \{ ... \}`"
+            }
+            self.error_help("E0401", self.body.file, span, "`{name}` is a struct type, not a function", help.as_str())
         }
         if !tuple || args.len() != n {
             for a in args {
@@ -448,7 +455,7 @@ impl Globals {
                 self.error_expr(span)
             },
             .Named(_) => {
-                self.error("E0401", file, span, "`{name}` is a struct type, not a value")
+                self.error_help("E0401", file, span, "`{name}` is a struct type, not a value", "construct a value with `{name} \{ ... \}`".as_str())
                 self.error_expr(span)
             },
         }

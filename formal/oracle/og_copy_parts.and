@@ -1,0 +1,24 @@
+// `andlang og` lowers this into formal/theories/OgCopyParts.v: copies of a
+// copy struct, by `const`, assignment and a pattern binding, lend the
+// whole value to a stand-in returning a copy. The candidate and Rocq's
+// validate10 accept it.
+copy struct Pt { x: i64, y: i64 }
+
+enum Shape { At(Pt), Empty }
+
+fn far(s: Shape) -> i64 {
+    match s {
+        .At(p) => p.x + p.y,
+        .Empty => 0,
+    }
+}
+
+fn main() {
+    var r = Pt { x: 1, y: 2 }
+    const q = r
+    r.x = 5
+    var w = q
+    w = r
+    const s = Shape.At(Pt { x: w.x, y: q.y })
+    println("{far(s)} {q.x}")
+}

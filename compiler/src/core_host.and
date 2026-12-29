@@ -1,0 +1,90 @@
+// Foreign functions in the executable core (docs/roadmap/formal-plan.md,
+// section 2.5). Runtime functions declared by `std` have host bindings.
+// The generated test harness has only its argv bindings as an exception;
+// user externs are never trusted by their declared names.
+
+import self.ast.{Span}
+import self.types.{Ty}
+import self.ir.{CallArg, Expr}
+import self.body.{Body}
+import self.globals.{Globals, Sources, fn_decl}
+import self.core.{CoreOp, Rule, Prim, Input, host_fn}
+import self.core_lower.{Lower, Out, Unsupported}
+
+/// Resolve the explicit ISO C premise once to a unique checked declaration.
+/// Reject user links and competing exports anywhere in the program: even
+/// an unrelated call could otherwise change which provider resolves `abs`.
+pub fn libc_abs_target(g: ref Globals, src: Sources) -> usize? {
+    var target: usize? = None
+    for (i, info) in g.fns.enumerate() {
+        if info.decl.file >= src.users {
+            continue
+        }
+        ref decl = fn_decl(src, info.decl, info.member)
+        if decl.link is Some(_) || (decl.export is Some(name) && name.name.as_str() == "abs") {
+            return None
+        }
+        if !decl.extern_c || decl.name.name.as_str() != "abs" {
+            continue
+        }
+        if target is Some(_) || decl.body is Some(_) || info.owner is Some(_) || info.inst is Some(_) || !info.generics.is_empty() {
+            return None
+        }
+        ref sig = g.sigs[i]
+        if sig.params.len() != 1 || !(sig.params[0].mode is .Borrow) || !(sig.params[0].ty is .Int(.I32)) || !(sig.ret is .Int(.I32)) {
+            return None
+        }
+        target = Some(i)
+    }
+    target
+}
+
+impl Lower {
+    /// A call of foreign function `f`: its arguments left to right, then
+    /// the call.
+    pub fn foreign(mut self, g: Globals, src: Sources, b: Body, ty: Ty, span: Span, f: usize, args: [CallArg]) -> Result[Out, Unsupported] {
+        const name = g.fn_ir_name(src, f)
+        const symbol = name.as_str()[1..]
+        // Standard bindings retain their source provenance; only generated argv is added.
+        const file = g.fns[f].decl.file
+        const library = g.module_label(src, file).as_str().starts_with("std:")
+        const generated = file >= src.users && file < src.std_first
+        const prim = match host_fn(symbol) {
+            Some(h) if library => Prim.Host(h),
+            Some(h) if generated && (h is .ArgCount || h is .Arg) => Prim.Host(h),
+            _ if self.libc_abs == Some(f) && symbol == "abs" && ty is .Int(.I32) && args.len() == 1 && args[0] is .Borrow(e) && b.exprs.get(e).ty is .Int(.I32) => Prim.LibcAbsI32,
+            _ => return Err(self.refuse(span, "the foreign function `{symbol}`, which has no model".as_str())),
+        }
+        var vals = List[u32].new()
+        for a in args {
+            const e = match a {
+                .Borrow(e) | .Take(e) => e,
+                _ => return Err(self.refuse(span, "a place lent to a foreign function")),
+            }
+            match self.host_operand(g, src, b, e)? {
+                Some(v) => vals.push(v),
+                None => return Ok(Out.Never),
+            }
+        }
+        var inputs = List[Input].new()
+        for v in vals {
+            inputs.push(Input.Copy(self.fb.here(v, span)))
+        }
+        const out = if ty is .Unit { None } else { Some(self.fb.value()) }
+        self.emit(CoreOp.Compute(out, prim, take inputs), span, Rule.Call)
+        Ok(if out is Some(v) { Out.Value(v) } else { Out.Unit })
+    }
+
+    /// An argument of a host binding. `text.as_ptr()` is passed as the
+    /// text: the interpreter holds text as a value, and the binding gives
+    /// the runtime the bytes of that value.
+    fn host_operand(mut self, g: Globals, src: Sources, b: Body, e: Id[Expr]) -> Result[u32?, Unsupported] {
+        ref x = b.exprs.get(e)
+        if x.kind is .Intrinsic(n, args) && n == "AsPtr" && args.len() == 1 {
+            if args[0] is .Borrow(t) && (b.exprs.get(t).ty is .Str || b.exprs.get(t).ty is .String) {
+                return self.operand(g, src, b, t)
+            }
+        }
+        self.operand(g, src, b, e)
+    }
+}

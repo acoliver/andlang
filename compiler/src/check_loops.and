@@ -77,7 +77,7 @@ impl Globals {
             },
         }
         if self.lookup_local(l.name.as_str()) is Some(_) {
-            self.error("E0311", self.body.file, l.span, "`{l.name}` names both a loop label and a variable in scope")
+            self.error_help("E0311", self.body.file, l.span, "`{l.name}` names both a loop label and a variable in scope", "rename the label or the variable")
             return None
         }
         var i = self.body.loops.len()
@@ -113,7 +113,7 @@ impl Globals {
             }
             const _ = self.coerce_as(src, vt, bt, vspan, "`break` values of this `loop` have type")
         } else if v is Some(_) {
-            self.error("E0441", self.body.file, span, "`break` with a value is only allowed in `loop`".to_string())
+            self.error_help("E0441", self.body.file, span, "`break` with a value is only allowed in `loop`".to_string(), "`while` and `for` loops have type `()`")
         }
         self.body.loops[i].has_break = true
         const id = self.body.loops[i].id

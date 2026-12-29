@@ -1,0 +1,24 @@
+// `andlang og` lowers this into formal/theories/OgElementStore.v: a value
+// of a struct type stored to an element of a list in a `mut` parameter.
+// The list stands for its elements, a leaf; after the list is read the
+// value is consumed by a stand-in yielding that leaf, which is stored.
+// stage0, the self-hosted compiler, the candidate and Rocq's
+// validate10 accept it.
+struct Value { tag: i64, text: String }
+
+struct Heap { allocs: List[List[Value]], count: i64 }
+
+fn set_slot(mut heap: Heap, frame: usize, s: usize, take v: Value) {
+    heap.allocs[frame][s] = v
+}
+
+fn main() {
+    var row = List[Value].new()
+    row.push(Value { tag: 1, text: "a".to_string() })
+    var allocs = List[List[Value]].new()
+    allocs.push(take row)
+    var heap = Heap { allocs, count: 0 }
+    const nv = Value { tag: 7, text: "b".to_string() }
+    set_slot(mut heap, 0, 0, take nv)
+    println("{heap.allocs[0][0].tag}")
+}

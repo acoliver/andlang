@@ -1,0 +1,9 @@
+fn main() {
+    var xs = List[String].new()
+    xs.push("abc".to_string())
+    const v = loop {
+        defer { xs.clear() } // conflict
+        break xs[0].as_str();
+    }
+    println("{v}")
+}

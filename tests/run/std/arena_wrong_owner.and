@@ -1,0 +1,12 @@
+// spec: mem.arena, expr.index
+// since: v0.09
+// exit: 101
+// stderr-contains: stale arena handle
+// Same type and in bounds. The foreign handle must fail before a write.
+fn main() {
+    var a = Arena[i64].new()
+    var b = Arena[i64].new()
+    const id = a.add(11)
+    b.add(22)
+    b[id] = 99
+}

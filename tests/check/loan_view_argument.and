@@ -1,0 +1,43 @@
+// spec: own.excl, own.param
+// since: v0.2
+// no-other-diagnostics
+// Forming a view reads the receiver, even when the view itself is not a place.
+fn total(s: String, v: str) -> usize { s.len() + v.len() }
+
+fn direct() {
+    const s = String.from("a")
+    var t = String.from("b")
+    const n = total(s, t.as_str())
+    t.push_str("c")
+    println("{n}")
+}
+
+fn sliced() {
+    const s = String.from("a")
+    var t = String.from("b")
+    const n = total(s, t.as_str()[0..1])
+    t.push_str("c")
+    println("{n}")
+}
+
+// The bound exits before the apparent last use of the exclusive loan.
+fn bound() {
+    const s = String.from("a")
+    var t = String.from("b")
+    mut ref m = t
+    const n = total(s, t.as_str()[0.. { return }]) + m.len()
+    println("{n}")
+}
+
+fn count(s: String, v: [i32]) -> usize { s.len() + v.len() }
+
+// Fixed arrays obtain their pointer after the bounds have run.
+fn array_bound() {
+    const s = String.from("a")
+    var t = [1i32, 2]
+    mut ref m = t
+    const n = count(s, t[0.. { return }]) + m.len()
+    println("{n}")
+}
+
+fn main() {}

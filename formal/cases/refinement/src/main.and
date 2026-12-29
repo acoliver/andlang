@@ -1,0 +1,53 @@
+import self.transfer.{Domain, Subject, Evidence, initial, join}
+
+fn main() {
+    const s = Subject { place: 5, version: 1, backing: 9 }
+    const d = Domain { tags: 7, origins: 3, open: false }
+    const x = initial(d, s)
+    const end = x.branch(s, 2, true, true)
+    const rest = x.branch(s, 2, false, true)
+    assert(join(d, s, end.exit(), rest).exhaustive(5))
+    assert(!x.branch(s, 2, false, false).exhaustive(5))
+    assert(!rest.branch(s, 2, true, true).reachable())
+    const foreign = initial(Domain { tags: 7, origins: 3, open: true }, s)
+    assert(!foreign.branch(s, 2, false, true).exhaustive(5))
+    assert(foreign.branch(s, 2, true, true).exhaustive(2))
+
+    const a = rest.at_least(s, 3, Evidence.Checked).restrict_origins(s, 1, Evidence.Checked)
+    const b = end.at_least(s, 1, Evidence.Checked).restrict_origins(s, 2, Evidence.Checked)
+    const merged = join(d, s, a, b)
+    assert(merged.owners() == 3 && merged.possible() == 7)
+    assert(merged.position(s, 0) && !merged.position(s, 1) && merged.endpoint(s, 1))
+    assert(!x.at_least(s, 5, Evidence.Claim).position(s, 0))
+    assert(x.restrict_origins(s, 1, Evidence.Claim).owners() == 3)
+    assert(a.restrict_origins(s, 2, Evidence.Checked).owners() == 1)
+    const fresh = Subject { place: 5, version: 2, backing: 9 }
+    const other = Subject { place: 5, version: 1, backing: 10 }
+    assert(!a.position(fresh, 0) && !a.position(other, 0))
+    const reset = a.invalidate(fresh)
+    assert(!reset.position(fresh, 0) && reset.possible() == 7 && reset.owners() == 3)
+    assert(!join(d, s, a, reset).position(s, 0))
+    assert(!join(d, s, a, initial(d, other)).exhaustive(5))
+    assert(!a.exit().invalidate(fresh).reachable())
+    check_subsets(d, s)
+    println("refinements ok")
+}
+
+// Enumerate each possible input set and test mask. Check each concrete
+// member independently, then rejoin the complementary edges.
+fn check_subsets(d: Domain, s: Subject) {
+    for input in 0..8 {
+        for test in 0..8 {
+            const x = initial(d, s).branch(s, input as! u64, true, true)
+            const yes = x.branch(s, test as! u64, true, true)
+            const no = x.branch(s, test as! u64, false, true)
+            for bit in [1, 2, 4] {
+                const present = (input & bit) != 0
+                const hit = (test & bit) != 0
+                assert(((yes.possible() & (bit as! u64)) != 0) == (present && hit))
+                assert(((no.possible() & (bit as! u64)) != 0) == (present && !hit))
+            }
+            assert(join(d, s, yes, no).possible() == input as! u64)
+        }
+    }
+}

@@ -1,0 +1,43 @@
+// `andlang og` lowers this into formal/theories/OgHoldParams.v: computed
+// values lent after shared parameters in functions with borrowed
+// parameters. The earlier lends are held as child loans while the value
+// is computed, and every grant name after them is renumbered; and a
+// value computed from an owned pattern binding, lent after a lone `mut`
+// argument. The candidate and Rocq's validate10 accept it.
+struct Ctx { base: i64, name: String }
+
+fn weight(c: Ctx, k: i64) -> i64 {
+    c.base + k
+}
+
+fn scale(c: Ctx, x: i64, y: i64) -> i64 {
+    const w = weight(c, x + y)
+    w * 2
+}
+
+fn total(c: Ctx, mut acc: List[i64], k: i64) -> i64 {
+    const w = weight(c, k + 1)
+    acc.push(w)
+    const s = scale(c, k, weight(c, k))
+    s + acc.len() as! i64
+}
+
+fn grow(mut acc: List[i64], n: i64) {
+    acc.push(n)
+}
+
+fn pair() -> (i64, i64) {
+    (5, 6)
+}
+
+fn fill(mut acc: List[i64]) {
+    const (k, _) = pair()
+    grow(mut acc, k + 1)
+}
+
+fn main() {
+    const c = Ctx { base: 3, name: "c".to_string() }
+    var acc = List[i64].new()
+    fill(mut acc)
+    println("{total(c, mut acc, 4)} {c.name}")
+}

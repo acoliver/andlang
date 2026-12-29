@@ -8,6 +8,9 @@ use std::fmt;
 pub struct Manifest {
     pub package: PackageMetadata,
     pub dependencies: Vec<PathDependency>,
+    /// Dependencies another tool builds (D025). Only explicitly mapped
+    /// `generate` outputs become Andlang package dependencies.
+    pub providers: Vec<ProviderDependency>,
 }
 
 /// Metadata from the `[package]` table.
@@ -34,6 +37,32 @@ pub struct PathDependency {
     pub path: String,
 }
 
+/// A dependency built by another tool, named by `provider` (D025): `cargo`
+/// or `generate`. The build driver supplies the link inputs for `cargo`, or
+/// the location of an already-generated Andlang package with `--package-dir`
+/// (acoliver/andlang#112).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProviderDependency {
+    pub name: String,
+    pub provider: String,
+    /// A local package of the provider, or else
+    pub path: Option<String>,
+    /// a package from the provider's registry, with a version requirement.
+    pub package: Option<String>,
+    pub version: Option<String>,
+    pub features: Vec<String>,
+    pub import: Vec<String>,
+}
+
+impl ProviderDependency {
+    /// A `generate` dependency: the build tool generates the package and
+    /// names its location with `--package-dir`; the declared `path` is the
+    /// generator's own directory and is never read as an Andlang package.
+    pub fn is_generate(&self) -> bool {
+        self.provider == "generate"
+    }
+}
+
 /// A location-aware manifest parse or validation failure.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ManifestError {
@@ -53,7 +82,10 @@ impl Error for ManifestError {}
 /// Parse the core `[package]` metadata and simple `[dependencies]` path tables.
 ///
 /// Git dependencies, other manifest tables, and extension keys are rejected
-/// rather than ignored. Strings use TOML basic-string escapes.
+/// rather than ignored, with one exception: a `[workspace]` table is read
+/// past and not interpreted, since a build driver owns its meaning (D029).
+/// Strings use TOML basic-string escapes. A leading byte order mark is
+/// ignored, as in a source file.
 pub fn parse_manifest(input: &str) -> Result<Manifest, ManifestError> {
     Parser::new(input).parse()
 }
@@ -62,6 +94,7 @@ pub fn parse_manifest(input: &str) -> Result<Manifest, ManifestError> {
 enum Section {
     Package,
     Dependencies,
+    Workspace,
 }
 
 #[derive(Default)]
@@ -78,20 +111,24 @@ struct Parser<'a> {
     section: Option<Section>,
     package_seen: bool,
     dependencies_seen: bool,
+    workspace_seen: bool,
     package: PackageFields,
     dependencies: Vec<PathDependency>,
+    providers: Vec<ProviderDependency>,
 }
 
 impl<'a> Parser<'a> {
     fn new(input: &'a str) -> Self {
         Self {
-            input,
+            input: input.strip_prefix('\u{feff}').unwrap_or(input),
             pos: 0,
             section: None,
             package_seen: false,
             dependencies_seen: false,
+            workspace_seen: false,
             package: PackageFields::default(),
             dependencies: Vec::new(),
+            providers: Vec::new(),
         }
     }
 
@@ -109,7 +146,7 @@ impl<'a> Parser<'a> {
     }
 
     fn finish(self) -> Result<Manifest, ManifestError> {
-        let Self { input, package_seen, package, dependencies, .. } = self;
+        let Self { input, package_seen, package, dependencies, providers, .. } = self;
         if !package_seen {
             return Err(error_at(input, 0, "missing required [package] table"));
         }
@@ -119,7 +156,7 @@ impl<'a> Parser<'a> {
             edition: required_field(input, package.edition, "package.edition")?,
             kind: package.kind,
         };
-        Ok(Manifest { package, dependencies })
+        Ok(Manifest { package, dependencies, providers })
     }
 
     fn parse_table(&mut self) -> Result<(), ManifestError> {
@@ -143,6 +180,12 @@ impl<'a> Parser<'a> {
                 }
                 Section::Dependencies
             }
+            "workspace" => {
+                if std::mem::replace(&mut self.workspace_seen, true) {
+                    return self.fail_at(start, "duplicate [workspace] table");
+                }
+                Section::Workspace
+            }
             _ => return self.fail_at(start, format!("unsupported table `[{name}]`")),
         });
         Ok(())
@@ -157,8 +200,79 @@ impl<'a> Parser<'a> {
         match section {
             Section::Package => self.parse_package_field(&key, key_offset)?,
             Section::Dependencies => self.parse_dependency(&key, key_offset)?,
+            Section::Workspace => self.skip_value()?,
         }
         self.finish_line()
+    }
+
+    /// A value of the `[workspace]` table, which the compiler reads past
+    /// and does not interpret: a string, a bare word such as a number or
+    /// `true`, or an array or inline table of such values.
+    fn skip_value(&mut self) -> Result<(), ManifestError> {
+        match self.peek() {
+            Some(b'"') => self.parse_string().map(|_| ()),
+            Some(b'[') => self.skip_array(),
+            Some(b'{') => self.skip_inline_table(),
+            _ => self.skip_bare_value(),
+        }
+    }
+
+    /// An array of values, which may span lines.
+    fn skip_array(&mut self) -> Result<(), ManifestError> {
+        self.pos += 1;
+        loop {
+            self.skip_array_space();
+            if self.peek() == Some(b']') {
+                self.pos += 1;
+                return Ok(());
+            }
+            self.skip_value()?;
+            self.skip_array_space();
+            match self.peek() {
+                Some(b',') => self.pos += 1,
+                Some(b']') => {}
+                _ => return self.fail("expected `,` or `]` in an array"),
+            }
+        }
+    }
+
+    fn skip_inline_table(&mut self) -> Result<(), ManifestError> {
+        self.pos += 1;
+        self.skip_horizontal_space();
+        if self.peek() == Some(b'}') {
+            self.pos += 1;
+            return Ok(());
+        }
+        loop {
+            self.skip_horizontal_space();
+            self.parse_key()?;
+            self.skip_horizontal_space();
+            self.expect(b'=')?;
+            self.skip_horizontal_space();
+            self.skip_value()?;
+            self.skip_horizontal_space();
+            match self.peek() {
+                Some(b',') => self.pos += 1,
+                Some(b'}') => {
+                    self.pos += 1;
+                    return Ok(());
+                }
+                _ => return self.fail("expected `,` or `}` in an inline table"),
+            }
+        }
+    }
+
+    /// A run of bytes up to a space, a line end, a comment or the `,`, `]`
+    /// or `}` that ends it in an array or inline table.
+    fn skip_bare_value(&mut self) -> Result<(), ManifestError> {
+        let start = self.pos;
+        while self.peek().is_some_and(|byte| !is_value_end(byte)) {
+            self.pos += 1;
+        }
+        if self.pos == start {
+            return self.fail("expected a value");
+        }
+        Ok(())
     }
 
     fn parse_package_field(&mut self, key: &str, offset: usize) -> Result<(), ManifestError> {
@@ -240,12 +354,207 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_dependency(&mut self, name: &str, offset: usize) -> Result<(), ManifestError> {
-        if self.dependencies.iter().any(|dependency| dependency.name == name) {
+        if self.dependencies.iter().any(|dependency| dependency.name == name)
+            || self.providers.iter().any(|dependency| dependency.name == name)
+        {
             return self.fail_at(offset, format!("duplicate dependency `{name}`"));
+        }
+        if self.has_provider_key() {
+            let provider = self.parse_provider_table(name)?;
+            self.providers.push(provider);
+            return Ok(());
         }
         let path = self.parse_path_table()?;
         self.dependencies.push(PathDependency { name: name.to_owned(), path });
         Ok(())
+    }
+
+    /// Whether the inline table at the cursor has a `provider` key, in any
+    /// position; the cursor does not move.
+    fn has_provider_key(&mut self) -> bool {
+        let start = self.pos;
+        let found = self.scan_for_provider_key();
+        self.pos = start;
+        found
+    }
+
+    /// Reads the keys of the inline table at the cursor up to a `provider`
+    /// key. It stops at the first thing it cannot read, which the parser
+    /// chosen for the table then reports.
+    fn scan_for_provider_key(&mut self) -> bool {
+        if self.peek() != Some(b'{') {
+            return false;
+        }
+        self.pos += 1;
+        loop {
+            self.skip_horizontal_space();
+            match self.parse_key() {
+                Ok(key) if key == "provider" => return true,
+                Ok(_) => {}
+                Err(_) => return false,
+            }
+            self.skip_horizontal_space();
+            if self.expect(b'=').is_err() {
+                return false;
+            }
+            self.skip_horizontal_space();
+            let value = if self.peek() == Some(b'[') {
+                self.parse_string_array("").map(|_| ())
+            } else {
+                self.parse_string().map(|_| ())
+            };
+            self.skip_horizontal_space();
+            if value.is_err() || self.peek() != Some(b',') {
+                return false;
+            }
+            self.pos += 1;
+        }
+    }
+
+    /// `{ provider = "cargo", path = "..." }` or `{ provider = "cargo",
+    /// package = "...", version = "..." }`, optionally with `features` and
+    /// `import` arrays of strings (D025), or `{ provider = "generate",
+    /// path = "..." }` (acoliver/andlang#112).
+    fn parse_provider_table(&mut self, name: &str) -> Result<ProviderDependency, ManifestError> {
+        let start = self.pos;
+        self.expect(b'{')?;
+        let mut dependency = ProviderDependency {
+            name: name.to_owned(),
+            provider: String::new(),
+            path: None,
+            package: None,
+            version: None,
+            features: Vec::new(),
+            import: Vec::new(),
+        };
+        let mut seen: Vec<String> = Vec::new();
+        loop {
+            self.skip_horizontal_space();
+            let key_offset = self.pos;
+            let key = self.parse_key()?;
+            if seen.contains(&key) {
+                return self.fail_at(key_offset, format!("duplicate dependency key `{key}`"));
+            }
+            seen.push(key.clone());
+            self.skip_horizontal_space();
+            self.expect(b'=')?;
+            self.skip_horizontal_space();
+            self.parse_provider_value(&mut dependency, &key, key_offset)?;
+            self.skip_horizontal_space();
+            match self.peek() {
+                Some(b',') => self.pos += 1,
+                Some(b'}') => {
+                    self.pos += 1;
+                    break;
+                }
+                _ => return self.fail("expected `,` or `}` in a dependency table"),
+            }
+        }
+        if dependency.is_generate() {
+            if seen.iter().any(|key| key != "provider" && key != "path") {
+                return self.fail_at(start, "a generate dependency takes `provider` and `path`");
+            }
+            if !seen.iter().any(|key| key == "path") {
+                return self.fail_at(start, "a generate dependency needs `path`");
+            }
+            return Ok(dependency);
+        }
+        match (&dependency.path, &dependency.package) {
+            (Some(_), Some(_)) => {
+                self.fail_at(start, "a provider dependency takes `path` or `package`, not both")
+            }
+            (None, None) => self.fail_at(start, "a provider dependency needs `path` or `package`"),
+            (Some(_), None) if dependency.version.is_some() => {
+                self.fail_at(start, "`version` applies to a `package` dependency, not a `path` one")
+            }
+            // Without one, what is built depends on the day it is built.
+            (None, Some(_)) if dependency.version.is_none() => {
+                self.fail_at(start, "a `package` provider dependency needs a `version`")
+            }
+            _ => Ok(dependency),
+        }
+    }
+
+    /// The value of `key` in a provider dependency table, stored in
+    /// `dependency`.
+    fn parse_provider_value(
+        &mut self,
+        dependency: &mut ProviderDependency,
+        key: &str,
+        key_offset: usize,
+    ) -> Result<(), ManifestError> {
+        if key == "features" || key == "import" {
+            let values = self.parse_string_array(key)?;
+            if key == "features" {
+                dependency.features = values;
+            } else {
+                dependency.import = values;
+            }
+            return Ok(());
+        }
+        if !matches!(key, "provider" | "path" | "package" | "version") {
+            return self.fail_at(
+                key_offset,
+                format!(
+                    "unsupported dependency key `{key}`; a provider dependency takes `provider`, `path`, `package`, `version`, `features` and `import`"
+                ),
+            );
+        }
+        let value_offset = self.pos;
+        let value = self.parse_string().map_err(|_| {
+            self.make_error(value_offset, format!("dependency `{key}` must be a quoted string"))
+        })?;
+        if value.is_empty() {
+            return self.fail_at(value_offset, format!("dependency `{key}` must not be empty"));
+        }
+        if key == "provider" && value != "cargo" && value != "generate" {
+            return self.fail_at(
+                value_offset,
+                format!("unsupported provider `{value}`; the supported providers are `cargo` and `generate`"),
+            );
+        }
+        match key {
+            "provider" => dependency.provider = value,
+            "path" => dependency.path = Some(value),
+            "package" => dependency.package = Some(value),
+            _ => dependency.version = Some(value),
+        }
+        Ok(())
+    }
+
+    fn parse_string_array(&mut self, key: &str) -> Result<Vec<String>, ManifestError> {
+        let start = self.pos;
+        self.expect(b'[')
+            .map_err(|_| self.make_error(start, format!("dependency `{key}` must be an array of strings")))?;
+        let mut values = Vec::new();
+        self.skip_array_space();
+        if self.peek() == Some(b']') {
+            self.pos += 1;
+            return Ok(values);
+        }
+        loop {
+            let offset = self.pos;
+            let value = self.parse_string().map_err(|_| {
+                self.make_error(offset, format!("dependency `{key}` must be an array of strings"))
+            })?;
+            values.push(value);
+            self.skip_array_space();
+            match self.peek() {
+                Some(b']') => {
+                    self.pos += 1;
+                    return Ok(values);
+                }
+                Some(b',') => {
+                    self.pos += 1;
+                    self.skip_array_space();
+                    if self.peek() == Some(b']') {
+                        self.pos += 1;
+                        return Ok(values);
+                    }
+                }
+                _ => return self.fail(format!("expected `,` or `]` in dependency `{key}`")),
+            }
+        }
     }
 
     fn parse_path_table(&mut self) -> Result<String, ManifestError> {
@@ -480,142 +789,9 @@ fn is_key_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{parse_manifest, Manifest, PackageKind};
-
-    const EXAMPLE: &str = "[package]\nname = \"jsonfast\"\nversion = \"0.1.0\"\nedition = \"2027\"\nkind = [\"lib\", \"bin\"]\n\n[dependencies]\nutf8tools = { path = \"../tools\" }\n";
-
-    fn error(source: &str) -> String {
-        parse_manifest(source).unwrap_err().to_string()
-    }
-
-    fn minimal() -> &'static str {
-        "[package]\nname = \"sample\"\nversion = \"1.2.3\"\nedition = \"2027\"\n"
-    }
-
-    #[test]
-    fn parses_documented_package_and_path_dependency() {
-        let parsed = parse_manifest(EXAMPLE).unwrap();
-        assert_eq!(
-            parsed,
-            Manifest {
-                package: super::PackageMetadata {
-                    name: "jsonfast".into(),
-                    version: "0.1.0".into(),
-                    edition: "2027".into(),
-                    kind: Some(vec![PackageKind::Library, PackageKind::Binary]),
-                },
-                dependencies: vec![super::PathDependency {
-                    name: "utf8tools".into(),
-                    path: "../tools".into(),
-                }],
-            }
-        );
-    }
-
-    #[test]
-    fn supports_quoted_delimiters_comments_crlf_and_multiline_kind_arrays() {
-        let source = concat!(
-            "# a comment with = and [brackets]\r\n",
-            "[package] # table comment\r\n",
-            "name = \"hash#equals=\" # outside string\r\n",
-            "version = \"1=2#3\"\r\n",
-            "edition = \"20#27\"\r\n",
-            "kind = [\r\n # one kind\r\n \"bin\", \"lib\",\r\n]\r\n",
-            "[dependencies]\r\n",
-            "dep = { path = \"../dir/#part=1\" } # path comment\r\n",
-        );
-        let parsed = parse_manifest(source).unwrap();
-        assert_eq!(parsed.package.name, "hash#equals=");
-        assert_eq!(parsed.package.version, "1=2#3");
-        assert_eq!(parsed.dependencies[0].path, "../dir/#part=1");
-        assert_eq!(parsed.package.kind, Some(vec![PackageKind::Binary, PackageKind::Library]));
-    }
-
-    #[test]
-    fn parses_basic_string_escapes_and_unicode() {
-        let source =
-            concat!("[package]\nname = \"a\\tb\\u0023c\"\n", "version = \"1\\\\2\"\nedition = \"2027\"\n",);
-        let parsed = parse_manifest(source).unwrap();
-        assert_eq!(parsed.package.name, "a\tb#c");
-        assert_eq!(parsed.package.version, "1\\2");
-    }
-
-    #[test]
-    fn kind_is_optional_and_dependency_table_may_be_empty() {
-        let parsed = parse_manifest(&format!("{}\n[dependencies]\n", minimal())).unwrap();
-        assert_eq!(parsed.package.kind, None);
-        assert!(parsed.dependencies.is_empty());
-    }
-
-    #[test]
-    fn rejects_unknown_tables_keys_and_git_dependencies() {
-        assert!(error(&format!("{}\n[c]\nheaders = []\n", minimal())).contains("unsupported table `[c]`"));
-        assert!(error(&format!("{}unknown = 1\n", minimal())).contains("unsupported [package] key `unknown`"));
-        assert!(error(&format!(
-            "{}\n[dependencies]\nremote = {{ git = \"https://example.test/x\" }}\n",
-            minimal()
-        ))
-        .contains("git dependencies are not supported"));
-        assert!(error(&format!("{}\n[dependencies]\nversioned = \"1.0\"\n", minimal()))
-            .contains("unsupported dependency form"));
-    }
-
-    #[test]
-    fn rejects_duplicate_tables_keys_and_dependencies() {
-        assert!(error(&format!("{}[package]\n", minimal())).contains("duplicate [package] table"));
-        assert!(error(&format!("{}name = \"again\"\n", minimal())).contains("duplicate package key `name`"));
-        assert!(error(&format!(
-            "{}\n[dependencies]\none = {{ path = \"a\" }}\none = {{ path = \"b\" }}\n",
-            minimal()
-        ))
-        .contains("duplicate dependency `one`"));
-        assert!(error(&format!("{}\n[dependencies]\none = {{ path = \"a\", path = \"b\" }}\n", minimal()))
-            .contains("duplicate dependency key `path`"));
-    }
-
-    #[test]
-    fn rejects_malformed_and_trailing_input() {
-        for (source, expected) in [
-            ("[package\n", "expected `]`"),
-            ("[package]\nname \"x\"\n", "expected `=`"),
-            ("[package]\nname = \"x\" extra\n", "trailing input"),
-            ("[package]\nname = \"x\" = 2\n", "trailing input"),
-            ("[package]\nname = \"x\n", "newline in basic string"),
-            ("[package]\nname = \"x\\q\"\n", "unsupported string escape"),
-            ("[package]\nname = \"x\"\nversion = [1]\n", "expected a double-quoted string"),
-        ] {
-            assert!(error(source).contains(expected), "source {source:?}: {}", error(source));
-        }
-    }
-
-    #[test]
-    fn rejects_missing_required_fields_and_bad_kind_values() {
-        assert!(error("").contains("missing required [package] table"));
-        assert!(error("[package]\nname = \"x\"\n").contains("missing required `package.version`"));
-        assert!(error(&format!("{}kind = \"lib\"\n", minimal())).contains("expected an array"));
-        assert!(error(&format!("{}kind = [\"dylib\"]\n", minimal())).contains("unsupported package kind"));
-        assert!(error(&format!("{}kind = []\n", minimal())).contains("must contain at least one"));
-        assert!(
-            error(&format!("{}kind = [\"bin\", \"bin\"]\n", minimal())).contains("duplicate package kind")
-        );
-    }
-
-    #[test]
-    fn rejects_invalid_path_tables_and_reports_source_location() {
-        for (table, expected) in [
-            ("dep = { }", "expected a bare key"),
-            ("dep = { path = \"\" }", "path` must not be empty"),
-            ("dep = { path = \"x\", other = 1 }", "unsupported dependency key"),
-            ("dep = { path = \"x\"", "expected `}`"),
-        ] {
-            let source = format!("{}\n[dependencies]\n{table}\n", minimal());
-            assert!(error(&source).contains(expected), "{}", error(&source));
-        }
-        let source = "[package]\nname = 7\n";
-        let parsed_error = parse_manifest(source).unwrap_err();
-        assert_eq!((parsed_error.line, parsed_error.column), (2, 8));
-        assert!(parsed_error.message.contains("double-quoted string"));
-    }
+fn is_value_end(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t' | b'\r' | b'\n' | b',' | b']' | b'}' | b'#')
 }
+
+#[cfg(test)]
+mod tests;

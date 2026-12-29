@@ -1,0 +1,38 @@
+// `andlang og` lowers this into formal/theories/OgForTemp.v: `for` over
+// the elements of a temporary list (a call's result, `all.clone()`),
+// which the compiler holds in a hidden local declared before the loop;
+// the loop watches that local, so changing `all` in the body is fine.
+// stage0, the self-hosted compiler, the candidate and Rocq's
+// validate10 accept it.
+fn make(n: i64) -> List[String] {
+    var out = List[String].new()
+    out.push("a{n}")
+    out.push("b{n}")
+    out
+}
+
+fn sizes(xs: List[String]) -> List[i64] {
+    var out = List[i64].new()
+    for s in xs {
+        out.push(s.len() as! i64)
+    }
+    out
+}
+
+fn main() {
+    var all = List[String].new()
+    for s in make(3) {
+        all.push(s.clone())
+    }
+    var n = 0
+    for s in all.clone() {
+        all.push(s.clone())
+        n += 1
+    }
+    var total = 0
+    for k in sizes(all) {
+        all.clear()
+        total += k
+    }
+    println("{n} {total} {all.len()}")
+}

@@ -1,0 +1,14 @@
+// A move on one branch, then a use after the branch: rejected by the
+// candidate and by Rocq's validate10 (formal/theories/OgBranchMoved.v).
+struct Pair { a: i64, b: i64 }
+
+fn eat(take q: Pair) -> i64 { q.b }
+
+fn main() {
+    var p = Pair { a: 1, b: 2 }
+    var n = 0
+    if n == 0 {
+        n = eat(take p)
+    }
+    n = eat(take p)
+}

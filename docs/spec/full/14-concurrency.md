@@ -62,3 +62,18 @@ Andlang adopts the C++20/C11 memory model for atomics (sequentially
 consistent, acquire/release, relaxed). Data races in safe code are
 impossible; data races through raw pointers are undefined behavior
 ([ub.race]).
+
+## 14.6 Explicit data parallelism [conc.array_ops] [experimental]
+
+Proposed library experiment after [conc.thread]. The sequential API
+does not dispatch to workers implicitly. A scoped parallel map shares
+only Sync inputs, transfers only Send elements and environments, and
+uses exclusive output chunks under [own.partition]. Apply the same
+requirements to captures according to how they cross threads. Join all
+workers before resuming the parent. No child survives a returning scope.
+
+Start with total operations on copy integers, no shared writes outside
+the assigned chunk and ordered results. Require identity and associativity
+for regrouping reductions and commutativity for arbitrary permutations.
+Neither [contract.pure] nor Send and Sync imply those laws. See
+[the proposed experiment](../../design/array-pipelines.md).

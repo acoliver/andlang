@@ -1,0 +1,55 @@
+// `andlang og` lowers this into formal/theories/OgStaticText.v: struct
+// and variant values with `ref(static) str` parts set from text
+// literals, built whole from literals, part by part with a computed
+// part, and as a built argument. Static text is an integer leaf the
+// graph does not follow. stage0, the self-hosted compiler, the candidate
+// and Rocq's validate10 accept it.
+struct Sig {
+    name: ref(static) str,
+    arity: usize,
+    mutates: bool,
+}
+
+enum Kind {
+    Named(ref(static) str, usize),
+    Other,
+}
+
+fn width(n: usize) -> usize {
+    n + 1
+}
+
+fn sig_of(m: usize) -> Sig? {
+    if m == 0 {
+        return Some(Sig { name: "push", arity: width(m), mutates: true })
+    }
+    if m == 1 {
+        return Some(Sig { name: "len", arity: 0, mutates: false })
+    }
+    None
+}
+
+fn arity_of(take s: Sig) -> usize {
+    s.arity
+}
+
+fn kind_of(n: usize) -> Kind {
+    if n > 2 { Kind.Named("big", width(n)) } else { Kind.Other }
+}
+
+fn main() {
+    var total: usize = 0
+    for m in 0..3 {
+        if sig_of(m) is Some(s) {
+            total += s.arity + s.name.len()
+        }
+    }
+    const k = kind_of(5)
+    if k is .Named(_, w) {
+        total += w
+    }
+    const w = width(2)
+    const extra = arity_of(Sig { name: "built", arity: w, mutates: false })
+    total += extra
+    println("{total}")
+}

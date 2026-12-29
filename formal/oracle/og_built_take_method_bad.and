@@ -1,0 +1,25 @@
+// `andlang og` lowers this into formal/theories/OgBuiltTakeMethodBad.v: the
+// value passed after the `mut` receiver calls `wipe(mut name)` while `w`
+// views `name`. The candidate and Rocq's validate10 reject the call.
+enum Tok { Ident(String, i64), End }
+
+struct Lexer { toks: List[Tok], n: i64 }
+
+impl Lexer {
+    fn add(mut self, take t: Tok) {
+        self.toks.push(take t)
+    }
+}
+
+fn wipe(mut s: String) -> i64 {
+    s.clear()
+    0
+}
+
+fn main() {
+    var lx = Lexer { toks: List.new(), n: 0 }
+    var name = "abc".to_string()
+    const w = name.as_str()
+    lx.add(Tok.Ident("x".to_string(), wipe(mut name)))
+    println(w)
+}

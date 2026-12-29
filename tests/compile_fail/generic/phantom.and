@@ -1,0 +1,15 @@
+// spec: gen.decl
+// since: v0.09
+// expect-error: E0701 at 9:16
+// expect-error: E0701 at 10:18
+// expect-error: E0401 at 14:10
+// no-other-diagnostics
+// Only intentional phantom parameters omit storage. Different tags remain distinct.
+struct Key[_Tag] { slot: usize }
+struct Missing[T] { x: i32 }
+enum AlsoMissing[T] { First, Second }
+fn read(k: Key[i64]) {}
+fn main() {
+    const k: Key[bool] = Key { slot: 1 }
+    read(k)
+}

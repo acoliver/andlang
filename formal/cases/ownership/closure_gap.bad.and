@@ -1,0 +1,7 @@
+fn main() {
+    var s = "abc".to_string()
+    const v = s.as_str()
+    s.clear() // conflict
+    const f = () => 1
+    println("{v} {f()}")
+}

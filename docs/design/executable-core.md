@@ -2,46 +2,281 @@
 
 Status: design for gate (b)2 of
 [`../roadmap/v0.2-plan.md`](../roadmap/v0.2-plan.md), being implemented
-in slices. **Progress: 355 of the 518 applicable run fixtures** give the
-same output, status and panic text interpreted as compiled
-(`stage0/tests/interpreter.rs` asserts the exact count); the rest are
-refused before running, and none differs. Implemented so far: functions
-of the program over integers, booleans, `str`, `String`, and tuples,
-arrays, views and structs of them (structs without `Drop` or an
-`invariant`); shared references and `ref` bindings; locals; calls, with `mut` arguments; checked
-arithmetic, unary operators and comparisons; `as` and `as!` to
-integers; `&&` and `||`; `if`, `loop`, `while`, and `for` over a range,
-the elements of an array or view, the bytes of a `str` or the pieces of
-`split`;
-`break` (with a value), `continue` and `return`; `defer`, run on every
-exit but a panic; `match` and `is` with guards and literal, range,
-tuple, struct, or- and binding patterns; reads and writes of a path
-into a local, each index checked in order; slicing of sequences and of
-text with the runtime's range and boundary checks; formatted strings and output; the `String` built-ins that need
-no `char`; `panic`; `exit`.
+in slices. **Progress: 579 of the 585 applicable run fixtures** give the
+same output, status and panic text interpreted as compiled by default;
+6 are refused and none differs. One more matches under the explicit
+`libc.abs.i32` premise. `stage0/tests/interpreter.rs` names the refused
+fixtures, and its `models` module checks the premise. The count includes
+the six `andlang test` fixtures, compared with `test --interp`.
+Implemented so far:
+functions of the program over integers, floats (each `f32` operation
+rounded to `f32`, as `const_ops.float_op` does for constants), booleans,
+`char`, `str`, `String`, and tuples, arrays, views and structs of them
+(a struct with invariants among them: its checks are calls the checker
+puts in its `pub` methods), and enums of them, `Option` and `Result`
+among them (a `()` payload is held as the unit value); boxes, held as
+their contents, so that a type can hold itself through one; references,
+shared and `mut`, which are the address of their place, as are `ref` and
+`mut ref` bindings, with the indices of the place as they were when the
+reference was made; views (`[T]`), which are a pointer to their first
+element and a length, so that an element of a view, and the variable of
+a `for` over one, is the element viewed, to read and (through a `mut`
+view, or in `for x in mut xs`) to write; pattern bindings, which are a
+copy of the matched part if its type is copy and otherwise the part
+itself, where the compiled program binds a pointer (a place matched
+without moving, or what a reference refers to); statics, each one object
+for the whole run with the value it was checked to have, so that its
+address is the same from every function ([items.static]); locals; `main`
+returning `Result`, whose `Err` is written as the compiled program
+writes it; calls, with `mut` arguments, of functions of the program and
+of the standard library (a panic in the library is reported at the call
+that entered it, as in the compiled program); checked arithmetic, unary
+operators and comparisons; the integer methods (`abs`, `pow`, `min`,
+`max`, `wrapping_*`, `checked_*`, `saturating_*`, the bit counts) in
+`compiler/src/int_methods.and`, as the runtime's helpers compute them;
+`as` and `as!` to integers; `&&` and `||`; `if`, `loop`, `while`, and
+`for` over a range, the elements of an array or view, the bytes,
+characters (with their offsets) or lines of a `str`, or the pieces of
+`split`; `break` (with a value), `continue` and `return`; `defer`, run
+on every exit but a panic; `match` and `is` with guards and literal,
+range, tuple, struct, variant, or- and binding patterns; reads and
+writes of a path into a local, each index checked in order; slicing of
+sequences and of text with the runtime's range and boundary checks;
+formatted strings and output, with format specifications and `Debug` of
+the primitive types, and user `Display` and `Debug` implementations, a
+formatter held as the text written to it (the primitive
+types'`compiler/src/interp_fmt.and`, which writes what the runtime's
+`and_fmt_*` functions write; a float with a precision is rounded from
+its exact value); the `String` built-ins, `to_string` of an integer, and
+`to_digit`; `panic`; `exit`; contracts, checked at the level the program
+is built with (a failed `requires` is reported at the call, as
+`and_contract_failed` reports it; `stage0/tests/interpreter.rs` also
+compares the contract fixtures at each level); destruction ([own.drop])
+at the points and in the order the C emitter destroys values, with the
+same frames (`compiler/src/core_drop.and`): a scope runs its `defer`
+blocks then destroys its owned locals, last first, on every exit; the
+temporaries of a statement, a condition, a guard or an arm are destroyed
+when it ends; an assignment destroys the old value after computing the
+new one; a match or `is` that owns its value gives its bindings their
+parts and destroys the rest; a value is destroyed by its `Drop`
+implementation, then its parts in order; raw memory
+(`compiler/src/core_mem.and`, `compiler/src/interp_mem.and`), so that
+the standard library's own `List` and `Map` code runs unchanged: an
+allocation is a sequence of elements and a pointer an allocation and an
+element in it, `std.ptr` and `std.mem` operate on them, a `List` is
+indexed, sliced and iterated through its pointer and length as the
+compiled program does, `size_of` gives the C layout's size, and a debug
+build reports the allocations still live when `main` returns (boxes and
+raw memory; a box is still held as its contents, and a box of `()` as
+an empty aggregate, because `()` in a place means its value has been
+moved out); function values
+(`compiler/src/core_fn.and`), held as C holds them, a function and an
+environment: a closure's body is lifted into a function that takes the
+environment first, and the environment points at each captured local, so
+the closure reads and changes the local itself; addresses
+(`compiler/src/interp_mem.and`): the slots of a call are an allocation
+while it runs, a pointer is an allocation, an element of it and the path
+from there to a part, and `std.ptr.addr_of` of a local, a field, an
+element or what a pointer points at is that address, so a write through
+it changes the place from any function; pointers are equal when they are
+the same address, and arithmetic moves one within its array or its
+allocation; `mut` arguments and `mut ref` values, which are the address
+of their place, as the compiled program passes a pointer: a `mut`
+parameter names what its address points at, a function returning `mut
+ref` returns the address, and the place is chosen when the argument is
+passed or the reference made; borrowed arguments the compiled program
+passes by pointer (an array, and every borrowed parameter of a function
+whose result may borrow from its parameters: the C emitter's own rule,
+`emit_types.param_by_pointer`), which are the address of the argument's
+place, or of a slot holding a temporary argument for the call, so that a
+returned borrow is of the caller's value and the parameter has the
+address it has when compiled. Also conversions between integers, `char`
+and floats, as the constant evaluator converts; the tag of a C-like enum
+and `from_tag`; the float methods (`powi` as the runtime multiplies;
+`powf` for both widths); the wrapping operators of `@unchecked` code;
+`trim` and its relatives; the `str` and `char` methods that only read
+their arguments (`starts_with`, `find`, `strip_prefix`, `to_upper`,
+`is_alphabetic`, `char.from_u32` and the rest), each done by the method
+of the same name of the language the compiler is written in, which is
+the runtime function the compiled program calls, so the two cannot
+disagree about Unicode; `to_string` of a float; the runtime functions
+behind the standard streams, standard input, `CStr.from_ptr`, `std.fs`,
+`std.process` and the target facts of `std.env`, run as host bindings
+(below); the built-in methods of an array and a view, over its pointer
+and length as the compiled program does them (`contains`, and in place
+`reverse`, `fill` and `swap`, whose two indices are checked in order at
+the call; `as_ptr` and `as_mut_ptr`, the pointer to the first element);
+and `()` passed or exchanged as a value.
 
-Two simplifications rest on the law of exclusivity ([own.excl]) and
-are stated in `compiler/src/core_place.and`: a view (`[T]`), a shared
-reference and a `ref` binding are copies of what they refer to, and a
-`mut` argument is copied in and back out, since nothing else can change
-the place while the borrow or the call is live. A program that breaks the law would show up as a difference
-from the compiled program, not be hidden. Raw pointers will need the
-addresses of section 2. A `String` is moved out of its slot (reading it
-again is an interpreter error) but not dropped: no admitted program can
-observe a drop, since only one that leaks can make a debug build report
-memory at exit, and nothing that leaks is lowered yet. Drops come with
-the first type whose destruction is observable.
+The interpreter addresses memory as the compiled program does: a
+reference, a view, a borrowed parameter and a pattern binding refer to
+the storage the compiled program's pointer does, so a program that
+compares addresses sees what it sees compiled. So did the two programs
+tried that write through a raw pointer while a borrow is live, which is
+undefined ([ub.alias]) and used to print differently.
+`stage0/tests/interpreter.rs` compares the two on a program of address
+comparisons, since no run fixture can pin an address the language leaves
+open. Two things are still held differently: a box is its contents
+(which is exact, since it is their only owner), and the text of a
+`String` or a `str` is a value, not bytes at an address. A pointer
+reaches only memory the program allocated, its statics and the slots of
+calls still running: what would be undefined behavior in C (a null,
+freed or out-of-range access, a pointer to a local of a call that has
+returned, a write to a static) stops the interpreter with an error of
+its own instead of running on. It also stops, more strictly than the
+language requires, at arithmetic on a pointer to a local or a field,
+which have no neighbours it knows: one past such an object may be
+computed and compared ([ub.bounds]), and the compiled program does so. A
+pointer has no numeric value: only `==` and `!=` compare two, and a cast
+that changes what is pointed at is refused. Where the C program keeps a
+drop flag for an owned local or a moved part, the interpreter leaves
+`()` in the slot or part, which a destruction skips (no type that needs
+destroying is `()`). A `String`'s buffer is not counted as an
+allocation, so forgetting a value that owns text is refused rather than
+reported differently.
 
-Mutants of each slice's rules (60 so far) each changed the output of an
-interpreted fixture. A refusal names the type or the form it stopped
-at: of the 163 refused, the largest groups are `char` (10), statics
-(9), `mut ref` bindings (8), floats (7) and enums (`Option` 7, `Box`
-6). The schema in the code (`compiler/src/core.and`) is the part of section 2 those need: a
-call is still an operation, since nothing unwinds.
-Repository audit: `37063e41`. The design is for the self-hosted compiler, not
-Rust stage0. It does not approve #17(a), D023, or an assurance profile. “Core”
-below means the **executable** core of [sem.core], not the smaller ownership
-proof calculus or the user-facing `[core]` feature tier. No new surface syntax.
+Mutants of each slice's rules (374 so far; two more are equivalent: the
+value standing for a `()` part, which nothing reads, and the file
+recorded for a `requires` or `ensures` check, which is the checking
+function's own in every program the compilers accept today: a program's
+traits are declared and implemented in its entry module, since neither
+compiler accepts a trait in another module or an import of one (E0200 in
+stage0, not yet ported in the self-hosted compiler), and the library's
+traits have no clauses) each changed what the interpreter does with a
+run fixture or, where no fixture can show the rule (an address the
+language leaves open, a stop at undefined behavior, a refusal), with a
+program in `stage0/tests/interpreter.rs`. A refusal names the type or
+the form it stopped at: all six default refusals name a C library
+function the fixture declares without an active model (`abs` twice,
+`strlen`, `ldexp`, `div`, `qsort`). An `extern "C" fn` with an Andlang body can be held and called
+as a Core function with no environment. This does not call native code:
+a reference to a foreign declaration is refused by symbol name. Both
+move checkers reject a field move that would leave a temporary or an
+intermediate owner with a `Drop` implementation partially moved (E0532,
+[#98](https://github.com/acoliver/andlang/issues/98)). Core lowering
+keeps a defensive refusal for that case. The schema in the code
+(`compiler/src/core.and`) is the part of section 2 those need: a call is
+still an operation, since nothing unwinds. Repository audit: `37063e41`.
+The design is for the self-hosted compiler, not Rust stage0. It does not
+approve #17(a), D023, or an assurance profile. “Core” below means the
+**executable** core of [sem.core], not the smaller ownership proof
+calculus or the user-facing `[core]` feature tier. No new surface
+syntax.
+
+Foreign functions (`docs/roadmap/formal-plan.md`, section 2.5). A
+function of the runtime that `std` declares is a host binding
+(`core.HostFn`, `core_host.and`, `interp_host.and`): the interpreter is
+an Andlang program linked with the same runtime, so it calls the very
+function the compiled program calls, with the same stream buffers, and
+output written through it and through `print` stays in order. What
+crosses is converted both ways: `text.as_ptr()` with its length crosses
+as the text, and a `*mut String` or `*mut usize` argument is read from
+the program's memory before the call and written back after it. All 26
+runtime functions are bound. For `and_rt_arena_generation` each guest
+starts with a fresh counter at zero. Issue the next positive u64 or
+return zero permanently on exhaustion, as the native runtime does.
+Host compiler arenas cannot consume guest identities. The agreement of
+these counters is a runtime premise tested by examples, outside the
+current ownership theorem. The program's arguments are not
+the runtime's, which are the interpreter's own: they are the program's
+name and what follows `--` on the command line, and the name is the
+source file's stem, where the compiled program has the path of its
+executable. Environment variables are the interpreter's, read through
+the runtime. `and_rt_utf8_string` is given a copy of the bytes, which
+are in the program's memory. A list of strings (a command's arguments)
+is copied out of the program's memory for the call.
+`and_rt_fs_read_bytes` returns a buffer the program must free: the bytes
+are copied into an allocation of the program's, counted like any other,
+and the runtime's buffer is freed at once. `and_rt_cstr_len` is a
+binding implemented in the interpreter's own memory, since its argument is a
+pointer into it. The process id is the interpreter's own, which is the
+process the program runs in. By default, any other foreign function,
+including a program's own declaration of a runtime symbol, is refused
+by name; a test pins that. An
+error a binding reports carries the operating system's code and message,
+so that path is compared with the compiled program in a test and is not
+a fixture. `and_rt_stream_flush` is bound and has no mutant: through a
+pipe that is flushed at exit, nothing a test can see depends on it.
+
+The self-hosted `interp` and `core` commands accept `--model=libc.abs.i32`.
+The caller assumes the linked provider is ISO C `abs(int)` with a 32-bit
+two's-complement `int` and no interposition. This is **tested, not proved**.
+The option selects a unique checked user declaration of `abs` in an
+`extern "C"` block with one ordinary `i32` parameter and an `i32` result.
+A user `@link`, an `@export("abs")` or competing declarations disable the
+model. Neither `@safe` nor the symbol name enables it. Only direct calls
+are eligible; taking a foreign function value still refuses.
+
+Core names the operation `model.libc.abs.i32`, not a host binding. The
+interpreter takes the magnitude without calling C. An unrepresentable
+result (`abs(INT_MIN)`) stops as undefined behavior. No model is accepted
+for tests or observations: the evidence format cannot yet carry a foreign
+premise. The differential harness retries the default refusals separately
+under this premise. `cfg_items.and` then matches; `pointers.and` still
+requires `strlen` and allocator support. No fixture gets a different rule.
+
+A refusal is by function. A function with a form the interpreter does
+not run yet is lowered to a function with the same parameters and one
+block that refuses (`refuse("...")` in `andlang core`). The run stops
+when it calls that function, with status 3 and `not yet ported:
+interpreting ...` as the last line of standard error, after whatever the
+program had written. A program that has such a function and does not
+call it runs to its end. Before slice 33 a program was refused before
+running if any function `main` could reach had such a form, which
+refused the compiler itself for functions its `lex` command never calls.
+Lowering now goes on after a function it could not finish, so what that
+function leaves behind must not change another: the blocks, the cleanup
+frames and the `mut ref` bindings are made anew for each function; a
+loop is taken off the list of enclosing loops whether or not its body
+could be lowered; and the lists the functions share (functions waiting,
+literals, files, statics, drop glue) only gain whole entries. A function
+that was refused part way can leave entries nothing uses, among them
+functions only it would have called. The 11 fixtures refused at the time
+gave the same bytes and status as before the change: none writes
+anything before it reaches its refusal. A test pins a refusal reached
+after output, one in a closure, one never reached, and the function that
+stands for a refused closure in the core.
+
+A contract clause has an identity in the core
+(`docs/design/contract-pilot.md`, decision 2). The program has a table
+of clauses, each with what declares it, its kind, its position among the
+clauses of that kind there, and its text; `andlang core` prints it as
+`clause 2 ensures.0 of u0:lexer:Lexer.bytes_at "..."`, and a failed
+check as `contract_fail(clause 2, Lexer.bytes_at)`, where the name is
+the one the message gives. The checker records, for each check it
+builds, the failure expression and the clause; the lowering finds the
+clause by that record, and the checked IR is as before. The checks of
+one clause refer to one entry: those of an inherited clause in every
+impl, of an invariant in every method, and of a generic function's
+clause in every instance. The record also holds the file the clause is
+written in, and a failed check is reported there: a method added in one
+module checks an invariant declared in another, and the failure's
+position is a position in the invariant's file
+(`tests/run/contract/invariant_in_module`). The C emitter takes the file
+from the same record; it and the lowering used to read the position
+against the method's file, and reported a line of the wrong file where
+stage0 reported the invariant.
+
+One fixture was neither a match nor a refusal until `Map.remove` was
+fixed. `tests/run/std/map_set.and` removes 50000 of a map's 100000
+entries, and each removal shifted the entry list and rebuilt the index,
+so the compiled program spent 38 seconds on the fixture and the
+interpreter was stopped at its 30-second limit. Removal now moves the
+last entry into the place of the removed one and keeps the insertion
+order in a list of links that exists only once something has been
+removed: the compiled fixture takes 0.06 seconds and the interpreted one
+5.3, and the list of fixtures too slow to interpret is empty. (A loop over
+a sequence did cost its length squared, from a copy of the sequence per
+element; with that removed, a `for`, an `iter()` and an indexed `while`
+over 8000 elements went from 4.73 seconds to 0.06, and a test runs
+50000.) The D029 pair `0.730121374f32` and `1.50217581f32` previously
+gave neighboring results when a C compiler folded a power and the
+library computed it at runtime. Both emitters route `f32.powf` through
+a volatile function pointer to the target library. A test adds a zero
+derived from the argument count to both operands, compares the widened
+results for constant and dynamic inputs and checks both compilers and
+the interpreter in debug and release. Different targets may still use
+different math libraries.
 
 ## 1. Boundary and decision
 
@@ -396,7 +631,7 @@ arithmetic in the validator. `ContractsOn(true)` tests mode >=1; `false` >=2;
 D010: panic stops the program, flushes stdout before the diagnostic, no drop,
 defer, success check, or return, exit **101**. Bind template IDs and operands
 at lowering; render from typed fields, not a guessed host exception string.
-Use the following byte protocol from `stage0/runtime/andlang_rt.h`
+Use the following byte protocol from `runtime/andlang_rt.h`
 (`and_panic*`, `and_contract_failed`, `and_index`, `and_check_range`,
 `AND_INT_OPS`) and `emit_def.and::em_loc`/`em_line_col`, `emit_call.and`,
 `emit_misc.and::em_contract_fail`:
@@ -560,7 +795,7 @@ headers. Required families:
   it actually truncates; substring/lines/split return views, not clones.
   Byte comparisons, Unicode tables (`andlang_unicode.h`), UTF-8 indexing and
   char transforms follow the pinned runtime; no host locale heuristics.
-- **Collections:** execute concrete `stage0/std/list.and`, `map.and`, their
+- **Collections:** execute concrete `std/list.and`, `map.and`, their
   iterators, Set, Arena, derived/user `Drop`, Hash/Eq and formatter bodies as
   guest functions. List is `ptr/len/cap`, reserve starts at 4 or doubles or
   meets need; compiler indexing/slicing uses the ptr/len pair, not a host List.
@@ -634,9 +869,16 @@ headers. Required families:
   are an explicit non-passing bucket. Use trusted summaries/scripts only
   when tied to concrete provider behavior, never to fixture path/output.
 
-For `andlang test --interp`, use the same generated dispatch/filter/status as
-`testgen.and`, running each guest test in an isolated interpreter child
-process. `should_panic` observes the existing test boundary; the guest never
+`andlang test --interp` uses the same generated dispatch, selection and
+reporting as `test`. The listing and each selected test run in separate
+`interp --test` workers; each reloads and checks the sources, which must
+stay unchanged for the run. The listing reports compile diagnostics once.
+Only the generated module's two argument declarations can use the guest
+argv bindings outside `std`. The interpreter does not grant bindings to
+user externs by symbol name. A worker tags a guest exit with low byte 3
+so the parent can distinguish it from an interpreter refusal even when
+the guest prints diagnostic-like text. The runner removes that tag.
+`should_panic` observes the existing test boundary; the guest never
 catches or unwinds. A mode runner returning `Outcome` aids unit tests; CLI
 flushes streams and exits. For the eventual `comptime` job of [sem.interp],
 reuse the stepper with a const-only primitive/call whitelist, no ambient I/O,

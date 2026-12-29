@@ -14,17 +14,20 @@ import std.fs
 import std.process
 import self.lexer.{lex}
 import self.token.{Diag, dump}
-import self.parser.{parse}
+import self.parser.{parse_version}
+import self.parse_angle
 import self.parse_items
 import self.parse_attrs
 import self.parse_stmt
 import self.parse_types
 import self.parse_expr
 import self.ast_dump
+import self.dos
 import self.check_discard
 import self.fmt
 import self.fmt_print
 import self.fmt_space
+import self.angle_rewrite.{to_angle_command}
 import self.types
 import self.cfg
 import self.globals
@@ -34,6 +37,8 @@ import self.instances
 import self.fields
 import self.tables
 import self.impls
+import self.impl_sigs
+import self.supertraits
 import self.sigs
 import self.decls_dump
 import self.value
@@ -47,6 +52,7 @@ import self.ir_dump
 import self.body
 import self.check_body
 import self.check_ops
+import self.check_angle
 import self.finish_body
 import self.check_loops
 import self.check_methods
@@ -59,6 +65,7 @@ import self.check_calls
 import self.check_tuples
 import self.check_for
 import self.check_proto
+import self.check_protofact
 import self.check_contracts
 import self.check_invariants
 import self.check_expect
@@ -67,6 +74,7 @@ import self.check_assert
 import self.modules
 import self.loader
 import self.packages
+import self.manifest
 import self.diag
 import self.check_purity
 import self.check_no_method
@@ -109,6 +117,7 @@ import self.borrow_live_slices
 import self.borrow_conflict
 import self.borrow_cleanup
 import self.borrow_cleanup_scan
+import self.borrow_evidence
 import self.testgen
 import self.borrow_plan
 import self.borrow_parts
@@ -141,20 +150,110 @@ import self.emit_match
 import self.emit_for
 import self.emit_closure
 import self.emit_unit
-import self.check_main.{types_command, decls_command, ir_command, flow_command, check_command, emit_c_command, exec_command}
+import self.check_main.{types_command, decls_command, ir_command, flow_command, og_command, check_command, emit_c_command, exec_command}
 import self.driver.{parse_options}
 import self.emit_split
 import self.core
 import self.core_check
+import self.core_sites
+import self.core_site_dump
+import self.core_names
+import self.core_anchors
 import self.core_build
+import self.core_contract
 import self.core_lower
 import self.core_control
 import self.core_place
 import self.core_match
 import self.interp
-import self.interp_main.{interp_command}
+import self.interp_fmt
+import self.int_methods
+import self.interp_num
+import self.core_drop
+import self.core_mem
+import self.core_host
+import self.core_fn
+import self.core_num
+import self.interp_mem
+import self.interp_text
+import self.interp_host
+import self.interp_observe
+import self.interp_evidence
+import self.suggest
+import self.interp_main.{interp_command, interp_test_command}
+import self.facts.{facts_command}
+import self.og_graph
+import self.og_types
+import self.og_lower
+import self.og_rocq
+import self.og_facts
+import self.og_scope
+import self.og_atoms
+import self.og_rows
+import self.og_names
+import self.og_live
+import self.og_flow
+import self.og_views
+import self.og_apart
+import self.og_adapt
+import self.og_hoist
+import self.og_format
+import self.og_match
+import self.og_defer
+import self.og_closure
+import self.og_loop
+import self.og_viewlist
+import self.og_views_ok
+import self.og_viewret
+import self.og_census
+import self.og_scoped
+import self.og_slice
+import self.og_ops
+import self.og_trust
+import self.og_scopes
+import self.og_frozen
+import self.og_return
+import self.og_never
+import self.og_refs
+import self.og_foreach
+import self.og_logic
+import self.og_chain
+import self.og_let
+import self.og_shift
+import self.og_values
+import self.og_check
+import self.og_evidence
+import self.oc_mir
+import self.oc_build
+import self.oc_flow
+import self.oc_view
+import self.oc_release
+import self.oc_live
+import self.oc_match
+import self.oc_each
+import self.oc_proto
+import self.oc_args
+import self.oc_format
+import self.oc_index
+import self.oc_closure
+import self.oc_defer
+import self.oc_var
+import self.oc_cond
+import self.oc_guard
+import self.oc_unwritten
+import self.oc_pat
+import self.oc_census
+import self.oc_dump
+import self.oc_slice
+import self.oc_elem
+import self.oc_still
+import self.oc_emit
+import self.oc_fixed
+import self.oc_fixlocal
+import self.oc_lent
+import self.oc_mutref
 
-const USAGE: str = "usage: andlang lex|parse FILE... | andlang fmt [--check] FILE... | andlang run|build|interp|emit-c|core|ir|flow|decls|types [OPTIONS] FILE [-- ARGS] | andlang build --lib[=static|shared] FILE -o LIBRARY"
+const USAGE: str = "usage: andlang lex|parse [--language-version=v0.1|v0.2] FILE... | andlang fmt [--check] [--language-version=v0.1|v0.2] FILE... | andlang fmt --to-angle FILE | andlang fmt --to-angle PACKAGE RELATIVE_SOURCE | andlang fmt --to-angle --batch PACKAGE RELATIVE_SOURCE... | andlang run|build|interp|emit-c|core|ir|flow|og|decls|types [OPTIONS] [--language-version=v0.1|v0.2] FILE [-- ARGS] | andlang test [--interp] [--release] [--contracts=none|safety|all] [--language-version=v0.1|v0.2] FILE [-- FILTER] | andlang facts [--release] [--test] [--error-format=short|json|human] [--at BYTE [--source LABEL]] FILE | andlang build --lib[=static|shared] FILE -o LIBRARY | andlang emit-c --kernel FILE -o FILE | andlang emit-c --units [--test] FILE -o DIR | andlang oc-census [--function NAME[,NAME...]] [--blockers] FILE"
 
 /// The text of `path` as the driver lexes it: without a byte order mark
 /// ([lex.source]).
@@ -164,13 +263,13 @@ fn source(text: str) -> str {
 
 /// The dump of one phase for `text`, and whether it found errors. A file
 /// with lexical errors is not parsed, as in stage0.
-fn phase_dump(phase: str, text: str) -> (String, bool) {
+fn phase_dump(phase: str, text: str, angle: bool) -> (String, bool) {
     const (tokens, diags) = lex(text)
     if phase == "lex" || !diags.is_empty() {
         const out = if phase == "lex" { dump(tokens[..], diags[..]) } else { lex_errors(diags[..]) }
         return (out, !diags.is_empty())
     }
-    const (ast, pdiags) = parse(take tokens)
+    const (ast, pdiags) = parse_version(take tokens, angle)
     var errors = false
     for d in pdiags {
         if d.code.as_str().starts_with("E") {
@@ -189,7 +288,7 @@ fn lex_errors(diags: [Diag]) -> String {
     out
 }
 
-fn dump_files(phase: str, paths: [String]) -> i32 {
+fn dump_files(phase: str, paths: [String], angle: bool) -> i32 {
     var status = 0
     for path in paths {
         if paths.len() > 1 {
@@ -197,7 +296,7 @@ fn dump_files(phase: str, paths: [String]) -> i32 {
         }
         match fs.read_to_string(path.as_str()) {
             Ok(text) => {
-                const (out, errors) = phase_dump(phase, source(text.as_str()))
+                const (out, errors) = phase_dump(phase, source(text.as_str()), angle)
                 print(out)
                 if errors && status == 0 {
                     status = 1
@@ -212,29 +311,100 @@ fn dump_files(phase: str, paths: [String]) -> i32 {
     status
 }
 
+fn usage_error(message: str) -> Never {
+    eprintln("andlang: {message}\n\n{USAGE}\nTest report options: --test-format=json|junit")
+    process.exit(2)
+}
+
+// These commands bypass parse_options. Validate the whole list before
+// opening any file, including when the option follows a writable path.
+// `fmt --to-angle` is validated by its own command
+// (angle_rewrite.to_angle_command).
+fn check_file_options(args: [String]) {
+    var seen_version = false
+    for arg in args {
+        const a = arg.as_str()
+        if a == "--model" || a.starts_with("--model=") {
+            usage_error("`--model=libc.abs.i32` applies only to interp and core")
+        }
+        if a == "--test-format" || a.starts_with("--test-format=") {
+            usage_error("--test-format applies only to test")
+        }
+        if a.starts_with("--language-version") {
+            if seen_version {
+                usage_error("duplicate `--language-version`")
+            }
+            seen_version = true
+            if a != "--language-version=v0.1" && a != "--language-version=v0.2" {
+                usage_error("`--language-version` needs `--language-version=v0.1` or `--language-version=v0.2`")
+            }
+        }
+        if a == "--to-angle" {
+            usage_error("`--to-angle` needs a file, a package and a relative source, or --batch with a package and relative sources, and no other flag")
+        }
+        if a == "--" {
+            usage_error("`--` is not accepted by this command")
+        }
+    }
+}
+
+/// The `--language-version` of `args`: v0.2, or v0.1 by default.
+fn file_angle(args: [String]) -> bool {
+    for a in args {
+        if a.as_str() == "--language-version=v0.2" {
+            return true
+        }
+    }
+    false
+}
+
+/// `args` without the version selector; every file is a path, as before.
+fn file_args(args: [String]) -> List[String] {
+    var out = List[String].new()
+    for a in args {
+        if !a.as_str().starts_with("--language-version") {
+            out.push(a.clone())
+        }
+    }
+    out
+}
+
 fn main() {
     const args = env.args()
-    if args.len() >= 2 && args[1].as_str() == "fmt" {
-        process.exit(fmt.fmt_command(args[2..args.len()]))
+    if args.len() >= 3 && args[1].as_str() == "fmt" && args[2].as_str() == "--to-angle" {
+        process.exit(to_angle_command(args[3..args.len()]))
     }
-    if args.len() >= 3 && (args[1].as_str() == "lex" || args[1].as_str() == "parse") {
-        process.exit(dump_files(args[1].as_str(), args[2..args.len()]))
+    if args.len() >= 2 && (args[1].as_str() == "fmt" || args[1].as_str() == "lex" || args[1].as_str() == "parse") {
+        check_file_options(args[2..args.len()])
+    }
+    if args.len() >= 2 && args[1].as_str() == "fmt" {
+        process.exit(fmt.fmt_command(file_args(args[2..args.len()])[..], file_angle(args[2..args.len()])))
+    }
+    if args.len() >= 2 && (args[1].as_str() == "lex" || args[1].as_str() == "parse") {
+        if file_args(args[2..args.len()]).is_empty() {
+            usage_error("`{args[1]}` needs at least one FILE".as_str())
+        }
+        const status = dump_files(args[1].as_str(), file_args(args[2..args.len()])[..], file_angle(args[2..args.len()]))
+        if status != 0 {
+            process.exit(status)
+        }
+        return
     }
     const o = match parse_options(args[1..args.len()]) {
         Ok(o) => o,
-        Err(e) => {
-            eprintln("andlang: {e}\n\n{USAGE}")
-            process.exit(2)
-        },
+        Err(e) => usage_error(e.as_str()),
     }
     process.exit(match o.command.as_str() {
         "types" => types_command(o),
         "decls" => decls_command(o),
         "ir" => ir_command(o),
         "flow" => flow_command(o),
+        "og" | "og-census" | "oc" | "oc-mir" | "oc-census" => og_command(o),
         "check" => check_command(o),
+        "facts" => facts_command(o),
         "emit-c" => emit_c_command(o),
         "interp" | "core" => interp_command(o),
+        "test" if o.test_interp => interp_test_command(o),
         _ => exec_command(o),
     })
 }

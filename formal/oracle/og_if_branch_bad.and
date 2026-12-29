@@ -1,0 +1,29 @@
+// `andlang og` lowers this into formal/theories/OgIfBranchBad.v: `hold`
+// captures `xs` `mut` until its last call, and in between the condition
+// `step(xs, 0)?` lends `xs`. The candidate and Rocq's validate10 reject
+// it; stage0 and the self-hosted compiler accept it (#217).
+fn step(xs: List[i64], n: i64) -> Result[bool, String] {
+    if n < 0 {
+        return Err("neg".to_string())
+    }
+    Ok(xs.len() as! i64 > n)
+}
+
+fn grow() -> Result[i64, String] {
+    var xs = List[i64].new()
+    var hold = (v: i64) => {
+        xs.push(v)
+    }
+    hold(1)
+    if step(xs, 0)? {
+        hold(2)
+    }
+    Ok(0)
+}
+
+fn main() {
+    match grow() {
+        Ok(n) => println("{n}"),
+        Err(e) => println(e),
+    }
+}

@@ -7,11 +7,30 @@ import self.types.{Ty}
 import self.ir.{Place, Root, Proj, Expr, ExprKind, CallArg, LocalKind, local_place, copy_place}
 import self.globals.{Globals, Sources}
 import self.borrow_ir.{copy_proj}
-import self.borrow_types.{o_local, o_param, o_has}
+import self.borrow_types.{Origin, o_local, o_param, o_has, o_union}
 
 impl Globals {
     // Origins describe whole locals, not field paths. Use them here only
     // for a whole owner and a view or alias already bound before the call.
+    /// A `ref(static) str` field passed `mut` may be given any other
+    /// argument's text (`std.mem.replace`), so every other argument must
+    /// be static (E0611).
+    pub fn check_static_mut_args(mut self, src: Sources, args: [CallArg]) {
+        for k in 0..args.len() {
+            const (p, span) = match args[k] {
+                .Mut(p, s) | .MutView(_, p, s) => (copy_place(p), s),
+                _ => continue,
+            }
+            var o = List[Origin].new()
+            for j in 0..args.len() {
+                if j != k {
+                    const _ = o_union(mut o, self.bw_arg(src, args[j])[..])
+                }
+            }
+            self.bw_check_static_field(p, o[..], span)
+        }
+    }
+
     pub fn check_bound_view_args(mut self, src: Sources, args: [CallArg]) {
         if !self.bw.report || self.bw.reported {
             return
@@ -29,7 +48,7 @@ impl Globals {
                 if self.bound_view_of(src, b, owner) is Some(view) {
                     const o = self.body.locals[owner as usize].name.clone()
                     const v = self.body.locals[view as usize].name.clone()
-                    self.bw_error("E0601", span, "`{o}` is passed as `mut` while `{v}` borrows it in the same call")
+                    self.bw_error("E0601", span, "`{o}` is passed as `mut` while `{v}` borrows it in the same call", "use a view of separate storage for the other argument")
                     return
                 }
             }
@@ -44,7 +63,17 @@ impl Globals {
         if p.path.is_empty() && !self.bw.alias[owner as usize] && !self.bw_scoped(src, self.bw_local_ty(owner)) { Some(owner) } else { None }
     }
 
+    pub fn mutable_descriptor(self, id: u32) -> bool {
+        const t = self.bw_local_ty(id)
+        self.bw_local_kind(id) is .Var && (t is .Str || t is .Slice(_) || t is .Ref(_))
+    }
+
     pub fn borrows_owner(self, view: u32, owner: u32) -> bool {
+        for entry in self.bw.reaching {
+            if entry.local == view {
+                return o_has(entry.origins[..], o_local(owner)) || o_has(entry.origins[..], o_param(owner))
+            }
+        }
         const o = self.bw.origins[view as usize][..]
         o_has(o, o_local(owner)) || o_has(o, o_param(owner))
     }
@@ -107,7 +136,8 @@ impl Globals {
         None
     }
 
-    // Fields and fixed-array elements stay inside the root storage. A box
+    // List elements are owned by the list. As with arrays, any two indices
+    // overlap until the last use of a loan through either index. A box
     // owns the storage behind its dereference; other pointers and views
     // can reach unrelated storage.
     pub fn storage_root(self, src: Sources, p: Place, follow_owner: bool) -> u32? {
@@ -119,7 +149,7 @@ impl Globals {
         for (depth, pr) in p.path.enumerate() {
             const ok = match pr {
                 .Field(_) => true,
-                .Index(_, _) => ty is .Array(_),
+                .Index(_, _) => ty is .Array(_) || self.list_elem(ty) is Some(_),
                 // The root reference has tracked origins; a reference
                 // reached through a field may have different origins.
                 .Deref => follow_owner && (ty is .Boxed(_) || (depth == 0 && ty is .Ref(_))),

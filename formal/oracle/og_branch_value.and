@@ -1,0 +1,27 @@
+// `andlang og` lowers this into formal/theories/OgBranchValue.v: a function
+// returning the value of a `match` or an `if` delivers it to a temporary,
+// then moves it out and returns it. The candidate and Rocq's validate10
+// accept it.
+enum Shape { Dot, Square(i64), Line(i64, i64) }
+
+fn area(s: Shape) -> i64 {
+    match s {
+        .Dot => 0,
+        .Square(n) => n * n,
+        .Line(a, b) => a + b,
+    }
+}
+
+fn label(k: i64) -> String {
+    if k > 3 {
+        return "big".to_string()
+    }
+    if k > 1 { "mid".to_string() } else { "small".to_string() }
+}
+
+fn main() {
+    const s = Shape.Square(3)
+    const n = area(s)
+    const l = label(n)
+    println("{n} {l}")
+}

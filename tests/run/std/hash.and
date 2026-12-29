@@ -38,7 +38,23 @@ fn h[T: Hash](v: T) -> u64 {
     s.finish()
 }
 
+// Word writes feed eight bytes, low byte first, into the existing state.
+fn check_word_feed() {
+    var words = Hasher.new()
+    var bytes = Hasher.new()
+    for word in [0u64, 0x80ff010203040506u64, u64.MAX] {
+        words.write_u64(word)
+        var v = word
+        for _ in 0..8 {
+            bytes.write_u8(v as! u8)
+            v = v >> 8
+        }
+        assert(words.finish() == bytes.finish())
+    }
+}
+
 fn main() {
+    check_word_feed()
     const ab = "ab"
     const p1 = P { x: 1, name: String.from(ab) }
     const p2 = P { x: 1, name: String.from("ab") }

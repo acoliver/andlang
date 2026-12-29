@@ -1,0 +1,16 @@
+// `andlang og` lowers this into formal/theories/OgForeignBad.v: a raw
+// pointer to `s` is taken with `std.ptr.addr_of_mut(mut s)`, which lends
+// `s` exclusively, while `v` views `s` and is read after it. stage0, the
+// self-hosted compiler (E0601), the candidate and Rocq's validate10
+// reject it.
+extern "C" {
+    fn and_rt_fs_read_utf8(path: *u8, length: usize, out: *mut String) -> i32
+}
+
+fn main() {
+    const path = "/dev/null"
+    var s = "abc".to_string()
+    const v = s.as_str()
+    const c = unsafe { and_rt_fs_read_utf8(path.as_ptr(), path.len(), std.ptr.addr_of_mut(mut s)) }
+    println("{c} {v}")
+}

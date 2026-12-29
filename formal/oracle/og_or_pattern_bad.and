@@ -1,0 +1,20 @@
+// `andlang og` lowers this into formal/theories/OgOrPatternBad.v: an arm
+// of alternatives lends `s` `mut` while `inner` still views a part of it.
+// The candidate and Rocq's validate10 reject the `mut` lend.
+enum Shape { Dot, Box(String) }
+
+fn grow(mut s: Shape) {
+    s = Shape.Dot
+}
+
+fn main() {
+    var s = Shape.Box("b".to_string())
+    ref inner = match s {
+        .Box(t) => t.as_str(),
+        _ => "none",
+    }
+    match s {
+        .Dot | .Box(_) => grow(mut s),
+    }
+    println("{inner}")
+}

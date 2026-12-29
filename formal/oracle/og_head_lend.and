@@ -1,0 +1,39 @@
+// `andlang og` lowers this into formal/theories/OgHeadLend.v: computed
+// values lent inside calls an expression evaluates first,
+// `!above(count(p, lim(p)), 3)`, `count(p, lim(p)) == p.limit` (the call
+// then computed before the comparison lends `p.limit`) and
+// `count(p, lim(p) + 1) == 4`: each is computed before the node, with
+// `p` held, as the source computes it first. stage0, the self-hosted
+// compiler, the candidate and Rocq's validate10 accept it.
+struct Pool {
+    items: List[i64],
+    limit: i64,
+}
+
+fn lim(p: Pool) -> i64 {
+    p.limit
+}
+
+fn above(n: i64, cap: i64) -> bool {
+    n > cap
+}
+
+fn count(p: Pool, extra: i64) -> i64 {
+    p.items.len() as! i64 + extra
+}
+
+fn check(mut p: Pool) -> bool {
+    p.items.push(1)
+    if !above(count(p, lim(p)), 3) {
+        return false
+    }
+    if count(p, lim(p)) == p.limit {
+        return true
+    }
+    count(p, lim(p) + 1) == 4
+}
+
+fn main() {
+    var p = Pool { items: List[i64].new(), limit: 2 }
+    println("{check(mut p)}")
+}

@@ -1,0 +1,7 @@
+fn main() {
+    var x: String? = Some("abc".to_string())
+    if x is Some(v) {
+        x = None // conflict
+        println("{v}")
+    }
+}

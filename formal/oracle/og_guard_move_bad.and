@@ -1,0 +1,24 @@
+// `andlang og` lowers this into formal/theories/OgGuardMoveBad.v: the
+// guard moves `t` away, and if it fails the next arms still test `t`.
+// stage0 and the self-hosted compiler accept it (#217); the candidate and
+// Rocq's validate10 reject the move.
+enum Tok { Word(String), Num(i64), End }
+
+fn consume(take t: Tok) -> bool {
+    false
+}
+
+fn pick(take t0: Tok) -> i64 {
+    var t = t0
+    match t {
+        .End => 0,
+        _ if consume(take t) => 1,
+        .Num(_) => 2,
+        .Word(_) => 3,
+    }
+}
+
+fn main() {
+    const t = Tok.Num(1)
+    println("{pick(take t)}")
+}

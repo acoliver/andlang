@@ -6,19 +6,17 @@
 // borrows is an error: moving it (E0603), assigning to it (E0603),
 // passing it as `mut` (E0601), or using a place a live `mut ref`
 // borrows (E0602). Loops are scanned to a fixpoint without reporting,
-// then once more reporting. stage0 records, for its notes, where each
-// borrow was created and used later; the port's diagnostics have no
-// notes, so that evidence (`later_use`, binding captures of loops and
-// split inputs, pending view uses) is not kept: it never decides which
-// error is reported. Paths stage0 plans separately (borrow_guard.and)
-// are not ported yet.
+// then once more reporting. The graph carries the next input after a
+// sequence of statements so diagnostics can cite a later use of a view
+// (borrow_evidence.and). This evidence does not affect liveness.
+// Paths stage0 plans separately (borrow_guard.and) are not ported yet.
 
 import self.ast.{Span}
 import self.types.{Ty}
 import self.ir.{Place, Expr, Block, Stmt}
 import self.globals.{Globals, Sources}
 import self.borrow_types.{LiveUse, live_add, live_remove, live_extend, live_copy}
-import self.borrow_shape.{Shape, LoopHead, scalar, scalar_call_result, copy_iter_src}
+import self.borrow_shape.{Shape, LoopHead, scalar, copy_iter_src}
 import self.borrow_ir.{copy_proj}
 import self.borrow_plan.{Scope, Jump, Part, JumpResult, CleanupPath}
 
@@ -31,7 +29,7 @@ impl Globals {
         self.scan_live_block(src, body, mut live)
         if self.bw.aggregate_limit is Some(span) {
             const msg = "borrow checking exceeded its branch limit for this aggregate".to_string()
-            self.bw_error("E0605", span, take msg)
+            self.bw_error("E0605", span, take msg, "split the aggregate into smaller expressions using local bindings")
         }
     }
 
@@ -61,7 +59,7 @@ impl Globals {
         } else if tail is Some(t) {
             self.scan_tail_with_registered_defers(src, b, t, mut live)
         }
-        self.scan_statements(src, self.whole(b), skip_defers, mut live)
+        self.scan_statements(src, self.whole(b), skip_defers, tail, mut live)
     }
 
     /// A borrowed result carried out of a nested block in the tail.
@@ -137,6 +135,11 @@ impl Globals {
 
     pub fn scan_live_store(mut self, src: Sources, p: Place, span: Span, mut live: List[LiveUse]) {
         self.check_live_store(src, p, span, live[..])
+        // A replacement ends the old value's live range. A write to
+        // just one element cannot retire all loans of the container.
+        if p.path.is_empty() && p.root is .Local(id) && self.bw_local_kind(id) is .Var {
+            const _ = live_remove(mut live, LiveUse.Local(id))
+        }
         // A store through a borrow still needs the referent.
         self.add_local(mut live, self.reborrow_local(src, p))
     }
@@ -155,6 +158,22 @@ impl Globals {
     }
 
     pub fn scan_live_result(mut self, src: Sources, e: Id[Expr], mut live: List[LiveUse]) {
+        // Creating a closure does not execute its body or break the
+        // surrounding control flow. Captured views are read at creation.
+        ref closure = self.body.exprs.get(e)
+        if closure.kind is .Closure(_, _, caps, _, _) {
+            for c in caps {
+                if self.bw_scoped(src, self.bw_local_ty(c.0)) || self.tracks_alias(c.0) {
+                    live_add(mut live, LiveUse.Local(c.0))
+                }
+            }
+            return
+        }
+        // A temporary keeps the result alive, not the argument loans used
+        // to produce it. Scan the call at its own evaluation point.
+        if self.wrapped_owned_call(src, e) is Some(call) {
+            return self.scan_live_result(src, call, mut live)
+        }
         self.check_live_place_read(src, e, live[..])
         const ty = self.ety(e)
         match self.live_shape(e) {
@@ -197,10 +216,10 @@ impl Globals {
     fn scan_live_control(mut self, src: Sources, e: Id[Expr], take shape: Shape, mut live: List[LiveUse]) {
         const span = self.espan(e)
         match shape {
-            .Call(f, args) if scalar_call_result(self.sigs[f as usize].ret) && self.all_ordered(src, args[..]) => {
+            .Call(_, args) if self.non_borrowing_call_result(src, e) && self.all_ordered(src, args[..]) => {
                 self.scan_ordered_call(src, e, args[..], mut live)
             },
-            .CallValue(c, args) if self.scalar_fn_value(c) && self.all_ordered(src, args[..]) => {
+            .CallValue(c, args) if self.non_borrowing_call_result(src, e) && self.all_ordered(src, args[..]) => {
                 self.scan_ordered_call(src, e, args[..], mut live)
                 // The callee is evaluated before the arguments.
                 if !self.bw.reported {
@@ -215,18 +234,11 @@ impl Globals {
             },
             .ForEach(id, index, v, it, b) => {
                 self.scan_live_loop(src, id, LoopHead.Finite(v, index, Some(copy_iter_src(it))), b, span, mut live)
-                self.scan_foreach_input(src, id, it, mut live)
+                self.scan_foreach_input(src, id, it, span, mut live)
             },
             .Break(id, v) => self.scan_live_jump(src, Jump.Loop(id, false), v, mut live),
             .Continue(id) => self.scan_live_jump(src, Jump.Loop(id, true), None, mut live),
             _ => self.scan_live_aggregate_or_linear(src, e, mut live),
-        }
-    }
-
-    pub fn scalar_fn_value(self, c: Id[Expr]) -> bool {
-        match self.ety(c) {
-            .Fn(id) => scalar_call_result(self.tables.fn_types[id as usize].ret),
-            _ => false,
         }
     }
 
@@ -239,7 +251,7 @@ impl Globals {
         if operand is Some(v) && self.bw_scoped(src, self.ety(v)) && self.crosses_registered_defer(jump) {
             const none = List[Scope].new()
             if self.jump_result(src, operand, none[..]) is Some(result) {
-                return self.scan_cleanup_path(src, CleanupPath { scopes: List.new(), result, jump }, mut live)
+                return self.scan_cleanup_path(src, CleanupPath { scopes: List.new(), result, operand, jump }, mut live)
             }
         }
         const no_uses = List[LiveUse].new()

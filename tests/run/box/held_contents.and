@@ -1,0 +1,41 @@
+// spec: mem.box, items.enum, expr.match
+// since: v0.09
+// stdout: 6\n3 -> 2 -> 1 -> nil\n9 4\nhi!\n
+// A box owns its contents: a recursive list built with boxes, a field
+// read and written through a box, `get`, and `into_inner`.
+enum Chain {
+    End,
+    Link(i32, Box[Chain]),
+}
+
+struct Point { x: i32, y: i32 }
+
+fn total(c: Chain) -> i32 {
+    match c {
+        Chain.End => 0,
+        Chain.Link(v, rest) => v + total(rest.get()),
+    }
+}
+
+fn show(c: Chain) -> String {
+    match c {
+        Chain.End => "nil".to_string(),
+        Chain.Link(v, rest) => "{v} -> {show(rest.get())}",
+    }
+}
+
+fn main() {
+    var c = Chain.End
+    for i in 1..4 {
+        c = Chain.Link(i, Box.new(take c))
+    }
+    println("{total(c)}")
+    println(show(c))
+    var p = Box.new(Point { x: 1, y: 4 })
+    p.x = 9
+    println("{p.x} {p.y}")
+    var s = Box.new("hi".to_string())
+    var inner = Box.into_inner(take s)
+    inner.push_str("!")
+    println(inner)
+}

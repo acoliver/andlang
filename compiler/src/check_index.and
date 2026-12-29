@@ -6,7 +6,7 @@
 import self.ast.{Expr as AstExpr, Span, Ident, Arg, ParamMode}
 import self.types.{Ty, IntTy}
 import self.ir.{Expr, ExprKind, Place, Proj, Stmt, LocalKind, local_place, copy_place}
-import self.globals.{Globals, Sources}
+import self.globals.{Globals, Sources, file_angle}
 import self.const_expr.{cexpr}
 import self.check_type_exprs.{is_type_expr}
 
@@ -32,7 +32,7 @@ impl Globals {
         }
         if rt is .Str || rt is .String {
             const msg = "a `{self.show_ty(src, rt)}` cannot be indexed by an integer"
-            self.error("E0410", file, span, take msg)
+            self.error_help("E0410", file, span, take msg, "use `s.byte_at(i)` for a byte, `s.chars()` for characters, or slice it with a range: `s[a..b]`")
             return None
         }
         if rt is .Error {
@@ -53,10 +53,12 @@ impl Globals {
     }
 
     pub fn index_expr(mut self, src: Sources, base: Id[AstExpr], index: Id[AstExpr], span: Span) -> Id[Expr] {
-        var one = List[Id[AstExpr]].new()
-        one.push(index)
-        if self.generic_fn_value(src, base, one[..], span) is Some(e) {
-            return e
+        if !file_angle(src, self.body.file) {
+            var one = List[Id[AstExpr]].new()
+            one.push(index)
+            if self.generic_fn_value(src, base, one[..], span) is Some(e) {
+                return e
+            }
         }
         if self.index_method(src, base, index, span) is Some(e) {
             return self.deref_value(e)
@@ -121,6 +123,7 @@ impl Globals {
                         // stage0's `name_place`.
                         match self.lookup(id.name.as_str()) {
                             Some(.Static(i)) => {
+                                if self.mutable_static(src, i) { self.require_unsafe(x.span, "accessing a mutable static") }
                                 const ty = if self.eval_static(src, i as usize) is Some((t, _)) { t } else { Ty.Error }
                                 return Some((Place { root: .Static(i), path: List.new() }, ty))
                             },
@@ -193,7 +196,8 @@ impl Globals {
             .Name(id) => if self.lookup_local(id.name.as_str()) is Some(l) { Some(self.body.locals[l as usize].ty) } else { None },
             .Paren(b) => self.simple_type(src, b),
             .Field(b, name) => {
-                var t = self.resolve(self.simple_type(src, b)?)
+                const base = self.simple_type(src, b)?
+                var t = self.resolve(base)
                 while self.pointee_of(t) is Some(inner) {
                     t = self.resolve(inner)
                 }
@@ -267,11 +271,15 @@ impl Globals {
     fn index_method_named(mut self, src: Sources, base: Id[AstExpr], index: Id[AstExpr], role: str, span: Span) -> Id[Expr]? {
         const st = self.simple_type(src, base)
         const has = if st is Some(t) { self.has_lang_impl(t, role) } else { false }
-        const tid = match self.lang.get(role.to_string()) {
-            Some(.Trait(x)) if has => x,
+        const found = match self.lang.get(role.to_string()) {
+            Some(.Trait(x)) => Some(x),
+            _ => None,
+        }
+        const tid = match found {
+            Some(x) if has => x,
             _ => {
                 const tname = if st is Some(t) { self.show_ty(src, self.resolve(t)) } else { String.new() }
-                self.error("E0503", self.body.file, span, "an element of `{tname}` cannot be assigned through indexing")
+                self.error_help("E0503", self.body.file, span, "an element of `{tname}` cannot be assigned through indexing", "use `get_mut(k)`, or `insert(k, v)` to replace the value")
                 return None
             },
         }
@@ -295,28 +303,26 @@ impl Globals {
             .Error => return None,
             _ => {
                 const msg = if t is .Ref(_) { "cannot assign through a shared borrow" } else { "this expression is not a place that can be assigned or passed as `mut`" }
-                self.error("E0503", self.body.file, span, msg.to_string())
+                self.error_help("E0503", self.body.file, span, msg.to_string(), "a call can be assigned through only if it returns a `mut ref`")
                 return None
             },
         }
         ref x = self.body.exprs.get(v)
-        match x.kind {
-            .AddrOf(p, true) => Some((copy_place(p), inner)),
-            _ if self.body.assign_lets is Some(_) => {
-                const tmp = self.declare_hidden("(recv)", span, self.ty_of(v), LocalKind.Const)
-                self.body.locals[tmp as usize].hidden = true
-                var lets = std.mem.replace(mut self.body.assign_lets, None).unwrap()
-                lets.push(Stmt.Let(tmp, Some(v)))
-                self.body.assign_lets = Some(lets)
-                var p = local_place(tmp)
-                p.path.push(Proj.Deref)
-                Some((p, inner))
-            },
-            _ => {
-                self.error("E0503", self.body.file, span, "bind the `mut ref` before passing its target as `mut`".to_string())
-                None
-            },
+        if x.kind is .AddrOf(p, true) {
+            return Some((copy_place(p), inner))
         }
+        if self.body.assign_lets is None {
+            self.error("E0503", self.body.file, span, "bind the `mut ref` before passing its target as `mut`".to_string())
+            return None
+        }
+        const tmp = self.declare_hidden("(recv)", span, self.ty_of(v), LocalKind.Const)
+        self.body.locals[tmp as usize].hidden = true
+        var lets = std.mem.replace(mut self.body.assign_lets, None).unwrap()
+        lets.push(Stmt.Let(tmp, Some(v)))
+        self.body.assign_lets = Some(lets)
+        var p = local_place(tmp)
+        p.path.push(Proj.Deref)
+        Some((p, inner))
     }
 }
 
@@ -332,12 +338,9 @@ impl Globals {
                 Some(.Fn(i)) => i,
                 _ => return None,
             },
-            .Field(b, m) => match self.qualified_function(src, b, m.name.as_str()) {
+            .Field(b, m) => match self.qualified_function(src, b, m) {
                 .Fn(f) => f,
-                .Other => {
-                    self.unported("E0305, E0306 or E0200 for a qualified function")
-                    return Some(self.error_expr(span))
-                },
+                .Other => return Some(self.error_expr(span)),
                 .NotModule => return None,
             },
             _ => return None,
@@ -360,15 +363,60 @@ impl Globals {
         if self.generic_fn_value(src, base, args, span) is Some(e) {
             return e
         }
+        if file_angle(src, self.body.file) {
+            self.angle_instantiate(src, base, args[..], span)
+            return self.error_expr(span)
+        }
         const before = self.error_count()
         const b0 = self.expr(src, base)
         if self.error_count() == before {
             const b = self.auto_deref(b0)
             const t = self.resolve(self.ty_of(b))
             const indexable = t is .Str || t is .String || self.elem_of(t) is Some(_) || self.has_lang_impl(t, "index")
-            const msg = if indexable { "an index is one expression, but this gives {args.len()}" } else { "the type `{self.show_ty(src, t)}` cannot be indexed" }
-            self.error("E0405", self.body.file, span, take msg)
+            if indexable {
+                self.error_help("E0405", self.body.file, span, "an index is one expression, but this gives {args.len()}", "index once per dimension: `a[i][j]`")
+            } else {
+                const msg = "the type `{self.show_ty(src, t)}` cannot be indexed"
+                self.error("E0405", self.body.file, span, take msg)
+            }
         }
         self.error_expr(span)
+    }
+
+    /// `base<...>` (not called) in an angle file, after `generic_fn_value`
+    /// declined: E0204 if the base names a non-generic value, else the
+    /// base's own error (an undeclared name stays E0305, not E0204).
+    /// The base check is unmuted: a field or name that does not exist
+    /// keeps its original diagnostic. A generic type path (`List<i32>`
+    /// as a type) is not checked as a value here, and its arguments are
+    /// type arguments, not values.
+    fn angle_instantiate(mut self, src: Sources, base: Id[AstExpr], args: [Id[AstExpr]], span: Span) {
+        if self.nongeneric_value(src, base) is Some(_) {
+            self.angle_generic_error_exprs(src, base, args[..])
+            return
+        }
+        if self.generic_type_base(src, base) {
+            for a in args {
+                if !is_type_expr(src, self.body.file, a) {
+                    self.error("E0401", self.body.file, cexpr(src, self.body.file, a).span, "expected a type argument".to_string())
+                }
+            }
+            const _ = self.expr(src, base)
+            return
+        }
+        const before = self.error_count()
+        const v = self.expr(src, base)
+        if self.error_count() != before || self.resolve(self.ty_of(v)) is .Error {
+            return
+        }
+        // A value that resolves cleanly but is not a generic function
+        // or type path: E0405 for indexing it, as in the v0.1 path.
+        const indexable = self.resolve(self.ty_of(v)) is .Str || self.resolve(self.ty_of(v)) is .String || self.elem_of(self.ty_of(v)) is Some(_) || self.has_lang_impl(self.ty_of(v), "index")
+        if indexable {
+            self.error_help("E0405", self.body.file, span, "an index is one expression, but this gives {args.len()}", "index once per dimension: `a[i][j]`")
+        } else {
+            const msg = "the type `{self.show_ty(src, self.ty_of(v))}` cannot be indexed"
+            self.error("E0405", self.body.file, span, take msg)
+        }
     }
 }

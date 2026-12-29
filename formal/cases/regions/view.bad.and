@@ -1,0 +1,8 @@
+// Check only. A handle lookup does not extend the life of the arena.
+fn escaped() -> str {
+    var local = Arena[String].new()
+    const id = local.add("temporary".to_string())
+    local[id].as_str()
+}
+
+fn main() {}

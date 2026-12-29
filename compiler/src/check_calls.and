@@ -42,6 +42,9 @@ impl Globals {
             return None
         }
         const (m, f) = (path[1].as_str(), path[2].as_str())
+        if src.kernel && m == "x86" {
+            return Some(self.dos_call(src, f, args, span))
+        }
         if m == "panic" && f == "with_error" && self.is_std(self.body.file) {
             return Some(self.panic_with_error(src, args, span))
         }

@@ -1,0 +1,11 @@
+// `andlang og` lowers this into formal/theories/OgOwnIndexBad.v:
+// `xs[xs.len() - 1]` is assigned while `n` views `xs[0]` and is read
+// after it. The self-hosted compiler (E0603), the candidate and Rocq's
+// validate10 reject it; stage0 accepts it (#217).
+fn main() {
+    var xs = List[String].new()
+    xs.push("a".to_string())
+    const n = xs[0].as_str()
+    xs[xs.len() - 1] = "z".to_string()
+    println("{n}")
+}

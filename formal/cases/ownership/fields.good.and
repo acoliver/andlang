@@ -1,0 +1,7 @@
+struct Pair { a: String, b: String }
+fn main() {
+    var p = Pair { a: "abc".to_string(), b: "xyz".to_string() }
+    const v = p.a.as_str()
+    p.b.clear()
+    println(v)
+}

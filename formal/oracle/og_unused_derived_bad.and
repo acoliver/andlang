@@ -1,0 +1,17 @@
+// `andlang og` lowers this into formal/theories/OgUnusedDerivedBad.v: `p`,
+// which the `then` code never uses, ends there, but `q`, bound from a part
+// of `p` by a later conjunct and read after, still views that part of
+// `a` when `a` is assigned. The self-hosted compiler, the candidate and
+// Rocq's validate10 reject it; stage0 accepts it and `andlang run`
+// prints 0, not 1 (#217).
+struct Place { root: u32, path: List[u32] }
+
+struct Pair { x: Place?, n: u32 }
+
+fn main() {
+    var a: Pair? = Some(Pair { x: Some(Place { root: 1, path: List[u32].new() }), n: 2 })
+    if a is Some(p) && p.x is Some(q) {
+        a = None
+        println("{q.root}")
+    }
+}

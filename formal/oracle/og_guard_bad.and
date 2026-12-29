@@ -1,0 +1,28 @@
+// `andlang og` lowers this into formal/theories/OgGuardBad.v: the guard
+// lends `t` `mut` to `reset`, which replaces it, while the binding `w`,
+// read by the body, views the `String` in it. stage0 accepts it (#217) and
+// reads freed memory; the self-hosted compiler (E0601), the candidate and
+// Rocq's validate10 reject it.
+enum Tok { Word(String), End }
+
+fn reset(mut t: Tok) -> bool {
+    t = Tok.End
+    true
+}
+
+fn size(k: i64) -> i64 {
+    var t = Tok.End
+    if k > 0 {
+        var s = "ab".to_string()
+        s.push_str("c")
+        t = Tok.Word(s)
+    }
+    match t {
+        .Word(w) if reset(mut t) => w.len() as! i64,
+        _ => 0,
+    }
+}
+
+fn main() {
+    println("{size(1)}")
+}

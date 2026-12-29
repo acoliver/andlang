@@ -88,6 +88,10 @@ New decisions are appended. Superseded decisions are marked, not deleted.
 
 ## D010. Panics abort
 
+**Scope.** This is the default. [#10](https://github.com/acoliver/andlang/issues/10)
+also requires an opt-in containment design for trusted hosts before
+v0.4 fixes the ABI. See [panics in libraries](../spec/full/10-errors.md#104-panics-in-libraries-errlib-full).
+
 - **Decision:** a panic prints a message (and a backtrace when available)
   and terminates the process. There is no catching and no unwinding.
 - **Why:** no landing pads, smaller and faster code, simpler ABI. Tests run
@@ -128,7 +132,10 @@ New decisions are appended. Superseded decisions are marked, not deleted.
 
 ## D013. Shared libraries in two tiers
 
-- **Tier 1 (v0.4): same-compiler dynamic linking.** Any package can be built
+**Schedule amended by D022.** The [build plan](build-architecture.md#10-milestones-and-unresolved-risks)
+moves tier 1 from v0.4 to v0.3, with C-backed objects. Tier 2 stays at v0.8.
+
+- **Tier 1 (v0.3 under D022).** Any package can be built
   as an Andlang shared library usable by programs built with the *same
   compiler version and target*. The ABI is the internal one, recorded in the
   library with a compiler/ABI hash checked at load time. Dev and CI builds
@@ -177,7 +184,9 @@ New decisions are appended. Superseded decisions are marked, not deleted.
 - **Later:** Objective-C header import (`import objc "Metal/Metal.h"`) after
   0.9.
 
-## D016. First public release is 0.9
+<a id="d016-first-public-release-is-09"></a>
+
+## D016. First public release is 0.9 (release date superseded by D032)
 
 - **Decision:** the first public release is **0.9**, not 1.0, to signal that
   the language is usable but not mature. Domains and package names are
@@ -188,29 +197,31 @@ New decisions are appended. Superseded decisions are marked, not deleted.
 
 ## D017. Formal methods are part of the language from the start
 
-Formalism is split by who benefits: tiers 1–3 help **users** show their
-programs are correct; tiers 0 and 4 help **us** show the language and
-compiler are correct.
+**Schedule updated.** D023 brought static verification of user
+programs forward to before 0.9 and superseded D019's CompCert route.
+D028 added contract adequacy and independent requirements. D031 makes
+proofs for all of `std` a condition of 1.0. See the
+[current milestones](../roadmap/README.md) and
+[example for application developers](../verification.md).
+
+Tiers 1–3 let developers check their programs. Tiers 0 and 4 supply the
+semantics and evidence behind those checks, including proofs of the
+library functions applications call.
 
 | Tier | What | Benefits | Milestone |
 |---|---|---|---|
-| 0 | Every surface feature defined by desugaring to a small **core language**; one **reference interpreter** for the core runs `comptime`, serves as the semantics oracle and checks undefined behavior | language, compiler | v0.2 |
-| 1 | **Contracts** in the language: `requires`, `ensures`, `invariant`, `pure fn`, and `requires(safety)` on every `unsafe fn` | users | v0.08 (run-time checks in stage0) |
+| 0 | Formal semantics for every shipped feature, with an executable Core interpreter | language, compiler | Core interpreter in v0.2. Further interpreter checks are planned. |
+| 1 | **Contracts** in the language: `requires`, `ensures`, `invariant`, `pure fn`, and [safety obligations](../spec/full/19-contracts.md#194-safety-contracts-contractsafety-core) on public unsafe functions | users | v0.08 (run-time checks in stage0) |
 | 2 | **Cheap automatic checking**: contracts checked at run time in debug/test; bounded model checking with CBMC on the generated C; fuzzing and property tests generated from contracts | users | v0.5 |
-| 3 | **Optional static proofs** of contracts (SMT-based, Verus/SPARK style) | users with critical code | after 0.9; `ghost` and `proof` reserved now |
+| 3 | Static verification of user programs with independent replay (D023, D028) | users | v0.5 safety preview, v0.6 functional contracts, v0.7 stable subset |
 | 4a | **Rocq model of the ownership core** (Lean originally; changed by D019) with a mechanized type-safety proof: well-typed safe programs never reach undefined behavior | language design | before v0.2 (gates the exclusivity checker) |
-| 4b | Extend the model (origins, closures, threads); semantic proofs that `std`'s `unsafe` code is encapsulated safely (RustBelt-style) | language, std | after 0.9 |
-| 4c | **Compiler assurance**: differential testing against the interpreter, random program generation, diverse double-compiling of the bootstrap, translation validation; a **certified pipeline** (verified checker + verified core-to-Clight + CompCert) by 0.9 (D019) | compiler | staged; see [`../spec/full/20-semantics.md`](../spec/full/20-semantics.md) |
+| 4b | Extend the model and prove safe encapsulation of `unsafe` library code | language, std | [All of `std` before 1.0](../roadmap/formal-plan.md#standard-library-proofs-before-10), including unsafe internals |
+| 4c | [Compiler assurance](../spec/full/20-semantics.md) through the exact pre-optimization LLVM input (D023) | compiler and users | reference artifact by 0.9, approved profile at 1.0 |
 
-- **Why now:** Rust is adding contracts (nightly since 2025), a formal
-  semantics (MiniRust, a-mir-formality, the 2026 executable-spec goal) and
-  standard-library verification after a decade of code. Its contracts
-  tracking issue still has open questions (purity, panicking contracts,
-  safety vs. correctness conditions) that Andlang can settle in the spec.
-  Our standard library gets contracts as it is written. Andlang's ownership
-  model (second-class borrows) is new and unproven, so a design hole found
-  after 0.9 would break users; tier 4a is placed before the rules are
-  enforced.
+- **Why now.** Specifying the ownership rules and contracts early lets
+  us correct design errors before callers rely on them. The [ownership
+  model](../../formal/README.md) passed its proof gate. Transferring
+  the result to the source checker is separate work.
 - **Precedents:** Rust contracts and verify-rust-std; SPARK/Ada and Dafny
   (contracts as language features); Wasm SpecTec (one definition generates
   spec text, interpreter and prover definitions); RustBelt (found a real
@@ -220,7 +231,11 @@ compiler are correct.
 
 ## D018. Backends: when Andlang stops going through C (native in-house backend superseded by D022)
 
-- **Decision:**
+**Historical schedule.** D022 moved the build model to v0.3 and direct
+LLVM for both development and release to v0.4. D023 replaced the
+certification route. See the [current plan](../roadmap/post-0.1.md).
+
+- **Original decision:**
 
   | Backend | Generates | Used for | Milestone |
   |---|---|---|---|
@@ -255,7 +270,10 @@ compiler are correct.
 
 ## D019. A verified compiler path by 0.9 (certified CompCert mode replaced by D023)
 
-- **Decision:** 0.9 ships a **certified build mode**,
+**Historical decision.** D023 replaced the following plan. Neither the
+CompCert backend nor the command below is a release requirement.
+
+- **Original decision:** 0.9 would ship a **certified build mode**,
   `andlang build --certified`, with a machine-checked proof that the
   produced machine code behaves as the core-language semantics says, for
   programs that pass the checker. The proved chain is:
@@ -365,7 +383,8 @@ compiler are correct.
     link.exe); the package manager resolves and fetches sources.
   - **Linking:** D013 tier-1 dylibs in development and CI, static linking
     of Andlang packages in release.
-  - **C** stays for bootstrap, unusual targets and D019's Clight route.
+  - **C** stays for bootstrap and unusual targets. D023 superseded
+    D019's planned Clight route.
 - **Sequencing:** v0.2 unchanged; v0.3 is the build model (interfaces,
   invalidation, shared generic instances, the shared store and the
   20-worktree gate, still emitting C per module); v0.4 switches development
@@ -394,9 +413,10 @@ compiler are correct.
   [`formal-verification.md`](formal-verification.md).
 - **Decision:**
   - One formal semantics, in Rocq, is used both to verify user programs
-    and to verify the self-hosted compiler, its verifier and selected
-    `std` components. Search (the compiler, SMT solvers) is untrusted;
-    acceptance is replay of evidence against independently checked rules.
+    and to verify the self-hosted compiler, its verifier and `std`.
+    D031 sets the deadline for complete library coverage.
+    The compiler and solver search for evidence. Independent replay
+    determines whether to accept it.
   - The ownership core is proved in Rocq, and the proof independently
     replayed, before the v0.2 checker is implemented; the executable core
     interpreter stays as the oracle. #15 and #16 are mandatory
@@ -510,7 +530,10 @@ compiler are correct.
   170 MiB budget for 10% of a standalone GPUI build: that target is at
   risk whatever implements the engine.
 - **Status:** the direction is approved by Andrew ([#17](https://github.com/acoliver/andlang/issues/17#issuecomment-7453910050),
-  2026-12-06); nothing of the generator is built. Both experiments of
+  2026-12-06); nothing of the generator is built. Both compilers accept
+  `provider = "cargo"` dependencies in `[dependencies]` and leave them to
+  the build driver ([pkg.manifest]); no declarations are projected yet,
+  so the alias is not importable. Both experiments of
   `rust-interop.md` section 9 run alongside the v0.2 core work, outside
   its gates; the interface records are reserved before v0.3 freezes,
   containment (#10) is settled before the v0.4 ABI, and the full
@@ -599,5 +622,197 @@ compiler are correct.
   checked, generic ones once per instance the corpus creates, and a scan
   of the library's calls to its own `take`-parameter functions found no
   other site.
-  The diagnostic naming a consuming receiver at a later use (E0505) is
-  not done yet.
+  Both compilers now name the consuming method and the line of the
+  receiver move in E0505 advice. The related span points to the receiver
+  selected by move analysis; the primary span remains the later use.
+
+## D028. Checked intent: adequacy, protocols and protected claims (#11)
+
+- **Status:** adopted on 2026-12-08 by the compiler lead, to whom Andrew
+  delegated design and merge decisions for this repository. Extends
+  D023; the 1.0 proof boundary is unchanged. The plan, with the coverage
+  matrix for the requirements Andrew added to
+  [#11](https://github.com/acoliver/andlang/issues/11), is
+  [`../roadmap/formal-plan.md`](../roadmap/formal-plan.md). The designs
+  merged from #36 ([`contract-adequacy.md`](contract-adequacy.md),
+  [`protocols.md`](protocols.md)) are adopted with the amendments below.
+- **Decision:**
+  - Three judgments are reported separately and never substituted:
+    implementation (the body meets its contract), adequacy (the contract
+    covers what is required) and requirements (the contracts compose to
+    independently stated laws).
+  - One logic and one grammar. Specifications and proofs are Andlang
+    modules of `ghost` and `proof` items; there is no second file type.
+  - Evidence: proved only by Rocq replay; refuted or weak only by a
+    witness that `andlang interp` (or the Rocq model, for proof-only
+    clauses) has run. An unreplayed solver answer is a candidate.
+    The amendment for #267 below adds three cases.
+  - Outcomes, clause and site identities, and duties are part of the
+    executable core. A duty is a must-settle value the ownership checker
+    enforces on every exit.
+  - Foreign functions are host bindings, declared models or unsupported;
+    every result that rests on a model is conditional on it by name.
+  - Protected intent: a package's claim set is compared with the one at
+    the merge base, under a policy the candidate cannot edit. The
+    compiler reports; the build driver enforces.
+  - Mutation is used to measure our own tests, never as proof evidence.
+- **Changes to v0.2:** #35 joins #15 and #16 as mandatory rejections;
+  the lexer pilot gains an adequacy check; the interpreter runs foreign
+  functions through bindings and models.
+- **Why:** an agent can write a body, its tests and its contract from
+  one misunderstanding, and they will agree. Evidence is worth having
+  when the question was fixed before the answer, when a pass says what
+  it covered, and when nothing is believed because a tool said so.
+- **Amendment for application verification**
+  ([#267](https://github.com/acoliver/andlang/issues/267)), approved by the
+  compiler lead on 2026-12-23
+  ([review](https://github.com/acoliver/andlang/pull/269#issuecomment-7987483192))
+  and effective when [#269](https://github.com/acoliver/andlang/pull/269)
+  merges. Two different permitted results show that a contract is
+  ambiguous. They cannot show that its only permitted result is wrong, or
+  that it permits none. Three kinds of evidence are added, each for one
+  judgment:
+  - A requirement's law for one postcondition is weak when one permitted
+    result at a required, admitted entry satisfies the requirement's
+    earlier postconditions and falsifies that one.
+  - A clause in a public contract or requirement is refuted as undefined
+    by a replayed trap at the point where it is evaluated. A precondition
+    runs at entry, after the earlier preconditions held. An `old` operand
+    is captured at entry, and no postcondition guards it. The rest of a
+    postcondition runs on a possible result, even one that no body
+    returned, after the earlier postconditions held. A requirement's
+    postcondition runs only on results the public contract permits.
+  - The feasibility of a public contract is refuted by an admitted entry
+    that has been run and a Rocq proof that every possible result there
+    makes some postcondition false. This judges the postconditions
+    together, not any one of them. An undefined clause does not count as
+    false.
+
+  None of these says that a body is wrong. The Gate 4 pilot (D030) keeps
+  its rules.
+
+## D029. Smaller decisions of 2026-12-08
+
+Decided by the compiler lead under the same delegation; each was open
+on an issue or in the interpreter's design note.
+
+- **Writing to an immutable `static` through a raw pointer is undefined
+  behavior** ([ub.immutable]). Measured: the compiled program keeps
+  printing the old value at both optimization levels; the interpreter
+  stops.
+- **Pointer arithmetic on a pointer to a local or a field:** one past
+  the end may be computed ([ub.bounds]); whether that pointer equals a
+  pointer to another object is unspecified, since layout is
+  ([abi.layout]). The interpreter stops instead of answering, and that
+  stays.
+- **`powf` of an `f32`** originally stayed refused because constant
+  folding and the library call could differ by one rounding step.
+  Both emitters now route single-precision powers through the same
+  runtime call, including for constant operands. This removes the
+  reason for refusal on a given target. Cross-target agreement remains
+  a separate floating-point coverage question.
+- **`Map.remove`** being linear per call is a defect of `std`, fixed
+  there; the fixture is not shrunk.
+- **Manifests:** the self-hosted reader must reject what stage0 rejects
+  (#37). `[workspace]` is accepted and ignored by both compilers; the
+  build driver owns it. A library package is checked and tested from
+  `src/lib.and` (#33).
+- **Instance names** become a function of declaration identity and type
+  arguments, with the v0.3 interface work (#31).
+- **`test` with a filter that matches nothing** is an error (#37).
+- **A provider dependency on a registry package** must give a `version`
+  (#37).
+- **Standard library:** [`../spec/core/stdlib.md`](../spec/core/stdlib.md)
+  is the reference for #25; `std` changes to match it unless a PR
+  changes both.
+- **The interpreter refuses by function, when a run reaches it.** A
+  function with a form not ported yet stops the run when it is called,
+  with status 3 and the name of the form. A program is no longer
+  refused for having such a function. A refusal is still an answer
+  that claims nothing: the run has no result, and says why.
+
+## D030. The gate 4 pilot: clause functions, core goals, observed calls
+
+- **Status:** adopted on 2026-12-08 by the compiler lead, under the
+  delegation of D028. The design, with the measurements behind it, is
+  [`contract-pilot.md`](contract-pilot.md). The [gate 4 report](../../formal/pilot/Report.md)
+  now covers `byte_is`, `same_bytes` and `bytes_at`. Its 20 rows are
+  conditional on the named premises. General proof generation remains
+  planned.
+- **Decision:**
+  - A contract clause is lowered once, as a function of the executable
+    core that returns `bool`. The checker records each clause check it
+    builds; the checked IR and the C do not change.
+  - A clause is identified by its function, its kind and its position
+    among the function's clauses of that kind. A check site is
+    identified by its function, its desugaring rule and its position
+    relative to the function.
+  - A goal is a statement about runs of the core: a site is safe, a
+    clause holds, a call is permitted, a clause is defined
+    (implementation), and the result is determined by the `ensures`
+    clauses alone (adequacy).
+  - The compiler exports the functions and the goals as Rocq terms.
+    Proofs are written by hand against the exported statements and
+    replayed with the audit `formal/` already has. No solver.
+  - A weak contract is shown by a call the interpreter observed in a
+    real run: the `ensures` clauses hold for the result returned and
+    for a different one.
+  - A panic while a clause is evaluated is that panic, as both
+    compilers and the interpreter report it today; [contract.check]
+    says so, and `contract/requires_panics.and` and
+    `contract/ensures_panics.and` pin it.
+- **Why:** adequacy is about the contract without the body, and a
+  witness needs a clause evaluated on a result the body did not return.
+  Neither can be done while a clause is a few blocks inside its
+  function. Stating goals over the core's runs uses the checks the
+  core already has, so no second reading of the program has to be
+  trusted.
+- **Named premises of the pilot's result:** the Rocq definitions of the
+  fragment's operations, and the export, are tested and not proved; a
+  `str` is at most `usize.MAX` bytes long.
+
+## D031. Prove the entire standard library before 1.0
+
+- **Decision (2026-12-22).** Require machine-checked proofs for every
+  shipped implementation in `std` before releasing 1.0. This makes the
+  target in [#211](https://github.com/acoliver/andlang/issues/211) a
+  release condition. The [library proof plan](../roadmap/formal-plan.md#standard-library-proofs-before-10)
+  sets the coverage and replay criteria.
+- **Why.** An application proof that assumes a library's contract still
+  depends on the library meeting it. Verify the actual implementation,
+  the adequacy of the contract and the independent requirements.
+- **Evidence.** Check ownership for all library bodies before 0.9 and
+  prove the contracts of the reference programs' library dependencies
+  by 0.9. Before 1.0, independently replay proofs for all of `std` in
+  Rocq. The [Lean pilot](https://github.com/acoliver/andlang/pull/231#issuecomment-7721475260)
+  remains a research comparison. Any change of proof system would need
+  a separate decision and equivalent checked evidence.
+- **Scope.** The library requirement applies even outside the initial
+  D023 compilation profile. Keep external platform assumptions explicit.
+  An unproved library body cannot be classified as an external assumption.
+
+## D032. Nightly releases, and a release for every 0.x version
+
+- **Decision (Andrew, 2026-12-23).** Publish nightly builds of `main`, and
+  publish each 0.x milestone as its own 0.x release. This supersedes the
+  clause of D016 that made 0.9 the first public release. The 0.9 targets,
+  the registration of names before 0.9 and the 1.0 freeze stay as they are.
+- **Nightlies.** A scheduled run builds one `main` commit on macOS arm64,
+  Linux x86-64 and Windows x64, tests the unpacked archives and publishes
+  them as a prerelease. If a platform fails or gets no runner, nothing is
+  published and the last good nightly stays linked.
+- **Versions.** The tag `v0.N.0` publishes 0.N. It must match the version
+  in `compiler/andlang.toml` and is pushed once the milestone's exit
+  criteria pass. Fixes to it are `v0.N.1` and so on. The release notes list
+  the premises that are still assumed, from the
+  [trust table](../roadmap/formal-plan.md#trust-is-temporary). Releases
+  before 0.9 are marked as prereleases on GitHub.
+- **0.1.** `v0.1.0` is tagged on a `main` commit that contains the release
+  workflow, while the manifest still says 0.1.0. The commit measured for
+  the [v0.1 results](../evals/results/v0.1.md) has neither that workflow
+  nor the Windows seed, so it cannot be released itself.
+- **What a 0.x release promises.** It passed its milestone's criteria. The
+  language and library can still change in any 0.x release.
+- **How.** `.github/workflows/release.yml` calls andlang-build's release
+  workflow at a pinned commit, and `publish.yml` publishes what that run
+  verified ([#121](https://github.com/acoliver/andlang/issues/121)).

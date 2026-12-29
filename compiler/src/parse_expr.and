@@ -258,6 +258,9 @@ impl Parser {
                 lhs = self.add_expr(ExprKind.Is(lhs, pat), s)
                 continue
             }
+            if !self.gt_bases.is_empty() && self.delim_depth == self.gt_bases[self.gt_bases.len() - 1] && self.ast.angle && self.at_generic_close() {
+                return Some(lhs)
+            }
             const op = match binary_op(self.tok()) {
                 Some(o) => o,
                 None => return Some(lhs),
@@ -269,6 +272,14 @@ impl Parser {
             const e_lhs = self.ast.exprs.get(lhs)
             const chained = e_lhs.kind is .Binary(prev, ..) && is_comparison(prev)
             if is_comparison(op.op) && chained {
+                // `Cell<i32> { ... }` was tried as an instantiation,
+                // rejected as a struct literal, and fell back to a
+                // comparison chain. Report the literal shape, not
+                // the chain; the hint is only an example.
+                if self.ast.angle && self.is_struct_literal_trap(lhs, op.op) {
+                    self.error_help("E0202", op_span, "generic arguments do not belong on a struct literal in v0.2; put them in the type annotation", "for example: write `const p: Cell<i32> = Cell {{ value: 0 }}`")
+                    return None
+                }
                 self.error("E0202", op_span, "comparison operators cannot be chained; use `&&` (`a < b && b < c`)")
                 return None
             }
@@ -287,10 +298,11 @@ impl Parser {
     /// comparison.
     fn warn_bitwise_operand(mut self, op: BinOp, side: Id[Expr]) {
         const e_side = self.ast.exprs.get(side)
-        if e_side.kind is .Binary(inner, ..) && is_bitwise(inner) {
+        const bitwise = if e_side.kind is .Binary(inner, ..) && is_bitwise(inner) { Some(inner) } else { None }
+        if bitwise is Some(inner) {
             const s = self.espan(side)
             const msg = "`{inner.symbol()}` mixed with `{op.symbol()}` without parentheses"
-            self.error("W0201", s, msg.as_str())
+            self.error_help("W0201", s, msg.as_str(), "add parentheses to make the intended grouping explicit")
         }
     }
 
@@ -352,6 +364,11 @@ impl Parser {
             } else if self.at_punct(".") {
                 self.skip()
                 e = self.member(e)?
+            } else if self.ast.angle && self.at_punct("<") && !nl && self.is_path_expr(e) {
+                match self.try_angle_args(e) {
+                    Some(g) => { e = g },
+                    None => return Some(e),
+                }
             } else if self.at_punct("[") && !nl {
                 self.attach()
                 self.skip()
@@ -411,17 +428,25 @@ impl Parser {
     }
 
     /// After `e[`: an index, or explicit generic arguments such as
-    /// `Map[K, V]` ([gram.ambiguity]).
+    /// `Map[K, V]` ([gram.ambiguity]). In v0.2, `[]` after an
+    /// expression is always indexing, so a comma there is an error.
     fn bracket_suffix(mut self, e: Id[Expr]) -> Id[Expr]? {
+        self.delim_open()
         const saved = self.no_struct
         self.no_struct = false
         const index = self.expr_no_assign()
         if index.is_none() {
+            self.delim_close()
             self.no_struct = saved
             return None
         }
         const index = index.unwrap()
         if self.at_punct(",") {
+            if self.ast.angle {
+                self.delim_close()
+                self.no_struct = saved
+                return self.unexpected("`,` in an index")
+            }
             var args = List[Id[Expr]].new()
             args.push(index)
             // A trailing comma before `]` is allowed.
@@ -429,18 +454,23 @@ impl Parser {
                 match self.expr_no_assign() {
                     Some(a) => args.push(a),
                     None => {
+                        self.delim_close()
                         self.no_struct = saved
                         return None
                     },
                 }
             }
             self.no_struct = saved
-            const close = self.expect_punct("]")?
+            const close = self.expect_punct("]")
+            self.delim_close()
+            const close = close?
             const s = join(self.espan(e), close)
             return Some(self.add_expr(ExprKind.Instantiate(e, args), s))
         }
         self.no_struct = saved
-        const close = self.expect_punct("]")?
+        const close = self.expect_punct("]")
+        self.delim_close()
+        const close = close?
         const s = join(self.espan(e), close)
         Some(self.add_expr(ExprKind.Index(e, index), s))
     }
@@ -470,14 +500,19 @@ impl Parser {
             return self.unexpected("a struct name before `{{`")
         }
         self.skip() // {
+        self.delim_open()
         var fields = List[FieldInit].new()
         var base: Id[Expr]? = None
         const saved = self.no_struct
         self.no_struct = false
         const ok = self.struct_lit_fields(mut fields, mut base)
         self.no_struct = saved
-        ok?
+        if ok.is_none() {
+            self.delim_close()
+            return None
+        }
         const close = self.bump()
+        self.delim_close()
         Some(self.add_expr(ExprKind.StructLit(path, fields, base), join(start, close)))
     }
 
@@ -508,14 +543,16 @@ impl Parser {
 
     fn call_args(mut self) -> (List[Arg], Span)? {
         self.skip() // (
+        self.delim_open()
         var args = List[Arg].new()
         const saved = self.no_struct
         self.no_struct = false
         const ok = self.call_arg_list(mut args)
         self.no_struct = saved
+        const close = if ok.is_some() { Some(self.bump()) } else { None }
+        self.delim_close()
         ok?
-        const close = self.bump()
-        Some((args, close))
+        Some((args, close.unwrap()))
     }
 
     fn call_arg_list(mut self, mut args: List[Arg]) -> ()? {
@@ -580,6 +617,7 @@ impl Parser {
             return self.unexpected("`{{` after the `match` value")
         }
         self.skip()
+        self.delim_open()
         var arms = List[MatchArm].new()
         const saved = self.no_struct
         self.no_struct = false
@@ -589,6 +627,7 @@ impl Parser {
             }
             if self.at_eof() {
                 self.no_struct = saved
+                self.delim_close()
                 return self.unexpected("`}}` to close the `match`")
             }
             match self.match_arm() {
@@ -599,6 +638,7 @@ impl Parser {
         }
         self.no_struct = saved
         const close = self.bump()
+        self.delim_close()
         Some(self.add_expr(ExprKind.Match(scrutinee, arms), join(kw, close)))
     }
 
@@ -621,7 +661,7 @@ impl Parser {
         const e = self.expr()?
         if assign_op(self.tok()).is_some() && (!self.at_nl() || is_continuation(self.tok())) {
             const s = self.tok_span()
-            self.error("E0201", s, "assignment is a statement and cannot be used as a value")
+            self.error_help("E0201", s, "assignment is a statement and cannot be used as a value", "put the assignment in a block: `pattern => \{ x += 1 \}`")
             return None
         }
         if !self.eat_punct(",") && !self.at_punct("}}") {
@@ -648,10 +688,13 @@ impl Parser {
             return self.block_like()
         }
         const tk = self.tok()
-        if tk.kind is .Ident(name) {
-            const n = name.clone()
-            self.skip()
-            return Some(self.add_expr(ExprKind.Name(Ident { name: n, span: s }), s))
+        const ident = if tk.kind is .Ident(name) { Some(name.clone()) } else { None }
+        match take ident {
+            Some(n) => {
+                self.skip()
+                return Some(self.add_expr(ExprKind.Name(Ident { name: n, span: s }), s))
+            },
+            None => {},
         }
         if self.at_punct("(") {
             return self.paren_or_tuple()
@@ -808,10 +851,12 @@ impl Parser {
             const close = self.bump()
             return Some(self.add_expr(ExprKind.Unit, join(open, close)))
         }
+        self.delim_open()
         const saved = self.no_struct
         self.no_struct = false
         const inner = self.expr_no_assign()
         if inner.is_none() {
+            self.delim_close()
             self.no_struct = saved
             return None
         }
@@ -821,15 +866,22 @@ impl Parser {
             elems.push(inner)
             const ok = self.more_elems(mut elems, ")")
             self.no_struct = saved
-            ok?
-            const close = self.expect_punct(")")?
+            if ok.is_none() {
+                self.delim_close()
+                return None
+            }
+            const close = self.expect_punct(")")
+            self.delim_close()
+            const close = close?
             if elems.len() == 1 {
                 return self.one_tuple(join(open, close))
             }
             return Some(self.add_expr(ExprKind.Tuple(elems), join(open, close)))
         }
         self.no_struct = saved
-        const close = self.expect_punct(")")?
+        const close = self.expect_punct(")")
+        self.delim_close()
+        const close = close?
         Some(self.add_expr(ExprKind.Paren(inner), join(open, close)))
     }
 
@@ -859,16 +911,29 @@ impl Parser {
             const close = self.bump()
             return Some(self.add_expr(ExprKind.Array(List.new()), join(open, close)))
         }
-        const first = self.expr_no_assign()?
-        if self.eat_punct(";") {
-            const count = self.expr_no_assign()?
-            const close = self.expect_punct("]")?
+        self.delim_open()
+        const first = self.expr_no_assign()
+        const repeat = first.is_some() && self.eat_punct(";")
+        if first.is_none() {
+            self.delim_close()
+            return None
+        }
+        const first = first.unwrap()
+        if repeat {
+            const count = self.expr_no_assign()
+            const close = if count.is_some() { self.expect_punct("]") } else { None }
+            self.delim_close()
+            const count = count?
+            const close = close?
             return Some(self.add_expr(ExprKind.Repeat(first, count), join(open, close)))
         }
         var elems = List[Id[Expr]].new()
         elems.push(first)
-        self.more_elems(mut elems, "]")?
-        const close = self.expect_punct("]")?
+        const ok = self.more_elems(mut elems, "]")
+        const close = if ok.is_some() { self.expect_punct("]") } else { None }
+        self.delim_close()
+        ok?
+        const close = close?
         Some(self.add_expr(ExprKind.Array(elems), join(open, close)))
     }
 

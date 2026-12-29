@@ -119,8 +119,6 @@ pub struct StaticDef {
     pub name: String,
     pub ty: Ty,
     pub value: crate::consteval::Value,
-    /// `static mut`: the global is mutable ([items.static]).
-    pub mut_: bool,
 }
 
 /// A place: a local or static and a path of projections into it.
@@ -472,86 +470,6 @@ pub enum Intrinsic {
     BoxIntoInner,
     /// `f.write_str(s)` on a `Formatter`.
     FormatterWriteStr,
-    // 8086 real-mode instructions ([unsafe.x86], issue #96). These are the
-    // language's bare-metal ABI: the kernel's dispatch, geometry and drivers
-    // are written in andlang on top of them, and each lowers to the target's
-    // own instruction interface (OpenWatcom's `int86`, `inp`/`outp`,
-    // `_dos_setvect`, `_disable`/`_enable` on DOS).
-    /// `x86::interrupt(nr, &mut regs)` — issue a software interrupt with the
-    /// given register state, returning the interrupt's exit status.
-    X86Interrupt,
-    /// `x86::inb(port)` — read a byte from an I/O port.
-    X86Inb,
-    /// `x86::outb(port, v)` — write a byte to an I/O port.
-    X86Outb,
-    /// `x86::inw(port)` — read a word from an I/O port.
-    X86Inw,
-    /// `x86::outw(port, v)` — write a word to an I/O port.
-    X86Outw,
-    /// `x86::set_vector(nr, handler)` — install an interrupt handler.
-    X86SetVector,
-    /// `x86::get_vector(nr)` — read the address of an interrupt handler.
-    X86GetVector,
-    /// `x86::read_vector(nr)` — read the raw far vector from the interrupt
-    /// vector table, as `(segment << 16) | offset`.
-    X86ReadVector,
-    /// `x86::cli()` — clear the interrupt flag.
-    X86Cli,
-    /// `x86::sti()` — set the interrupt flag.
-    X86Sti,
-    /// `x86::set_ds(seg)` — load the data segment register.
-    X86SetDs,
-    /// `x86::set_es(seg)` — load the extra segment register.
-    X86SetEs,
-    /// `x86::set_ss_sp(ss, sp)` — load the stack segment and stack pointer.
-    X86SetSsSp,
-    /// `x86::get_sp()` — read the stack pointer.
-    X86GetSp,
-    /// `x86::get_bp()` — read the base pointer. A loader needs this to read
-    /// the near return address at [bp+2] before it switches SS:SP to a
-    /// program's stack, so ABORT can far-return to the caller's continuation.
-    X86GetBp,
-    /// `x86::set_kernel_stack()` — switch to the kernel's own SS:SP and
-    /// restore DS to the kernel data segment, staging every value through
-    /// file-scope statics so no stack local is read through SS:BP after the
-    /// switch. An `@interrupt` handler that runs with the interrupted
-    /// program's SS != DS (the program's stack is not in DGROUP) needs this
-    /// before any near pointer struct is copied: the Watcom frame copy
-    /// uses DS-defaulted addressing, which is only correct when SS==DS.
-    X86SetKernelStack,
-    /// `x86::get_ds()` — read the data segment register. A kernel needs this
-    /// to point `ES` at the same segment as `DS` before a BIOS disk transfer,
-    /// whose buffer address is `ES:BX`.
-    X86GetDs,
-    /// `x86::get_es()` stages the extra segment register through the prelude.
-    X86GetEs,
-    /// `x86::get_ss()` — read the stack segment register, staged through the
-    /// prelude like `get_ds`/`get_es`.
-    X86GetSs,
-    /// `x86::far_call(seg, off)` — a far call to the given segment:offset.
-    /// A kernel uses it to dispatch through a vector table it read with
-    /// `read_vector`.
-    X86FarCall,
-    /// `x86::push_word(value)` — push a 16-bit word onto the current stack.
-    /// The COM loader uses it to lay down the 0 / PSP / 100h return frame
-    /// COMMAND.ASM's COMLOAD pushes before the far return into PSP:100h.
-    X86PushWord,
-    /// `x86::far_ret()` — a far return: pop IP:CS from the current stack and
-    /// transfer control there. COMLOAD enters a program this way: it pushes
-    /// 0, PSP, 100h and far-returns into PSP:100h.
-    X86FarRet,
-    /// Pop AX before returning through the far address beneath it.
-    X86PopAxFarRet,
-    /// `x86::far_jump(seg, off)` — a far jump to the given segment:offset,
-    /// transferring control without returning to the caller.
-    X86FarJump,
-    /// Copy bytes between a near pointer and a real-mode far address.
-    X86FarCopyFromSeg,
-    X86FarCopyToSeg,
-    /// `x86::mem_probe(seg, off)` — toggle a byte at a real-mode far address
-    /// and report whether it inverted (1 = RAM, 0 = ROM/mirror). Fast path for
-    /// the boot memory scan: the whole toggle happens in the runtime helper.
-    X86MemProbe,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -724,10 +642,6 @@ pub enum ExprKind {
     PtrCast(Box<Expr>),
     /// `std.mem.size_of[T]()` (`false`) and `align_of[T]()` (`true`).
     SizeOf(Ty, bool),
-    /// An inline-assembly escape ([hw.asm]): the template's instructions are
-    /// emitted verbatim on the target. A leaf (no sub-expressions); the
-    /// template is raw target text the kernel author is responsible for.
-    Asm(String),
 }
 
 #[derive(Debug, Clone)]
@@ -767,6 +681,15 @@ pub enum FnKind {
     Extern,
 }
 
+/// A checked consuming method receiver, retained for move diagnostics.
+#[derive(Debug, Clone)]
+pub struct ReceiverMove {
+    pub local: LocalId,
+    pub path: Vec<u32>,
+    pub span: Span,
+    pub method: String,
+}
+
 #[derive(Debug)]
 pub struct Function {
     pub kind: FnKind,
@@ -779,6 +702,8 @@ pub struct Function {
     pub ret: Ty,
     pub locals: Vec<Local>,
     pub body: Block,
+    /// Resolved method identities for consuming receivers in this body.
+    pub receiver_moves: Vec<ReceiverMove>,
     /// Number of loops (loop ids are `0..loops`).
     pub loops: usize,
     /// Only the first argument can contribute to a returned borrow.
@@ -790,10 +715,6 @@ pub struct Function {
     pub preconditions: bool,
     /// `@inline`, `@inline(never)` or `@cold`: a hint for the C compiler.
     pub inline: Option<crate::ast::InlineHint>,
-    /// `@interrupt`: an 8086 interrupt handler ([unsafe.x86]). The emitter
-    /// gives it the target's interrupt calling convention, which restores the
-    /// registers and returns with `iret`.
-    pub interrupt: bool,
 }
 
 impl Function {

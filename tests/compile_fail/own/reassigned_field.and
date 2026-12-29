@@ -1,0 +1,16 @@
+// spec: own.excl, stmt.assign
+// since: v0.2
+// expect-error: E0601 at 14:5
+// no-other-diagnostics
+// A replacement keeps the new field borrowed across intervening calls.
+struct Pair { a: String, b: String }
+
+fn main() {
+    var p = Pair { a: "abc".to_string(), b: "xyz".to_string() }
+    var v = p.b.as_str()
+    println(v)
+    v = p.a.as_str()
+    println("before")
+    p.a.clear()
+    println(v)
+}

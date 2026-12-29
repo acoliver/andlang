@@ -114,6 +114,9 @@ impl<'a> Globals<'a> {
         self.pop_env(mark);
         let decl = self.enums[eid].decl.unwrap();
         for (&p, gp) in params.iter().zip(&decl.generics) {
+            if gp.name.name.starts_with('_') {
+                continue;
+            }
             if !self.enums[eid].variants.iter().any(|v| v.fields.iter().any(|f| self.param_in(f.ty, p))) {
                 let msg =
                     format!("the generic parameter `{}` is not used by `{}`", gp.name.name, decl.name.name);

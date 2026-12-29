@@ -22,6 +22,9 @@ pub struct Config {
     pub debug_assertions: bool,
     /// True when compiling tests (`andlang test`, [items.test]).
     pub test: bool,
+    /// The root package is a library package ([pkg.manifest]): its root
+    /// module is `src/lib.and`, and it has no `main`.
+    pub library_package: bool,
 }
 
 impl Config {
@@ -34,6 +37,7 @@ impl Config {
             target_family: std::env::consts::FAMILY,
             debug_assertions,
             test: false,
+            library_package: false,
         }
     }
 

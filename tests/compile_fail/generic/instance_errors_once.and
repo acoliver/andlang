@@ -1,0 +1,23 @@
+// spec: gen.decl
+// since: v0.09
+// expect-error: E0401 at 13:20
+// expect-error: E0305 at 14:5
+// expect-error: E0200 at 15:7
+// no-other-diagnostics
+// stderr-contains: stage0 cannot call `Clone.clone` for `[i64; 2]`
+// A generic function's body is checked once with its parameters standing
+// for themselves, and again for each instance. An error that does not
+// depend on the types is reported once, not once more for every instance;
+// one that an instance's types cause is reported for that instance.
+fn show[T: Clone](x: T) -> T {
+    const y: i32 = "text"
+    undefined_name()
+    x.clone()
+}
+
+fn main() {
+    const a = show(1)
+    const b = show("s".to_string())
+    const c = show([1, 2])
+    println("{a} {b} {c[0]}")
+}

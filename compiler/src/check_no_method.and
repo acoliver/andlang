@@ -23,7 +23,7 @@ impl Globals {
             .Enum(eid) => {
                 const tname = self.show_ty(src, rt)
                 if m == "drop" && self.enums[eid as usize].drop_fn is Some(_) {
-                    self.error("E0403", file, name.span, "`drop` of `{tname}` cannot be called directly")
+                    self.error_help("E0403", file, name.span, "`drop` of `{tname}` cannot be called directly", "the compiler calls `drop` when the value is destroyed ([own.drop])")
                 } else {
                     self.error("E0403", file, name.span, "`{tname}` has no method `{m}`")
                 }
@@ -32,7 +32,9 @@ impl Globals {
                 const tname = self.struct_name(src, sid)
                 const is_field = self.field_position(sid, m) is Some(_)
                 if m == "drop" && !is_field && self.structs[sid as usize].drop_fn is Some(_) {
-                    self.error("E0403", file, name.span, "`drop` of `{tname}` cannot be called directly")
+                    self.error_help("E0403", file, name.span, "`drop` of `{tname}` cannot be called directly", "the compiler calls `drop` when the value is destroyed ([own.drop])")
+                } else if is_field {
+                    self.error_help("E0403", file, name.span, "`{tname}` has no method `{m}`", "`{m}` is a field; read it without parentheses".as_str())
                 } else {
                     self.error("E0403", file, name.span, "`{tname}` has no method `{m}`")
                 }
@@ -74,7 +76,13 @@ impl Globals {
     pub fn missing_prelude_method(mut self, src: Sources, rt: Ty, name: Ident, args: [Arg]) {
         self.skip_args(src, Some(args))
         const msg = "`{self.show_ty(src, rt)}` has no method `{name.name}`"
-        self.error("E0403", self.body.file, name.span, take msg)
+        const option = self.resolve(rt) is .Enum(e) && self.enums[e as usize].generic is Some((.Option, _))
+        const help = if option {
+            "stage0 supports `unwrap`, `expect`, `unwrap_or`, `is_some` and `is_none`"
+        } else {
+            "stage0 supports `unwrap`, `expect`, `unwrap_or`, `is_ok` and `is_err`"
+        }
+        self.error_help("E0403", self.body.file, name.span, take msg, help)
     }
 
     pub fn struct_name(self, src: Sources, sid: u32) -> String {

@@ -1,0 +1,15 @@
+// spec: own.excl, expr.match
+// since: v0.2
+// no-other-diagnostics
+// The pattern borrows p.a. A write to p.b remains legal.
+struct Pair { a: String, b: String }
+
+fn main() {
+    var p = Pair { a: "abc".to_string(), b: "xyz".to_string() }
+    match p {
+        Pair { a, .. } => {
+            p.b.clear()
+            println(a)
+        },
+    }
+}

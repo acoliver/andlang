@@ -218,7 +218,7 @@ cross-compiles for Linux (x86_64 glibc, aarch64 musl). Results in
   are emitted, so unused library code never reaches C.
 - `List`, `Map`, `Set`, `Arena`/`Id`, the iteration traits, `Hasher` and
   the slice methods beyond the built-in ones are Andlang source in
-  `stage0/std/`, compiled with every program. They allocate with
+  `std/`, compiled with every program. They allocate with
   `std.mem.alloc`/`realloc`/`free`, which use the same counted allocator
   as the rest of the runtime. The compiler knows `List`'s layout (for
   indexing, slicing and fast `for`), and calls a library type's `index`

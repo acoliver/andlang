@@ -1,0 +1,29 @@
+// `andlang og` lowers this into formal/theories/OgRefWatch.v: `it` is a
+// `ref` local bound to a call whose borrow comes from a `mut` parameter.
+// Its declaration holds a shared loan of `s` until `it` is last used, so
+// the counter is written after that. stage0, the self-hosted compiler,
+// the candidate and Rocq's validate10 accept it.
+struct Item { kind: i64, name: String }
+
+struct Store { head: Item, items: List[Item], count: i64 }
+
+fn item(s: Store, k: usize) -> ref Item {
+    s.head
+}
+
+fn sum(mut s: Store) -> i64 {
+    var total = 0
+    for k in 0..s.items.len() {
+        const it = item(s, k)
+        total += it.kind
+        s.count += 1
+    }
+    total
+}
+
+fn main() {
+    var s = Store { head: Item { kind: 5, name: "hd".to_string() }, items: List.new(), count: 0 }
+    s.items.push(Item { kind: 3, name: "a".to_string() })
+    s.items.push(Item { kind: 4, name: "b".to_string() })
+    println("{sum(mut s)} {s.count}")
+}

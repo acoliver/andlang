@@ -1,0 +1,27 @@
+// spec: ffi.cstr
+// since: v0.09
+// stdout: 2 [hi] 2\n3 [é!] 3\n0 [] 0\n3 not UTF-8\n2 not UTF-8\n
+// `CStr.to_string` copies the bytes before the NUL if they are UTF-8,
+// and is `None` if they are not.
+fn show(c: CStr) {
+    match c.to_string() {
+        Some(s) => println("{c.len()} [{s}] {s.len()}"),
+        None => println("{c.len()} not UTF-8"),
+    }
+}
+
+fn main() {
+    const plain = [104u8, 105, 0, 120]
+    show(unsafe { CStr.from_ptr(plain.as_ptr()) })
+    // "é!" is 0xC3 0xA9 0x21.
+    const accent = [195u8, 169, 33, 0]
+    show(unsafe { CStr.from_ptr(accent.as_ptr()) })
+    const empty = [0u8]
+    show(unsafe { CStr.from_ptr(empty.as_ptr()) })
+    // A continuation byte with nothing before it.
+    const broken = [97u8, 169, 98, 0]
+    show(unsafe { CStr.from_ptr(broken.as_ptr()) })
+    // The first byte of a two-byte character, then the end.
+    const cut = [97u8, 195, 0]
+    show(unsafe { CStr.from_ptr(cut.as_ptr()) })
+}

@@ -1,0 +1,75 @@
+// The census of the ownership graph lowering (`andlang og-census`): every
+// function is lowered on its own, and one the lowering refuses is
+// replaced by a stand-in with its descriptor, so the rest of the program
+// still lowers. Each function's first refusal, the graph's function
+// numbering and each frame the candidate rejects are reported on stderr,
+// one tab-separated `CENSUS` line each. A stand-in result never admits a
+// program: the census only measures, and its graph is not a verdict.
+import self.body.{Body}
+import self.globals.{Globals, Sources, fn_decl}
+import self.og_graph.{Tree, Atom, Expression, Sink, Node, Descriptor, Returns}
+import self.og_types.{descriptor}
+import self.og_values.{default_value}
+import self.og_evidence.{Built}
+import self.og_lower.{Fn}
+
+/// Function `i` lowered as graph function `at`.
+pub fn lowered(g: Globals, src: Sources, census: bool, i: usize, at: usize) {
+    if census {
+        ref d = fn_decl(src, g.fns[i].decl, g.fns[i].member)
+        eprintln("CENSUS\tok\t{i}\t\t{d.name.name}")
+        eprintln("CENSUS\tidx\t{at}\t{i}")
+    }
+}
+
+/// Function `i`, which the lowering refused for `why`: reported, the
+/// lowering's per-function state discarded (keeping the receive entries
+/// of the functions before it, `kept`), and a stand-in returning a
+/// default value added in its place.
+pub fn refused(g: Globals, src: Sources, mut f: Fn, b: Body, i: usize, why: String, kept: usize, mut functions: List[(Descriptor, usize)], mut code: List[Node]) {
+    ref fd = fn_decl(src, g.fns[i].decl, g.fns[i].member)
+    eprintln("CENSUS\tno\t{i}\t{why}\t{fd.name.name}")
+    eprintln("CENSUS\tidx\t{functions.len()}\t{i}")
+    reset(mut f, kept)
+    match descriptor(g, src, i, b) {
+        Ok(d) if d.returns is .Owned(_) => {
+            const value = match d.returns {
+                .Owned(t) => default_value(t),
+                _ => Tree.Unit(0),
+            }
+            functions.push((take d, code.len()))
+            code.push(Node.Eval(Expression.Atom(Atom.Lit(value)), Sink.Give))
+        },
+        _ => functions.push((Descriptor { params: List.new(), returns: Returns.Owned(Tree.Unit(())), locals: List.new() }, 0)),
+    }
+}
+
+/// The state a refused function may leave behind.
+fn reset(mut f: Fn, kept: usize) {
+    f.pre = List.new()
+    f.view_call = false
+    f.iters = List.new()
+    f.scruts = List.new()
+    f.refs = List.new()
+    f.hold_at = List.new()
+    f.block = None
+    f.nest = 0
+    f.held = 0
+    f.heads = List.new()
+    f.loops = List.new()
+    f.pending = List.new()
+    while f.receive.len() > kept {
+        const _ = f.receive.remove(f.receive.len() - 1)
+    }
+}
+
+/// Each frame whose table the candidate rejected or gave up on.
+pub fn frames(built: [(String, Built)]) {
+    for each in built {
+        match each.1 {
+            .Rejected(pc) => eprintln("CENSUS\treject\t{each.0}\t{pc}"),
+            .Budget => eprintln("CENSUS\tbudget\t{each.0}"),
+            .Done => {},
+        }
+    }
+}

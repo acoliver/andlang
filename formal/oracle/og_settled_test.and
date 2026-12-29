@@ -1,0 +1,53 @@
+// `andlang og` lowers this into formal/theories/OgSettledTest.v: the
+// condition of an `if` and of a `while`, and a `match` scrutinee, each a
+// call whose computed argument is lent after a shared one. The earlier
+// lend is held as a child loan while the argument is computed, as
+// elsewhere; the result is stored to a temporary, declared outside the
+// loan, the loan ends, and the test reads the temporary. stage0, the
+// self-hosted compiler, the candidate and Rocq's validate10 accept it.
+struct P { slot: i64, path: List[i64] }
+
+fn mk() -> List[i64] {
+    List[i64].new()
+}
+
+fn big(xs: List[i64], p: P) -> bool {
+    const k = xs.len() as! i64
+    k + p.slot > 1
+}
+
+fn count(xs: List[i64], n: i64) -> i64 {
+    const k = xs.len() as! i64
+    k + n
+}
+
+fn t1(xs: List[i64], i: i64) -> i64 {
+    if big(xs, P { slot: i, path: mk() }) { 1 } else { 0 }
+}
+
+fn small(xs: List[i64], n: i64) -> bool {
+    const k = xs.len() as! i64
+    k + n < 5
+}
+
+fn t2(mut xs: List[i64]) -> i64 {
+    var n = 0
+    while small(xs, n + 1) {
+        n += 1
+    }
+    xs.push(n)
+    n
+}
+
+fn t3(xs: List[i64], i: i64) -> i64 {
+    match count(xs, i + 1) {
+        0 => 1,
+        _ => 2,
+    }
+}
+
+fn main() {
+    var xs = List[i64].new()
+    xs.push(1)
+    println("{t1(xs, 2)} {t2(mut xs)} {t3(xs, 0)}")
+}

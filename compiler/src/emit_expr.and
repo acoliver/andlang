@@ -261,9 +261,9 @@ impl Globals {
         const ety = self.ty_of(e)
         const except = match take fields {
             Some(path) if !borrowed && !self.ir_is_copy(src, ety) => {
-                var ps = List[List[u32]].new()
-                ps.push(take path)
-                Except.Static(ps)
+                var rules = List[(List[u32], String?)].new()
+                rules.push((path, None))
+                Except.Static(rules)
             },
             _ => Except.None,
         }

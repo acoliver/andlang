@@ -1,0 +1,62 @@
+// `andlang og` lowers this into formal/theories/OgForMutParam.v: `for`
+// loops over the elements of a `mut` parameter, plain and enumerated,
+// with `continue`, a `return` inside, and other `mut` parameters changed
+// in the body, and a sibling field of a `mut` parameter struct changed
+// while its list field is iterated. A shared child loan of the list is
+// held around each loop, so nothing changes it until the loop ends.
+// stage0, the self-hosted compiler, the candidate and Rocq's validate10
+// accept it.
+struct Item { name: String, n: i64 }
+
+struct Bag { items: List[i64], seen: List[i64], count: i64 }
+
+fn tally(mut b: Bag) -> i64 {
+    var t = 0
+    for x in b.items {
+        t += x
+        b.count += 1
+        b.seen.push(x)
+    }
+    b.items.push(t)
+    t
+}
+
+fn total(mut xs: List[Item], mut seen: List[i64], bonus: i64) -> i64 {
+    var sum = 0
+    for it in xs {
+        if it.n < 0 {
+            continue
+        }
+        sum += it.n + bonus
+        seen.push(it.n)
+        println(it.name)
+    }
+    for (i, it) in xs.enumerate() {
+        sum += it.n * (i as! i64)
+    }
+    xs.push(Item { name: "z".to_string(), n: sum })
+    sum
+}
+
+fn find(mut xs: List[Item], k: i64) -> i64 {
+    for it in xs {
+        if it.n == k {
+            return it.n
+        }
+    }
+    xs.clear()
+    -1
+}
+
+fn main() {
+    var xs = List[Item].new()
+    xs.push(Item { name: "a".to_string(), n: 2 })
+    xs.push(Item { name: "b".to_string(), n: -1 })
+    var seen = List[i64].new()
+    println("{total(mut xs, mut seen, 1)} {xs.len()} {seen.len()}")
+    println("{find(mut xs, 2)}")
+    var items = List[i64].new()
+    items.push(3)
+    var b = Bag { items, seen: List[i64].new(), count: 0 }
+    println("{tally(mut b)} {b.count}")
+}

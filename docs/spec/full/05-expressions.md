@@ -255,10 +255,11 @@ label `name`; otherwise `name` is the value being broken out with.
 ## 5.16 `?` propagation [expr.try] [core]
 
 `expr?` on `Result[T, E]` evaluates to the `T` in `Ok`, or returns
-`Err(From.from(e))` from the enclosing function. On `T?` it evaluates to the
-`T` in `Some`, or returns `None`. The enclosing function's return type must
-be compatible (E0450). `?` is not allowed in `main` unless `main` returns
-`Result`.
+`Err(From.from(e))` from the enclosing function. If the enclosing function
+has the same error type, it returns `Err(e)` with `e` unchanged and calls no
+conversion. On `T?` it evaluates to the `T` in `Some`, or returns `None`.
+The enclosing function's return type must be compatible (E0450). `?` is not
+allowed in `main` unless `main` returns `Result`.
 
 ## 5.17 Optional chaining [expr.optchain] [full]
 

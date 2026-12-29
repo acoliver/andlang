@@ -1,0 +1,42 @@
+// `andlang og` lowers this into formal/theories/OgReceiverLaterBad.v:
+// `self.report(src, w, self.widen(mut w))` lends `w` shared as an
+// argument, then `mut` while computing a later one. The candidate and
+// Rocq's validate10 reject it at that lend; stage0 and the self-hosted
+// compiler accept it (#217).
+struct Span { start: i64, end: i64 }
+
+struct Checker {
+    spans: List[Span],
+    errors: List[String],
+    count: i64,
+}
+
+impl Checker {
+    fn span_of(self, k: usize) -> i64 {
+        self.spans[k].start
+    }
+
+    fn report(mut self, src: str, what: Span, at: i64) {
+        self.count += at + what.end
+        self.errors.push(src.to_string())
+        println("{src} {at}")
+    }
+
+    fn widen(self, mut w: Span) -> i64 {
+        w.end += 1
+        w.end + self.count
+    }
+
+    fn check(mut self, src: str, k: usize) {
+        const what = Span { start: 1, end: 2 }
+        var w = what
+        self.report(src, w, self.widen(mut w))
+    }
+}
+
+fn main() {
+    var c = Checker { spans: List[Span].new(), errors: List[String].new(), count: 0 }
+    c.spans.push(Span { start: 3, end: 4 })
+    c.check("f", 0)
+    println("{c.count} {c.errors.len()}")
+}

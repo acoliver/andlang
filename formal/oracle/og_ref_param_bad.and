@@ -1,0 +1,25 @@
+// `andlang og` lowers this into formal/theories/OgRefParamBad.v: `prog`
+// is lent to `total`'s `ref Prog` parameter, then `mut` to `bump` while
+// that loan is held. Every compiler rejects it (E0601), and so do the
+// candidate and Rocq's validate10.
+struct Prog {
+    names: List[String],
+    count: i64,
+}
+
+fn total(p: ref Prog, extra: i64) -> i64 {
+    p.count + extra
+}
+
+fn bump(mut p: Prog) -> i64 {
+    p.names.clear()
+    p.count += 1
+    p.count
+}
+
+fn main() {
+    var names = List[String].new()
+    names.push("ab".to_string())
+    var prog = Prog { names, count: 3 }
+    println("{total(prog, bump(mut prog))}")
+}

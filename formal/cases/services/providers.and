@@ -1,0 +1,57 @@
+// Explicit arguments are the reference behavior for a future scoped binding.
+trait Clock {
+    fn now(self) -> i64
+        ensures result >= 0
+}
+
+struct Fixed { tick: i64 }
+struct Offset { tick: i64 }
+
+impl Clock for Fixed {
+    fn now(self) -> i64 { self.tick }
+}
+
+impl Clock for Offset {
+    fn now(self) -> i64 { self.tick + 1 }
+}
+
+trait Files {
+    fn read(self, path: str) -> i64?
+}
+
+struct Memory { fee: i64 }
+struct Empty { fee: i64 }
+
+impl Files for Memory {
+    fn read(self, path: str) -> i64? {
+        if path == "fee" { Some(self.fee) } else { None }
+    }
+}
+
+impl Files for Empty {
+    fn read(self, path: str) -> i64? { None }
+}
+
+fn fee_for[F: Files](files: F) -> i64? {
+    const amount = files.read("fee")?
+    Some(amount + 1)
+}
+
+fn debit[C: Clock, F: Files](clock: C, files: F, deadline: i64) -> i64? {
+    if clock.now() < deadline { return Some(100) }
+    Some(100 - fee_for(files)?)
+}
+
+fn main() {
+    const clock = Fixed { tick: 9 }
+    const later = Offset { tick: 9 }
+    const files = Memory { fee: 2 }
+    const missing = Empty { fee: 2 }
+    println("fee {fee_for(files).unwrap()}")
+    println("before {debit(clock, files, 10).unwrap()}")
+    println("at {debit(later, files, 10).unwrap()}")
+    println("after {debit(clock, files, 8).unwrap()}")
+    println("missing {debit(later, missing, 10) is None}")
+    println("skipped {debit(clock, missing, 10).unwrap()}")
+    println("independent {100 + 1}")
+}

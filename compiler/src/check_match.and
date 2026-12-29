@@ -264,9 +264,10 @@ impl Globals {
             .Char(c) => Some(Pat.Int(small(c as i64))),
             _ => None,
         }
+        const float = ve.kind is .Float(_) || ve.kind is .FloatLit(_)
         const espan = cexpr(src, self.body.file, e).span
-        if ve.kind is .Float(_) || ve.kind is .FloatLit(_) {
-            self.error("E0811", self.body.file, espan, "float literals cannot be used as patterns".to_string())
+        if float {
+            self.error_help("E0811", self.body.file, espan, "float literals cannot be used as patterns".to_string(), "compare in a guard instead: `x if x == 1.5 => ...`")
             return Some(Pat.Wild)
         }
         if !self.unify(vt, t) {
@@ -410,7 +411,7 @@ impl Globals {
                 }
                 if !found {
                     const aspan = pat_span(src.files[self.body.file as usize], src.files[self.body.file as usize].pats.get(alts[k]))
-                    self.error("E0810", self.body.file, aspan, "`{n.name}` is bound in the first alternative but not in this one")
+                    self.error_help("E0810", self.body.file, aspan, "`{n.name}` is bound in the first alternative but not in this one", "every alternative of `|` must bind the same names")
                 }
             }
         }
@@ -450,6 +451,7 @@ impl Globals {
                 self.unported("E0811 for a float constant pattern")
                 None
             },
+            .Ptr(..) | .ObservedText(_) | .Unwritten => panic("an interpreter storage value is not a compile-time value"),
             .Agg(vals) => match self.resolve(t) {
                 .Struct(sid) => {
                     var fs = List[(u32, Pat)].new()

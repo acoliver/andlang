@@ -1,0 +1,23 @@
+// `andlang og` lowers this into formal/theories/OgContinueBad.v: `held`
+// views `s` only on the path through `continue` (the other path reassigns
+// it before the backedge), so the view survives the jump to the head and
+// the next iteration's `push_str` while `held` is still read is rejected.
+// stage0 accepts it.
+fn main() {
+    var s = "ab".to_string()
+    var held = "x"
+    var k = 0
+    while k < 3 {
+        k += 1
+        if k == 2 {
+            s.push_str("c")
+            println("{held}")
+        }
+        held = s.as_str()
+        if k < 5 {
+            continue
+        }
+        held = "y"
+    }
+    println("{held}")
+}

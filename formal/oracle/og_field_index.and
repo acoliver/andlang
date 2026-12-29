@@ -1,0 +1,41 @@
+// `andlang og` lowers this into formal/theories/OgFieldIndex.v: places
+// indexed by integer fields and elements of shared and `mut` parameters
+// (`xs[r.item]`, `xs[r.file as usize]`, `xs[ks[i]]`,
+// `xs[at.file as usize - 1]`). The graph does not evaluate the index;
+// reading such a part needs no name it would touch. stage0, the
+// self-hosted compiler, the candidate and Rocq's validate10 accept it.
+struct Ref { file: u32, item: usize }
+
+struct Item { name: String, n: i64 }
+
+fn pick(xs: [Item], r: Ref) -> i64 {
+    xs[r.file as usize].n + xs[r.item].n
+}
+
+fn chain(xs: [Item], ks: [usize], mut out: List[i64]) {
+    var i: usize = 0
+    while i < ks.len() {
+        out.push(xs[ks[i]].n)
+        i += 1
+    }
+}
+
+fn bump(mut xs: List[Item], mut at: Ref) {
+    at.file = 1
+    xs[at.item].n += 1
+    xs[at.file as usize - 1].n += 2
+}
+
+fn main() {
+    var xs = List[Item].new()
+    xs.push(Item { name: "a".to_string(), n: 1 })
+    xs.push(Item { name: "b".to_string(), n: 2 })
+    const r = Ref { file: 1, item: 0 }
+    var ks = List[usize].new()
+    ks.push(1)
+    var out = List[i64].new()
+    chain(xs[..], ks[..], mut out)
+    var at = Ref { file: 0, item: r.item }
+    bump(mut xs, mut at)
+    println("{pick(xs[..], r)} {out[0]} {xs[0].n}")
+}

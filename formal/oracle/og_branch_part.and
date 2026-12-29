@@ -1,0 +1,54 @@
+// `andlang og` lowers this into formal/theories/OgBranchPart.v: a part of
+// a built value that branches, `half(n + k)?` (a `match` that returns
+// on `None`), an `if` or a block, is delivered to its place on each path,
+// as an assignment would be. stage0, the self-hosted compiler, the
+// candidate and Rocq's validate10 accept it.
+struct Spot { site: i64, marked: bool }
+
+enum Arm { Plain(i64), Wrapped(Spot), Empty }
+
+fn half(n: i64) -> i64? {
+    if n % 2 == 0 {
+        return Some(n / 2)
+    }
+    None
+}
+
+fn localize(take a: Arm, k: i64) -> Arm? {
+    match take a {
+        .Plain(n) => Some(Arm.Plain(half(n + k)?)),
+        .Wrapped(s) => Some(Arm.Wrapped(Spot { site: if s.marked { s.site } else { k }, marked: s.marked })),
+        .Empty => Some(Arm.Empty),
+    }
+}
+
+fn pair(n: i64, flag: bool) -> (i64, i64)? {
+    const t = (half(n)?, { var m = n
+        m += 1
+        m })
+    Some(t)
+}
+
+fn main() {
+    const a0 = Arm.Plain(4)
+    const a = localize(take a0, 0)
+    if a is Some(x) {
+        if x is .Plain(n) {
+            println("{n}")
+        }
+    }
+    const b0 = Arm.Wrapped(Spot { site: 3, marked: false })
+    const b = localize(take b0, 9)
+    if b is Some(y) {
+        if y is .Wrapped(s) {
+            println("{s.site}")
+        }
+    }
+    const p = pair(6, true)
+    if p is Some(q) {
+        println("{q.0} {q.1}")
+    }
+    const c0 = Arm.Plain(3)
+    const c = localize(take c0, 0)
+    println("{c.is_none()}")
+}

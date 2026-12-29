@@ -1,0 +1,36 @@
+// `andlang og` lowers this into formal/theories/OgCopyTake.v: copies of
+// struct and enum places (a local, a list element, a pattern binding)
+// passed to `take` parameters and built into a variant, each read leaf by
+// leaf just before its node. The candidate and Rocq's validate10 accept
+// it.
+copy struct Span { lo: i64, hi: i64 }
+
+copy enum Proj { Field(i64), Index(i64, Span), Deref }
+
+fn copy_proj(p: Proj) -> Proj {
+    match p {
+        .Field(i) => Proj.Field(i),
+        .Index(e, s) => Proj.Index(e, s),
+        .Deref => Proj.Deref,
+    }
+}
+
+fn keep(take s: Span) -> i64 {
+    s.hi - s.lo
+}
+
+fn main() {
+    var spans = List[Span].new()
+    const s = Span { lo: 1, hi: 4 }
+    spans.push(s)
+    var w = keep(s)
+    const k = keep(spans[0])
+    w += k
+    const pi = Proj.Index(2, s)
+    const p = copy_proj(pi)
+    if p is .Index(_, t) {
+        const kt = keep(t)
+        w += kt
+    }
+    println("{w} {spans.len()}")
+}

@@ -1,0 +1,31 @@
+// `andlang og` lowers this into formal/theories/OgDeferWriteBad.v: as in
+// OgElementWriteBad, a failed guard moves `v`, and a deferred `v[0].b = 4`
+// runs when its block ends, which needs `v` to hold its list. The
+// candidate and Rocq's validate10 reject it at the unwind that runs the
+// deferred write; stage0 and the self-hosted compiler accept it (#217).
+copy struct Key { a: i64, b: i64 }
+
+fn consume(take xs: List[Key]) -> bool {
+    false
+}
+
+fn pick(k: i64) -> i64 {
+    var v = List[Key].new()
+    v.push(Key { a: 1, b: 2 })
+    match k {
+        1 if consume(take v) => 0,
+        _ => {
+            v[0].a = {
+                defer { v[0].b = 4 }
+                3
+            }
+            const x = v[0]
+            x.b
+        },
+    }
+}
+
+fn main() {
+    const n = pick(2)
+    println("{n}")
+}

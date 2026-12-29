@@ -1,0 +1,41 @@
+// spec: trait.decl
+// since: v0.07
+// stdout-file: supertrait_args.out
+// A bound gives its supertraits with its own arguments substituted.
+
+trait A[X] { fn a(self) -> X }
+trait B[X]: A[X] { fn b(self) -> X }
+trait C: B[i64] { fn c(self) -> i64 { self.a() + self.b() } }
+
+struct S {}
+impl A[i64] for S { fn a(self) -> i64 { 1 } }
+impl B[i64] for S { fn b(self) -> i64 { 2 } }
+impl C for S {}
+
+struct W[T] { t: T }
+impl[T: A[i64]] A[i64] for W[T] { fn a(self) -> i64 { self.t.a() + 1 } }
+impl[T: B[i64]] B[i64] for W[T] { fn b(self) -> i64 { self.t.b() + 1 } }
+
+fn need[T: A[i64]](t: T) -> i64 { t.a() + 10 }
+// The bound gives `a` with `i64` for the trait's `X`.
+fn both[T: B[i64]](t: T) -> i64 { t.a() + t.b() }
+fn passed[T: B[i64]](t: T) -> i64 { need(t) + t.b() }
+
+trait Source: A[Self.Item] {
+    type Item
+    fn source(self) -> Self.Item
+}
+impl Source for S {
+    type Item = i64
+    fn source(self) -> i64 { 6 }
+}
+fn first[T: Source](t: T) -> T.Item { t.a() }
+
+fn main() {
+    const s = S {}
+    println("{s.c()}")
+    println("{passed(s)}")
+    const w = W { t: S {} }
+    println("{both(w)}")
+    println("{first(s)}")
+}

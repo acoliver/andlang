@@ -118,6 +118,30 @@ pub enum CallArg {
     MutView(Id[Expr], Place, Span),
 }
 
+/// A shared `for` over a place through library iteration (check_proto):
+/// the loop's block `block`, whose iterator local `iter` is set by
+/// `init`, a call of `init_fn` on `source`, and whose loop `id` matches
+/// `next`, a call of `next_fn`, binding `item` and running `body`, whose
+/// first statement `binds`, if any, destructures `item`. The functions
+/// are as checked (a generic one before its instance is chosen).
+pub struct ProtocolFor {
+    pub block: Id[Expr]
+    pub iter: u32
+    pub id: u32
+    pub init: Id[Expr]
+    pub init_fn: u32
+    pub next: Id[Expr]
+    pub next_fn: u32
+    pub item: u32
+    pub binds: Id[Expr]?
+    pub body: Id[Block]
+    /// None where a consuming loop's source is computed (the argument of
+    /// `init`), not a place.
+    pub source: Place?
+    /// Whether the iterator takes ownership of `source` (`for x in take xs`).
+    pub consuming: bool
+}
+
 /// What a `for` loop iterates over without the iteration protocol.
 pub enum IterSrc {
     /// The elements of an array or slice place (`mut`; the source span,
@@ -174,6 +198,45 @@ pub enum Stmt {
 
 /// Which kind of contract check failed, and so whose bug it is.
 pub copy enum ContractSide { Precondition, Postcondition, InvariantOnEntry, InvariantOnExit }
+
+/// The kinds of contract clause. A `requires(safety)` clause is a
+/// `requires` clause checked at another level.
+pub copy enum ClauseKind { Requires, Ensures, Invariant }
+
+impl ClauseKind {
+    pub fn name(self) -> str {
+        match self {
+            .Requires => "requires",
+            .Ensures => "ensures",
+            .Invariant => "invariant",
+        }
+    }
+}
+
+/// A check of a contract clause in a body: its `ContractFail`
+/// expression, and which clause it checks. The clause is named by the
+/// function that declares it (`owner`: the trait's method for an
+/// inherited clause, the hidden method for an invariant), its kind, and
+/// its position among that function's clauses of the kind. `file` is the
+/// source file the clause is written in, which the failure's span is a
+/// position in: it is not the checking body's file when a method in one
+/// module checks an invariant declared in another.
+pub copy struct ClauseCheck {
+    /// Half-open range of expression origins, including hoisted `old`
+    /// snapshots and the generated tests around the clause.
+    pub first_expr: usize
+    pub end_expr: usize
+    /// The exact checked condition expression, before the generated gate
+    /// and failure branch. Lowering may use this identity, never source text.
+    pub condition: Id[Expr]
+    /// The local the checker bound to the body result, even when unread.
+    pub result: u32?
+    pub fail: Id[Expr]
+    pub owner: u32
+    pub kind: ClauseKind
+    pub index: u32
+    pub file: u32
+}
 
 pub enum ExprKind {
     Int(Wide),
@@ -264,4 +327,6 @@ pub struct Expr {
     pub kind: ExprKind
     pub ty: Ty
     pub span: Span
+    /// Original checked expression index, before flow adds Temp nodes.
+    pub origin: usize
 }

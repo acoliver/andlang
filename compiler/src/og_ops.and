@@ -1,0 +1,129 @@
+// Scalar operators in the ownership graph lowering (og_lower): a call of
+// a stand-in on the operands' integer leaves, each place lent and each
+// other value owned, and whether an operand is pure (`&&` and `||`).
+import self.ir.{Expr}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.core_place.{place_in}
+import self.og_graph.{Tree, Expression, Argument, Descriptor, Access, Passing, Returns, Place as GPlace}
+import self.og_facts.{clone_access}
+import self.og_frozen.{view_read}
+import self.og_lower.{Fn, Pre, expr, lend, stand_in}
+import self.og_views.{fresh, str_lend}
+
+/// A call of a stand-in for an operator on scalar leaves (integers,
+/// `bool`, floats, characters and text): the arguments `first`, then the
+/// operands, a place lent and any other value owned.
+pub fn operator(g: Globals, src: Sources, mut f: Fn, b: Body, operands: List[Id[Expr]], take first: List[Argument]) -> Result[Expression, String] {
+    var args = take first
+    var lowered = List[Argument].new()
+    f.nest += 1
+    for e in operands {
+        lowered.push(operand(g, src, mut f, b, e)?)
+    }
+    f.nest -= 1
+    if lend_after_call(lowered[..]) {
+        // The machine would reserve the later lend before the call runs.
+        // At a node's top, compute each call into a temporary instead,
+        // under the operands lent before it (og_views.flush).
+        if f.nest != 0 {
+            return Err("a lent argument after a nested call".to_string())
+        }
+        var lends = List[Access].new()
+        for a in args {
+            if a is .Lend(acc) {
+                lends.push(clone_access(acc))
+            }
+        }
+        while !lowered.is_empty() {
+            var a = lowered.remove(0)
+            match take a {
+                .TakeExpr(value) => {
+                    for acc in lends {
+                        f.pre.push(Pre.Hold(clone_access(acc)))
+                    }
+                    lends = List.new()
+                    const slot = fresh(mut f, Tree.Int(()))
+                    f.pre.push(Pre.Compute(slot, value))
+                    args.push(Argument.Lend(Access.Owner(GPlace { slot, path: List.new() })))
+                },
+                .Lend(acc) => {
+                    lends.push(clone_access(acc))
+                    args.push(Argument.Lend(acc))
+                },
+                other => args.push(take other),
+            }
+        }
+    } else {
+        while !lowered.is_empty() {
+            args.push(lowered.remove(0))
+        }
+    }
+    var params = List[(Passing, Tree[()])].new()
+    for a in args {
+        params.push((if a is .Lend(_) { Passing.ByBorrow } else { Passing.ByTake }, Tree.Int(())))
+    }
+    const k = stand_in(mut f, Descriptor { params, returns: Returns.Owned(Tree.Int(())), locals: List.new() })
+    Ok(Expression.Call(k, args))
+}
+
+fn lend_after_call(args: [Argument]) -> bool {
+    var called = false
+    for a in args {
+        if a is .Lend(_) && called {
+            return true
+        }
+        called = called || a is .TakeExpr(_)
+    }
+    false
+}
+
+/// An operand of a scalar operator: a place is lent, so a read of an
+/// uninitialized place is caught; a literal or a computed value is owned.
+fn operand(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr]) -> Result[Argument, String] {
+    ref x = b.exprs.get(e)
+    // A comparison reads its text operands: a `str` is lent as a view of
+    // what it views, a `String`, `char` or float place, each a leaf, is
+    // lent itself, and a `char` or float literal is a copy scalar.
+    if x.ty is .Str {
+        return str_lend(g, src, mut f, b, e)
+    }
+    if x.ty is .String || x.ty is .Char || x.ty is .Float(_) {
+        return match place_in(b, e) {
+            Some(p) => lend(g, src, mut f, b, p),
+            None if x.kind is .Char(_) || x.kind is .Float(_) => Ok(Argument.TakeLiteral(Tree.Int(0))),
+            None => Err("an operator on a computed value that is not an integer".to_string()),
+        }
+    }
+    if !(x.ty is .Int(_) || x.ty is .Bool) {
+        return Err("an operator on a value that is not an integer".to_string())
+    }
+    match x.kind {
+        .Local(_) | .Field(_, _) | .Index(_, _) => match place_in(b, e) {
+            Some(p) => lend(g, src, mut f, b, p),
+            None => Ok(Argument.TakeExpr(view_read(g, src, mut f, b, e)?)),
+        },
+        .Int(_) | .Bool(_) => match expr(g, src, mut f, b, e, true)? {
+            .Atom(.Lit(v)) => Ok(Argument.TakeLiteral(v)),
+            _ => Err("a literal".to_string()),
+        },
+        _ => Ok(Argument.TakeExpr(expr(g, src, mut f, b, e, true)?)),
+    }
+}
+
+/// Whether `e` is built only from literals, reads and operators, so
+/// evaluating it whether or not `&&` or `||` would leaves the ownership
+/// facts as they were. The graph may then reject a read the source would
+/// skip, never accept more.
+pub fn pure(b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Int(_) | .Bool(_) | .Local(_) => true,
+        // A field or element of a call's view (og_frozen.view_read) runs
+        // the call: only a place is read without effects.
+        .Field(_, _) | .Index(_, _) => place_in(b, e) is Some(_),
+        .Unary(op, x) => !(op is .Deref) && pure(b, x),
+        .Binary(_, l, r) => pure(b, l) && pure(b, r),
+        _ => false,
+    }
+}

@@ -1,0 +1,23 @@
+// `andlang og` lowers this into formal/theories/OgAssignBuiltBad.v: `e` is
+// given a new value while the arm's binding `c` still views the `String`
+// in its old one, which is then freed. stage0 accepts it (#217) and prints
+// freed memory; the self-hosted compiler (E0603), the candidate and
+// Rocq's validate10 reject it.
+enum Tag { Named(String), Empty }
+
+struct Entry { tag: Tag, count: i64 }
+
+fn main() {
+    var t = "a".to_string()
+    t.push_str("b")
+    const k = 2
+    var e = Entry { tag: Tag.Named(t), count: 1 }
+    match e.tag {
+        .Named(c) => {
+            e = Entry { tag: Tag.Empty, count: k }
+            println("{c}")
+        },
+        .Empty => {},
+    }
+    println("{e.count}")
+}

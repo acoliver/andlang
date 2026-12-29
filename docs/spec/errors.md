@@ -23,6 +23,7 @@ error. Ranges are described in [`../design/tooling.md`](../design/tooling.md).
 | E0201 | Assignment used as an expression | [stmt.assign] |
 | E0203 | Unexpected token | [gram] |
 | E0202 | Chained comparison | [gram.expr] |
+| E0204 | Generic call parsed on a non-generic value; parenthesize intended comparisons (v0.2) | [gram.ambiguity] |
 | E0301 | Duplicate item name | [items.scope] |
 | E0302 | Public item exposes a less-visible type | [items.vis] |
 | E0303 | Conflicting imported name | [mod.import] |
@@ -58,7 +59,7 @@ error. Ranges are described in [`../design/tooling.md`](../design/tooling.md).
 | E0510 | Use of a possibly uninitialized binding | [own.init] |
 | E0511 | Missing field in struct literal | [own.init] |
 | E0520 | `const ... else` block does not diverge | [stmt.bind] |
-| E0530 | Move out of a borrowed place or index | [own.move], [expr.index] |
+| E0530 | Move out of a borrowed place or index, or in a `match` guard of a value declared outside it | [own.move], [expr.index] |
 | E0531 | `var` binding of a non-copy value from a borrowed place | [pat.bind] |
 | E0532 | Partial move out of a type that implements `Drop` | [own.move] |
 | E0601 | Exclusive borrow while other borrows are live | [own.excl] |
@@ -80,6 +81,8 @@ error. Ranges are described in [`../design/tooling.md`](../design/tooling.md).
 | E0713 | Orphan impl | [trait.impl] |
 | E0714 | Overlapping impls | [trait.impl] |
 | E0715 | Trait cannot be derived for this type (a field does not implement it, or an enum's first variant has a payload for `Default`) | [trait.derive] |
+| E0716 | Impl method signature differs from its trait declaration | [trait.impl] |
+| E0717 | Trait is its own supertrait | [trait.decl] |
 | E0720 | Ambiguous method from multiple traits | [expr.method] |
 | E0801 | Non-exhaustive match | [expr.match] |
 | E0802 | Refutable pattern where irrefutable is required | [pat.refute] |
@@ -122,6 +125,6 @@ error. Ranges are described in [`../design/tooling.md`](../design/tooling.md).
 | E1101 | Effectful operation in a `pure fn` or a contract | [contract.pure] |
 | E1102 | `pub unsafe fn` in `std` without `requires(safety)` or `@safety_doc_only` (W1102 outside `std`) | [contract.safety] |
 | E1103 | `requires(safety)` on a function that is not `unsafe` | [contract.safety] |
-| E1104 | `impl` strengthens a trait method's `requires` or weakens its `ensures` | [contract.interface] |
+| E1104 | `impl` has a `requires` clause that the trait method does not have | [contract.interface] |
 | E1105 | `result` used outside `ensures`, or `old` used outside `ensures` | [contract.syntax] |
 | E1106 | `invariant` refers to something other than the type's fields and `pure` functions | [contract.meaning] |

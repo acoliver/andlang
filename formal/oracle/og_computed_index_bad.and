@@ -1,0 +1,11 @@
+// `andlang og` lowers this into formal/theories/OgComputedIndexBad.v: `w`
+// views an element at a computed index, and `names.clear()` runs before it
+// is printed. The candidate and Rocq's validate10 reject the clear.
+fn main() {
+    var names = List[String].new()
+    names.push("a".to_string())
+    const k: i64 = 1
+    const w = names[k as! usize - 1].as_str()
+    names.clear()
+    println(w)
+}

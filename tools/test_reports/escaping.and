@@ -1,0 +1,5 @@
+@test
+fn escaping() {
+    println("<&>\"\t\\\u{1}")
+    assert(false)
+}

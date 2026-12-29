@@ -1,0 +1,261 @@
+// Closures in the ownership graph lowering (og_lower). A closure borrows
+// what it captures from its definition to its last use, so each capture
+// is a name (GraphNames): shared for a read capture, exclusive (a
+// writer) for a `mut` one, anchored at the captured local. The closure
+// local ends its names after its last use (og_live), so another access to
+// a captured place while the closure is live meets the name.
+//
+// A call is lowered inline, in the caller's frame: a closure cannot
+// escape, and its body reaches only its captures, its parameters and its
+// own locals, which are locals of the enclosing body. Each argument is
+// lent to the call by a shared child loan of its place, taken while the
+// closure still holds its captures, for the call's duration; the
+// parameter holds a copy of the leaf. The writers are then released for
+// the body, which accesses the captures directly, and taken again after
+// it. The caller's own write of the result would run while the writers
+// are released, so a call's value may only go to a fresh local or be
+// dropped. A closure value used other than by calling it, a `return` in
+// a body, and a function whose parameters are borrowed (a child loan
+// would shift their indices) are refused. Moves stay with the separate
+// move checker, which gate 3 keeps.
+import self.ir.{Expr, CallArg, Block, Place, Root}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.core_place.{place_in}
+import self.finish_body.{children}
+import self.og_graph.{Tree, Atom, Expression, Sink, Node, Job, Access, Mode, Boundary, Place as GPlace}
+import self.og_types.{access}
+import self.og_facts.{clone_access}
+import self.og_live.{is_name}
+import self.og_frozen.{faccess}
+import self.og_lower.{Fn, Clo, lends_params}
+import self.og_values.{literal_value}
+import self.og_views.{bare}
+import self.og_flow.{Dest, deliver}
+
+/// Whether closure local `c` is called somewhere in the body.
+fn called(b: Body, c: u32) -> bool {
+    for (_, x) in b.exprs {
+        if x.kind is .CallValue(callee, _) {
+            ref cx = b.exprs.get(callee)
+            if cx.kind is .Local(u) && u == c {
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// `const c = closure`: one name per capture.
+pub fn closure_def(g: Globals, src: Sources, mut f: Fn, b: Body, c: u32, e: Id[Expr], mut code: List[Node]) -> Result[(), String] {
+    ref x = b.exprs.get(e)
+    var params = List[u32].new()
+    var caps = List[(u32, bool)].new()
+    const body = match x.kind {
+        .Closure(ps, body, cs, _, _) => {
+            for p in ps {
+                params.push(p)
+            }
+            for c in cs {
+                caps.push(c)
+            }
+            body
+        },
+        _ => return Err("a closure value from this kind of expression".to_string()),
+    }
+    if returns(b, body) {
+        return Err("a `return` in a closure".to_string())
+    }
+    // Its body is lowered where it is called; the source checks it where
+    // it is defined.
+    if !called(b, c) {
+        return Err("a closure that is never called".to_string())
+    }
+    for p in params {
+        ref l = b.locals[p as usize]
+        if !(l.kind is .Param(.Borrow)) || !(l.ty is .Int(_) || l.ty is .Bool || l.ty is .String) {
+            return Err("a closure parameter that is not a borrowed integer, `bool` or `String`".to_string())
+        }
+    }
+    var names = List[(u32, bool, usize)].new()
+    for cap in caps {
+        const (u, exclusive) = cap
+        ref l = b.locals[u as usize]
+        if is_name(b, u) || l.pattern || l.ty is .Fn(_) {
+            return Err("a closure capturing a view or a closure".to_string())
+        }
+        const anchor = owner(g, src, f, b, u)?
+        const n = f.next_name
+        f.next_name += 1
+        const job = if exclusive { Job.WatchMut(n, anchor, List.new()) } else { Job.Watch(n, anchor, List.new()) }
+        const next = code.len() + 1
+        code.push(Node.Perform(job, next))
+        names.push((u, exclusive, n))
+    }
+    f.closures.push(Clo { local: c, caps: names, params, body })
+    Ok(())
+}
+
+/// The owner place of local `u`, which must not be a borrowed parameter.
+fn owner(g: Globals, src: Sources, f: Fn, b: Body, u: u32) -> Result[GPlace, String] {
+    var p = Place { root: Root.Local(u), path: List.new() }
+    var (a, _) = faccess(g, src, f, b, p)?
+    match take a {
+        .Owner(gp) => Ok(gp),
+        .Via(_, _) => Err("a closure capturing a borrowed parameter".to_string()),
+    }
+}
+
+/// Whether `e` contains a `return`.
+fn returns(b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    if x.kind is .Return(_) {
+        return true
+    }
+    var kids = List[Id[Expr]].new()
+    var blocks = List[Id[Block]].new()
+    children(x.kind, mut kids, mut blocks)
+    for k in kids {
+        if returns(b, k) {
+            return true
+        }
+    }
+    for bl in blocks {
+        ref blk = b.blocks.get(bl)
+        for st in blk.stmts {
+            var es = List[Id[Expr]].new()
+            match st {
+                .Let(_, init) => if init is Some(i) { es.push(i) },
+                .Assign(_, v) | .CompoundAssign(_, _, v, _) | .Expr(v) => es.push(v),
+                _ => {},
+            }
+            for v in es {
+                if returns(b, v) {
+                    return true
+                }
+            }
+        }
+        if blk.tail is Some(t) {
+            if returns(b, t) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// The names that end closure local `u`: (name, exclusive).
+pub fn closure_names(f: Fn, u: u32) -> List[(usize, bool)]? {
+    var i = f.closures.len()
+    while i > 0 {
+        i -= 1
+        if f.closures[i].local == u {
+            var out = List[(usize, bool)].new()
+            for cap in f.closures[i].caps {
+                out.push((cap.2, cap.1))
+            }
+            return Some(out)
+        }
+    }
+    None
+}
+
+/// A call of closure `callee` with `args`, its value delivered to `d`.
+pub fn call_closure(g: Globals, src: Sources, mut f: Fn, b: Body, callee: Id[Expr], args: List[CallArg], take d: Dest, mut code: List[Node]) -> Result[(), String] {
+    ref cx = b.exprs.get(callee)
+    const u = match cx.kind {
+        .Local(u) => u,
+        _ => return Err("a call of a computed closure".to_string()),
+    }
+    // The latest definition: a nested closure is defined again at each
+    // inline expansion of its enclosing body.
+    var k = f.closures.len()
+    for i in 0..f.closures.len() {
+        if f.closures[i].local == u {
+            k = i
+        }
+    }
+    if k == f.closures.len() {
+        return Err("a call of a closure value not defined here".to_string())
+    }
+    if lends_params(g, f) {
+        return Err("a closure call in a function with borrowed parameters".to_string())
+    }
+    match d {
+        .Drop | .Store(_, true) => {},
+        _ => return Err("a closure call whose value is stored to an existing place or a view".to_string()),
+    }
+    bare(mut f, mut code)?
+    const held = lend_arguments(g, src, mut f, b, k, args, mut code)?
+    var writers = List[(usize, GPlace)].new()
+    for cap in f.closures[k].caps {
+        if cap.1 {
+            const next = code.len() + 1
+            code.push(Node.Perform(Job.LastMut(cap.2), next))
+            writers.push((cap.2, owner(g, src, f, b, cap.0)?))
+        }
+    }
+    const first = code.len() + 1
+    code.push(Node.Open(Boundary.Block, first))
+    store_params(mut f, k, mut code)
+    const body = f.closures[k].body
+    // Its cleanup after the body, and the caller's code, would not be
+    // reached.
+    if deliver(g, src, mut f, b, take d, body, mut code)? {
+        return Err("a closure whose body never completes".to_string())
+    }
+    const at = code.len()
+    code.push(Node.FallTo(at + 1))
+    for _ in 0..held {
+        const end = code.len()
+        code.push(Node.EndChild(end + 1))
+        code.push(Node.FallTo(end + 2))
+    }
+    while !writers.is_empty() {
+        const (n, anchor) = writers.remove(0)
+        const next = code.len() + 1
+        code.push(Node.Perform(Job.WatchMut(n, anchor, List.new()), next))
+    }
+    Ok(())
+}
+
+/// Lends each argument by a shared child loan of its place, and records
+/// the value each parameter takes (in `f.pending`). The number of loans.
+fn lend_arguments(g: Globals, src: Sources, mut f: Fn, b: Body, k: usize, args: List[CallArg], mut code: List[Node]) -> Result[usize, String] {
+    ref params = f.closures[k].params
+    if params.len() != args.len() {
+        return Err("a closure call with a different number of arguments".to_string())
+    }
+    var held = 0
+    var values = List[Expression].new()
+    for a in args {
+        const e = match a {
+            .Borrow(e) => e,
+            _ => return Err("a closure argument that is not borrowed".to_string()),
+        }
+        if place_in(b, e) is Some(p) {
+            const (acc, _) = faccess(g, src, f, b, p)?
+            const next = code.len() + 1
+            code.push(Node.Borrow(Mode.Shared, clone_access(acc), next))
+            held += 1
+            values.push(Expression.Atom(Atom.CopyInt(acc)))
+        } else {
+            match literal_value(g, src, b, e)? {
+                Some(v) => values.push(Expression.Atom(Atom.Lit(v))),
+                None => return Err("a closure argument that is computed".to_string()),
+            }
+        }
+    }
+    f.pending = values
+    Ok(held)
+}
+
+/// Declares and stores each parameter of closure `k` from `f.pending`.
+fn store_params(mut f: Fn, k: usize, mut code: List[Node]) {
+    for i in 0..f.closures[k].params.len() {
+        const slot = f.closures[k].params[i] as usize
+        const at = code.len()
+        code.push(Node.Declare(slot, at + 1))
+        code.push(Node.Eval(f.pending.remove(0), Sink.Store(Access.Owner(GPlace { slot, path: List.new() }), at + 2)))
+    }
+}

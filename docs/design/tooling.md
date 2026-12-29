@@ -17,12 +17,20 @@ they are designed as carefully as the language.
 | `andlang ir FILE` | Print the typed IR the checker produces, before ownership analysis (for comparing checkers) | v0.1 |
 | `andlang types FILE` | Print the struct and enum tables as the checker resolves them, before impls and signatures (the first slice of the checker comparison) | v0.1 |
 | `andlang decls FILE` | Print the IR of the declarations only: type tables and function signatures, without bodies (the second slice of the checker comparison) | v0.1 |
-| `andlang fmt [--check] FILE...` | Canonical formatter, no options; `--check` lists the files that would change (status 1). In the self-hosted compiler only | v0.2 |
+| `andlang fmt [--check] FILE...` | Apply the canonical style or report which files would change | v0.2 |
+| `andlang fmt --to-angle` | Preview [v0.2 generics](angle-package-preview.md) on files or package sources | v0.2 |
+| `andlang interp FILE` | Execute Core, run contracts and [observe calls](observed-calls.md) | v0.2 |
+| `andlang test --interp FILE` | Run tests with the interpreter | v0.2 |
+| `andlang facts FILE` | Report [declarations and types](#checked-program-facts) | v0.2 |
+| `andlang verify` | [Planned static verification](../roadmap/formal-plan.md) of user programs | v0.5 safety preview, v0.7 stable subset |
+| `andlang emit-c --units FILE -o DIR` | Write the C as `build` compiles it, and how it compiles and links it, for another build driver. `DIR` holds `version` (`1`), `common.h`, the units listed in link order in `units`, `cflags` (the C compiler arguments for this profile and contract level, before `-c UNIT -o OBJECT`), `ldflags` (the arguments after the objects: `-l` for each `@link` library, then `-lm`) and `libraries`, one entry per line. A program built as one unit has an empty `common.h` and one unit, which is the C `emit-c` prints. `DIR` must not exist or must be empty; it is written as a new directory and renamed into place. With `--test` the units are the program `andlang test` builds, which lists its `@test` functions when run without arguments and runs one when given its name. In the self-hosted compiler only ([#29](https://github.com/acoliver/andlang/issues/29)) | v0.2 |
 | `andlang doc` | Generate docs from `///` comments | after v0.1 |
-| `andlang explain E0412` | Long-form explanation of an error code | v0.09 |
+| `andlang explain E0412` | Long-form explanation of an error code in stage0 | v0.09 |
 | `andlang explain --costs FILE` | Show allocations, refcount operations, copies and dynamic dispatch per function | after v0.1 |
-| `andlang lsp` | Language server | after v0.1 |
-| `andlang mcp` | MCP server: check, build, test, explain, docs lookup | after v0.1 |
+| `andlang mcp` | Proposed MCP server for compiler commands and documentation | after the v0.2 gates |
+
+The compiler supplies [editor data](#editor-support). An LSP server
+can consume it separately.
 
 ## Diagnostics
 
@@ -61,10 +69,55 @@ specification. It exits 2 for a code that is not in the index.
 `andlang test FILE [-- FILTER]` prints `running N tests`, one
 `test NAME ... ok` or `... FAILED` line per selected test, the output of
 each failed test, and `test result: ok. P passed; F failed; S filtered out`.
-It exits 0 if every selected test passed and 1 otherwise.
+It exits 0 if every selected test passed and 1 otherwise. On a library
+package ([pkg.manifest]) it runs the tests of `src/lib.and`. The tests are
+those of the package named: its dependencies are compiled as `build`
+compiles them, without their `@test` functions and `@cfg(test)` items
+([items.test]). A `FILTER` that
+matches no test is an error (D029): it prints ``error: no test matches
+`FILTER` `` on stderr and nothing on stdout, and exits 1, so a misspelled
+name cannot pass by running nothing. With no filter, a program with no
+tests prints `running 0 tests` and exits 0.
+
+The self-hosted compiler also accepts `andlang test --interp FILE [-- FILTER]`.
+It runs the same generated harness with the interpreter, in a separate
+process per selected test, without invoking a C compiler. `--release`
+and `--contracts` apply to the test program. An unsupported operation
+stops the run with status 3 and names the test and the refusal, rather
+than counting it as a test failure or an expected panic.
+
+The self-hosted `test` command also accepts `--test-format=json` or
+`--test-format=junit` with either runner. The existing `--format=json`
+alias for `--error-format=json` continues to select diagnostics on stderr.
+With no report option the transcript is unchanged.
+
+- JSON emits one object per line with `version` 1. A `test` record has
+  `name` and boolean `passed`. Failures include `reason`, `stdout` and
+  `stderr`. The final `summary` record has integer `passed`, `failed` and
+  `filtered_out`. The discriminator is `type`.
+- JUnit emits one XML `testsuite` with counts for selected cases only.
+  Each failing `testcase` includes a `failure` with its reason and captured
+  output. XML 1.0 forbidden characters become U+FFFD.
+
+A machine report is written to stdout only after all selected tests
+finish. A failed test still produces a report and exit 1. A filter miss
+or interpreter refusal has no machine report and keeps its usual status.
+Run `./andlang3 run tools/test_reports/check.and -- ./andlang3` to exercise
+both runners. Inspired by [Albite's test reporting](https://github.com/albite-lang/albite/blob/01d1024/CHANGELOG.md)
+from Spinning Cat Studios.
+
+The self-hosted `andlang interp --model=libc.abs.i32 FILE` assumes that
+eligible direct calls resolve to ISO C `abs` with a 32-bit `int`.
+`andlang core --model=libc.abs.i32 FILE` shows the named operation.
+This [conditional model](executable-core.md) does not invoke the host
+symbol. Omit the option to retain the default named refusal. Unknown or
+duplicate models, other commands, `--test` and observation options are
+usage errors (status 2) when selecting a model.
 
 `andlang check FILE` runs the same front end as `emit-c`, including flow
 and borrow checks, but does not emit C, invoke `CC`, or touch the build cache.
+A library package ([pkg.manifest]) is checked from `src/lib.and` and needs
+no `main`; `check` and `test` are the commands that take one.
 `--syntax-only` stops after lexing and parsing the user file. `check` writes
 nothing to stdout; it exits 0 on success (including warnings), 1 on a
 compiler or I/O error, and 2 for invalid CLI usage.
@@ -80,6 +133,22 @@ if there are no diagnostics. Version 1 fields:
 | `message`, `help` | Message text and optional advisory text (`null` when absent); help is not an edit |
 | `path` | Display path, not canonicalized; library diagnostics use their `std/…` path |
 | `span` | `start` and `end` are zero-based UTF-8 byte offsets in a half-open range (after any stripped BOM); `line` and `column` locate its start, one-based with Unicode scalar columns. For invalid UTF-8 the range points to the first invalid byte. Driver errors with no source location use `null`. |
+
+The self-hosted compiler accepts the same two options. On the 922
+programs in `tests/compile_fail` and `tests/check` that apply to both
+compilers, the exit statuses and all 1,909 JSON diagnostic lines match
+stage0 byte for byte, including `help`, `borrow`, `related` and `fixes`.
+`stage0/tests/module_parity.rs` compares the complete output and pins
+both counts. It also checks a missing file (a driver error with a null
+span) and a successful check with no diagnostics.
+
+The fixture comparison does not cover every diagnostic. Nine of
+stage0's advice texts are not in the self-hosted compiler. Seven belong to diagnostics it does not report yet; probes of
+five of them (an unknown method of `str` or of a float, a float method
+on an untyped literal, `*` of a value that is not a pointer, a pointer
+converted with `as` to a number) stop with "not yet ported", status 3.
+Two belong to rules v0.2 replaced: a loop body or an `if` block that
+ends in a value is accepted since D024.
 
 Live-borrow conflicts can add a `borrow` object. It contains the spec
 `rule` (`own.excl`), `operation` (`move`, `assign`, or `mutable_argument`),
@@ -218,6 +287,11 @@ and borrow conflicts (where the borrow is created and used later), and the
 machine-applicable fix for `let` (E0108: `const`, or `var` for `let mut`).
 `andlang check --fix FILE` applies the machine-applicable fixes to `FILE`,
 reports how many, and exits as the check did; run it again to confirm.
+For a standalone file, the self-hosted compiler applies `let` fixes in
+short, JSON and human modes (the default and explicit human formats).
+The application count is a plain-text notice after the diagnostics,
+even in JSON mode. An interpolation edit requires an exact location;
+a multi-line string does not supply one.
 Usage errors and a `run` program's own stderr are outside this
 format; use `check` for a compiler-only stream. `--timings` cannot be
 combined with JSON. The default human format and `--error-format=short`
@@ -225,10 +299,10 @@ are unchanged.
 
 ## The formatter (`andlang fmt`)
 
-`andlang fmt` rewrites files into the canonical style. There are no options:
-one style keeps diffs small and gives models one form to learn. The design
-follows `gofmt` rather than `rustfmt`: it keeps the author's line breaks and
-fixes everything else.
+`andlang fmt` uses one fixed style and preserves the author's line breaks.
+`--check` reports needed edits. `--language-version=v0.2` selects angle
+generics. The [conversion preview](angle-package-preview.md) writes to
+stdout and leaves source files unchanged.
 
 **Why keep line breaks.** In Andlang a line break can end a statement
 ([lex.semi]), so line breaks are syntax, not layout. A formatter that
@@ -318,7 +392,91 @@ fixtures name the lines of their errors.
   model output can be constrained to the grammar.
 - Language freeze discipline: after 1.0, changes only through editions.
 
+## Checked program facts
+
+The self-hosted compiler provides `andlang facts FILE` for a standalone
+source, a program package or a library package (which, as for `check`,
+needs no `main`). Add `--test` to configure the sources as `check --test`
+does: the root package's `@test` functions are loaded and listed (and its
+`main`, replaced by the generated test harness, is not). Add `--at BYTE`
+to ask about one position. It defaults
+to the entry file; `--source LABEL` selects a loaded user module by the
+`source` label in the output. For example, for a package with an imported
+`util` module:
+
+```sh
+andlang facts --error-format=json .
+andlang facts --error-format=json --source u0:util --at 36 .
+```
+
+The command uses the same type, move and borrow checks as `check`,
+including the choice of configuration with `--release`. It does not run
+the program. Diagnostics go to stderr. On failure stdout is empty; an
+invalid query is a usage error (exit 2). `--error-format` controls only
+diagnostics. This command is not implemented in the Rust bootstrap.
+
+On success stdout is one JSON object followed by a newline. Version 1:
+
+- `version`: the integer `1`.
+- `definitions`: an array of records with `source`, `path`, `package`,
+  `kind`, `name`, `span` and `type`. `source` identifies a module within
+  this invocation; `path` is its diagnostic display path; `package` is the
+  name of the package the module belongs to (from its `andlang.toml`, or a
+  standalone file's stem), so that a label such as `u1:lib` maps to a
+  dependency's directory. Every declaration of every user module is listed,
+  whether or not the program uses it, and dependencies' modules too. The span covers the
+  name token, including a raw identifier's `r#` prefix; `name` omits the
+  prefix. Generic definitions appear once, not per instantiation.
+- `kind`: `fn`, `method`, `struct`, `enum`, `variant`, `field`, `const`,
+  `static`, `trait`, `alias`, `type_parameter`, `associated_type`,
+  `parameter`, `local` or `pattern`. These are source declarations and
+  named bindings in the checked program, not imports, implicit temporaries,
+  generated implementations or standard-library declarations.
+- `type`: a display string from the checker, not an identity or a type
+  grammar. It is `null` without a known type, including for type aliases,
+  traits and generic parameter declarations.
+- `query`: `null` without `--at`; otherwise an object with `source`,
+  `path`, `offset`, `type` and `span`. The smallest enclosing definition
+  name or retained function-body expression wins. Equal widths keep the
+  first candidate visited (declarations before expressions in a body).
+  No match gives `null` for both `type` and `span`. This is not a token
+  index: not every syntactic position, such as an assignment target, has
+  its own retained expression.
+
+`BYTE`, `offset` and each `span`'s `start` and `end` are zero-based UTF-8
+byte offsets after removing any leading BOM. Spans exclude `end`. Supply
+`BYTE` in decimal on a character boundary, at most the file length. End
+of file is valid and matches nothing. Consumers should use the module
+label and span, not array indices, to identify a location.
+
 ## Editor support
 
-- LSP server and tree-sitter grammar cover VS Code, Neovim, Zed, Helix and
-  GitHub highlighting.
+Two layers, with different owners
+([#106](https://github.com/acoliver/andlang/issues/106)):
+
+- **The compiler provides the data**, as part of the pipeline: diagnostics
+  in the versioned JSON format, definition spans and the type at a
+  position for a checked program, the proof report vocabulary
+  ([formal plan](../roadmap/formal-plan.md), 2.7), and identities that
+  survive lowering. These are release deliverables, and the quality of a
+  failure report is part of them: it is what an agent revising code reads.
+- **Editor integration is allowed, not provided.** An LSP server, hover
+  and go-to-definition in an editor, and interactive proof guidance can be
+  built on those formats by anyone; none is a release gate.
+
+A tree-sitter grammar is still ours: it covers highlighting in VS Code,
+Neovim, Zed, Helix and GitHub, and constrained model output.
+
+## Where requirements come from
+
+Eliciting requirements and decomposing them from prose happen outside
+the compiler, and no tool for either is built here
+([#107](https://github.com/acoliver/andlang/issues/107)). What this
+repository offers that work is an interface: a requirement written as
+Andlang source, in the same logic as contracts, and the claim set that
+protects it ([formal plan](../roadmap/formal-plan.md), 2.1, 2.2 and
+2.6). Checking that the contracts, composed, imply a requirement is the
+compiler's and the proof checker's work. A process that hands over only
+`requires` and `ensures` clauses leaves that check with nothing
+independent to compare against. Requirement modules are designed and
+not yet implemented.

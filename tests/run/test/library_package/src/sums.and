@@ -1,0 +1,7 @@
+pub fn total(values: [i64]) -> i64 {
+    var sum: i64 = 0
+    for v in values {
+        sum += v
+    }
+    sum
+}

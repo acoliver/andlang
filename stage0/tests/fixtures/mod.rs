@@ -3,9 +3,12 @@
 //! harness (stage0) and the self-hosting tests (the self-hosted compiler).
 #![allow(dead_code)]
 
-use std::io::Write;
+pub mod compiler;
+
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Child, Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 /// The milestone in progress. Its fixtures run too: a fixture is committed
 /// with the feature it tests, so one that is "not yet due" would only go
@@ -49,6 +52,10 @@ pub struct Headers {
     pub since: Option<String>,
     /// The last milestone whose behaviour the fixture tests.
     pub until: Option<String>,
+    /// `// language-version:` beside `since`: the notation a fixture is
+    /// written in (`v0.1` `[]` or `v0.2` `<>`), forwarded to the compiler.
+    /// It does not affect eligibility, which `since`/`until` alone decide.
+    pub language_version: Option<String>,
     pub stdout: Option<Vec<u8>>,
     pub stderr: Option<Vec<u8>>,
     pub stderr_contains: Vec<String>,
@@ -92,10 +99,34 @@ pub fn unescape(s: &str) -> Vec<u8> {
     out
 }
 
+/// Whether the fixture is a library package ([pkg.manifest]): a package
+/// directory with no `src/main.and`. It has no program, so `run` and a
+/// plain `emit-c` do not apply to it; `check` and `test` do.
+pub fn library_package(path: &Path) -> bool {
+    path.is_dir() && !path.join("src/main.and").is_file()
+}
+
+/// `compiler emit-c FILE`, to be run in `dir`, for the program of the
+/// fixture `dir/FILE`: for a library package that is its test program
+/// (`--test`), the only one it has.
+pub fn emit_c(compiler: &Path, dir: &Path, file: &Path) -> Command {
+    let mut c = Command::new(compiler);
+    c.current_dir(dir).args(["emit-c", "--error-format=short"]).arg(file);
+    if library_package(&dir.join(file)) {
+        c.arg("--test");
+    }
+    c
+}
+
 pub fn headers(path: &Path) -> Result<Headers, String> {
     let entry;
+    // A package's headers are in its root module: `src/main.and`, or
+    // `src/lib.and` for a library package ([pkg.manifest]).
     let path = if path.is_dir() {
-        entry = path.join("src/main.and");
+        entry = match path.join("src/main.and").is_file() {
+            true => path.join("src/main.and"),
+            false => path.join("src/lib.and"),
+        };
         &entry
     } else {
         path
@@ -114,6 +145,7 @@ pub fn headers(path: &Path) -> Result<Headers, String> {
             "spec" => h.spec = value.split(',').map(|s| s.trim().to_string()).collect(),
             "since" => h.since = Some(value.trim().to_string()),
             "until" => h.until = Some(value.trim().to_string()),
+            "language-version" => h.language_version = Some(value.trim().to_string()),
             "profile" => {}
             "stdout" => h.stdout = Some(unescape(value)),
             "stdout-file" => {
@@ -196,8 +228,13 @@ pub fn check_diagnostics(
     expect_exit: i32,
 ) -> Result<(), String> {
     let command = if h.test_command { "test" } else { "check" };
-    let out =
-        compiler.args([command, "--error-format=short", &rel(path)]).output().map_err(|e| e.to_string())?;
+    let out = compiler
+        .arg(command)
+        .arg("--error-format=short")
+        .args(language_version_arg(h))
+        .arg(rel(path))
+        .output()
+        .map_err(|e| e.to_string())?;
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
     let got = diagnostics(&stderr);
     let mut problems = Vec::new();
@@ -237,9 +274,47 @@ pub fn check_run(compiler: Command, path: &Path, h: &Headers) -> Result<(), Stri
 
 /// Runs `compiler COMMAND FILE -- ARGS` on a run fixture with its stdin,
 /// as `andlang run` would be run on it.
-pub fn observe(mut compiler: Command, command: &str, path: &Path, h: &Headers) -> Result<Output, String> {
+pub fn observe(compiler: Command, command: &str, path: &Path, h: &Headers) -> Result<Output, String> {
+    start(compiler, command, path, h)?.wait_with_output().map_err(|e| e.to_string())
+}
+
+/// The `--language-version` argument for a fixture, if it declares one:
+/// nothing for untagged fixtures.
+fn language_version_arg(h: &Headers) -> Vec<String> {
+    h.language_version.as_ref().map(|v| vec![format!("--language-version={v}")]).unwrap_or_default()
+}
+
+/// Whether `path` is written in v0.2: its own `// language-version:`
+/// header, else the nearest enclosing `andlang.toml`'s
+/// `language-version` (a package's version, as the compiler reads it).
+/// The other harness reads `language_version` directly and needs no
+/// fallback: fmt fixtures are plain files whose header is their only
+/// source of version, but a corpus file may sit in a package.
+pub fn is_v02(path: &Path) -> bool {
+    if headers(path).is_ok_and(|h| h.language_version.as_deref() == Some("v0.2")) {
+        return true;
+    }
+    let mut dir = path.parent().map(Path::to_path_buf);
+    while let Some(d) = dir.take() {
+        let manifest = d.join("andlang.toml");
+        if manifest.is_file() {
+            return std::fs::read_to_string(&manifest)
+                .is_ok_and(|t| t.lines().any(|l| l.trim() == r#"language-version = "v0.2""#));
+        }
+        dir = d.parent().map(Path::to_path_buf);
+    }
+    false
+}
+
+/// Starts `compiler COMMAND FILE -- ARGS` on a run fixture and gives it
+/// its stdin.
+fn start(mut compiler: Command, command: &str, path: &Path, h: &Headers) -> Result<Child, String> {
     let mut child = compiler
-        .args([command, "--error-format=short", &rel(path), "--"])
+        .arg(command)
+        .arg("--error-format=short")
+        .args(language_version_arg(h))
+        .arg(rel(path))
+        .arg("--")
         .env_remove("ANDLANG_BACKTRACE")
         .args(&h.args)
         .stdin(Stdio::piped())
@@ -251,7 +326,93 @@ pub fn observe(mut compiler: Command, command: &str, path: &Path, h: &Headers) -
     let mut stdin = child.stdin.take().expect("piped stdin");
     stdin.write_all(&h.stdin).map_err(|e| e.to_string())?;
     drop(stdin);
-    child.wait_with_output().map_err(|e| e.to_string())
+    Ok(child)
+}
+
+/// What a tool prints about the host, trimmed, or a note that it could
+/// not be asked. `ps` and `uptime` are on every host the suite runs on.
+fn host_says(tool: &str, args: &[&str]) -> String {
+    match Command::new(tool).args(args).output() {
+        Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout).trim().to_string(),
+        _ => format!("(`{tool}` gave nothing)"),
+    }
+}
+
+/// What a run had used when the watchdog gave up on it. Whether it was
+/// short of processor time, or was not being given any, decides what to
+/// do about a fixture that is stopped on one host and finishes on another.
+pub fn gave_up(path: &Path, pid: u32, waited: Duration) -> String {
+    let used = host_says("ps", &["-o", "time=", "-p", &pid.to_string()]);
+    let cores = std::thread::available_parallelism().map_or(0, |n| n.get());
+    format!(
+        "{}: stopped after {:.1} s of wall time, having used {used} of processor time; {cores} processors; {}",
+        rel(path),
+        waited.as_secs_f64(),
+        host_says("uptime", &[])
+    )
+}
+
+/// What to say of a run that finished, if it took a third of the
+/// watchdog's limit or more: the margin a host leaves is then in every
+/// log, and a fixture drifting towards the limit is seen before it is
+/// stopped.
+pub fn near_limit(path: &Path, took: Duration, limit: Duration) -> Option<String> {
+    (took * 3 >= limit).then(|| {
+        format!(
+            "{}: finished after {:.1} s of wall time; it is stopped at {:.0} s",
+            rel(path),
+            took.as_secs_f64(),
+            limit.as_secs_f64()
+        )
+    })
+}
+
+/// As `observe`, with a watchdog: a run still going after `limit` is
+/// stopped and gives `None`. That is the harness giving up, not a result
+/// of the program.
+pub fn observe_within(
+    compiler: Command,
+    command: &str,
+    path: &Path,
+    h: &Headers,
+    limit: Duration,
+) -> Result<Option<Output>, String> {
+    let mut child = start(compiler, command, path, h)?;
+    // The streams are read as the program writes them, so a full pipe
+    // cannot stall it.
+    let stdout = drain(child.stdout.take().expect("piped stdout"));
+    let stderr = drain(child.stderr.take().expect("piped stderr"));
+    let started = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+            break Some(status);
+        }
+        if started.elapsed() >= limit {
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    // Not `eprintln!`: the test harness captures that, and shows it only
+    // if the test fails. A stop, or a run close to one, belongs in the log
+    // either way.
+    if status.is_none() {
+        let _ = writeln!(std::io::stderr(), "{}", gave_up(path, child.id(), started.elapsed()));
+        child.kill().map_err(|e| e.to_string())?;
+        child.wait().map_err(|e| e.to_string())?;
+    } else if let Some(said) = near_limit(path, started.elapsed(), limit) {
+        let _ = writeln!(std::io::stderr(), "{said}");
+    }
+    let stdout = stdout.join().expect("the stdout reader").map_err(|e| e.to_string())?;
+    let stderr = stderr.join().expect("the stderr reader").map_err(|e| e.to_string())?;
+    Ok(status.map(|status| Output { status, stdout, stderr }))
+}
+
+/// Reads a stream to its end on another thread.
+fn drain(mut stream: impl Read + Send + 'static) -> std::thread::JoinHandle<std::io::Result<Vec<u8>>> {
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        stream.read_to_end(&mut bytes).map(|_| bytes)
+    })
 }
 
 /// Whether a run's exit code and output are the ones the fixture expects.
@@ -285,10 +446,18 @@ pub fn check_output(out: &Output, h: &Headers) -> Result<(), String> {
     }
 }
 
-/// The self-hosted compiler built by stage0 with `--release`, as `name` in
-/// the test binary's temporary directory. Each test binary uses its own
-/// name, so binaries running at the same time do not write one file.
+/// Parity tests always need a self-hosted side, even in explicit Rust mode.
+/// Only that mode may need to bootstrap a second compiler through stage0.
 pub fn build_stage1(name: &str) -> PathBuf {
+    let selected = compiler::selected();
+    if selected.self_hosted {
+        return selected.exe;
+    }
+    if let Some(path) = std::env::var_os("ANDLANG_TEST_STAGE1") {
+        let exe = PathBuf::from(path);
+        assert!(exe.is_absolute() && exe.is_file(), "invalid ANDLANG_TEST_STAGE1: {}", exe.display());
+        return exe;
+    }
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
     let exe = dir.join(name);
     // Not the default cache beside the source: an entry per change of

@@ -1,0 +1,141 @@
+// A `match` or `if` whose value is the first thing an expression
+// evaluates, such as `a(n)?` in `g(a(n)?)` or `a(n)? + 1`: the lowering
+// computes it into a temporary first (og_flow.temp_scrutinee), as the
+// source does, and the expression then moves that temporary.
+
+import self.ir.{Expr, CallArg}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.og_graph.{Atom, Access, Expression, Argument, Place as GPlace}
+import self.og_lower.{Fn, Pre}
+import self.og_facts.{clone_access}
+import self.og_types.{shape}
+import self.og_views.{fresh}
+
+/// The `match` or `if` value `e` evaluates before anything else, if any
+/// other than `e` itself: through the first argument of a call, the
+/// left operand of an operator, or the operand of a conversion.
+pub fn head_branch(b: Body, e: Id[Expr]) -> Id[Expr]? {
+    const h = first_eval(b, e)?
+    if h == e {
+        return None
+    }
+    Some(h)
+}
+
+fn first_eval(b: Body, e: Id[Expr]) -> Id[Expr]? {
+    ref x = b.exprs.get(e)
+    if x.kind is .Match(_, _, _) || x.kind is .If(_, _, _) {
+        return Some(e)
+    }
+    const n = next_head(b, e)?
+    first_eval(b, n)
+}
+
+/// `e` and what it evaluates first, in turn: through the first argument
+/// of a call, the left operand of an operator other than `&&` and `||`,
+/// or the operand of a conversion (`&&` and `||` evaluate their left
+/// operand themselves, og_logic). Work a call among them does before the
+/// node (a computed lend, og_lower.call) runs before anything else `e`
+/// evaluates, as the source runs it, given that the lowering refuses a
+/// lend after a nested call unless it computes that call first
+/// (og_lower.call, `owned_first`; og_views.intrinsic) and sequences an
+/// operator's call before its later lent operands (og_ops.operator).
+pub fn heads(b: Body, e: Id[Expr]) -> List[Id[Expr]] {
+    var out = List[Id[Expr]].new()
+    var at: Id[Expr]? = Some(e)
+    while at is Some(h) {
+        out.push(h)
+        at = next_head(b, h)
+    }
+    out
+}
+
+fn next_head(b: Body, e: Id[Expr]) -> Id[Expr]? {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .StrCall(_, args) => if args.is_empty() { None } else { Some(args[0]) },
+        .Call(_, args) | .Intrinsic(_, args) => {
+            if args.is_empty() {
+                return None
+            }
+            match args[0] {
+                .Take(y) | .Borrow(y) => Some(y),
+                _ => None,
+            }
+        },
+        .Binary(op, l, _) => if op is .And || op is .Or { None } else { Some(l) },
+        .Convert(_, y) => Some(y),
+        .Unary(op, y) => if op is .Deref { None } else { Some(y) },
+        _ => None,
+    }
+}
+
+/// Whether `e` is among what the expression being lowered evaluates
+/// first.
+pub fn is_head(f: Fn, e: Id[Expr]) -> bool {
+    for h in f.heads {
+        if h == e {
+            return true
+        }
+    }
+    false
+}
+
+/// The temporary a hoisted `e` was computed into, while the expression
+/// it was hoisted from is lowered (og_flow.deliver).
+pub fn hoisted(f: Fn, e: Id[Expr]) -> GPlace? {
+    for x in f.hoists {
+        if x.0 == e {
+            return Some(GPlace { slot: x.1, path: List.new() })
+        }
+    }
+    None
+}
+
+/// A hoisted `e`, read as an expression: a move of its temporary.
+pub fn hoisted_value(f: Fn, e: Id[Expr]) -> Expression? {
+    const gp = hoisted(f, e)?
+    Some(Expression.Atom(Atom.Move(gp)))
+}
+
+/// A hoisted `e` passed to a `take` parameter.
+pub fn hoisted_take(f: Fn, e: Id[Expr]) -> Argument? {
+    const gp = hoisted(f, e)?
+    Some(Argument.TakeMove(gp))
+}
+
+/// Whether an argument after position `at` of a call is lent.
+pub fn lent_after(args: [CallArg], at: usize) -> bool {
+    for k in (at + 1)..args.len() {
+        if !(args[k] is .Take(_)) {
+            return true
+        }
+    }
+    false
+}
+
+/// `arg`, a call's owned result passed as argument `a` before a lent
+/// argument: the machine would reserve that lend before the call runs, so
+/// the call is computed first into a fresh temporary, after the shared
+/// lends before it (`lends`, then held as child loans, og_views.flush),
+/// as the source computes it, and the temporary is moved. Only before
+/// the node's own `mut` or owned arguments, and only where work before
+/// the node keeps source order (og_lower.call).
+pub fn owned_first(g: Globals, src: Sources, mut f: Fn, b: Body, a: CallArg, take arg: Argument, mut lends: List[Access]) -> Result[Argument, String] {
+    const e = match a {
+        .Take(e) => e,
+        _ => return Err("an owned argument that is not passed by `take`".to_string()),
+    }
+    const value = match take arg {
+        .TakeExpr(v) => v,
+        _ => return Err("an owned argument that is not a call".to_string()),
+    }
+    for acc in lends {
+        f.pre.push(Pre.Hold(clone_access(acc)))
+    }
+    lends = List.new()
+    const slot = fresh(mut f, shape(g, src, b.exprs.get(e).ty)?)
+    f.pre.push(Pre.Compute(slot, value))
+    Ok(Argument.TakeMove(GPlace { slot, path: List.new() }))
+}

@@ -2,9 +2,10 @@
 // building an executable from the C (`build`, `run`), cached by a hash of
 // the C, the C compiler and its flags.
 
+import self.diag.{Format}
 import std.env
 import std.path
-import std.process.{Command, Child}
+import std.process.{Command, Child, ExitStatus}
 import std.fs
 import std.process
 import self.emit_names.{sanitize}
@@ -12,30 +13,70 @@ import self.emit_names.{sanitize}
 /// The command line, as stage0 reads it.
 pub struct Options {
     pub command: String
+    pub model: Model?
     pub file: String
     pub out: String?
+    pub observe: String?
+    pub alternative: String?
     pub release: bool
     /// The contract level, if given: 0 none, 1 safety, 2 all.
     pub contracts: i32?
-    /// `--error-format=short`; the human format is not ported.
-    pub short: bool
+    /// `--error-format`: human (the default), short or json.
+    pub format: Format
     pub run_args: List[String]
     /// `--lib`: build a library instead of an executable.
     pub lib: LibKind?
     /// `check --fix`: apply the machine-applicable fixes to the user's
     /// files.
     pub fix: bool
+    /// `facts --at BYTE`: the queried UTF-8 byte offset.
+    pub facts_at: String?
+    /// `facts --source LABEL`: the user module to query.
+    pub facts_source: String?
+    /// `oc-census --function NAME`: dump the graph of each function
+    /// whose census name ends in `NAME`.
+    pub function: String?
+    /// `oc-census --blockers`: for each undecided function, the
+    /// functions it reaches that keep it undecided.
+    pub blockers: bool
+    /// `oc-census --shard K/N`: validate only functions `k % N == K`
+    /// (0 <= K < N), printing per-function `SHARD` records to merge.
+    pub shard: (usize, usize)?
+    /// `emit-c --units`: write the C as a build compiles it, as units in
+    /// the `-o` directory, for another build driver.
+    pub units: bool
+    /// Experimental single-unit freestanding C for the 16-bit Watcom toolchain.
+    pub kernel: bool
+    /// `emit-c --test`, `check --test`, `interp --test`: the program as `andlang test`
+    /// builds it, with `@test` functions and `cfg(test)` items and a `main`
+    /// that lists and runs them.
+    pub test: bool
+    /// `test --interp`: run the generated test harness in the interpreter.
+    pub test_interp: bool
+    /// Output for a completed suite, separate from diagnostic formatting.
+    pub test_format: TestFormat
+    pub package_dirs: List[(String, String)]
+    /// `--language-version=v0.2`: angle-bracket generics. The default
+    /// (`v0.1`) is `[]`. Only a standalone file takes it; a package's
+    /// files take their package's manifest instead.
+    pub angle: bool
+    pub version_seen: bool
 }
+
+pub copy enum TestFormat { Text, Json, Junit }
+
+/// An explicit provider assumption, not a proof, used by the interpreter.
+pub copy enum Model { LibcAbsI32 }
 
 /// What `--lib` builds: an archive for the linker (`--lib` or
 /// `--lib=static`), or a shared library the loader binds (`--lib=shared`).
 pub copy enum LibKind { Static, Shared }
 
-const COMMANDS: [str; 11] = ["run", "build", "check", "emit-c", "test", "ir", "decls", "types", "flow", "interp", "core"]
+const COMMANDS: [str; 17] = ["run", "build", "check", "emit-c", "test", "ir", "decls", "types", "flow", "interp", "core", "facts", "og", "og-census", "oc", "oc-mir", "oc-census"]
 
 /// The options in `args` (after the program name), or the usage error.
 pub fn parse_options(args: [String]) -> Result[Options, String] {
-    var o = Options { command: String.new(), file: String.new(), out: None, release: false, contracts: None, short: false, run_args: List.new(), lib: None, fix: false }
+    var o = Options { command: String.new(), model: None, file: String.new(), out: None, observe: None, alternative: None, release: false, contracts: None, format: Format.Human, run_args: List.new(), lib: None, fix: false, facts_at: None, facts_source: None, function: None, blockers: false, shard: None, kernel: false, units: false, test: false, test_interp: false, test_format: TestFormat.Text, package_dirs: List.new(), angle: false, version_seen: false }
     var have_file = false
     var k: usize = 0
     while k < args.len() {
@@ -44,34 +85,41 @@ pub fn parse_options(args: [String]) -> Result[Options, String] {
         if a == "--release" {
             o.release = true
         } else if a.starts_with("--contracts=") {
-            const mode = a[12..a.len()]
-            o.contracts = Some(match mode {
-                "none" => 0,
-                "safety" => 1,
-                "all" => 2,
-                _ => return Err("unknown contract mode `{mode}`: expected all, safety or none"),
-            })
+            contracts_option(mut o, a)?
         } else if a == "-o" {
-            if k >= args.len() {
-                return Err("`-o` needs a path".to_string())
-            }
-            o.out = Some(args[k].clone())
-            k += 1
+            output_option(mut o, args, mut k)?
+        } else if a == "--observe" || a == "--alternative" {
+            observation_option(mut o, a, args, mut k)?
+        } else if a == "--at" || a == "--source" {
+            facts_option(mut o, a, args, mut k)?
+        } else if a == "--function" || a == "--blockers" || a == "--shard" {
+            census_option(mut o, a, args, mut k)?
         } else if a == "--lib" || a == "--lib=static" {
             o.lib = Some(LibKind.Static)
         } else if a == "--lib=shared" {
             o.lib = Some(LibKind.Shared)
         } else if a == "--fix" {
             o.fix = true
-        } else if a == "--error-format=short" {
-            o.short = true
-        } else if a == "--error-format=human" {
-            o.short = false
+        } else if a.starts_with("--test-format=") {
+            test_format_option(mut o, a)?
+        } else if a == "--interp" {
+            o.test_interp = true
+        } else if a == "--kernel" {
+            o.kernel = true
+        } else if a == "--units" {
+            o.units = true
+        } else if a == "--package-dir" {
+            package_dir_option(mut o, args, mut k)?
+        } else if a == "--test" {
+            o.test = true
+        } else if a == "--model" || a.starts_with("--model=") {
+            model_option(mut o, a)?
+        } else if a.starts_with("--language-version") {
+            language_version_option(mut o, a)?
+        } else if format_option(a) is Some(f) {
+            o.format = f
         } else if a == "--" {
-            while k < args.len() {
-                o.run_args.push(args[k].clone())
-                k += 1
-            }
+            run_args_option(mut o, args, mut k)?
         } else if a.starts_with("-") {
             return Err("unknown option `{a}`")
         } else if o.command.is_empty() {
@@ -89,6 +137,234 @@ pub fn parse_options(args: [String]) -> Result[Options, String] {
     }
 }
 
+fn run_args_option(mut o: Options, args: [String], mut k: usize) -> Result[(), String] {
+    if o.command.as_str() == "facts" {
+        return Err("facts does not accept run arguments".to_string())
+    }
+    while k < args.len() {
+        o.run_args.push(args[k].clone())
+        k += 1
+    }
+    Ok(())
+}
+
+fn test_format_option(mut o: Options, arg: str) -> Result[(), String] {
+    if !(o.test_format is .Text) {
+        return Err("duplicate --test-format".to_string())
+    }
+    o.test_format = match arg {
+        "--test-format=json" => TestFormat.Json,
+        "--test-format=junit" => TestFormat.Junit,
+        _ => return Err("expected --test-format=json or --test-format=junit".to_string()),
+    }
+    Ok(())
+}
+
+fn package_dir_option(mut o: Options, args: [String], mut k: usize) -> Result[(), String] {
+    if k >= args.len() {
+        return Err("`--package-dir` needs `ALIAS=DIR`".to_string())
+    }
+    const value = args[k].as_str()
+    const split = match value.find("=") {
+        Some(i) if i > 0 && i + 1 < value.len() => i,
+        _ => return Err("`--package-dir` needs `ALIAS=DIR`".to_string()),
+    }
+    const alias = value[0..split]
+    const dir = value[split + 1..value.len()]
+    for entry in o.package_dirs {
+        if entry.0.as_str() == alias {
+            return Err("duplicate `--package-dir` mapping for `{alias}`".to_string())
+        }
+    }
+    o.package_dirs.push((alias.to_string(), dir.to_string()))
+    k += 1
+    Ok(())
+}
+
+fn output_option(mut o: Options, args: [String], mut k: usize) -> Result[(), String] {
+    if k >= args.len() {
+        return Err("`-o` needs a path".to_string())
+    }
+    o.out = Some(args[k].clone())
+    k += 1
+    Ok(())
+}
+
+/// An explicit premise, never inferred from a guest declaration.
+fn model_option(mut o: Options, option: str) -> Result[(), String] {
+    if o.model is Some(_) {
+        return Err("duplicate `--model`".to_string())
+    }
+    if option == "--model" || option == "--model=" {
+        return Err("`--model` needs a value as `--model=NAME`".to_string())
+    }
+    const name = option[8..option.len()]
+    o.model = Some(match name {
+        "libc.abs.i32" => Model.LibcAbsI32,
+        _ => return Err("unknown model `{name}`"),
+    })
+    Ok(())
+}
+
+/// The format an `--error-format` option names (`--format=json` is
+/// stage0's alias), if `a` is one.
+fn format_option(a: str) -> Format? {
+    match a {
+        "--error-format=short" => Some(Format.Short),
+        "--error-format=human" => Some(Format.Human),
+        "--error-format=json" | "--format=json" => Some(Format.Json),
+        _ => None,
+    }
+}
+
+/// The level named by `--contracts=`, or the original usage error.
+fn contracts_option(mut o: Options, option: str) -> Result[(), String] {
+    const mode = option[12..option.len()]
+    o.contracts = Some(match mode {
+        "none" => 0,
+        "safety" => 1,
+        "all" => 2,
+        _ => return Err("unknown contract mode `{mode}`: expected all, safety or none"),
+    })
+    Ok(())
+}
+
+fn observation_option(mut o: Options, option: str, args: [String], mut k: usize) -> Result[(), String] {
+    if k >= args.len() || args[k].is_empty() || args[k].as_str().starts_with("--") {
+        return Err("`{option}` needs a value")
+    }
+    if option == "--observe" && o.observe is None {
+        o.observe = Some(args[k].clone())
+    } else if option == "--alternative" && o.alternative is None {
+        o.alternative = Some(args[k].clone())
+    } else {
+        return Err("duplicate `{option}`")
+    }
+    k += 1
+    Ok(())
+}
+
+/// A query option accepted by `facts`.
+fn facts_option(mut o: Options, option: str, args: [String], mut k: usize) -> Result[(), String] {
+    if k >= args.len() || args[k].is_empty() || args[k].as_str().starts_with("-") {
+        return Err("`{option}` needs a value")
+    }
+    if option == "--at" {
+        if o.facts_at is Some(_) {
+            return Err("duplicate `--at`".to_string())
+        }
+        o.facts_at = Some(args[k].clone())
+    } else {
+        if o.facts_source is Some(_) {
+            return Err("duplicate `--source`".to_string())
+        }
+        o.facts_source = Some(args[k].clone())
+    }
+    k += 1
+    Ok(())
+}
+
+/// `oc-census` query options: `--function`, `--blockers`, `--shard`.
+fn census_option(mut o: Options, a: str, args: [String], mut k: usize) -> Result[(), String] {
+    if a == "--blockers" {
+        o.blockers = true
+        return Ok(())
+    }
+    if a == "--shard" {
+        return shard_option(mut o, args, mut k)
+    }
+    function_option(mut o, args, mut k)
+}
+
+/// `oc-census --function NAME`.
+fn function_option(mut o: Options, args: [String], mut k: usize) -> Result[(), String] {
+    if k >= args.len() || args[k].is_empty() || args[k].as_str().starts_with("-") {
+        return Err("`--function` needs a value".to_string())
+    }
+    if o.function is Some(_) {
+        return Err("duplicate `--function`".to_string())
+    }
+    o.function = Some(args[k].clone())
+    k += 1
+    Ok(())
+}
+
+/// `oc-census --shard K/N` (0 <= K < N).
+fn shard_option(mut o: Options, args: [String], mut k: usize) -> Result[(), String] {
+    if k >= args.len() || args[k].is_empty() || args[k].as_str().starts_with("-") {
+        return Err("`--shard` needs K/N".to_string())
+    }
+    if o.shard is Some(_) {
+        return Err("duplicate `--shard`".to_string())
+    }
+    const (i, n) = parse_shard(args[k].as_str())?
+    if n == 0 || i >= n {
+        return Err("`--shard` requires 0 <= K < N".to_string())
+    }
+    o.shard = Some((i, n))
+    k += 1
+    Ok(())
+}
+
+fn parse_shard(s: str) -> Result[(usize, usize), String] {
+    var (a, b, seen_a, seen_b, slash) = (0usize, 0usize, false, false, false)
+    for c in s.chars() {
+        if c == '/' {
+            if slash {
+                return Err("`--shard` expects K/N".to_string())
+            }
+            slash = true
+        } else if c >= '0' && c <= '9' {
+            const d = c as usize - '0' as usize
+            if slash {
+                b = b * 10 + d
+                seen_b = true
+            } else {
+                a = a * 10 + d
+                seen_a = true
+            }
+        } else {
+            return Err("`--shard` expects non-negative integers".to_string())
+        }
+    }
+    if !slash || !seen_a || !seen_b {
+        return Err("`--shard` expects K/N".to_string())
+    }
+    Ok((a, b))
+}
+
+/// Whether the named assumption is valid with the command and other options.
+fn model_usage_problem(o: Options, command: str) -> String? {
+    if o.model is None { return None }
+    if command != "interp" && command != "core" {
+        return Some("`--model=libc.abs.i32` applies only to interp and core".to_string())
+    }
+    if o.test { return Some("`--model=libc.abs.i32` cannot be combined with `--test`".to_string()) }
+    if o.observe is Some(_) || o.alternative is Some(_) {
+        return Some("`--model=libc.abs.i32` cannot be combined with observation".to_string())
+    }
+    None
+}
+
+/// What is wrong with the query options of `facts` and `oc-census`.
+fn query_usage_problem(o: Options, c: str) -> String? {
+    if (o.facts_at is Some(_) || o.facts_source is Some(_)) && c != "facts" {
+        return Some("`--at` and `--source` apply only to facts".to_string())
+    }
+    if (o.function is Some(_) || o.blockers || o.shard is Some(_)) && c != "oc-census" {
+        return Some("`--function`, `--blockers` and `--shard` apply only to oc-census".to_string())
+    }
+    if c == "facts" {
+        if o.facts_source is Some(_) && o.facts_at is None {
+            return Some("`--source` needs `--at`".to_string())
+        }
+        if o.out is Some(_) || o.contracts is Some(_) || !o.run_args.is_empty() {
+            return Some("facts accepts only `--release`, `--test`, `--error-format`, `--at` and `--source` options".to_string())
+        }
+    }
+    None
+}
+
 /// What is wrong with the options as a whole, if anything.
 fn usage_problem(o: Options, have_file: bool) -> String? {
     if o.command.is_empty() {
@@ -101,13 +377,86 @@ fn usage_problem(o: Options, have_file: bool) -> String? {
         return Some("no source file given".to_string())
     }
     const c = o.command.as_str()
+    if !o.package_dirs.is_empty() && c != "check" && c != "emit-c" && c != "test" {
+        return Some("`--package-dir` applies only to check, emit-c and test".to_string())
+    }
+    if model_usage_problem(o, c) is Some(msg) {
+        return Some(msg)
+    }
+    if query_usage_problem(o, c) is Some(msg) {
+        return Some(msg)
+    }
+    if o.observe is Some(_) || o.alternative is Some(_) {
+        if c != "interp" || o.observe is None || o.out is None {
+            return Some("observation needs `interp --observe FUNCTION -o FILE [--alternative VALUE]`".to_string())
+        }
+    }
     if o.lib is Some(_) && c != "build" && c != "check" && c != "emit-c" {
         return Some("`--lib` applies to build, check and emit-c, not `{c}`")
     }
     if o.fix && c != "check" {
         return Some("`--fix` applies to check, not `{c}`")
     }
+    if o.test && c != "emit-c" && c != "check" && c != "interp" && c != "facts" {
+        return Some("`--test` applies to emit-c and check, and to facts, not `{c}`")
+    }
+    if !(o.test_format is .Text) && c != "test" {
+        return Some("--test-format applies only to test".to_string())
+    }
+    if o.test_interp && c != "test" {
+        return Some("`--interp` applies only to test, not `{c}`")
+    }
+    if c == "test" && o.test_interp && o.run_args.len() > 1 {
+        return Some("`test --interp` accepts at most one filter after `--`".to_string())
+    }
+    if o.kernel && (c != "emit-c" || o.units || o.test || o.lib is Some(_)) {
+        return Some("use `--kernel` with single-unit `emit-c` only".to_string())
+    }
+    if o.units && c != "emit-c" {
+        return Some("`--units` applies to emit-c, not `{c}`")
+    }
+    if o.units && o.out is None {
+        return Some("`--units` needs `-o` with the directory to write".to_string())
+    }
+    if o.version_seen && !o.file.ends_with(".and") {
+        return Some("`--language-version` applies only to a standalone file, not a package; a package's version is its manifest's `language-version`".to_string())
+    }
     None
+}
+
+/// `--language-version=v0.1|v0.2`, accepted before `--` only (after it the
+/// loop has collected run arguments, so it never reaches this). The
+/// standalone form only; a package's version comes from its manifest.
+fn language_version_option(mut o: Options, option: str) -> Result[(), String] {
+    if o.version_seen {
+        return Err("duplicate `--language-version`".to_string())
+    }
+    if !option.starts_with("--language-version=") {
+        return Err("`--language-version` needs a value as `--language-version=v0.1` or `--language-version=v0.2`".to_string())
+    }
+    if option == "--language-version=v0.2" {
+        o.angle = true
+    } else if option != "--language-version=v0.1" {
+        const v = option[19..option.len()]
+        return Err("unknown language version `{v}`: expected v0.1 or v0.2".to_string())
+    }
+    o.version_seen = true
+    Ok(())
+}
+
+/// The status to exit with for a program that ended with `st`: its exit
+/// code, or 128 plus the signal that ended it, as a byte.
+pub fn exit_code(st: ExitStatus) -> i32 {
+    if st.code() is Some(c) {
+        return c & 255
+    }
+    // `ExitStatus` shows a signal as `signal: N`.
+    const shown = "{st}"
+    var n: i32 = 0
+    for k in 8..shown.len() {
+        n = n * 10 + (shown.as_str().byte_at(k) as i32 - 48)
+    }
+    (128 + n) & 255
 }
 
 /// The C compiler command: `CC`, split at spaces, or `cc`.
@@ -130,14 +479,14 @@ fn cc_command() -> List[String] {
         }
     }
     if cc.is_empty() {
-        cc.push("cc".to_string())
+        cc.push(if env.target_os().as_str() == "windows" { "gcc".to_string() } else { "cc".to_string() })
     }
     cc
 }
 
 /// The C compiler flags of a build: `-O2` for release, `-O1` with
 /// allocation counting for debug, and the contract level.
-fn cc_flags(release: bool, contracts: i32) -> List[String] {
+pub fn cc_flags(release: bool, contracts: i32) -> List[String] {
     var flags = List[String].new()
     // No fused multiply-add: float results are exactly IEEE 754's.
     for f in ["-std=c11", "-g", "-fno-strict-aliasing", "-fwrapv", "-ffp-contract=off", "-w"] {
@@ -181,6 +530,18 @@ fn link_args(libraries: [String]) -> List[String] {
     links
 }
 
+/// The linker arguments after the objects: `-l` for each library, then
+/// the C math library, which the runtime uses. Every link uses this, and
+/// `emit-c --units` writes it as `ldflags`.
+pub fn link_flags(libraries: [String]) -> List[String] {
+    var flags = link_args(libraries)
+    if env.target_os().as_str() == "windows" {
+        flags.push("-Wl,--stack,33554432".to_string())
+    }
+    flags.push("-lm".to_string())
+    flags
+}
+
 /// The command for the C compiler with its own arguments (from `CC`).
 fn cc_cmd(cc: [String]) -> Command {
     var cmd = Command.new(cc[0].as_str())
@@ -215,6 +576,11 @@ pub fn unit_name(source: str) -> String {
     }
 }
 
+/// Windows process creation expects an executable suffix.
+pub fn executable_name(name: str) -> String {
+    if env.target_os().as_str() == "windows" { "{name}.exe" } else { name.to_string() }
+}
+
 /// The build cache: `ANDLANG_CACHE_DIR`, or `.andlang-cache` beside the
 /// source.
 fn cache_root(source: str) -> String {
@@ -234,13 +600,13 @@ fn cache_root(source: str) -> String {
 pub fn build_executable(source: str, c: str, libraries: [String], release: bool, contracts: i32) -> Result[String, String] {
     const cc = cc_command()
     const flags = cc_flags(release, contracts)
-    const links = link_args(libraries)
+    const links = link_flags(libraries)
     const sp = " "
     const cc_line = cc.join(sp)
     const key = fnv1a([c, cc_line.as_str(), flags.join(sp).as_str(), links.join(sp).as_str()][..])
     const name = sanitize(unit_name(source).as_str())
     const dir = path.join(cache_root(source).as_str(), "{name}-{key:016x}")
-    const exe = path.join(dir.as_str(), name.as_str())
+    const exe = path.join(dir.as_str(), executable_name(name.as_str()).as_str())
     if fs.exists(exe.as_str()).unwrap_or(false) {
         return Ok(exe)
     }
@@ -268,7 +634,7 @@ pub fn build_executable(source: str, c: str, libraries: [String], release: bool,
     for l in links {
         cmd = cmd.arg(l.as_str())
     }
-    finish_exe(cmd.arg("-lm"), cc[..], tmp_exe.as_str(), exe.as_str())
+    finish_exe(cmd, cc[..], tmp_exe.as_str(), exe.as_str())
 }
 
 /// Runs the C compiler command `cmd`, which writes `tmp_exe`, and renames
@@ -300,6 +666,13 @@ struct Running {
     job: usize
 }
 
+/// Unit `k` of a split program as a C file that includes the common
+/// header `header`. The first unit defines the runtime's shared state.
+pub fn unit_text(k: usize, header: str, unit: str) -> String {
+    const define = if k == 0 { "" } else { "#define AND_SECONDARY_UNIT\n" }
+    "{define}#include \"{header}\"\n{unit}"
+}
+
 /// Builds a program from units (emit_split.and): each unit is compiled
 /// to an object in the cache's `objects` directory, named by the hash of
 /// its text (which names the common header's hash), the C compiler and
@@ -310,15 +683,14 @@ struct Running {
 pub fn build_units(source: str, common: str, units: [String], libraries: [String], release: bool, contracts: i32) -> Result[String, String] {
     const cc = cc_command()
     const flags = cc_flags(release, contracts)
-    const links = link_args(libraries)
+    const links = link_flags(libraries)
     const sp = " "
     const (cc_line, flag_line) = (cc.join(sp), flags.join(sp))
     const common_key = fnv1a([common, cc_line.as_str(), flag_line.as_str()][..])
     var key = FNV_BASIS
     var texts = List[String].new()
     for k in 0..units.len() {
-        const define = if k == 0 { "" } else { "#define AND_SECONDARY_UNIT\n" }
-        const t = "{define}#include \"common-{common_key:016x}.h\"\n{units[k]}"
+        const t = unit_text(k, "common-{common_key:016x}.h".as_str(), units[k].as_str())
         fnv_part(mut key, t.as_str())
         texts.push(take t)
     }
@@ -329,7 +701,7 @@ pub fn build_units(source: str, common: str, units: [String], libraries: [String
     const name = sanitize(unit_name(source).as_str())
     const root = cache_root(source)
     const dir = path.join(root.as_str(), "{name}-{key:016x}")
-    const exe = path.join(dir.as_str(), name.as_str())
+    const exe = path.join(dir.as_str(), executable_name(name.as_str()).as_str())
     if fs.exists(exe.as_str()).unwrap_or(false) {
         return Ok(exe)
     }
@@ -364,7 +736,7 @@ pub fn build_units(source: str, common: str, units: [String], libraries: [String
     for l in links {
         cmd = cmd.arg(l.as_str())
     }
-    finish_exe(cmd.arg("-lm"), cc[..], tmp_exe.as_str(), exe.as_str())
+    finish_exe(cmd, cc[..], tmp_exe.as_str(), exe.as_str())
 }
 
 /// Compiles each job's C to its object, as many at once as there are
@@ -477,10 +849,10 @@ pub fn build_library(kind: LibKind, c: str, libraries: [String], release: bool, 
                     link = link.arg("-shared").arg("-Wl,-soname,{leaf}".as_str())
                 }
                 link = link.arg("-o").arg(tmp.as_str()).arg(obj.as_str())
-                for l in link_args(libraries) {
+                for l in link_flags(libraries) {
                     link = link.arg(l.as_str())
                 }
-                ran(link.arg("-lm"), cc[..])
+                ran(link, cc[..])
             },
         }
     }

@@ -1,0 +1,27 @@
+// `andlang og` lowers this into formal/theories/OgReceiverReadBad.v:
+// `p.add(p.size())` while `v` views `p.name` and is read after it.
+// Reading `p` for the argument is allowed, but the receiver's exclusive
+// borrow then conflicts with `v`. stage0, the self-hosted compiler
+// (E0601), the candidate and Rocq's validate10 reject it.
+struct Pad {
+    name: String,
+    total: i64,
+}
+
+impl Pad {
+    fn size(self) -> i64 {
+        self.name.len() as! i64
+    }
+
+    fn add(mut self, n: i64) {
+        self.name.push_str("x")
+        self.total += n
+    }
+}
+
+fn main() {
+    var p = Pad { name: "ab".to_string(), total: 0 }
+    const v = p.name.as_str()
+    p.add(p.size())
+    println("{v}")
+}

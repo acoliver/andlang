@@ -1,0 +1,70 @@
+// spec: expr.closure, types.fn, own.drop
+// since: v0.09
+// stdout-file: values.out
+// Function values: a closure with a `mut` parameter called through a
+// value, one that takes and destroys its argument, a closure inside a
+// closure changing what the outer one captured, a temporary destroyed
+// when the closure's body ends, functions returned as values, and a
+// capture of `()`.
+struct Guard { name: String }
+
+impl Drop for Guard {
+    fn drop(mut self) {
+        println("drop {self.name}")
+    }
+}
+
+fn width(g: Guard) -> usize { g.name.len() }
+
+fn twice(f: fn(mut i64, i64)) -> i64 {
+    var n = 1
+    f(mut n, 2)
+    f(mut n, 3)
+    n
+}
+
+fn consume(f: fn(take Guard) -> usize) -> usize {
+    const a = f(Guard { name: "a".to_string() })
+    a + f(Guard { name: "bb".to_string() })
+}
+
+fn pick(n: i64) -> fn(i64) -> i64 {
+    println("pick {n}")
+    if n > 0 { double } else { negate }
+}
+
+fn double(x: i64) -> i64 { x * 2 }
+
+fn negate(x: i64) -> i64 { -x }
+
+fn arg(x: i64) -> i64 {
+    println("arg {x}")
+    x
+}
+
+fn run(f: fn()) {
+    f()
+    f()
+}
+
+fn main() {
+    var count = 0
+    const unit = ()
+    const base = 10
+    println("{twice((mut n, by) => { n = n * base + by })}")
+    println("{consume((take g) => g.name.len())}")
+    run(() => {
+        const add = (k: i64) => {
+            count += k
+            unit
+        }
+        add(1)
+        add(base)
+    })
+    println("count {count}")
+    const measure = (n: i64) => width(Guard { name: "tmp {n}".to_string() })
+    println("{measure(7)}")
+    const d = pick(1)
+    const m = pick(0)
+    println("{d(arg(4))} {m(arg(5))}")
+}

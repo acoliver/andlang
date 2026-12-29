@@ -1,0 +1,237 @@
+// Andlang replacement for tools/check_doc_links.py.
+//
+// Checks relative Markdown links and spec label references in the docs.
+// Every `[a.b]` label used in text must be defined in a heading or in a
+// table row that starts with the label. Exit status 1 on any problem.
+//
+// The Python original uses regex; this version parses by hand with
+// byte_at and slicing, because Andlang's std has no regex.
+
+import std.env
+import std.fs
+import std.path
+import std.process
+
+// Labels defined inline in running text rather than in a heading.
+const INLINE: [str; 3] = ["abi.closure", "abi.niche", "lex.literal.interp"]
+
+fn is_lower(c: u8) -> bool { c >= b'a' && c <= b'z' }
+fn is_lower_or_us(c: u8) -> bool { is_lower(c) || c == b'_' }
+
+// A label is [a-z]+(\.[a-z_]+)+ — at least one dot-separated segment.
+// Returns the label text (without brackets) and its end index, or None.
+fn scan_label(s: str, start: usize) -> (String, usize)? {
+    const n = s.len()
+    var i = start
+    if i >= n || s.byte_at(i) != b'[' { return None }
+    i += 1
+    const first_start = i
+    while i < n && is_lower(s.byte_at(i)) { i += 1 }
+    if i == first_start || i >= n || s.byte_at(i) != b'.' { return None }
+    while i < n && s.byte_at(i) == b'.' {
+        i += 1
+        const segment_start = i
+        while i < n && is_lower_or_us(s.byte_at(i)) { i += 1 }
+        if i == segment_start { return None }
+    }
+    if i >= n || s.byte_at(i) != b']' { return None }
+    Some((String.from(s[first_start..i]), i + 1))
+}
+
+// A markdown link is ](path.md#anchor) or ](path.md).
+// Returns the path (without anchor) and its end index, or None.
+// `start` points at the '(' after ']'.
+fn scan_link(s: str, start: usize) -> (String, usize)? {
+    const n = s.len()
+    var i = start
+    if i >= n || s.byte_at(i) != b'(' { return None }
+    i += 1
+    const path_start = i
+    while i < n {
+        const c = s.byte_at(i)
+        if c == b')' || c == b'#' || c == b' ' || (c >= 9 && c <= 13) { break }
+        i += 1
+    }
+    const link_path = s[path_start..i]
+    if link_path.len() <= 3 || !link_path.ends_with(".md") { return None }
+    if i < n && s.byte_at(i) == b'#' {
+        while i < n && s.byte_at(i) != b')' { i += 1 }
+    }
+    if i >= n || s.byte_at(i) != b')' { return None }
+    if link_path.contains("://") { return None }
+    Some((String.from(link_path), i + 1))
+}
+
+// read_dir sorts names. Visit each subtree before the next sibling:
+// Python compares path components, not the full slash-separated strings.
+fn walk_md(dir: str, names: List[String], mut out: List[String]) {
+    for name in names {
+        if name == "node_modules" { continue }
+        const full = path.join(dir, name.as_str())
+        match fs.read_dir(full.as_str()) {
+            .Ok(children) => walk_md(full.as_str(), children, mut out),
+            .Err(_) => if name.ends_with(".md") { out.push(take full) },
+        }
+    }
+}
+
+// Compute the path of `p` relative to `root`, for error messages.
+fn relative_to(root: str, p: str) -> String {
+    if root == "." {
+        var r = p
+        if r.starts_with("./") { r = r[2..] }
+        return String.from(r)
+    }
+    if p.starts_with(root) {
+        var r = p[root.len()..]
+        if r.starts_with("/") { r = r[1..] }
+        return String.from(r)
+    }
+    String.from(p)
+}
+
+fn check_links(text: str, rel: str, file_path: str, mut bad_links: List[String]) {
+    var i: usize = 0
+    const n = text.len()
+    const dir = path.parent(file_path).unwrap_or(String.from("."))
+    while i < n {
+        if text.byte_at(i) == b']' && i + 1 < n && text.byte_at(i + 1) == b'(' {
+            match scan_link(text, i + 1) {
+                .Some((link_path, end)) => {
+                    const target = path.join(dir, link_path.as_str())
+                    match fs.exists(target.as_str()) {
+                        .Ok(false) => bad_links.push("{rel}: {link_path}"),
+                        .Ok(true) => {},
+                        .Err(_) => bad_links.push("{rel}: {link_path}"),
+                    }
+                    i = end
+                    continue
+                }
+                .None => {}
+            }
+        }
+        i += 1
+    }
+}
+
+fn scan_labels(line: str) -> List[String] {
+    var found: List[String] = List.new()
+    var i: usize = 0
+    while i < line.len() {
+        if line.byte_at(i) == b'[' {
+            match scan_label(line, i) {
+                .Some((label, end)) => {
+                    found.push(take label)
+                    i = end
+                    continue
+                }
+                .None => {}
+            }
+        }
+        i += 1
+    }
+    found
+}
+
+fn record_line_labels(line: str, rel: str, mut defined: Set[String], mut used: Map[String, String]) {
+    const trimmed = line.trim()
+    const labels = scan_labels(line)
+    const is_def = trimmed.starts_with("#") || line.starts_with("| [") || line.starts_with("| **")
+    if is_def {
+        for label in labels { defined.insert(label.clone()); }
+    } else {
+        for label in labels {
+            if !used.contains_key(label) { used.insert(label.clone(), String.from(rel)); }
+        }
+    }
+}
+
+fn collect_doc_labels(text: str, rel: str, mut defined: Set[String], mut used: Map[String, String]) {
+    var fenced = false
+    for line in text.lines() {
+        const trimmed = line.trim()
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            fenced = !fenced
+            continue
+        }
+        if !fenced { record_line_labels(line, rel, mut defined, mut used) }
+    }
+}
+
+fn process_file(root: str, file_path: str, mut bad_links: List[String], mut defined: Set[String], mut used: Map[String, String]) {
+    match fs.read_to_string(file_path) {
+        .Ok(text) => {
+            const rel = relative_to(root, file_path)
+            check_links(text.as_str(), rel.as_str(), file_path, mut bad_links)
+            if rel.starts_with("docs/") {
+                collect_doc_labels(text.as_str(), rel.as_str(), mut defined, mut used)
+            }
+        }
+        .Err(_) => {
+            eprintln("cannot read {file_path}")
+            process.exit(1)
+        }
+    }
+}
+
+fn is_inline(label: str) -> bool {
+    for inline in INLINE {
+        if label == inline { return true }
+    }
+    false
+}
+
+fn has_defined_child(label: str, defined: Set[String]) -> bool {
+    var prefix = String.from(label)
+    prefix.push_str(".")
+    for item in defined.iter() {
+        if item.starts_with(prefix.as_str()) { return true }
+    }
+    false
+}
+
+fn undefined_labels(defined: Set[String], used: Map[String, String]) -> List[(String, String)] {
+    var undefined: List[(String, String)] = List.new()
+    for (label, source) in used.iter() {
+        if defined.contains(label) || is_inline(label.as_str()) || has_defined_child(label.as_str(), defined) { continue }
+        undefined.push((label.clone(), source.clone()))
+    }
+    undefined.sort_by((a, b) => a.0.cmp(b.0))
+    undefined
+}
+
+fn print_results(md_files: List[String], bad_links: List[String], undefined: List[(String, String)], defined: Set[String]) {
+    for broken in bad_links { println("broken link: {broken}") }
+    for item in undefined {
+        const label = item.0.clone()
+        const source = item.1.clone()
+        println("undefined label [{label}] used in {source}")
+    }
+    const n_files = md_files.len()
+    const n_defined = defined.len()
+    println("{n_files} files, {n_defined} labels defined")
+}
+
+fn main() {
+    const args = env.args()
+    var root = ".".to_string()
+    if args.len() > 1 { root = args[1].clone() }
+    var md_files: List[String] = List.new()
+    match fs.read_dir(root.as_str()) {
+        .Ok(names) => walk_md(root.as_str(), names, mut md_files),
+        .Err(_) => {
+            eprintln("cannot read directory {root}")
+            process.exit(1)
+        }
+    }
+    var bad_links: List[String] = List.new()
+    var defined: Set[String] = Set.new()
+    var used: Map[String, String] = Map.new()
+    for file_path in md_files {
+        process_file(root.as_str(), file_path.as_str(), mut bad_links, mut defined, mut used)
+    }
+    const undefined = undefined_labels(defined, used)
+    print_results(md_files, bad_links, undefined, defined)
+    if bad_links.len() > 0 || undefined.len() > 0 { process.exit(1) }
+    process.exit(0)
+}

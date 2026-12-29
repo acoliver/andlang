@@ -1,0 +1,22 @@
+// `andlang og` lowers this into formal/theories/OgBuiltLendBad.v: `xs` is
+// lent to `look`, then a struct built for its second argument calls
+// `grow(mut xs)` while that lend is live, as `pair(c, bump(mut c))` does
+// (E0601 in the self-hosted compiler). The candidate and Rocq's
+// validate10 reject it; stage0 and the self-hosted compiler accept it, as
+// the call is inside a struct literal (#217).
+struct P { slot: i64, path: List[i64] }
+
+fn grow(mut xs: List[i64]) -> i64 {
+    xs.push(1)
+    xs.len() as! i64
+}
+
+fn look(xs: List[i64], p: P) -> i64 {
+    xs.len() as! i64 + p.slot
+}
+
+fn main() {
+    var xs = List[i64].new()
+    const n = look(xs, P { slot: grow(mut xs), path: List[i64].new() })
+    println("{n}")
+}

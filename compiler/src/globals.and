@@ -6,6 +6,7 @@
 // refers to a declaration by its file and item index (`DeclRef`), never by
 // holding the tree.
 
+import self.diag.{Format, Extra, Edit, no_extra, fix_extra}
 import self.consteval.{ConstState}
 import self.body.{Body, new_body}
 import self.flow.{FlowCtx, new_flow_ctx}
@@ -27,6 +28,7 @@ pub copy struct DeclRef {
 
 /// The parsed files of a program: the user's, then the standard library's.
 pub struct Sources {
+    pub kernel: bool
     /// The impls generated for `@derive` (in file `users`, if any).
     pub derived: List[Derived]
     pub files: List[Ast]
@@ -62,18 +64,24 @@ pub struct Sources {
     pub file_name: String
     /// The name of each user package, by package number.
     pub pkg_names: List[String]
-    /// Diagnostics are to be rendered in stage0's human format, which is
-    /// not ported (only `--error-format=short` is).
-    pub human: bool
+    /// The format diagnostics are rendered in.
+    pub format: Format
     /// Built as a library (`--lib`): no `main`; the `@export` functions
     /// are its roots.
     pub library: bool
+    /// A library package ([pkg.manifest]) being checked on its own: it
+    /// has no `main` and needs none. Not set for its tests, whose harness
+    /// is the `main`.
+    pub no_main: bool
 }
 
 /// The source number stage0 gives file `f`.
 pub fn source_id(src: Sources, f: u32) -> u32 {
     if (f as usize) < src.source_ids.len() { src.source_ids[f as usize] } else { f }
 }
+
+/// Whether `file` uses `<>` for generic arguments (v0.2, per file).
+pub fn file_angle(src: Sources, file: u32) -> bool { src.files[file as usize].angle }
 
 pub fn item_of(src: Sources, d: DeclRef) -> ref AstItem {
     src.files[d.file as usize].items[d.item as usize]
@@ -213,6 +221,8 @@ pub struct ImplInfo {
     pub bound: Bound?
     pub self_ty: Ty
     pub methods: List[(String, u32)]
+    /// The implementing type as the impl writes it.
+    pub span: Span
     /// The file of the impl block, and where it gives each of the trait's
     /// associated types (the self type if it does not).
     pub file: u32
@@ -299,12 +309,16 @@ pub struct AliasInfo {
     pub state: u8
 }
 
-/// A diagnostic of the checker: code, file, span and message.
+/// A diagnostic of the checker: code, file, span and message, advice on
+/// what to write instead if it has any (stage0's `help`), and its
+/// secondary spans and fixes, which are in the same file.
 pub struct Problem {
     pub code: String
     pub file: u32
     pub span: Span
     pub message: String
+    pub help: String?
+    pub extra: Extra
 }
 
 /// A machine-applicable fix for a reported problem: replace `span` of
@@ -365,6 +379,9 @@ pub struct Globals {
     /// Inside a check whose diagnostics are not reported (see
     /// `check_initializer`).
     pub muted: u32
+    /// (file, end of the base) of each `base[...]` the checker resolves
+    /// as generic arguments; the v0.1 rewrite tool turns those into `<>`.
+    pub generic_uses: List[(u32, usize)]
     /// The function body being checked.
     pub body: Body
     /// Move checking's state for the body it analyzes.
@@ -414,6 +431,7 @@ pub fn new_globals(src: Sources) -> Globals {
         static_state: List.new(),
         default_state: Map.new(),
         muted: 0,
+        generic_uses: List.new(),
         body: new_body(0, Ty.Unit, None),
         flow: new_flow_ctx(), bw: new_borrow_ctx(0),
         em: new_emit(),
@@ -470,7 +488,24 @@ impl Globals {
         if self.muted > 0 {
             return
         }
-        self.problems.push(Problem { code: code.to_string(), file, span, message })
+        self.problems.push(Problem { code: code.to_string(), file, span, message, help: None, extra: no_extra() })
+    }
+
+    /// An error or warning with advice (stage0's `with_help`).
+    pub fn error_help(mut self, code: str, file: u32, span: Span, take message: String, help: str) {
+        if self.muted > 0 {
+            return
+        }
+        self.problems.push(Problem { code: code.to_string(), file, span, message, help: Some(help.to_string()), extra: no_extra() })
+    }
+
+    /// An error or warning with secondary spans or fixes (stage0's
+    /// `with_related` and `with_fix`).
+    pub fn error_extra(mut self, code: str, file: u32, span: Span, take message: String, take help: String?, take extra: Extra) {
+        if self.muted > 0 {
+            return
+        }
+        self.problems.push(Problem { code: code.to_string(), file, span, message, help, extra })
     }
 
     /// An error with a machine-applicable fix: `replacement` for `at`.
@@ -478,7 +513,8 @@ impl Globals {
         if self.muted > 0 {
             return
         }
-        self.error(code, file, span, take message)
+        const shown = Edit { span: at, replacement: replacement.clone() }
+        self.error_extra(code, file, span, take message, None, fix_extra(Some(shown)))
         self.fixes.push(Fix { file, span: at, replacement })
     }
 

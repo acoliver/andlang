@@ -3,6 +3,22 @@
 use super::*;
 use crate::ir::Loc;
 
+/// What a value whose parts `binds` took is destroyed without. A part that
+/// only some alternatives bind is destroyed if another one matched.
+pub(super) fn except_rules(binds: &[PartBind]) -> Vec<Rule> {
+    let mut rules: Vec<Rule> = Vec::new();
+    for b in binds {
+        let cond = b.alt.map(|k| format!("w{} != {}", b.id, k));
+        match rules.iter_mut().find(|(p, _)| *p == b.path) {
+            Some((_, have)) => {
+                *have = have.take().zip(cond).map(|(a, c)| format!("{} && {}", a, c));
+            }
+            None => rules.push((b.path.clone(), cond)),
+        }
+    }
+    rules
+}
+
 impl<'a> FnEmitter<'a> {
     // ---------------------------------------------------------- patterns
 
@@ -25,6 +41,7 @@ impl<'a> FnEmitter<'a> {
                     None => false,
                 };
                 self.bind_local(*id, val, ty);
+                self.record_origin(*id);
                 f
             }
             Pat::Int(i) => {
@@ -165,19 +182,40 @@ impl<'a> FnEmitter<'a> {
     }
 
     /// The owned, needs-drop bindings of a pattern and their paths.
-    pub(super) fn owned_binds(&self, pat: &Pat) -> Vec<(LocalId, Path)> {
+    pub(super) fn owned_binds(&mut self, pat: &Pat) -> Vec<PartBind> {
+        let mut all = Vec::new();
+        pat_binds(pat, &mut Vec::new(), &mut all);
+        all.retain(|(id, _)| self.owned(*id));
         let mut binds = Vec::new();
-        pat_binds(pat, &mut Vec::new(), &mut binds);
-        binds.retain(|(id, _)| self.owned(*id));
+        for (k, (id, path)) in all.iter().enumerate() {
+            let several = all.iter().any(|(i, p)| i == id && p != path);
+            let alt = several.then(|| all[..k].iter().filter(|(i, _)| i == id).count());
+            if alt == Some(0) && self.origins.insert(*id, 0).is_none() {
+                let _ = writeln!(self.top, "    int w{} = 0;", id);
+            }
+            binds.push(PartBind { id: *id, path: path.clone(), alt });
+        }
         binds
     }
 
+    /// Records which alternative bound `id`, if its part depends on that.
+    /// Alternatives are emitted in the order `pat_binds` lists them.
+    fn record_origin(&mut self, id: LocalId) {
+        if self.alias_binds {
+            return;
+        }
+        if let Some(n) = self.origins.get_mut(&id) {
+            let k = *n;
+            *n += 1;
+            self.line(&format!("w{} = {};", id, k));
+        }
+    }
+
     /// After a pattern matched an owned value: the bindings own their parts.
-    pub(super) fn bound(&mut self, binds: &[(LocalId, Path)]) {
-        for (id, _) in binds {
-            let f = self.flag(*id);
-            self.line(&format!("{} = true;", f));
-            self.scope_add(*id);
+    pub(super) fn bound(&mut self, binds: &[PartBind]) {
+        for b in binds {
+            self.init_place(&Place::local(b.id));
+            self.scope_add(b.id);
         }
     }
 
@@ -206,11 +244,19 @@ impl<'a> FnEmitter<'a> {
     }
 
     /// After a pattern matched a place and moved parts out of it.
-    pub(super) fn moved_parts(&mut self, place: &Place, binds: &[(LocalId, Path)]) {
-        for (_, path) in binds {
+    pub(super) fn moved_parts(&mut self, place: &Place, binds: &[PartBind]) {
+        for b in binds {
             let mut part = place.clone();
-            part.path.extend(path.iter().map(|&i| Proj::Field(i)));
+            part.path.extend(b.path.iter().map(|&i| Proj::Field(i)));
+            let Some(k) = b.alt else {
+                self.moved(&part);
+                continue;
+            };
+            self.line(&format!("if (w{} == {}) {{", b.id, k));
+            self.indent += 1;
             self.moved(&part);
+            self.indent -= 1;
+            self.line("}");
         }
     }
 
@@ -220,7 +266,7 @@ impl<'a> FnEmitter<'a> {
     pub(super) fn match_code(&mut self, e: &Expr, scrut: &Expr, arms: &[Arm], moves: bool) -> Val {
         let Some((val, st, place)) = self.scrutinee(scrut, moves) else { return Val::Never };
         let owned = place.is_none() || moves;
-        let binds: Vec<Vec<(LocalId, Path)>> =
+        let binds: Vec<Vec<PartBind>> =
             arms.iter().map(|a| if owned { self.owned_binds(&a.pat) } else { Vec::new() }).collect();
         let sel = if place.is_none() && self.needs_drop(st) {
             Some(self.drop_selector(&val, st, &binds))
@@ -238,7 +284,7 @@ impl<'a> FnEmitter<'a> {
             let outer = std::mem::replace(&mut self.alias_binds, !owned);
             let mut may_fail = self.pat_code(&arm.pat, &val, st, &fail);
             self.alias_binds = outer;
-            let guard = self.guard_code(arm.guard.as_ref(), &fail);
+            let guard = self.guard_code(arm.guard.as_ref(), depth, &fail);
             may_fail |= guard == Some(true);
             if guard.is_some() {
                 if let Some(s) = &sel {
@@ -273,27 +319,38 @@ impl<'a> FnEmitter<'a> {
 
     /// For a temporary scrutinee that needs dropping: a variable recording
     /// which arm matched, so that the drop skips what that arm moved out.
-    fn drop_selector(&mut self, val: &str, st: Ty, binds: &[Vec<(LocalId, Path)>]) -> String {
+    fn drop_selector(&mut self, val: &str, st: Ty, binds: &[Vec<PartBind>]) -> String {
         let s = self.temp();
         self.line(&format!("int {} = -1;", s));
-        let paths = binds.iter().map(|b| b.iter().map(|(_, p)| p.clone()).collect()).collect();
+        let rules = binds.iter().map(|b| except_rules(b)).collect();
         self.register_temp(TempDrop {
             val: val.to_string(),
             ty: st,
-            except: Except::Dynamic(s.clone(), paths),
+            except: Except::Dynamic(s.clone(), rules),
         });
         s
     }
 
-    /// An arm's guard, jumping to `fail` when it is false. Some(whether
+    /// An arm's guard, jumping to `fail` when it is false, after dropping
+    /// what its `is` tests bound in the arm's scope at `depth`. Some(whether
     /// the guard can fail), or None if evaluating it diverges.
-    fn guard_code(&mut self, guard: Option<&Expr>, fail: &str) -> Option<bool> {
+    fn guard_code(&mut self, guard: Option<&Expr>, depth: usize, fail: &str) -> Option<bool> {
         let Some(g) = guard else { return Some(false) };
         let td = self.push_temps();
         match self.expr(g) {
             Val::C(c) => {
                 self.close(td);
-                self.line(&format!("if (!{}) goto {};", c, fail));
+                let steps = self.steps(depth);
+                if steps.is_empty() {
+                    self.line(&format!("if (!{}) goto {};", c, fail));
+                    return Some(true);
+                }
+                self.line(&format!("if (!{}) {{", c));
+                self.indent += 1;
+                self.run_steps(steps);
+                self.line(&format!("goto {};", fail));
+                self.indent -= 1;
+                self.line("}");
                 Some(true)
             }
             _ => None,

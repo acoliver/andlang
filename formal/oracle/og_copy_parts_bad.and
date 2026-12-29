@@ -1,0 +1,12 @@
+// `andlang og` lowers this into formal/theories/OgCopyPartsBad.v: `q = r`
+// reads `r` while the closure `bump`, called after, holds it exclusively.
+// The candidate and Rocq's validate10 reject the read.
+copy struct Pt { x: i64, y: i64 }
+
+fn main() {
+    var r = Pt { x: 1, y: 2 }
+    const bump = () => { r.x += 1 }
+    const q = r
+    bump()
+    println("{q.x}")
+}

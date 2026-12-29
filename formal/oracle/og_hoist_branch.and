@@ -1,0 +1,77 @@
+// `andlang og` lowers this into formal/theories/OgHoistBranch.v: a `?` or
+// `match` whose value an expression computes first, as the first
+// argument of a call (lent or owned) or the left operand of an
+// operator. The graph computes it into a temporary first, as the source
+// does, then moves that temporary; the left operand of `&&` is computed
+// once, by the `&&` itself. stage0, the self-hosted compiler, the
+// candidate and Rocq's validate10 accept it.
+struct Item { tag: i64, text: String }
+
+fn a(n: i64) -> i64? {
+    if n > 0 { Some(n) } else { None }
+}
+
+fn mk(n: i64) -> Item? {
+    if n > 0 { Some(Item { tag: n, text: "x".to_string() }) } else { None }
+}
+
+fn g(x: i64) -> i64 {
+    x + 1
+}
+
+fn w(x: Item) -> i64 {
+    x.tag
+}
+
+fn eat(take x: Item) -> i64 {
+    x.tag
+}
+
+fn h1(n: i64) -> i64? {
+    const v = g(a(n)?)
+    Some(v)
+}
+
+fn h2(n: i64) -> i64? {
+    const v = a(n)? + 1
+    Some(v)
+}
+
+fn h3(n: i64) -> i64? {
+    const v = w(mk(n)?)
+    Some(v)
+}
+
+fn h4(n: i64) -> i64? {
+    const v = eat(mk(n)?)
+    Some(v)
+}
+
+fn h5(n: i64) -> i64 {
+    g(match a(n) { Some(k) => k, None => 0 })
+}
+
+fn bump(mut c: i64) -> bool {
+    c += 1
+    c > 0
+}
+
+fn h6(n: i64) -> i64 {
+    var c = 0
+    const k = (match n {
+        0 => bump(mut c),
+        _ => false,
+    }) && c > 0
+    if k { c } else { -c }
+}
+
+fn shown(x: i64?) -> i64 {
+    match x {
+        Some(k) => k,
+        None => -1,
+    }
+}
+
+fn main() {
+    println("{shown(h1(1))} {shown(h2(1))} {shown(h3(2))} {shown(h4(0))} {h5(1)} {h6(0)}")
+}

@@ -1,0 +1,183 @@
+// In-memory input to GraphForward.validate3. No graph semantics or admission here.
+// Run with 'andlang test tools/ownership_evidence.and'.
+pub enum Tree[T] {
+    Int(T),
+    Unit(T),
+    Record(Box[Tree[T]], Box[Tree[T]]),
+}
+
+pub struct Row {
+    pub pc: usize
+    pub facts: List[Tree[bool]]
+}
+
+pub struct Evidence {
+    pub functions: List[List[Row]]
+    pub main_rows: List[Row]
+}
+
+// Supplied independently of Evidence. Entries come from the graph in
+// descriptor order, with entry_facts computed from each descriptor.
+pub struct Request {
+    pub entries: List[Row]
+    pub start: Row
+    pub result: Tree[()]
+    pub after: List[Tree[bool]]
+}
+
+fn same_tree(a: Tree[bool], b: Tree[bool]) -> bool {
+    match a {
+        .Int(x) => b is .Int(y) && x == y,
+        .Unit(x) => b is .Unit(y) && x == y,
+        .Record(l, r) => b is .Record(u, v) && same_tree(l.get(), u.get()) && same_tree(r.get(), v.get()),
+    }
+}
+
+fn same_facts(a: List[Tree[bool]], b: List[Tree[bool]]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if !same_tree(a[i], b[i]) { return false }
+    }
+    true
+}
+
+pub fn present(rows: List[Row], wanted: Row) -> bool {
+    for row in rows {
+        if row.pc == wanted.pc && same_facts(row.facts, wanted.facts) { return true }
+    }
+    false
+}
+
+// Append only new states. Never merge facts at a join by PC alone.
+pub fn insert(mut rows: List[Row], take row: Row) -> bool {
+    if present(rows, row) { return false }
+    rows.push(take row)
+    true
+}
+
+// A necessary condition only. Even a table missing a successor can pass.
+pub fn has_entries(req: Request, tables: Evidence) -> bool {
+    if req.entries.len() != tables.functions.len() { return false }
+    for i in 0..req.entries.len() {
+        if !present(tables.functions[i], req.entries[i]) { return false }
+    }
+    present(tables.main_rows, req.start)
+}
+
+fn main() {}
+
+fn ints(pc: usize, count: usize, ready: usize) -> Row {
+    var facts = List[Tree[bool]].new()
+    for i in 0..count { facts.push(Tree.Int(i < ready)) }
+    Row { pc, facts }
+}
+
+fn one(row_pc: usize, take fact: Tree[bool]) -> Row {
+    var facts = List[Tree[bool]].new()
+    facts.push(take fact)
+    Row { pc: row_pc, facts }
+}
+
+fn pair(left: bool, right: bool) -> Tree[bool] {
+    Tree.Record(Box.new(Tree.Int(left)), Box.new(Tree.Unit(right)))
+}
+
+@test
+fn same_pc_distinct_states() {
+    var rows = List[Row].new()
+    assert(insert(mut rows, one(7, pair(true, false))))
+    assert(insert(mut rows, one(7, pair(false, true))))
+    assert(!insert(mut rows, one(7, pair(true, false))))
+    assert(rows.len() == 2)
+    assert(present(rows, one(7, pair(false, true))))
+    assert(!present(rows, one(7, pair(true, true))))
+    assert(!present(rows, one(7, pair(false, false))))
+    assert(!present(rows, one(8, pair(true, false))))
+    assert(!present(rows, ints(7, 2, 1)))
+}
+
+@test
+fn leaf_kind_and_slot_order_matter() {
+    var rows = List[Row].new()
+    rows.push(one(0, Tree.Unit(true)))
+    assert(!present(rows, one(0, Tree.Int(true))))
+    assert(!present(rows, one(0, Tree.Unit(false))))
+    rows.push(ints(0, 2, 1))
+    var reversed = ints(0, 2, 0)
+    reversed.facts[1] = Tree.Int(true)
+    assert(!present(rows, reversed))
+    assert(!present(rows, ints(0, 1, 1)))
+}
+
+// GraphForward.Controls.check, including the two non-entry rows at 6 and 7.
+fn request() -> Request {
+    var entries = List[Row].new()
+    for pc in [4usize, 5, 8] { entries.push(ints(pc, 2, 0)) }
+    var after = List[Tree[bool]].new()
+    for i in 0..3 { after.push(Tree.Int(true)) }
+    Request { entries, start: ints(0, 3, 0), result: Tree.Int(()), after }
+}
+
+fn body(start: usize, end: usize) -> List[Row] {
+    var rows = List[Row].new()
+    for pc in start..end { rows.push(ints(pc, 2, 0)) }
+    rows
+}
+
+fn forward() -> Evidence {
+    var functions = List[List[Row]].new()
+    functions.push(body(4, 5))
+    functions.push(body(5, 8))
+    functions.push(body(8, 9))
+    var main_rows = List[Row].new()
+    for pc in 0usize..4 { main_rows.push(ints(pc, 3, pc)) }
+    Evidence { functions, main_rows }
+}
+
+@test
+fn entries_follow_graph_order() {
+    const req = request()
+    var tables = forward()
+    assert(has_entries(req, tables))
+    tables.functions[0] = body(5, 8)
+    tables.functions[1] = body(4, 5)
+    assert(!has_entries(req, tables))
+    tables = forward()
+    tables.functions.push(body(9, 10))
+    assert(!has_entries(req, tables))
+    tables = forward()
+    const _ = tables.functions.pop()
+    assert(!has_entries(req, tables))
+}
+
+@test
+fn main_and_callee_require_their_own_entries() {
+    const req = request()
+    var tables = forward()
+    tables.main_rows.push(ints(4, 2, 0))
+    tables.functions[0][0] = ints(4, 2, 1)
+    assert(!has_entries(req, tables))
+    tables = forward()
+    tables.main_rows[0] = ints(0, 3, 1)
+    assert(!has_entries(req, tables))
+    tables.main_rows = List.new()
+    assert(!has_entries(req, tables))
+}
+
+@test
+fn entries_alone_do_not_establish_closure() {
+    var tables = forward()
+    tables.functions[1] = body(5, 6)
+    assert(has_entries(request(), tables))
+    assert(!present(tables.functions[1], ints(6, 2, 0)))
+}
+
+@test
+fn nesting_is_part_of_the_place() {
+    const left = Tree.Record(Box.new(pair(true, false)), Box.new(Tree.Int(true)))
+    const right = Tree.Record(Box.new(Tree.Int(true)), Box.new(Tree.Record(Box.new(Tree.Unit(false)), Box.new(Tree.Int(true)))))
+    var rows = List[Row].new()
+    rows.push(one(1, take left))
+    assert(!present(rows, one(1, take right)))
+    assert(present(rows, one(1, Tree.Record(Box.new(pair(true, false)), Box.new(Tree.Int(true))))))
+}

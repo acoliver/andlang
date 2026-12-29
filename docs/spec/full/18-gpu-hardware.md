@@ -152,3 +152,8 @@ dynamic dispatch, `copy` and `@gpu_layout` data only) to SPIR-V, MSL or PTX
 compute kernels is a post-0.9 goal, similar to rust-gpu and Mojo kernels.
 Until then, kernels are written in a shading language and called through
 layer 1–3 APIs.
+
+The [proposed array experiment](../../design/array-pipelines.md) would
+first lower an explicit, total integer pipeline with validated shapes
+and disjoint outputs. Keep the sequential implementation as the oracle.
+The experiment adds no kernel syntax or default device dispatch.

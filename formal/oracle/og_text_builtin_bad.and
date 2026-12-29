@@ -1,0 +1,14 @@
+// `andlang og` lowers this into formal/theories/OgTextBuiltinBad.v: `w`
+// views `own`, which is cleared before `w.starts_with("a")` reads it.
+// stage0, the self-hosted compiler, the candidate and Rocq's validate10
+// reject it.
+fn first() -> bool {
+    var own = "abc".to_string()
+    const w = own.as_str()
+    own.clear()
+    w.starts_with("a")
+}
+
+fn main() {
+    println("{first()}")
+}

@@ -321,7 +321,6 @@ macro_rules! traversals {
                     | K::ContractsOn(_)
                     | K::ContractFail(_)
                     | K::SizeOf(..)
-                    | K::Asm(_)
                     | K::Continue(_)
                     | K::Break(_, None)
                     | K::Return(None) => {}

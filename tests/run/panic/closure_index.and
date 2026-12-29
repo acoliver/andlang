@@ -1,0 +1,12 @@
+// spec: expr.closure, expr.index
+// since: v0.09
+// exit: 101
+// stdout: 1\n
+// stderr: panic: index out of bounds: the len is 1 but the index is 5\n  at closure_index.and:9:32\n
+fn main() {
+    var xs = List[i64].new()
+    xs.push(1)
+    const pick = (k: usize) => xs[k]
+    println("{pick(0)}")
+    println("{pick(5)}")
+}

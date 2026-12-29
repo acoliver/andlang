@@ -1,0 +1,272 @@
+// Atoms, writes and call reservation over a symbolic frame (formal/theories
+// GraphCheck.sym_atom/sym_write, GraphScope.sym_atom3/sym_write3/arg_atom3/
+// sym_reserve3/ready5, GraphForward.aligned2, GraphNested.pend_ok/bounded,
+// GraphNames.top_atom/top_write/nclear), each in direct style. `Ss` is the
+// list of pending layers of the calls being gathered, innermost first.
+import self.og_graph.{Tree, Place, Mode, Access, Atom, Argument, Descriptor, Src, Chain, Level, Job}
+import self.og_facts.{clone_ty, clone_facts, clone_place, value_shape, fact_shape, mark, shape_eqb, ready_treeb,
+    get_fields_ty, get, put, clear_of, mode_eqb}
+import self.og_scope.{Levels, clone_src, clone_chain, clone_ms, loan_mode, local_usable, sauth, compat_src, valid,
+    ready_src}
+
+pub type Facts = List[Tree[bool]]
+pub type Layers = List[List[(Mode, Src)]]
+pub type Plan = (Mode, Src, Chain)
+
+fn int_ty() -> Tree[()] { Tree.Int(()) }
+
+/// `GraphCheck.sym_atom`.
+fn sym_atom(d: Descriptor, g: Facts, e: Atom) -> (Tree[()], Facts)? {
+    match e {
+        .Lit(v) => Some((value_shape(v), clone_facts(g))),
+        .CopyInt(.Owner(q)) => {
+            if local_usable(d, false, q) && get(g, q) is Some(.Int(true)) {
+                return Some((int_ty(), clone_facts(g)))
+            }
+            None
+        },
+        .CopyInt(.Via(n, fs)) => {
+            if n >= d.params.len() || loan_mode(d.params[n].0) is None {
+                return None
+            }
+            match get_fields_ty(d.params[n].1, fs[..]) {
+                Some(u) if shape_eqb(u, int_ty()) => Some((int_ty(), clone_facts(g))),
+                _ => None,
+            }
+        },
+        .Move(q) => {
+            if !local_usable(d, false, q) {
+                return None
+            }
+            const old = get(g, q)?
+            if !ready_treeb(old) {
+                return None
+            }
+            const g2 = put(g, q, mark(false, fact_shape(old)))?
+            Some((fact_shape(old), g2))
+        },
+    }
+}
+
+/// `GraphCheck.sym_write`.
+fn sym_write(d: Descriptor, g: Facts, a: Access, t: Tree[()]) -> Facts? {
+    match a {
+        .Owner(q) => {
+            if !local_usable(d, true, q) {
+                return None
+            }
+            const old = get(g, q)?
+            if !shape_eqb(fact_shape(old), t) {
+                return None
+            }
+            put(g, q, mark(true, t))
+        },
+        .Via(n, fs) => {
+            if n >= d.params.len() || !(loan_mode(d.params[n].0) is Some(.Exclusive)) {
+                return None
+            }
+            match get_fields_ty(d.params[n].1, fs[..]) {
+                Some(u) if shape_eqb(u, t) => Some(clone_facts(g)),
+                _ => None,
+            }
+        },
+    }
+}
+
+/// `GraphScope.sym_atom3`.
+pub fn sym_atom3(d: Descriptor, ls: [(Level, List[Job])], g: Facts, e: Atom) -> (Tree[()], Facts)? {
+    match e {
+        .Lit(_) => sym_atom(d, g, e),
+        .CopyInt(acc) => {
+            const (s, _) = sauth(d, ls, Mode.Shared, acc)?
+            if ready_src(d, g, s, int_ty()) {
+                return Some((int_ty(), clone_facts(g)))
+            }
+            None
+        },
+        .Move(q) => {
+            if kclear_move(ls, q) {
+                return sym_atom(d, g, e)
+            }
+            None
+        },
+    }
+}
+
+/// `kclear ls (Exclusive, Loc q) []`: clear of every child's footprint.
+fn kclear_move(ls: [(Level, List[Job])], q: Place) -> bool {
+    for l in ls {
+        if l.0 is .LChild(_, _, _, fp) {
+            for y in fp {
+                if !compat_src(Mode.Exclusive, Src.Loc(clone_place(q)), y.0, y.1) {
+                    return false
+                }
+            }
+        }
+    }
+    true
+}
+
+/// `GraphScope.sym_write3`.
+pub fn sym_write3(d: Descriptor, ls: [(Level, List[Job])], g: Facts, a: Access, t: Tree[()]) -> Facts? {
+    const (s, _) = sauth(d, ls, Mode.Exclusive, a)?
+    match a {
+        .Owner(_) => sym_write(d, g, a, t),
+        .Via(_, _) => if ready_src(d, g, s, t) { Some(clone_facts(g)) } else { None },
+    }
+}
+
+/// `GraphForward.locs` of the concatenated layers.
+fn locs(ss: Layers) -> List[(Mode, Place)] {
+    var out = List[(Mode, Place)].new()
+    for layer in ss {
+        for x in layer {
+            if x.1 is .Loc(q) {
+                out.push((x.0, clone_place(q)))
+            }
+        }
+    }
+    out
+}
+
+/// `GraphRegion.atom_in5`: a node's own atom, or under pending lends an
+/// owned argument, a literal or a move of a local clear of them.
+pub fn atom_in5(d: Descriptor, ls: [(Level, List[Job])], ss: Layers, g: Facts, e: Atom) -> (Tree[()], Facts)? {
+    if ss.is_empty() {
+        return sym_atom3(d, ls, g, e)
+    }
+    match e {
+        .Lit(_) => sym_atom3(d, ls, g, e),
+        .Move(q) => if clear_of(true, q, locs(ss)[..]) { sym_atom3(d, ls, g, e) } else { None },
+        _ => None,
+    }
+}
+
+/// `GraphNames.nclear`.
+pub fn nclear(m: Mode, s: Src, n: [(Mode, Src)]) -> bool {
+    for y in n {
+        if !compat_src(m, s, y.0, y.1) {
+            return false
+        }
+    }
+    true
+}
+
+/// `GraphNames.top_atom`: a node's own atom, clear of the names' locks `n`.
+pub fn top_atom(d: Descriptor, ls: [(Level, List[Job])], n: [(Mode, Src)], g: Facts, e: Atom) -> (Tree[()], Facts)? {
+    match e {
+        .Lit(_) => sym_atom3(d, ls, g, e),
+        .CopyInt(acc) => {
+            const (s, _) = sauth(d, ls, Mode.Shared, acc)?
+            if nclear(Mode.Shared, s, n) { sym_atom3(d, ls, g, e) } else { None }
+        },
+        .Move(q) => if nclear(Mode.Exclusive, Src.Loc(clone_place(q)), n) { sym_atom3(d, ls, g, e) } else { None },
+    }
+}
+
+/// `GraphNames.top_write`.
+pub fn top_write(d: Descriptor, ls: [(Level, List[Job])], n: [(Mode, Src)], g: Facts, a: Access, t: Tree[()]) -> Facts? {
+    const (s, _) = sauth(d, ls, Mode.Exclusive, a)?
+    if nclear(Mode.Exclusive, s, n) { sym_write3(d, ls, g, a, t) } else { None }
+}
+
+/// `GraphScope.sym_reserve3`: the pending layer of a call's lends and
+/// each parameter's plan. Only whether an argument is lent matters
+/// (`GraphNested.plain`).
+pub fn sym_reserve3(d: Descriptor, ls: [(Level, List[Job])], callee: Descriptor, args: [Argument]) -> (List[(Mode, Src)], List[Plan?])? {
+    if callee.params.len() != args.len() {
+        return None
+    }
+    var layer = List[(Mode, Src)].new()
+    var seen = List[(Mode, Src)].new()
+    var plans = List[Plan?].new()
+    for i in 0..args.len() {
+        match loan_mode(callee.params[i].0) {
+            Some(m) => {
+                const (s, ch) = match args[i] {
+                    .Lend(a) => sauth(d, ls, m, a)?,
+                    _ => return None,
+                }
+                if !nclear(m, s, seen[..]) {
+                    return None
+                }
+                // A lend in argument zero is pending shared, as Core2 reserves it.
+                layer.push((if i == 0 { Mode.Shared } else { m }, clone_src(s)))
+                seen.insert(0, (m, clone_src(s)))
+                plans.push(Some((m, s, ch)))
+            },
+            None => {
+                if args[i] is .Lend(_) {
+                    return None
+                }
+                plans.push(None)
+            },
+        }
+    }
+    Some((layer, plans))
+}
+
+/// `GraphScope.ready5`.
+pub fn ready5(d: Descriptor, ls: [(Level, List[Job])], ss: Layers, callee: Descriptor, plans: [Plan?], g: Facts) -> bool {
+    aligned2(d, g, callee, plans) && pend_ok(ss, plans) && bounded(g, ss) && bounded_kfps(g, ls)
+}
+
+/// `GraphForward.aligned2` of the plans' sources.
+fn aligned2(d: Descriptor, g: Facts, callee: Descriptor, plans: [Plan?]) -> bool {
+    if callee.params.len() != plans.len() {
+        return false
+    }
+    for i in 0..plans.len() {
+        const ok = match loan_mode(callee.params[i].0) {
+            None => plans[i] is None,
+            Some(m) => match plans[i] {
+                Some(x) => mode_eqb(m, x.0) && valid(d, x.0, x.1) && ready_src(d, g, x.1, callee.params[i].1),
+                None => false,
+            },
+        }
+        if !ok {
+            return false
+        }
+    }
+    true
+}
+
+/// `GraphNested.pend_ok`.
+fn pend_ok(ss: Layers, plans: [Plan?]) -> bool {
+    for p in plans {
+        if p is Some(x) {
+            for layer in ss {
+                if !nclear(x.0, x.1, layer[..]) {
+                    return false
+                }
+            }
+        }
+    }
+    true
+}
+
+/// `GraphNested.bounded`.
+fn bounded(g: Facts, ss: Layers) -> bool {
+    for layer in ss {
+        for y in layer {
+            if y.1 is .Loc(q) && q.slot >= g.len() {
+                return false
+            }
+        }
+    }
+    true
+}
+
+/// `bounded G [kfps ls]`.
+fn bounded_kfps(g: Facts, ls: [(Level, List[Job])]) -> bool {
+    for l in ls {
+        if l.0 is .LChild(_, _, _, fp) {
+            for y in fp {
+                if y.1 is .Loc(q) && q.slot >= g.len() {
+                    return false
+                }
+            }
+        }
+    }
+    true
+}

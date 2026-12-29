@@ -1,0 +1,27 @@
+// `andlang og` lowers this into formal/theories/OgGuardIndexBad.v: the
+// guard replaces `xs` while the match on `xs[z]` still has arms to test,
+// which the source tests through the element it found before the guard,
+// without checking the index again. A guard may not change its scrutinee:
+// a shared name watches it until the guard's outcome. stage0 and the
+// self-hosted compiler accept it (#217); the candidate and Rocq's
+// validate10 reject it.
+fn reset(mut xs: List[i64]) -> bool {
+    xs = List[i64].new()
+    false
+}
+
+fn classify(take xs0: List[i64]) -> i64 {
+    var xs = xs0
+    const z: usize = 0
+    match xs[z] {
+        _ if reset(mut xs) => 0,
+        1 => 1,
+        _ => 2,
+    }
+}
+
+fn main() {
+    var xs = List[i64].new()
+    xs.push(1)
+    println("{classify(take xs)}")
+}

@@ -1,0 +1,21 @@
+// spec: own.drop, err.panic
+// since: v0.09
+// exit: 101
+// stdout: made 0\n
+// stderr: panic: dropped a zero\n  at drop_body.and:13:13\n
+struct Guard {
+    n: i64
+}
+
+impl Drop for Guard {
+    fn drop(mut self) {
+        if self.n == 0 {
+            panic("dropped a zero")
+        }
+    }
+}
+
+fn main() {
+    const a = Guard { n: 0 }
+    println("made {a.n}")
+}

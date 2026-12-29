@@ -1,0 +1,11 @@
+// `andlang og` lowers this into formal/theories/OgTextCompareBad.v: `n`
+// views `s`, which is lent `mut` to `push_str` before `n` is compared.
+// The candidate and Rocq's validate10 reject the `mut` lend.
+fn main() {
+    var s = "ab".to_string()
+    const n = s.as_str()
+    s.push_str("c")
+    if n == "ab" {
+        println("same")
+    }
+}

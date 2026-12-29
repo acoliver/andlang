@@ -9,7 +9,7 @@ impl<'a> FnEmitter<'a> {
         val: &str,
         ty: Ty,
         pat: &Pat,
-        binds: &[(LocalId, Path)],
+        binds: &[PartBind],
         place: Option<&Place>,
         moves: bool,
     ) -> String {
@@ -156,21 +156,7 @@ impl<'a> FnEmitter<'a> {
             return self.slice_update(e, f, args);
         }
         let mut vs = Vec::new();
-        for (i, a) in args.iter().enumerate() {
-            // `std.x86.set_vector`'s handler is an `@interrupt` function whose
-            // name decays to a pointer in C. It is emitted as its own name by
-            // `x86_intrinsic`, so the argument is not lowered here: routing it
-            // through `self.arg` would build a C-ABI thunk that the vector must
-            // not use (and would drag in the thunk's environment pointer).
-            if f == In::X86SetVector
-                && i == 1
-                && matches!(
-                    a,
-                    CallArg::Borrow(v) | CallArg::Take(v) if matches!(v.kind, ExprKind::FnRef(_))
-                )
-            {
-                continue;
-            }
+        for a in args {
             match self.arg(a) {
                 Some(v) => vs.push(v),
                 None => return Val::Never,
@@ -182,7 +168,6 @@ impl<'a> FnEmitter<'a> {
         // Each family claims its own operations.
         let found = self
             .ptr_intrinsic(e, f, args, &vs)
-            .or_else(|| self.x86_intrinsic(e, f, args, &vs))
             .or_else(|| self.int_intrinsic(e, f, args, &vs))
             .or_else(|| self.text_intrinsic(e, f, &vs))
             .or_else(|| self.char_intrinsic(e, f, &vs))
@@ -371,212 +356,6 @@ impl<'a> FnEmitter<'a> {
         Some(self.bind(e.ty, &c))
     }
 
-    /// 8086 real-mode instructions ([unsafe.x86], issue #96). None if `f` is
-    /// not one of them. Each lowers to the target's instruction interface: on
-    /// the DOS target these are OpenWatcom's `int86x`, `inp`/`outp`,
-    /// `_dos_setvect`/`_dos_getvect` and `_disable`/`_enable`, declared by the
-    /// kernel prelude. The register frame is an opaque pointer the caller
-    /// passes, so the emitted call casts it to the target's register type.
-    fn x86_intrinsic(&mut self, e: &Expr, f: In, args: &[CallArg], vs: &[String]) -> Option<Val> {
-        let c = match f {
-            In::X86Interrupt => {
-                // Keep the live segment registers in the interrupt call. DOS
-                // services such as AH=4Ah consume ES, which int86 does not
-                // expose; int86x carries those registers explicitly. The
-                // input and output register frames remain separate because a
-                // shared frame is clobbered before the results are read.
-                let out = self.temp();
-                self.line(&format!("union REGS {};", out));
-                self.line(&format!("{} = *({} *){};", out, "union REGS", vs[1]));
-                let status = self.declare_temp(Ty::Int(IntTy::U8), "0");
-                self.line(&format!("{} = and_x86_interrupt((int){}, (union REGS *){}, &{});", status, vs[0], vs[1], out));
-                self.line(&format!("*({} *){} = {};", "union REGS", vs[1], out));
-                return Some(self.bind(e.ty, &status));
-            }
-            In::X86Inb => format!("inp({})", vs[0]),
-            In::X86Outb => {
-                self.line(&format!("(void)outp({}, {});", vs[0], vs[1]));
-                return Some(Val::Unit);
-            }
-            In::X86Inw => format!("inpw({})", vs[0]),
-            In::X86Outw => {
-                self.line(&format!("(void)outpw({}, {});", vs[0], vs[1]));
-                return Some(Val::Unit);
-            }
-            In::X86SetVector => {
-                // The handler is an `@interrupt` function: its name decays to
-                // a pointer in C. The bare-metal kernel has no DOS, so we write
-                // the IVT entry directly via `and_x86_set_vector` instead of
-                // `_dos_setvect` (INT 21h AH=25h), which silently does nothing
-                // without DOS. The handler offset and the kernel CS are stored
-                // by the helper; the handler pointer is passed as a C argument.
-                let handler = self.vector_handler(args, vs);
-                self.line(&format!("and_x86_set_vector({}, (void (*)(void)){});", vs[0], handler));
-                return Some(Val::Unit);
-            }
-            In::X86GetVector => format!("(void *)_dos_getvect({})", vs[0]),
-            In::X86ReadVector => format!("and_x86_read_vector({})", vs[0]),
-            In::X86Cli => {
-                self.line("(void)_disable();");
-                return Some(Val::Unit);
-            }
-            In::X86Sti => {
-                self.line("(void)_enable();");
-                return Some(Val::Unit);
-            }
-            In::X86SetDs => {
-                // wcc's inline assembler takes a bare symbol or constant, not
-                // a C cast expression, so the value is staged through a
-                // temporary before it is loaded into the register.
-                let tmp = self.declare_temp(Ty::Int(IntTy::U16), &vs[0]);
-                self.line(&format!("_asm mov ax, {};", tmp));
-                self.line("_asm mov ds, ax;");
-                return Some(Val::Unit);
-            }
-            In::X86SetEs => {
-                let tmp = self.declare_temp(Ty::Int(IntTy::U16), &vs[0]);
-                self.line(&format!("and_x86_input_es = {};", tmp));
-                self.line("and_x86_es_explicit = 1;");
-                self.line(&format!("_asm mov ax, {};", tmp));
-                self.line("_asm mov es, ax;");
-                return Some(Val::Unit);
-            }
-            In::X86SetSsSp => {
-                // SS:SP must be loaded together with interrupts disabled and
-                // in the right order (SP before SS avoids a transient bad
-                // stack); the caller is responsible for `cli`. Both values
-                // are staged into file-scope statics (DS-relative, so they
-                // survive the SS change) and loaded from there: reading a
-                // stack local through [bp+...] after `mov ss, ax` would
-                // read the NEW stack, not the caller's frame. The caller
-                // must not touch stack locals after this intrinsic.
-                self.line(&format!("and_x86_ss_tmp = {};", vs[0]));
-                self.line(&format!("and_x86_sp_tmp = {};", vs[1]));
-                self.line("_asm mov ax, and_x86_sp_tmp;");
-                self.line("_asm mov sp, ax;");
-                self.line("_asm mov ax, and_x86_ss_tmp;");
-                self.line("_asm mov ss, ax;");
-                return Some(Val::Unit);
-            }
-            In::X86GetSp => {
-                // wcc's assembler cannot move SP into a C local directly, so
-                // the value is staged through a file-scope static: the inline
-                // write names a symbol, which wcc resolves, and the C code
-                // then reads it back.
-                self.line("_asm mov ax, sp;");
-                self.line("_asm mov word ptr [and_sp_tmp], ax;");
-                return Some(self.bind(e.ty, "and_sp_tmp"));
-            }
-            In::X86GetBp => {
-                // Read BP the same way `get_sp` reads SP: stage through a
-                // file-scope static. A loader reads [bp+2] for the near
-                // return address before switching SS:SP.
-                self.line("_asm mov ax, bp;");
-                self.line("_asm mov word ptr [and_bp_tmp], ax;");
-                return Some(self.bind(e.ty, "and_bp_tmp"));
-            }
-            In::X86GetDs => {
-                // Read the data segment register the same way `get_sp` reads
-                // SP: wcc's assembler cannot move a segment register into a C
-                // local directly, so it is staged through a file-scope static.
-                self.line("_asm mov ax, ds;");
-                self.line("_asm mov word ptr [and_ds_tmp], ax;");
-                return Some(self.bind(e.ty, "and_ds_tmp"));
-            }
-            In::X86GetEs => {
-                self.line("_asm mov ax, es;");
-                self.line("_asm mov word ptr [and_es_tmp], ax;");
-                return Some(self.bind(e.ty, "and_es_tmp"));
-            }
-            In::X86GetSs => {
-                // Read the stack segment register the same way `get_ds`
-                // reads DS: stage through a file-scope static.
-                self.line("_asm mov ax, ss;");
-                self.line("_asm mov word ptr [and_ss_tmp], ax;");
-                return Some(self.bind(e.ty, "and_ss_tmp"));
-            }
-            In::X86FarCall => {
-                // wcc's assembler rejects `call far ptr <expr>` (E1156) but
-                // accepts `call dword ptr [<array>]` over a far pointer staged
-                // into a file-scope array. The prelude helper does the
-                // staging; the arguments are passed through as C values.
-                self.far_transfer("and_x86_far_call", vs);
-                return Some(Val::Unit);
-            }
-            In::X86FarJump => {
-                self.far_transfer("and_x86_far_jump", vs);
-                return Some(Val::Unit);
-            }
-            In::X86PushWord => {
-                // Push a word onto the current stack. The value is staged
-                // into a file-scope static first: after a set_ss_sp the
-                // caller's stack locals are unreachable through [bp+...]
-                // (SS now names the new stack), so a stack temp would read
-                // the wrong memory. Used by the COM loader to lay down the
-                // 0 / PSP / 100h return frame before the far return.
-                self.line(&format!("and_x86_push_tmp = {};", vs[0]));
-                self.line("_asm mov ax, and_x86_push_tmp;");
-                self.line("_asm push ax;");
-                return Some(Val::Unit);
-            }
-            In::X86PopAxFarRet => {
-                self.line("_asm pop ax;");
-                self.line("_asm retf;");
-                return Some(Val::Unit);
-            }
-            In::X86FarRet => {
-                // Far return: pop IP:CS from the current stack. COMLOAD
-                // pushes 0, PSP, 100h and far-returns into PSP:100h.
-                self.line("_asm retf;");
-                return Some(Val::Unit);
-            }
-            In::X86FarCopyFromSeg => {
-                self.line(&format!("and_x86_far_copy_from_seg({}, {}, (uint8_t *){}, {});", vs[0], vs[1], vs[2], vs[3]));
-                return Some(Val::Unit);
-            }
-            In::X86FarCopyToSeg => {
-                self.line(&format!("and_x86_far_copy_to_seg({}, {}, (const uint8_t *){}, {});", vs[0], vs[1], vs[2], vs[3]));
-                return Some(Val::Unit);
-            }
-            In::X86MemProbe => {
-                self.line(&format!("and_probe_ok = and_x86_mem_probe({}, {});", vs[0], vs[1]));
-                return Some(self.bind(e.ty, "and_probe_ok"));
-            }
-            _ => return None,
-        };
-        Some(self.bind(e.ty, &c))
-    }
-
-    /// A far control transfer (`far_call`/`far_jump`): each argument is staged
-    /// through a temporary (wcc's assembler takes a bare symbol, not a C cast
-    /// expression) and passed to the named prelude helper, which stages the
-    /// segment and offset into the far-pointer array before the transfer.
-    fn far_transfer(&mut self, helper: &str, vs: &[String]) {
-        let seg = self.declare_temp(Ty::Int(IntTy::U16), &vs[0]);
-        let off = self.declare_temp(Ty::Int(IntTy::U16), &vs[1]);
-        self.line(&format!("{helper}({seg}, {off});"));
-    }
-
-    /// The C name of the handler `_dos_setvect` installs. An `@interrupt`
-    /// function reference decays to its own mangled name, not through a
-    /// C-ABI thunk, so the interrupt calling convention is preserved; the
-    /// argument is skipped during value lowering (see `intrinsic`), so the
-    /// name is read from the argument expression directly.
-    fn vector_handler(&self, args: &[CallArg], vs: &[String]) -> String {
-        match args.get(1) {
-            Some(CallArg::Borrow(v) | CallArg::Take(v)) if matches!(v.kind, ExprKind::FnRef(_)) => {
-                super::mangle(
-                    self.prog,
-                    &self.prog.fns[match v.kind {
-                        ExprKind::FnRef(f) => f,
-                        _ => unreachable!(),
-                    }],
-                )
-            }
-            _ => vs.get(1).cloned().unwrap_or_default(),
-        }
-    }
-
     /// Integer and float methods ([types.int]). None if `f` is not one of them.
     fn int_intrinsic(&mut self, e: &Expr, f: In, args: &[CallArg], vs: &[String]) -> Option<Val> {
         let recv_ty = self.recv_ty(args);
@@ -631,7 +410,8 @@ impl<'a> FnEmitter<'a> {
                 return Some(Val::C(r));
             }
             In::Powi => format!("and_powi{}({}, {})", float_sfx(recv_ty), vs[0], vs[1]),
-            In::Powf => format!("pow{}({}, {})", float_sfx(recv_ty), vs[0], vs[1]),
+            In::Powf if recv_ty == Ty::Float(FloatTy::F32) => format!("and_pow_f32({}, {})", vs[0], vs[1]),
+            In::Powf => format!("pow({}, {})", vs[0], vs[1]),
             _ => return None,
         };
         Some(self.bind(e.ty, &c))

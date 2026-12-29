@@ -3,7 +3,9 @@
 ## 8.1 Generic declarations [gen.decl] [core]
 
 Functions, structs, enums, traits, impls and type aliases may have generic
-parameters in square brackets:
+parameters. From v0.2 (D026) write `fn max<T: Ord>`, `struct Pair<A, B>`
+and `impl<K: Hash + Eq, V> Map<K, V>` ([gram.generics]). The examples
+below use the v0.1 bootstrap spelling:
 
 ```andlang
 pub fn max[T: Ord](a: T, b: T) -> ref T {     // result borrows from a and b
@@ -21,7 +23,19 @@ impl[K: Hash + Eq, V] Map[K, V] {
 ```
 
 - Bounds are written inline (`T: Ord + Clone`) or in a `where` clause.
-- Generic parameters must be used (E0701).
+- Generic parameters must be used (E0701), except that a struct or enum
+  may intentionally omit a parameter from its stored fields when its
+  name starts with an underscore. For example, in
+  `struct Ticket[_Tag] { slot: usize }` the parameter is phantom.
+  `Ticket[Node]` and `Ticket[Edge]` are distinct types with the same
+  single field. No value, pointer, allocation or destructor is added for
+  the tag. The marker contributes zero bytes to its enclosing value.
+- This exception concerns only unused parameters. An underscore does
+  not erase a field that actually uses the parameter. Normal bounds,
+  type identity, scope propagation ([own.scoped.types]) and impl rules
+  still apply. Provide the argument explicitly or through the expected
+  type if it cannot be inferred from fields. A phantom tag alone gives
+  no authority to borrow or access a particular object.
 - Generic code is type-checked **once**, against its bounds, not per
   instantiation. Using an operation not provided by the bounds is an error at
   the definition (E0702), never at instantiation. This is what makes
@@ -34,10 +48,14 @@ impl[K: Hash + Eq, V] Map[K, V] {
 
 ## 8.2 Explicit instantiation [gen.explicit] [core]
 
-When arguments cannot be inferred, generic arguments are written after the
-name: `parse[u16](s)`, `List[String].new()`, `size_of[T]()`.
+When arguments cannot be inferred, supply them after the name. From
+v0.2 write `parse<u16>(s)`, `List<String>.new()` and `size_of<T>()`.
+The token rule in [gram.ambiguity] decides whether `<` opens a list.
+`a[b]` is always indexing, even if `a` names a generic function.
 
-The parser does not decide between indexing and instantiation; `a[b]` is
+**v0.1 bootstrap only:** `parse[u16](s)`, `List[String].new()`, `size_of[T]()`.
+
+The v0.1 parser does not decide between indexing and instantiation; `a[b]` is
 resolved by name resolution: if `a` names a generic item, `[b]` is a generic
 argument list; otherwise it is an index ([gram.constraints]).
 
@@ -82,6 +100,9 @@ pub trait Ord: Eq + PartialOrd {               // supertraits
 - A trait declares methods (with optional default bodies), associated types
   and associated constants.
 - `Self` is the implementing type.
+- A bound on a trait implies its supertraits, with the bound's arguments
+  substituted: given `trait B[X]: A[X]`, `T: B[i64]` implies `T: A[i64]`.
+  A trait may not be its own supertrait, directly or through others (E0717).
 - Associated types are referenced as `Self.Item` or `T.Item`. An impl gives
   each of the trait's associated types (`type Item = i32`; a missing one is
   E0711, one the trait does not declare is E0712).
@@ -104,6 +125,14 @@ impl[T: Display] Display for List[T] { ... }
 
 - Every method without a default must be implemented (E0711); extra items
   are errors (E0712).
+- An implemented method must have the trait method's signature after
+  substituting the impl's type and trait arguments. Its generic parameters,
+  receiver, parameter modes and types, and result type must match. Bounds on
+  its own generic parameters may be weaker than the trait's bounds, but may
+  not add requirements (E0716).
+- The implementing type must also implement each of the trait's supertraits,
+  with the impl's trait arguments substituted and under the impl's own
+  bounds (E0703). A derived impl follows the same rule.
 - **Coherence (orphan rule)**: an `impl Trait for Type` must be in the
   package that defines `Trait` or the package that defines `Type` (E0713).
 - **No overlap**: two impls that could apply to the same type are an error
@@ -219,3 +248,26 @@ pub trait Iterable {
 `for x in take coll` uses `IntoIterator.into_iter(take self)`.
 
 **[full]** Generators (`gen fn`) produce iterators without writing a struct.
+
+## 8.14 Lazy iteration (proposed) [trait.adapters] [full]
+
+Proposed extension to [trait.iter]. Calling map or filter on an iterator
+creates a lazy adapter. Existing list and slice map calls and list filter
+remain eager. A pull evaluates upstream in order only until it can yield
+one item or report exhaustion. No adapter reads ahead past a satisfied
+request. Dropping the chain makes no further pulls.
+
+Start with map, filter, enumerate, zip and ordered fold. A fold threads
+its initial value left to right and returns it unchanged for empty input.
+Add filter_map, chain, skip, take_n (the word take is reserved), scan
+and reduce next. A stateful scan advances state once per consumed item
+and stops at its first absent output. An unseeded reduce starts with the
+first element and returns None for an empty source. For general iterator
+zip, pull left first, then right. If right ends, the last left item may
+already have been consumed. Strict zip in [std.array_ops] requires slices.
+
+A chain borrowing a source or environment remains scoped to all such
+origins. [expr.closure] still prohibits escaping a borrowed callback.
+Consumption, short circuit and destruction follow [own.drop]. Intermediate
+collections require explicit materialization. See [the evaluation
+plan](../../evals/performance.md).

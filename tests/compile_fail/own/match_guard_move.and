@@ -1,0 +1,74 @@
+// spec: own.move, expr.match
+// since: v0.09
+// expect-error: E0530 at 17:18
+// expect-error: E0530 at 25:18
+// expect-error: E0530 at 35:30
+// expect-error: E0530 at 46:29
+// expect-error: E0530 at 54:54
+// expect-error: E0530 at 62:38
+// no-other-diagnostics
+// A guard that is false has run, so it may not move what a later arm or
+// the code after the match may use ([own.move]).
+fn eat(take s: String) -> bool { s.len() == 0 }
+
+fn later_arm(n: i64) {
+    const s = "a".to_string()
+    match n {
+        1 if eat(take s) => {},
+        _ => println("{s}"),
+    }
+}
+
+fn after(n: i64) {
+    const s = "a".to_string()
+    match n {
+        1 if eat(take s) => return,
+        _ => {},
+    }
+    println("{s}")
+}
+
+enum E { A(String), B(String), C }
+
+fn arm_binding(take e: E) {
+    match take e {
+        .A(x) | .B(x) if eat(take x) => {},
+        .A(y) | .B(y) => println("{y}"),
+        _ => {},
+    }
+}
+
+struct P { name: String, n: i64 }
+
+fn field_without_take() {
+    const p = P { name: "a".to_string(), n: 1 }
+    match p.n {
+        1 if { const name = p.name; name.len() == 0 } => {},
+        _ => println("{p.name}"),
+    }
+}
+
+fn nested_arm_body(n: i64) {
+    const s = "a".to_string()
+    match n {
+        1 if match n { 2 if n > 2 => false, _ => eat(take s) } => {},
+        _ => {},
+    }
+}
+
+fn deferred() {
+    const s = "a".to_string()
+    match 1 {
+        1 if { defer { const _ = eat(take s) }; false } => {},
+        _ => {},
+    }
+}
+
+fn main() {
+    later_arm(1)
+    after(1)
+    arm_binding(E.C)
+    field_without_take()
+    nested_arm_body(1)
+    deferred()
+}

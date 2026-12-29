@@ -1,0 +1,29 @@
+// `andlang og` lowers this into formal/theories/OgRefLater.v: `it`, a
+// watched `ref` local, holds a loan of `s` that ends after `twice` is
+// computed, while `twice` and `label`, declared later in the block, are
+// still live: they are declared before the loan, so it can end and `s`
+// be written. stage0, the self-hosted compiler, the candidate and Rocq's
+// validate10 accept it.
+struct Item { kind: i64, name: String }
+
+struct Store { head: Item, count: i64 }
+
+fn item(s: Store, k: usize) -> ref Item {
+    s.head
+}
+
+fn bump(mut s: Store) -> i64 {
+    const z: usize = 0
+    const it = item(s, z)
+    const twice = it.kind * 2
+    var label = "n".to_string()
+    label.push_str("x")
+    s.head.kind = twice
+    s.count += 1
+    twice + label.len() as! i64
+}
+
+fn main() {
+    var s = Store { head: Item { kind: 5, name: "hd".to_string() }, count: 0 }
+    println("{bump(mut s)} {s.head.kind}")
+}

@@ -1,0 +1,15 @@
+// Both postconditions read an input before result. Only the second
+// distinguishes the correct fee from a waived fee on the first call.
+fn charged(balance: i64, withdrawal: i64, fee: i64) -> i64
+    requires withdrawal > 0 && withdrawal <= balance
+    requires fee >= 0 && fee <= balance - withdrawal
+    ensures balance > result
+    ensures balance - withdrawal - fee == result
+{
+    balance - withdrawal - fee
+}
+
+fn main() {
+    println("{charged(100, 30, 2)}")
+    println("{charged(102, 30, 2)}")
+}

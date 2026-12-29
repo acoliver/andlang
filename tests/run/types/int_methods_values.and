@@ -1,0 +1,46 @@
+// spec: types.int, types.char, types.string
+// since: v0.09
+// stdout-file: int_methods_values.out
+// The integer methods on both sides of their edge cases, as values only
+// (no pointers), and the `char` and `String` methods that give or take
+// an `Option` or a `char`.
+fn main() {
+    const a: i32 = 7
+    const b: i32 = -3
+    println("{a.min(b)} {a.max(b)} {b.min(b)} {b.max(a)}")
+    const big: u8 = 250
+    const small: u8 = 10
+    println("{small.wrapping_sub(big)} {big.wrapping_add(small)} {big.wrapping_mul(3)}")
+    const m: i8 = -128
+    const n: i8 = 100
+    println("{m.wrapping_neg()} {n.wrapping_mul(3)} {m.wrapping_shr(3)} {n.wrapping_shl(9)}")
+    const one: u8 = 1
+    println("{one.wrapping_shl(9)} {big.wrapping_shr(10)} {big.wrapping_shr(2)}")
+    println("{big.checked_add(small).unwrap_or(0)} {small.checked_add(small).unwrap_or(0)}")
+    println("{small.checked_sub(big).unwrap_or(0)} {big.checked_sub(small).unwrap_or(0)}")
+    println("{big.checked_mul(2).unwrap_or(0)} {small.checked_mul(3).unwrap_or(0)}")
+    println("{a.checked_div(0).unwrap_or(-1)} {a.checked_div(2).unwrap_or(-1)} {b.checked_div(2).unwrap_or(-1)}")
+    println("{m.checked_div(-1).unwrap_or(0)} {a.checked_rem(0).unwrap_or(-1)} {b.checked_rem(2).unwrap_or(9)}")
+    println("{m.checked_neg().unwrap_or(0)} {b.checked_neg().unwrap_or(0)} {small.checked_neg().unwrap_or(1)}")
+    println("{one.checked_shl(8).unwrap_or(0)} {one.checked_shl(7).unwrap_or(0)}")
+    println("{big.saturating_add(small)} {small.saturating_sub(big)} {big.saturating_mul(2)}")
+    println("{m.saturating_sub(1)} {m.saturating_mul(-1)} {n.saturating_add(n)} {m.saturating_add(m)}")
+    println("{n.saturating_sub(m)} {m.saturating_sub(n)} {n.saturating_mul(-2)} {n.saturating_mul(2)}")
+    const bits: u32 = 0b1011_0000
+    const neg: i16 = -2
+    println("{bits.count_ones()} {bits.leading_zeros()} {bits.trailing_zeros()}")
+    println("{neg.count_ones()} {neg.leading_zeros()} {neg.trailing_zeros()} {m.leading_zeros()}")
+    const zero: u64 = 0
+    println("{zero.count_ones()} {zero.leading_zeros()} {zero.trailing_zeros()}")
+    const two: i64 = -2
+    println("{two.pow(5)} {two.pow(0)} {b.abs()} {a.to_string()}{b.to_string()}")
+    println("{'7'.to_digit(10).unwrap_or(99)} {'f'.to_digit(16).unwrap_or(99)} {'F'.to_digit(16).unwrap_or(99)} {'g'.to_digit(16).unwrap_or(99)} {'z'.to_digit(36).unwrap_or(99)}")
+    var s = String.from("ab")
+    s.push('é')
+    s.push('!')
+    const last = s.pop()
+    const prev = s.pop()
+    println("{s} {last.is_some()} {prev.is_some()} {s.len()}")
+    var e = String.new()
+    println("{e.pop().is_none()}")
+}

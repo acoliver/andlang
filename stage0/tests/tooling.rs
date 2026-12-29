@@ -7,20 +7,24 @@ mod cleanup_inputs;
 #[path = "tooling/ordered_inputs.rs"]
 mod ordered_inputs;
 
+mod fixtures;
+
+use fixtures::compiler::{selected_command, stage0};
 use stage0::{driver, source::SourceFile};
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Output;
 
 const HELLO: &str = "tests/run/hello.and";
 const UNKNOWN: &str = "tests/compile_fail/unknown_function.and";
 const WARNING: &str = "tests/check/bitwise_comparison_warning.and";
 
 fn cli(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_andlang"))
-        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap())
-        .args(args)
-        .output()
-        .unwrap()
+    selected_command().args(args).output().unwrap()
+}
+
+// Only stage0 supports --timings and --syntax-only.
+fn cli_rust(args: &[&str]) -> Output {
+    stage0().args(args).output().unwrap()
 }
 
 fn stages(out: &Output) -> Vec<&str> {
@@ -50,8 +54,7 @@ fn compile_api_still_emits_c_unless_syntax_only() {
 #[test]
 fn check_stops_before_codegen_and_syntax_only_stops_before_semantics() {
     let cache = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("check-cache-{}", std::process::id()));
-    let check = Command::new(env!("CARGO_BIN_EXE_andlang"))
-        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap())
+    let check = stage0()
         .env("CC", "andlang-tooling-test-no-such-cc")
         .env("ANDLANG_CACHE_DIR", &cache)
         .args(["check", "--timings", HELLO])
@@ -63,15 +66,15 @@ fn check_stops_before_codegen_and_syntax_only_stops_before_semantics() {
     let front_end = ["load", "lex", "parse", "expand", "check", "flow", "borrow"];
     assert_eq!(stages(&check), front_end);
 
-    let emit = cli(&["emit-c", "--timings", HELLO]);
+    let emit = cli_rust(&["emit-c", "--timings", HELLO]);
     assert!(emit.status.success() && !emit.stdout.is_empty());
     assert_eq!(stages(&emit), [front_end.as_slice(), &["emit-c"]].concat());
 
-    let syntax = cli(&["check", "--syntax-only", "--timings", UNKNOWN]);
+    let syntax = cli_rust(&["check", "--syntax-only", "--timings", UNKNOWN]);
     assert!(syntax.status.success());
     assert_eq!(stages(&syntax), ["load", "lex", "parse"]);
 
-    let lex_error = cli(&["check", "--timings", "tests/compile_fail/unterminated_string.and"]);
+    let lex_error = cli_rust(&["check", "--timings", "tests/compile_fail/unterminated_string.and"]);
     assert_eq!(lex_error.status.code(), Some(1));
     assert_eq!(stages(&lex_error), ["load", "lex"]);
 
@@ -139,7 +142,7 @@ fn json_driver_error_has_no_span_and_timings_do_not_mix_with_json() {
     assert!(err.ends_with(&format!("\",\"path\":\"{missing}\",\"span\":null,\"help\":null}}\n")));
     assert_eq!(err.lines().count(), 1);
 
-    let conflict = cli(&["check", "--format=json", "--timings", HELLO]);
+    let conflict = cli_rust(&["check", "--format=json", "--timings", HELLO]);
     assert_eq!(conflict.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&conflict.stderr).contains("cannot combine"));
 }

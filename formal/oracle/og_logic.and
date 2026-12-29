@@ -1,0 +1,19 @@
+// `andlang og` lowers this into formal/theories/OgLogic.v: `&&` runs
+// `wipe(mut s)` only when `shout(w)` is true, as a branch, and `w` is last
+// used before it. The candidate and Rocq's validate10 accept it.
+fn shout(s: str) -> bool {
+    s.len() > 1
+}
+
+fn wipe(mut s: String) -> bool {
+    s.clear()
+    true
+}
+
+fn main() {
+    var s = "abc".to_string()
+    const w = s.as_str()
+    if shout(w) && wipe(mut s) {
+        println("x")
+    }
+}

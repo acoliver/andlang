@@ -145,9 +145,9 @@ impl Globals {
                 Some(e) => e,
                 None => return false,
             }
-            parts.push(Part.ExitingPrefix(SequencePrefix { stmts: prefix, exits }))
+            parts.push(Part.ExitingPrefix(SequencePrefix { stmts: prefix, exits }, tail))
         } else if prefix.end > 0 {
-            parts.push(Part.Prefix(prefix))
+            parts.push(Part.Prefix(prefix, tail))
         }
         const inner = with_scope(scopes, prefix)
         if !self.collect_result_parts(src, tail, mut parts, active, inner[..]) {

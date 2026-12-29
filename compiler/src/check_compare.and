@@ -70,7 +70,7 @@ impl Globals {
         const msg = "the operator `{op.symbol()}` needs `{self.show_ty(src, t)}` to implement `{tr}`"
         const file = self.body.file
         if t is .Param(_) {
-            self.error("E0702", file, span, take msg)
+            self.error_help("E0702", file, span, take msg, "add the bound: `[T: {tr}]`".as_str())
             return
         }
         if t is .Tuple(id) && self.tables.tuples[id as usize].len() > MAX_TUPLE {
@@ -80,11 +80,17 @@ impl Globals {
             }
             if all {
                 const n = self.tables.tuples[id as usize].len()
-                self.error("E0200", file, span, "comparing tuples of {n} elements is not yet supported by stage0, which compares up to {MAX_TUPLE}")
+                self.error_help("E0200", file, span, "comparing tuples of {n} elements is not yet supported by stage0, which compares up to {MAX_TUPLE}", "compare the elements instead")
                 return
             }
         }
-        self.error("E0405", file, span, take msg)
+        // A tuple, array or slice is compared element by element.
+        const help = if t is .Tuple(_) || t is .Array(_) || t is .Slice(_) {
+            "each element must implement `{tr}`"
+        } else {
+            "implement `{tr}` for the type, or derive it: `@derive({tr})`"
+        }
+        self.error_help("E0405", file, span, take msg, help.as_str())
     }
 
     fn may_compare(mut self, src: Sources, t: Ty, b: Bound) -> bool {

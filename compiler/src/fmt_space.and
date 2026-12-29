@@ -8,6 +8,9 @@ import self.fmt_print.{Roles}
 /// Whether one space separates token `a` from the next token `b`.
 pub fn spaced(toks: [Token], roles: Roles, a: usize, b: usize) -> bool {
     const (pa, pb) = (punct_of(toks[a]), punct_of(toks[b]))
+    if is_generic_angle(toks[a]) || is_generic_angle(toks[b]) {
+        return spaced_angle(toks, roles, a, b)
+    }
     if pb == "," || pb == ";" || pb == ")" || pb == "]" || pb == "?" || pb == "?." || pb == ":" {
         return false
     }
@@ -39,9 +42,121 @@ pub fn spaced(toks: [Token], roles: Roles, a: usize, b: usize) -> bool {
     true
 }
 
+/// Whether `t` is an angle generic mark: `<` that opens a list, or a
+/// `>`/`>>`/`>=`/`>>=` token that closes one. The marks are only
+/// recorded on angle punctuation in v0.2 (see `roles_of`), so a v0.1
+/// `[`/`]` never matches here, and a `>` in a comparison or shift is
+/// not a close.
+fn is_generic_angle(t: Token) -> bool {
+    match t.kind {
+        .Punct(p) => p.as_str() == "<" || p.as_str() == ">" || p.as_str() == ">>"
+            || p.as_str() == ">=" || p.as_str() == ">>=",
+        _ => false,
+    }
+}
+
+/// Spacing when either token is an angle generic mark. The generic
+/// rules are checked first, then the shared v0.1 rules apply to the
+/// remaining pairs (a generic close followed by `}}` or a generic
+/// close followed by an operator). A `>` that is not a close (a
+/// comparison or shift) is an operator, so it takes a space before
+/// and after, as `is_cmp_or_shift` does below.
+fn spaced_angle(toks: [Token], roles: Roles, a: usize, b: usize) -> bool {
+    const (pa, pb) = (punct_of(toks[a]), punct_of(toks[b]))
+    if pb == "," || pb == ";" || pb == ")" || pb == "]" || pb == "?" || pb == "?." || pb == ":" {
+        return false
+    }
+    if pb == "." {
+        return !(ends_operand(toks[a]) || ends_generic_close(toks, roles, a) || pa == "(" || pa == "[" || pa == "."
+            || pa == ".." || pa == "..=" || roles.tight[a] || attribute_at(toks, a))
+    }
+    if pa == "(" || pa == "[" || pa == "." || pa == "?." || attribute_at(toks, a) {
+        return false
+    }
+    if roles.gen_open[a] {
+        return false
+    }
+    if roles.gen_closes[a] > 0 {
+        if pb == "}}" {
+            return true
+        }
+        if pb == "(" || pb == "[" {
+            return !roles.attached[b]
+        }
+        return !close_tight(toks, roles, b, pb)
+    }
+    if roles.gen_open[b] {
+        return false
+    }
+    if roles.gen_closes[b] > 0 {
+        return !close_follower(toks, roles, a, pa)
+    }
+    if is_cmp_or_shift(pb) {
+        return true
+    }
+    if pa == "{{" {
+        return !(pb == "}}" || roles.tight[a])
+    }
+    if pb == "}}" {
+        return !roles.tight[b]
+    }
+    if roles.prefix[a] {
+        return false
+    }
+    if pa == ".." || pa == "..=" {
+        return pb == "{{" || pb == "=>"
+    }
+    if pb == "(" || pb == "[" {
+        return !roles.attached[b]
+    }
+    if pb == ".." || pb == "..=" {
+        return !ends_operand(toks[a])
+    }
+    true
+}
+
 /// An `@` that starts an attribute (`@inline`), not a binding (`n @ 1..9`).
 fn attribute_at(toks: [Token], i: usize) -> bool {
     punct_of(toks[i]) == "@" && (i == 0 || toks[i].nl || !ends_operand(toks[i - 1]))
+}
+
+/// Whether `b` follows a generic close without a space: a token that
+/// belongs to the close (`.new`, `(`, `?`, `,`...) or the close of an
+/// enclosing list. A binary operator is not tight: the close ends the
+/// generic list, and the operator follows as an operand boundary, so
+/// `a<T> == b<U>` keeps its spaces. A `>>`/`>=`/`>>=` token only stays
+/// tight when it closes an enclosing list; after a single close it is
+/// the split suffix, printed with the space that `print` puts between
+/// the `>` bytes and the suffix.
+fn close_tight(toks: [Token], roles: Roles, b: usize, pb: str) -> bool {
+    if roles.gen_closes[b] > 0 {
+        return true
+    }
+    pb == "," || pb == "." || pb == "(" || pb == ")" || pb == "]"
+        || pb == "?" || pb == "?." || pb == ";" || pb == ":" || starts_generic(toks, roles, b)
+}
+
+/// Whether `a` precedes a generic close `b` without a space: a preceding
+/// close, an operator, or an operand end (a name or literal, `)`, ...).
+fn close_follower(toks: [Token], roles: Roles, a: usize, pa: str) -> bool {
+    roles.gen_closes[a] > 0 || is_cmp_or_shift(pa)
+        || ends_operand(toks[a]) || pa == ")" || pa == "]" || pa == "}}" || pa == "?"
+}
+
+/// Whether `p` is a comparison or shift (`<`, `>`, `>=`, `>>=` ...).
+fn is_cmp_or_shift(p: str) -> bool {
+    p == "<" || p == "<<" || p == "<=" || p == ">" || p == ">>" || p == ">=" || p == ">>="
+}
+
+/// Whether token `b` opens a generic list (for a preceding close).
+fn starts_generic(toks: [Token], roles: Roles, b: usize) -> bool {
+    b < roles.gen_open.len() && roles.gen_open[b]
+}
+
+/// Whether token `a` ends in a generic close (the first `>` byte of a
+/// split token counts, so `List<T>.new` and `f<T>(x)` stay tight).
+fn ends_generic_close(toks: [Token], roles: Roles, a: usize) -> bool {
+    a < roles.gen_closes.len() && roles.gen_closes[a] > 0
 }
 
 /// Whether token `t` can end an operand.

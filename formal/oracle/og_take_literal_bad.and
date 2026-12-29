@@ -1,0 +1,21 @@
+// `andlang og` lowers this into formal/theories/OgTakeLiteralBad.v: the
+// computed `take` argument `s.len() as! i64 + 1` reads `s` after it was
+// moved to `sink`. stage0, the self-hosted compiler, the candidate and
+// Rocq's validate10 reject it.
+fn keep(take n: i64) -> i64 {
+    n
+}
+
+fn sink(take s: String) -> usize {
+    s.len()
+}
+
+fn run() -> i64 {
+    var s = "ab".to_string()
+    const gone = sink(take s)
+    keep(s.len() as! i64 + 1) + (gone as! i64)
+}
+
+fn main() {
+    println("{run()}")
+}

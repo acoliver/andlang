@@ -1,0 +1,20 @@
+// `andlang og` lowers this into formal/theories/OgFieldIndexBad.v: `v`
+// views the name of the element `xs[r.item]`, and `xs` is cleared while
+// `v` is still read. stage0, the self-hosted compiler, the candidate and
+// Rocq's validate10 reject it.
+struct Ref { file: u32, item: usize }
+
+struct Item { name: String, n: i64 }
+
+fn name_of(r: Ref) -> usize {
+    var xs = List[Item].new()
+    xs.push(Item { name: "a".to_string(), n: 1 })
+    const v = xs[r.item].name.as_str()
+    xs.clear()
+    v.len()
+}
+
+fn main() {
+    const r = Ref { file: 0, item: 0 }
+    println("{name_of(r)}")
+}

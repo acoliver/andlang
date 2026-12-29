@@ -43,12 +43,12 @@ impl Globals {
                 if panics {
                     live.clear()
                 }
-                self.scan_retained_values(src, reversed(vals[..])[..], true, mut live)
+                self.scan_retained_values(src, e, reversed(vals[..])[..], true, mut live)
             },
             // The operand runs once, even for an empty array.
             .Repeat(y, _) if scalar(self.ety(y)) => self.scan_live_result(src, y, mut live),
             .Values(vals, _) if self.all_ordered_members(src, vals[..], false) => {
-                self.scan_retained_values(src, reversed(vals[..])[..], false, mut live)
+                self.scan_retained_values(src, e, reversed(vals[..])[..], false, mut live)
             },
             _ => {
                 if !self.scan_branching_call_arguments(src, e, mut live) && !self.scan_fallthrough_aggregate(src, e, mut live) {
@@ -112,8 +112,25 @@ impl Globals {
     }
 
     pub fn scan_place_use(mut self, src: Sources, p: Place, mut live: List[LiveUse]) {
+        // A list can be reached through a tuple or a struct. Its stored
+        // views keep the containing binding's origins live as well.
+        if p.root is .Local(id) && self.reads_list_view(src, p, id) {
+            live_add(mut live, LiveUse.Local(id))
+        }
         self.add_local(mut live, self.reborrow_local(src, p))
         self.scan_live_indices(src, p, mut live)
+    }
+
+    fn reads_list_view(self, src: Sources, p: Place, id: u32) -> bool {
+        var ty = self.bw_local_ty(id)
+        var indexed_list = false
+        for pr in p.path {
+            if pr is .Index(_, _) && self.list_elem(ty) is Some(_) {
+                indexed_list = true
+            }
+            ty = self.proj_ty(ty, pr)
+        }
+        indexed_list && self.bw_scoped(src, ty)
     }
 
     fn scan_scalar_field(mut self, src: Sources, e: Id[Expr], mut live: List[LiveUse]) {
@@ -156,7 +173,7 @@ impl Globals {
     /// Rendering or assembling the values still needs the views they
     /// capture after they are evaluated (stage0's `scan_retained_values`;
     /// `values` are in scan order, last first).
-    pub fn scan_retained_values(mut self, src: Sources, values: [Id[Expr]], formatting: bool, mut live: List[LiveUse]) {
+    pub fn scan_retained_values(mut self, src: Sources, consumer: Id[Expr], values: [Id[Expr]], formatting: bool, mut live: List[LiveUse]) {
         var directs = List[DirectView?].new()
         var refs = List[(u32, Place)?].new()
         for v in values {
@@ -165,19 +182,26 @@ impl Globals {
         }
         const start = self.bw.capture_slots
         self.bw.capture_slots += values.len()
+        const use_depth = self.bw.pending_view_uses.len()
+        var later_use: Span? = if self.bw.report && !self.bw.reported { Some(self.espan(consumer)) } else { None }
+        for v in values {
+            if !self.falls_through_expr(v, false) {
+                later_use = None
+            }
+        }
         for i in 0..values.len() {
-            self.retain_value(src, start + i, values[i], directs[i], refs[i], formatting, mut live)
+            self.retain_value(src, start + i, values[i], directs[i], refs[i], formatting, later_use, mut live)
         }
         for i in 0..values.len() {
             const v = values[i]
             if refs[i] is Some(r) {
                 // The broader reference is only needed to form this view.
-                const _ = live_remove(mut live, member_use(formatting, start + i, r.0, self.espan(v)))
+                const _ = live_remove(mut live, member_use(formatting, start + i, r.0, self.espan(v), later_use))
                 self.scan_live_result(src, v, mut live)
             } else if directs[i] is Some(d) {
                 // The captured view reads its place now, under the live borrows.
                 self.check_live_place_reads(src, v, live[..])
-                const usage = member_use(formatting, start + i, d.owner, self.espan(d.source.unwrap_or(v)))
+                const usage = member_use(formatting, start + i, d.owner, self.espan(d.source.unwrap_or(v)), later_use)
                 self.scan_captured_value(src, usage, d.place, v, d.source, mut live)
             } else if !self.bw.reported {
                 self.scan_live_result(src, v, mut live)
@@ -185,42 +209,79 @@ impl Globals {
         }
         self.cap_split_off(start)
         self.bw.capture_slots = start
+        self.bw.pending_view_uses.truncate(use_depth)
     }
 
-    fn retain_value(mut self, src: Sources, slot: usize, v: Id[Expr], direct: DirectView?, referenced: (u32, Place)?, formatting: bool, mut live: List[LiveUse]) {
+    fn retain_value(mut self, src: Sources, slot: usize, v: Id[Expr], direct: DirectView?, referenced: (u32, Place)?, formatting: bool, later_use: Span?, mut live: List[LiveUse]) {
         if referenced is Some(r) {
             self.cap_insert(slot, copy_place(r.1))
-            return live_add(mut live, member_use(formatting, slot, r.0, self.espan(v)))
+            return live_add(mut live, member_use(formatting, slot, r.0, self.espan(v), later_use))
         }
         if direct is Some(d) {
             if self.owned_storage_root(src, d.place) == Some(d.owner) {
                 self.cap_insert(slot, copy_place(d.place))
             }
-            return live_add(mut live, member_use(formatting, slot, d.owner, self.espan(d.source.unwrap_or(v))))
+            return live_add(mut live, member_use(formatting, slot, d.owner, self.espan(d.source.unwrap_or(v)), later_use))
         }
-        self.add_local(mut live, self.retained_view_local(src, v))
+        const id = match self.retained_view_local(src, v) {
+            Some(id) => id,
+            None => return,
+        }
+        // The consumer uses a view binding it names after every value.
+        ref x = self.body.exprs.get(v)
+        const named = x.kind is .Local(local) && local == id
+        if named && later_use is Some(span) {
+            self.bw.pending_view_uses.push((id, span))
+        }
+        live_add(mut live, LiveUse.Local(id))
     }
 
     pub fn scan_captured_value(mut self, src: Sources, usage: LiveUse, p: Place, value: Id[Expr], source: Id[Expr]?, mut live: List[LiveUse]) {
         if source is Some(s) {
             return self.scan_slice_chain(src, usage, p, value, s, mut live)
         }
-        const slice = if self.slice_base(value) is Some(_) { Some(value) } else { None }
-        self.scan_direct_borrow(src, usage, p, slice, mut live)
+        self.scan_direct_borrow(src, usage, p, value, mut live)
     }
 
-    pub fn scan_direct_borrow(mut self, src: Sources, usage: LiveUse, p: Place, slice: Id[Expr]?, mut live: List[LiveUse]) {
-        // String slicing saves the buffer before evaluating bounds, while
-        // fixed-array slicing obtains its pointer after evaluating them.
-        const before_bounds = slice is Some(_) && self.place_ty(p) == Ty.String
-        if !before_bounds {
-            const _ = live_remove(mut live, usage)
-        }
-        if slice is Some(view) {
-            self.scan_slice_bounds(src, view, mut live)
+    pub fn scan_direct_borrow(mut self, src: Sources, usage: LiveUse, p: Place, source: Id[Expr], mut live: List[LiveUse]) {
+        // Walk backwards to the read. Strings save the buffer before the
+        // bounds run, arrays obtain their pointer afterwards. A bound can
+        // itself use a loan or exit before the rest of the call.
+        const base = self.slice_base(source)
+        const before_bounds = base is Some(_) && self.place_ty(p) == Ty.String
+        if before_bounds {
+            self.scan_slice_bounds(src, source, mut live)
         }
         const _ = live_remove(mut live, usage)
+        if usage is .Argument(..) && self.bw.report && !self.bw.reported {
+            const read = self.as_str_base(source).unwrap_or(base.unwrap_or(source))
+            if self.reaches_argument_read(p, source, base is Some(_) && !before_bounds) {
+                self.check_live_read(src, p, self.espan(read), live[..])
+            }
+        }
+        if base is Some(_) && !before_bounds {
+            self.scan_slice_bounds(src, source, mut live)
+        }
         self.scan_live_indices(src, p, mut live)
+    }
+
+    /// An exiting index or fixed-array bound can prevent the pointer
+    /// read itself. A conditional exit still has a normal continuation.
+    fn reaches_argument_read(self, p: Place, source: Id[Expr], after_bounds: bool) -> bool {
+        for pr in p.path {
+            if pr is .Index(i, _) && !self.input_completes(i) {
+                return false
+            }
+        }
+        if after_bounds {
+            const (lo, hi) = self.slice_bounds(source)
+            for bound in [lo, hi] {
+                if bound is Some(e) && !self.input_completes(e) {
+                    return false
+                }
+            }
+        }
+        true
     }
 
     pub fn scan_slice_chain(mut self, src: Sources, usage: LiveUse, p: Place, view0: Id[Expr], source: Id[Expr], mut live: List[LiveUse]) {
@@ -229,8 +290,7 @@ impl Globals {
             self.scan_slice_bounds(src, view, mut live)
             view = self.slice_base(view).unwrap()
         }
-        const slice = if self.slice_base(source) is Some(_) { Some(source) } else { None }
-        self.scan_direct_borrow(src, usage, p, slice, mut live)
+        self.scan_direct_borrow(src, usage, p, source, mut live)
     }
 
     pub fn scan_inline_view(mut self, src: Sources, view: Id[Expr], p: Place, mut live: List[LiveUse]) {
@@ -253,8 +313,8 @@ impl Globals {
 }
 
 /// A view captured as a formatted part or an aggregate member.
-fn member_use(formatting: bool, slot: usize, owner: u32, creation: Span) -> LiveUse {
-    if formatting { LiveUse.FormattedView(slot, owner, creation, None) } else { LiveUse.AggregateMember(slot, owner, creation, None) }
+fn member_use(formatting: bool, slot: usize, owner: u32, creation: Span, later_use: Span?) -> LiveUse {
+    if formatting { LiveUse.FormattedView(slot, owner, creation, later_use) } else { LiveUse.AggregateMember(slot, owner, creation, later_use) }
 }
 
 pub fn reversed(xs: [Id[Expr]]) -> List[Id[Expr]] {

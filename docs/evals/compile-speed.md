@@ -37,7 +37,7 @@ For each test project, measure:
 | v0.1 | `self_build` cold < 10 s; `body_edit` < 2 s (per-module C caching) |
 | v0.3 (build model, D022) | `check_body_edit` < 0.5 s on `andlang_compiler`; `body_edit_core` rebuilds no downstream package; `cache_size` ≤ 1/10 of the equivalent Rust `target/`; 20 concurrent worktrees share one bounded store (each distinct object built once, allocated bytes counted once across hardlinks and clones) |
 | v0.3 (tier-1 dylibs) | changing one dependency package in a dev build relinks only that package; link time for the test binary ≤ 1/3 of the static link |
-| 0.9 (first public release) | `body_edit` debug build at least 5× faster than `cargo build` on equivalent projects; cold debug build at least 3× faster than Cargo; warm release rebuild after a leaf `body_edit` re-optimizes only the changed package (ThinLTO summaries cached) |
+| 0.9 | `body_edit` debug build at least 5× faster than `cargo build` on equivalent projects; cold debug build at least 3× faster than Cargo; warm release rebuild after a leaf `body_edit` re-optimizes only the changed package (ThinLTO summaries cached) |
 
 The v0.1 figures apply to the bootstrap compiler; they are not a cap on a
 larger, mature compiler. For 0.9, Go-class development builds are
@@ -141,3 +141,19 @@ Medians in ms, 15 measured runs per case after three warmups:
 
 `check` recorded no emitter or executable build stage. These numbers are
 an attribution baseline, not a speedup claim against an earlier compiler.
+
+## Proposed adapter cost cases (#128)
+
+Build a producer and a consumer with 1, 8 and 32 same-layout map stages.
+Vary runtime lengths and duplicate the same pipeline at 100 sites with
+distinct callback bodies. Compare with a hand loop. Record cold and
+warm build time, peak memory, cache bytes, object bytes and unique
+adapter bodies by layout in dev mode. Separate callback symbols from
+adapter bodies. Require no extra adapter specialization solely for
+runtime lengths or callback identity. Report inline release costs apart.
+
+Edit a private helper, then change strict mismatch behavior in its
+summary. Verify the first edit leaves non-inlining consumer objects
+reusable and rechecks the provider. The second must invalidate dependent
+contract claims even when ABI bytes match. Record action counts across
+the existing shared worktrees. See [the array plan](../design/array-pipelines.md).

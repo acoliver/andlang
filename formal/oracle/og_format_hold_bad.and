@@ -1,0 +1,19 @@
+// `andlang og` lowers this into formal/theories/OgFormatHoldBad.v: `s` is
+// lent to `both` before its formatted second argument is computed, and a
+// part of the format lends `s` `mut`. The earlier lend is held while the
+// format is computed, so the candidate and Rocq's validate10 reject the
+// `mut` lend. stage0 and the self-hosted checker accept it.
+fn bump(mut s: String) -> String {
+    s.push_str("c")
+    "done".to_string()
+}
+
+fn both(a: String, text: str) -> i64 {
+    (a.len() + text.len()) as! i64
+}
+
+fn main() {
+    var s = "ab".to_string()
+    const k = both(s, "{bump(mut s)}".as_str())
+    println("{k}")
+}

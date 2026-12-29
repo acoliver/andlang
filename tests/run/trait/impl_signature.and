@@ -1,0 +1,64 @@
+// spec: trait.impl
+// since: v0.07
+// stdout-file: impl_signature.out
+// An impl's method may name its parameters differently and ask for weaker
+// bounds than its trait, also where a bound leaves an associated type open.
+trait Shape[T] {
+    fn make(take x: T) -> Self
+    fn add(mut self, take x: T)
+    fn same(self, other: Self) -> bool
+    fn get(self) -> T
+}
+
+struct Cell[T] { v: T }
+
+impl[T: Clone + PartialEq] Shape[T] for Cell[T] {
+    fn make(take value: T) -> Cell[T] { Cell { v: value } }
+    fn add(mut self, take value: T) { self.v = value }
+    fn same(self, that: Cell[T]) -> bool { self.v == that.v }
+    fn get(self) -> T { self.v.clone() }
+}
+
+struct Ints { left: i64 }
+
+impl Iterator for Ints {
+    type Item = i64
+    fn next(mut self) -> i64? {
+        if self.left == 0 {
+            return None
+        }
+        self.left -= 1
+        Some(self.left)
+    }
+}
+
+trait Pick {
+    fn ignore[A: Iterator](self, take a: A) -> i64
+    fn second[A: Iterator, B: Iterator](self, take a: A, take b: B) -> B.Item?
+    fn ranked[A: Ord](self, a: A, b: A) -> i64
+}
+
+struct P { x: i64 }
+
+impl Pick for P {
+    fn ignore[X](self, take x: X) -> i64 { self.x }
+    fn second[X, Y: Iterator](self, take x: X, take y: Y) -> Y.Item? {
+        var it = y
+        it.next()
+    }
+    fn ranked[X: PartialEq](self, x: X, y: X) -> i64 { if x == y { 3 } else { 0 } }
+}
+
+fn main() {
+    var c = Cell[i64].make(7)
+    println("{c.get()}")
+    c.add(12)
+    println("{c.get()}")
+    println("{c.same(Cell { v: 12 })}")
+    const p = P { x: 4 }
+    println("{p.ignore(Ints { left: 2 })}")
+    if p.second(Ints { left: 1 }, Ints { left: 8 }) is Some(n) {
+        println("{n}")
+    }
+    println("{p.ranked(5, 5)}")
+}

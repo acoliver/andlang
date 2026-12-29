@@ -1,0 +1,102 @@
+// Scoped struct parameters in the ownership graph lowering (og_lower):
+// a shared or `mut` parameter of a scoped struct type whose scoped fields
+// are all `str`, such as the lexer's `mut self: Lexer`. Each `str` field
+// is a borrowed leaf, as a `str` parameter is (og_types.part_shape): it
+// views text outside the call that cannot change while the call runs.
+// That holds only while nothing in the function replaces the parameter
+// whole or replaces or lends `mut` one of its `str` fields, which would
+// let a view the graph cannot see escape to the caller; such a function
+// is refused. Lending the parameter whole `mut` is allowed: the callee is
+// a function of the graph under the same rule, as library stand-ins do
+// not take such parameters (og_types.descriptor). No other value of a
+// scoped type has a shape, so the field's view cannot be stored anywhere
+// else either.
+import self.types.{Ty}
+import self.ast.{ParamMode}
+import self.ir.{Place, Proj, Root, Stmt, CallArg}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+
+/// Whether `t` is a scoped struct, not a list, without a destructor,
+/// whose scoped fields are all `str`, passed `mode` (not `take`).
+pub fn str_scoped(g: Globals, src: Sources, mode: ParamMode, t: Ty) -> bool {
+    if mode is .Take || !g.is_scoped_in(src, t) || g.list_elem(t) is Some(_) {
+        return false
+    }
+    match t {
+        .Struct(s) => {
+            if g.structs[s as usize].drop_fn is Some(_) {
+                return false
+            }
+            for fd in g.structs[s as usize].fields {
+                if !(fd.ty is .Str) && g.is_scoped_in(src, fd.ty) {
+                    return false
+                }
+            }
+            true
+        },
+        _ => false,
+    }
+}
+
+/// Refuses a write of the parameter `u` of struct type `t` whole or of
+/// one of its `str` fields, or a `mut` lend or reference of one.
+pub fn views_kept(g: Globals, b: Body, u: u32, t: Ty) -> Result[(), String] {
+    for (_, blk) in b.blocks {
+        for s in blk.stmts {
+            const hit = match s {
+                .Assign(p, _) => touches(g, u, t, p, true),
+                .CompoundAssign(p, _, _, _) => touches(g, u, t, p, true),
+                .LetRef(_, p) => touches(g, u, t, p, false),
+                _ => false,
+            }
+            if hit {
+                return Err("a write of a scoped parameter or its `str` field".to_string())
+            }
+        }
+    }
+    for (_, x) in b.exprs {
+        const hit = match x.kind {
+            .AddrOf(p, true) => touches(g, u, t, p, false),
+            .Call(_, args) => lent_mut(g, u, t, args[..]),
+            .GenericCall(_, _, args) => lent_mut(g, u, t, args[..]),
+            .Intrinsic(_, args) => lent_mut(g, u, t, args[..]),
+            .CallValue(_, args) => lent_mut(g, u, t, args[..]),
+            _ => false,
+        }
+        if hit {
+            return Err("a `mut` lend of a scoped parameter's `str` field".to_string())
+        }
+    }
+    Ok(())
+}
+
+fn lent_mut(g: Globals, u: u32, t: Ty, args: [CallArg]) -> bool {
+    for a in args {
+        match a {
+            .Mut(p, _) => if touches(g, u, t, p, false) {
+                return true
+            },
+            .MutView(_, p, _) => if touches(g, u, t, p, false) {
+                return true
+            },
+            _ => {},
+        }
+    }
+    false
+}
+
+/// Whether `p` is in parameter `u` and reaches one of its `str` fields,
+/// or (`whole`) is the parameter itself.
+fn touches(g: Globals, u: u32, t: Ty, p: Place, whole: bool) -> bool {
+    if !(p.root is .Local(k) && k == u) {
+        return false
+    }
+    if p.path.is_empty() {
+        return whole
+    }
+    if t is .Struct(s) && p.path[0] is .Field(i) {
+        return g.structs[s as usize].fields[i as usize].ty is .Str
+    }
+    true
+}

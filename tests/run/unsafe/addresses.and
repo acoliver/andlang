@@ -1,0 +1,53 @@
+// spec: unsafe.ptr, unsafe.ops, expr.op
+// since: v0.09
+// stdout-file: addresses.out
+// The address of a place: a local, a field, an element, and what a
+// pointer points at. A write through one changes the place, also from
+// another function. Pointers are equal when they are the same address,
+// and arithmetic moves one within its array or its allocation.
+struct Pair { a: i64, b: i64 }
+
+struct Grid { rows: [Pair; 2], total: i64 }
+
+unsafe fn bump(p: *mut i64, by: i64) {
+    *p = *p + by
+}
+
+unsafe fn sum(p: *i64, n: usize) -> i64 {
+    var s = 0
+    for i in 0..n {
+        s += *p.add(i)
+    }
+    s
+}
+
+fn main() {
+    var n = 1
+    var g = Grid { rows: [Pair { a: 1, b: 2 }, Pair { a: 3, b: 4 }], total: 0 }
+    const xs = [10i64, 20, 30]
+    unsafe {
+        const pn = std.ptr.addr_of_mut(mut n)
+        bump(pn, 4)
+        const pb = std.ptr.addr_of_mut(mut g.rows[1].b)
+        bump(pb, 40)
+        *pb += 1
+        const pt = std.ptr.addr_of_mut(mut g.total)
+        *pt = g.rows[0].a + g.rows[1].b
+        println("{n} {g.rows[1].b} {g.total}")
+        const first = std.ptr.addr_of(xs[0])
+        const again = std.ptr.addr_of(xs[0])
+        const last = std.ptr.addr_of(xs[2])
+        println("{first == again} {first == last} {first != last} {first.add(2) == last}")
+        println("{sum(first, 3)} {*last.offset(-1)}")
+        const inner = std.ptr.addr_of_mut(mut *pb)
+        *inner = 7
+        println("{g.rows[1].b} {inner == pb}")
+        const shared: *i64 = pn
+        println("{*shared} {shared == std.ptr.addr_of(n)}")
+        const mem: *mut i64 = std.mem.realloc(std.ptr.null[i64](), 2)
+        std.ptr.write(mem, 5)
+        std.ptr.write(mem.add(1), 6)
+        println("{mem == mem.add(1)} {mem.add(1) == mem.add(1)} {sum(mem, 2)}")
+        std.mem.free(mem)
+    }
+}

@@ -13,6 +13,8 @@ mod std_fs;
 #[path = "package/std_path.rs"]
 mod std_path;
 
+mod fixtures;
+
 use stage0::ast::ImportKind;
 use stage0::cfg::Config;
 use stage0::diag::Format;
@@ -561,18 +563,26 @@ fn an_import_cannot_supply_the_entry_function() {
     assert!(result.render_diagnostics(Format::Short).contains("src/main.and:1:1: error[E0001]"));
 }
 
+/// A static in a module, and its import, are legal ([items.static]). Until
+/// stage0 takes them it must refuse both by name, at their places, and
+/// nothing else. The refusal is reported as pending (#247).
 #[test]
-fn unsupported_import_kinds_are_diagnosed_at_the_selection() {
+fn a_static_in_a_module_is_imported_or_refused_at_the_selection() {
     let fixture = Fixture::new();
     fixture.write("src/main.and", "import self.math.{LIMIT, helper}\nfn main() {}\n");
-    // Statics cannot yet be declared outside the entry module or imported.
     fixture.write(
         "src/math.and",
         "pub struct Token { value: i64 }\npkg fn helper() {}\npkg static LIMIT: i64 = 3\n",
     );
     let result = fixture.compile(CompileMode::EmitC);
-    assert!(result.program.is_none() && result.output.is_none());
     let short = result.render_diagnostics(Format::Short);
+    if !result.diags.has_errors() {
+        assert!(result.program.is_some() && result.output.is_some(), "{short}");
+        return;
+    }
+    eprintln!("pending #247 module static: required: accepted; actual: {}", short.trim_end());
+    assert!(result.program.is_none() && result.output.is_none());
+    assert_eq!(short.matches("error[").count(), 2, "{short}");
     assert!(short.contains("src/main.and:1:19: error[E0200]"), "{short}");
     assert!(!short.contains("src/main.and:1:26: error"), "{short}");
     assert!(!short.contains("src/math.and:1:1: error"), "{short}");
@@ -630,7 +640,7 @@ fn cli_runs_public_helper_and_reports_private_import_at_use_site() {
     );
     fixture.write("src/helpers.and", "pub fn answer() -> i32 { 42 }");
     let run = || {
-        std::process::Command::new(env!("CARGO_BIN_EXE_andlang"))
+        fixtures::compiler::selected_command()
             .arg("run")
             .arg(&fixture.0)
             .arg("--error-format=short")
@@ -657,7 +667,7 @@ fn cli_detects_dependency_cycle_before_compilation() {
     let manifest = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2027\"\n";
     fixture.write("andlang.toml", format!("{manifest}[dependencies]\nhelper = {{ path = \"helper\" }}\n"));
     fixture.write("helper/andlang.toml", format!("{manifest}[dependencies]\nparent = {{ path = \"..\" }}\n"));
-    let result = std::process::Command::new(env!("CARGO_BIN_EXE_andlang"))
+    let result = fixtures::compiler::selected_command()
         .arg("check")
         .arg(&fixture.0)
         .arg("--format=json")
@@ -679,6 +689,24 @@ fn cli_run(fixture: &Fixture) -> std::process::Output {
 }
 
 fn cli_command(fixture: &Fixture, command: &str) -> std::process::Output {
+    // The shared test compiler. The self-hosted compiler refuses
+    // several cases the Rust compiler reports (it is not yet ported
+    // to those diagnostics), so a case that needs the located
+    // diagnostic uses `cli_command_rust` instead.
+    fixtures::compiler::selected_at(&fixture.0)
+        .arg(command)
+        .arg(fixture.0.join("app"))
+        .arg("--error-format=short")
+        .env("ANDLANG_CACHE_DIR", fixture.0.join("cache"))
+        .output()
+        .unwrap()
+}
+
+/// The Rust compiler only: for cases that assert stage0's exact
+/// diagnostic for a form the self-hosted compiler has not ported
+/// (module aliases, `@derive` outside the entry module, method
+/// visibility, dependency paths). These stay pinned to Rust.
+fn cli_command_rust(fixture: &Fixture, command: &str) -> std::process::Output {
     std::process::Command::new(env!("CARGO_BIN_EXE_andlang"))
         .arg(command)
         .arg(fixture.0.join("app"))
@@ -762,6 +790,10 @@ fn cli_path_import_aliases_are_local_to_the_declaring_manifest() {
     assert!(String::from_utf8_lossy(&result.stderr).contains("src/main.and:1:20: error[E0305]"));
 }
 
+// Rust only: the self-hosted compiler reports dependency diagnostics
+// with a package-relative path, not the physical path, and its panic
+// frames differ, so the path-preservation assertions are stage0
+// behaviour.
 #[test]
 fn cli_preserves_dependency_paths_in_diagnostics_and_panics() {
     let f = Fixture::new();
@@ -770,19 +802,19 @@ fn cli_preserves_dependency_paths_in_diagnostics_and_panics() {
     f.write("app/src/main.and", "import helper.nested.math.{fail}\nfn main() { fail(); }\n");
     let module = "helper/src/nested/math.and";
     f.write(module, "// original line 1\npub fn fail() { missing(); }\n");
-    let result = cli_run(&f);
+    let result = cli_command_rust(&f, "run");
     let stderr = String::from_utf8(result.stderr).unwrap();
     assert!(!result.status.success(), "{stderr}");
     let physical = f.0.join(module).canonicalize().unwrap();
     assert!(stderr.contains(&format!("{}:2:17: error[E0305]", physical.display())), "{stderr}");
     f.write(module, "// original line 1\npub fn fail() { panic(\"dependency panic\"); }\n");
-    let result = cli_run(&f);
+    let result = cli_command_rust(&f, "run");
     let stderr = String::from_utf8(result.stderr).unwrap();
     assert!(!result.status.success(), "{stderr}");
     assert!(stderr.contains(&format!("/{module}:2:")), "{stderr}");
     assert!(stderr.contains("dependency panic"), "{stderr}");
 
-    let result = cli_command(&f, "emit-c");
+    let result = cli_command_rust(&f, "emit-c");
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
     let c = String::from_utf8(result.stdout).unwrap();
     assert!(c.contains(&format!("/{module}")));

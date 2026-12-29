@@ -1,0 +1,34 @@
+// `andlang og` lowers this into formal/theories/OgInstance.v: instances
+// of generic functions of the program (a view result, an owned result
+// built from a taken argument at a copy and a non-copy type, a loop over
+// a list), each lowered with its type arguments. stage0, the
+// self-hosted compiler, the candidate and Rocq's validate10 accept it.
+struct Pair[T] { a: T, b: T }
+
+fn first[T](p: Pair[T]) -> ref T {
+    p.a
+}
+
+fn swap[T](take p: Pair[T]) -> Pair[T] {
+    Pair { a: p.b, b: p.a }
+}
+
+fn count[T](xs: List[T]) -> usize {
+    var n: usize = 0
+    for _ in xs {
+        n += 1
+    }
+    n
+}
+
+fn main() {
+    const p = Pair { a: "x".to_string(), b: "y".to_string() }
+    const q = swap(take p)
+    const f = first(q)
+    var xs = List[i64].new()
+    xs.push(1)
+    const n = count(xs)
+    const k = swap(Pair { a: 1, b: 2 })
+    const z = k.a
+    println("{f} {n} {z}")
+}

@@ -1,0 +1,25 @@
+// `andlang og` lowers this into formal/theories/OgTempScrutineeBad.v: the
+// scrutinee `wipe(mut s)` clears `s` while `w`, used in an arm, still
+// views it. The candidate and Rocq's validate10 reject the call.
+enum Pick { One(String), Other }
+
+fn wipe(mut s: String) -> Pick {
+    s.clear()
+    Pick.Other
+}
+
+fn shout(s: str) -> i64 {
+    s.len() as! i64
+}
+
+fn main() {
+    var s = "abc".to_string()
+    const w = s.as_str()
+    match wipe(mut s) {
+        .One(_) => {},
+        .Other => {
+            const n = shout(w)
+            println("{n}")
+        },
+    }
+}

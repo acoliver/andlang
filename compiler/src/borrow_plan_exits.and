@@ -10,6 +10,7 @@ import self.ir.{Place, Proj, Root, Expr, Block, Stmt, LocalKind, copy_place}
 import self.globals.{Globals, Sources}
 import self.borrow_plan.{Scope, Part, JumpResult, CleanupArm, ForwardedResult, BorrowedSequence, StatementExit, ExitKind, AssignmentExit, AssignmentValue, CapturePrefix, AssignmentMatchTransfer, ReferenceExit, IndexedInput, MatchJumpArm, MatchArmTransfer, with_scope}
 import self.borrow_ir.{place_indices}
+import self.borrow_evidence.{first_reference_index}
 
 /// What the planners need of a statement, copied out of its block.
 pub enum StmtView {
@@ -87,24 +88,30 @@ impl Globals {
             parts = self.cleanup_result(src, Some(value))
         }
         var plan: AssignmentValue? = None
+        var input: Id[Expr]? = None
         if parts is Some(_) {
             const ps = parts.take_out().unwrap()
+            input = Some(value)
             plan = Some(if scoped { AssignmentValue.Retained(ps, CapturePrefix.None) } else { AssignmentValue.Result(JumpResult.Parts(ps)) })
         } else if scoped && (!immediate || self.is_constructor(value)) {
             if self.match_parts(value) is Some(m) {
+                input = Some(m.0)
                 const arms = self.retained_match_assignment(src, m.0, value, place, span, scopes[..])?
                 plan = Some(AssignmentValue.Match(m.0, List.new(), arms))
             } else {
                 const result = self.forwardable_result(src, value, scopes[..])?
+                input = self.exiting_input_witness(result)
                 return match self.retained_assignment_transfer(src, take result, place, span, scopes[..])? {
-                    .Store(a) => Some(StatementExit { index, kind: ExitKind.Assign(Box.new(take a)) }),
+                    .Store(a) => Some(StatementExit { index, input, kind: ExitKind.Assign(Box.new(take a)) }),
                     .Exit(_) => None,
                 }
             }
         } else if self.is_constructor(value) {
             plan = Some(AssignmentValue.Retained(self.aggregate_exit_parts(src, value, scopes[..])?, CapturePrefix.None))
         } else {
-            plan = Some(AssignmentValue.Result(self.exiting_input_result(src, value, scopes[..])?))
+            const result = self.exiting_input_result(src, value, scopes[..])?
+            input = self.exiting_input_witness(result)
+            plan = Some(AssignmentValue.Result(result))
         }
         const v = plan.take_out().unwrap()
         var indices = List[IndexedInput].new()
@@ -116,7 +123,7 @@ impl Globals {
             reaches = reaches && self.input_completes(ix.index)
         }
         const a = AssignmentExit { place: copy_place(place), span, value: v, indices, reaches_store: reaches }
-        Some(StatementExit { index, kind: ExitKind.Assign(Box.new(take a)) })
+        Some(StatementExit { index, input, kind: ExitKind.Assign(Box.new(take a)) })
     }
 
     fn supports_retained_store(self, src: Sources, compound: bool, place: Place, t: Ty) -> bool {
@@ -158,7 +165,8 @@ impl Globals {
     fn initializer_statement_exit(mut self, src: Sources, prefix: Scope, id: u32, init: Id[Expr], inherited: [Scope]) -> StatementExit? {
         const scopes = with_scope(inherited, prefix)
         const plan = self.exiting_input_result(src, init, scopes[..])?
-        Some(StatementExit { index: prefix.end - prefix.start, kind: ExitKind.Initialize(id, Box.new(take plan)) })
+        const input = self.exiting_input_witness(plan)
+        Some(StatementExit { index: prefix.end - prefix.start, input, kind: ExitKind.Initialize(id, Box.new(take plan)) })
     }
 
     pub fn exiting_input_result(mut self, src: Sources, input: Id[Expr], scopes: [Scope]) -> JumpResult? {
@@ -171,8 +179,16 @@ impl Globals {
     fn reference_statement_exit(mut self, src: Sources, prefix: Scope, id: u32, place: Place, inherited: [Scope]) -> StatementExit? {
         const scopes = with_scope(inherited, prefix)
         const indices = self.plan_index_inputs(src, place, scopes[..])?
+        var input: Id[Expr]? = None
+        if first_reference_index(place) is Some(_) && !indices.is_empty() {
+            ref first = indices[0]
+            input = match first.result {
+                Some(result) => self.exiting_input_witness(result),
+                None => Some(first.index),
+            }
+        }
         const r = ReferenceExit { id, place: copy_place(place), indices }
-        Some(StatementExit { index: prefix.end - prefix.start, kind: ExitKind.Reference(Box.new(take r)) })
+        Some(StatementExit { index: prefix.end - prefix.start, input, kind: ExitKind.Reference(Box.new(take r)) })
     }
 
     pub fn plan_index_inputs(mut self, src: Sources, place: Place, scopes: [Scope]) -> List[IndexedInput]? {

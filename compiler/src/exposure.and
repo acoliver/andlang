@@ -171,7 +171,8 @@ impl Globals {
             return
         }
         const msg = "{describe(declared)} type `{path[0].name}` is part of the {describe(vis)} {kind} `{owner.name}`"
-        self.error("E0302", f, span, take msg)
+        const help = "make `{path[0].name}` at least as visible as `{owner.name}`, or make `{owner.name}` less visible"
+        self.error_help("E0302", f, span, take msg, help.as_str())
     }
 
     /// The visibility of the item a one-name path declares, if any.

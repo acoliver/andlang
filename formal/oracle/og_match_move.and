@@ -1,0 +1,31 @@
+// `andlang og` lowers this into formal/theories/OgMatchMove.v: `match`es of
+// a call's result, of a moved parameter and of a `take`, whose arms move
+// or copy each bound part into a local of their own. The candidate and
+// Rocq's validate10 accept it.
+enum Tok { Word(String, i64), Num(i64), End }
+
+fn make(n: i64) -> Tok {
+    if n > 0 { Tok.Word("w".to_string(), n) } else { Tok.End }
+}
+
+fn size(take t: Tok) -> i64 {
+    match t {
+        .Word(s, k) => s.len() as! i64 + k,
+        .Num(k) => k,
+        .End => 0,
+    }
+}
+
+fn main() {
+    const a = match make(2) {
+        .Word(s, _) => s,
+        _ => "none".to_string(),
+    }
+    var t = Tok.Num(4)
+    const n = match take t {
+        .Num(k) => k,
+        _ => 0,
+    }
+    const z = size(make(3))
+    println("{a} {n} {z}")
+}

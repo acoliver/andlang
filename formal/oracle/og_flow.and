@@ -1,0 +1,20 @@
+// `andlang og` lowers this into formal/theories/OgFlow.v: a loop with a
+// branch, operators and compound assignment, which the candidate and
+// Rocq's validate10 both accept (docs/design/ownership-migration.md).
+struct Pair { a: i64, b: i64 }
+
+fn total(p: Pair) -> i64 { p.a + p.b }
+
+fn main() {
+    var p = Pair { a: 1, b: 2 }
+    var i = 0
+    while i < 3 && p.b >= 0 {
+        p.a += i
+        if p.a > 2 {
+            p.b = total(p)
+        } else {
+            p.b = -p.a
+        }
+        i += 1
+    }
+}

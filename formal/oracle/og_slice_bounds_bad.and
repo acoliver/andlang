@@ -1,0 +1,28 @@
+// `andlang og` lowers this into formal/theories/OgSliceBoundsBad.v:
+// `add` captures `xs` `mut` until its last call, and in between a slice
+// of `ys` is lent with the bound `xs.len() - 1`, whose read of `xs`
+// conflicts; only the bound does. The candidate and Rocq's validate10
+// reject it; stage0 and the self-hosted compiler accept it, as they
+// accept reading `xs` there (#217).
+fn total(xs: [i64]) -> i64 {
+    var n = 0
+    for x in xs {
+        n += x
+    }
+    n
+}
+
+fn main() {
+    var xs = List[i64].new()
+    xs.push(1)
+    xs.push(2)
+    var ys = List[i64].new()
+    ys.push(5)
+    const k: usize = 0
+    var add = (v: i64) => {
+        xs.push(v)
+    }
+    const n = total(ys[k..xs.len() - 1])
+    add(3)
+    println("{n}")
+}

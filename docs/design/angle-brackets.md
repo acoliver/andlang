@@ -1,13 +1,16 @@
 # `<>` for generics: prototype result (#6)
 
-Status: **approved as D026** on 2026-12-06; the language on main has not
-changed yet (spec text first, the corpus rewrite after v0.2 gate 7). Andrew agreed on
-[#6](https://github.com/acoliver/andlang/issues/6) to move generic
-arguments from `[]` (D005) to `<>`, without a turbofish and without
-type-dependent ambiguity, provided a parser prototype, a corpus run and an
-evaluation show no material problem. This file records the prototype and
-its corpus result, and then the LLM A/B. The prototype is on the
-`proto/angle-brackets` branch (30b5e6ea), not on main.
+**Approved as D026** on 2026-12-06 in [#6](https://github.com/acoliver/andlang/issues/6).
+The self-hosted compiler accepts `--language-version=v0.2` for `<>` generics.
+It defaults to v0.1 square brackets while stage0 still reads the compiler.
+Use [`fmt --to-angle`](angle-package-preview.md) to preview conversion.
+The [rehearsal](angle-migration-rehearsal.md) covers the compiler and its
+loaded standard library sources. The corpus rewrite waits for
+[v0.2 gate 7](../roadmap/v0.2-plan.md).
+
+The original prototype at `30b5e6ea` on `proto/angle-brackets` tested
+parsing without a turbofish or type-dependent ambiguity. The following
+sections record that experiment, the corpus run and the LLM comparison.
 
 ## The rule
 
@@ -78,8 +81,8 @@ occur in the corpus. It needs all of the following:
 - type-shaped operands between them;
 - a `(` (or `.`) straight after the `>`.
 
-The prototype reports it with a targeted error rather than a confusing
-call error:
+When `a` is a non-generic value, the prototype reports a targeted error.
+It can also report E0402 if `f` expects two arguments:
 
 ```text
 error[E0204]: `<` after `a` starts generic arguments here, because `>(` follows; for comparisons, parenthesize them
@@ -144,9 +147,57 @@ evidence: one model, zero-shot only (the agent loop was not run), and a
 reference that shows the notation in use, so it says nothing about a
 writer with no reference to hand.
 
+## From the prototype to v0.2
+
+The [v0.2 grammar](../spec/full/02-grammar.md#generic-arguments-in-expressions-v02-d026)
+is normative. In `30b5e6ea`, `parse_angle.and` tries type-shaped expressions
+and checks the follower before committing. `check_ops.and` uses lookup
+**after** the parse for E0204. The prototype is not the cutover patch:
+
+- The bootstrap parsers and tree-sitter still allow comma lists in a
+  bracket suffix. The prototype's `bracket_suffix` still builds an
+  instantiation for `Map[K, V]` even inside `f<Map[K, V]>()`. D026 does
+  not allow that fallback. Write `f<Map<K, V>>()`.
+- The prototype rejects `Cell<i32> { value: 0 }`, consistent with the
+  follower set. The old optional generic list in `struct_lit` cannot
+  simply change delimiters. Put the type arguments in the annotation.
+- The prototype suppresses `>>` as an operator even inside the length
+  in `f<[i32; 8 >> 1]>()`. Delimiter depth matters for parsing; whether
+  that length is permitted in a profile is a separate check.
+
 ## Not done yet
 
-- **The specification text:** [gram.ambiguity] and every example.
-- **Moving main:** stage0 keeps `[]`. The switch can only happen once the
-  self-hosted compiler no longer has to be built by stage0, with `fmt`
-  rewriting the corpus by the same marks.
+- **Examples and conformance:** migrate runnable examples and tree-sitter
+  with the syntax switch. Pin the cases above, the comparison trap and
+  its repair, split-token rollback and line breaks in parser and `fmt`
+  round-trip fixtures. Formatting must preserve the chosen parse.
+- **Moving main:** stage0 keeps `[]`. Only after gate 7, when stage0 no
+  longer parses the self-hosted compiler, use `andlang fmt` to rewrite
+  generic delimiters identified in the old syntax. Preserve indexing,
+  slicing and arrays. Check generated sources and syntax-error fixtures
+  separately where marks are missing.
+
+## The standard library's own version
+
+A std directory carries a `language-version` marker file, read by the
+self-hosted loader from the selected std directory
+(`ANDLANG_STD_DIR`, or the loader's default). #250 moves the std
+directory out of `stage0/`, so this file names no specific default
+path. The marker names the notation the prelude
+and imported `std.*` modules are parsed in: `v0.1` or `v0.2`, with an
+optional final newline. An absent marker means v0.1. A present marker
+that cannot be read or names anything else is an error, not a silent
+v0.1.
+
+The marker is independent of the caller's selection. A standalone
+file's `--language-version` and a package's manifest
+`language-version` choose only the caller's notation; std always
+follows its own marker, so a v0.1 program can import a v0.2 std and a
+v0.2 program can import a v0.1 std. The checked-in std carries no
+marker until the flip, so it stays v0.1.
+
+To migrate a std copy, rewrite its generics to `<>` and then write
+`v0.2` to the marker. The compiler then parses the prelude and
+imported modules with angle generics, and the bracket forms are
+rejected. The rewrite must be done on the copy as a whole: a single
+file is not a program the loader can check on its own.

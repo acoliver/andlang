@@ -1,0 +1,395 @@
+// Early release of a held view or scoped binding right before a call
+// whose arguments finished reading it (`oc_build.call_of`).
+
+import self.ir.{Expr, Pat, Block, Place}
+import self.core_place.{place_in}
+import self.og_types.{scoped_kind}
+import self.oc_index.{is_indexed, indexed}
+import self.oc_pat.{test, commit}
+import self.globals.{Globals, Sources}
+import self.og_facts.{clone_access}
+import self.og_graph.{Mode}
+import self.oc_mir.{Dest, Op, Region, held}
+import self.oc_flow.{label, contents, clone_dest}
+import self.oc_bind.{bind_scrutinee, arm_test, arm_commit, end_in_arm, reopen, Ended}
+import self.body.{Body}
+import self.oc_mir.{Arg, held_of}
+import self.oc_build.{Cx, unit_to, open_scope, close_scope, synth, add, place_access}
+import self.oc_view.{release_one_view, mentioned, viewed_through, arm_view, end_views}
+import self.oc_cond.{branch_on, chained}
+import self.oc_match.{Source, binds}
+import self.og_live.{expr_uses, stmt_uses}
+
+/// After call `e`'s arguments have been evaluated, before entering `e`:
+/// ends innermost views of this block that are never mentioned again
+/// after `e`'s arguments (neither in `out`, the rest of `top`, nor later
+/// in `blk`). Lets a `mut self` call whose arguments finished reading a
+/// dead view lend `self` exclusively.
+pub fn release_before_call(b: Body, mut cx: Cx, e: Id[Expr], out: [Arg]) {
+    if cx.at.is_empty() {
+        return
+    }
+    const (blk, next, top) = cx.at[cx.at.len() - 1]
+    const te = match top {
+        Some(te) => te,
+        None => return,
+    }
+    while !cx.views.is_empty() && !cx.open.is_empty() {
+        const (h, u) = cx.views[cx.views.len() - 1]
+        if cx.open[cx.open.len() - 1] != h || cx.depths[u as usize] != cx.scopes.len() {
+            return
+        }
+        if args_use_hold(out, h) || mentioned(b, blk, next, u) || viewed_through(cx, h, u) || !call_is_last(b, te, e, u) {
+            return
+        }
+        release_one_view(mut cx, h)
+    }
+}
+
+fn args_use_hold(out: [Arg], h: usize) -> bool {
+    for a in out {
+        match a {
+            .Held(k) => if k == h { return true },
+            .Lend(.Via(k, _)) => if held_of(k) == Some(h) { return true },
+            _ => {},
+        }
+    }
+    false
+}
+
+/// Whether `u` is not mentioned in `top` outside call `e` itself.
+fn call_is_last(b: Body, top: Id[Expr], e: Id[Expr], u: u32) -> bool {
+    if top.index() == e.index() {
+        return true
+    }
+    ref x = b.exprs.get(top)
+    match x.kind {
+        .Return(Some(v)) => v.index() == e.index(),
+        .If(c, t, els) => {
+            ref cx_c = b.exprs.get(c)
+            const cond_ok = c.index() == e.index() || match cx_c.kind {
+                .Is(s, _, _) => s.index() == e.index(),
+                _ => false,
+            }
+            if !cond_ok || mentioned(b, t, 0, u) {
+                return false
+            }
+            match els {
+                Some(z) => !mentioned(b, z, 0, u),
+                None => true,
+            }
+        },
+        _ => false,
+    }
+}
+
+pub fn if_scoped_ref(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], pat: Pat, u: u32, t: Id[Block], els: Id[Block]?, take dest: Dest) -> Result[(), String] {
+    const (base, how, loan) = bind_scrutinee(g, src, b, mut cx, s)?
+    const h = match loan {
+        Some(h) => h,
+        None => return Err("oc: a scoped test with no binding".to_string()),
+    }
+    const (yes, no, after) = (label(mut cx), label(mut cx), label(mut cx))
+    arm_test(g, src, b, clone_access(base), how, pat, yes, no, mut cx)?
+    synth(mut cx, Op.Label(no))
+    const e = end_in_arm(mut cx, h, false)?
+    match els {
+        Some(x) => {
+            synth(mut cx, Op.Open(Region.Block))
+            open_scope(mut cx)
+            contents(g, src, b, mut cx, x, clone_dest(dest))?
+            close_scope(mut cx)
+            reopen(mut cx, take e, after)
+        },
+        None => {
+            unit_to(mut cx, clone_dest(dest))?
+            synth(mut cx, Op.Open(Region.Block))
+            reopen(mut cx, take e, after)
+        },
+    }
+    synth(mut cx, Op.Label(yes))
+    arm_commit(g, src, b, mut cx, base, how, pat)?
+    cx.depths[u as usize] = cx.scopes.len()
+    cx.views.push((h, u))
+    contents(g, src, b, mut cx, t, take dest)?
+    if !cx.views.is_empty() && cx.views[cx.views.len() - 1].0 == h {
+        release_one_view(mut cx, h)
+    }
+    synth(mut cx, Op.Label(after))
+    Ok(())
+}
+
+/// The one non-copy, non-scoped `const` alias local `p` binds (no `.Or`,
+/// no `.Deref`, no `str`/`ref`/slice), if any.
+pub fn single_alias_bind(g: Globals, src: Sources, b: Body, p: Pat) -> u32? {
+    var out: u32? = None
+    var count: usize = 0
+    if !collect_alias_binds(g, src, b, p, mut out, mut count) || count != 1 {
+        return None
+    }
+    out
+}
+
+fn collect_alias_binds(g: Globals, src: Sources, b: Body, p: Pat, mut out: u32?, mut count: usize) -> bool {
+    match p {
+        .Bind(u, None) => {
+            ref l = b.locals[u as usize]
+            if !(l.kind is .Const) || g.ir_is_copy(src, l.ty) || l.ty is .Str || l.ty is .Slice(_) || l.ty is .Ref(_) || scoped_kind(g, src, l.ty) {
+                return false
+            }
+            out = Some(u)
+            count += 1
+            true
+        },
+        .Bind(_, Some(_)) | .Or(_) | .Deref(_) => false,
+        .Tuple(ps) => {
+            for q in ps {
+                if !collect_alias_binds(g, src, b, q, mut out, mut count) {
+                    return false
+                }
+            }
+            true
+        },
+        .Struct(_, fs) | .Variant(_, _, fs) => {
+            for f in fs {
+                if !collect_alias_binds(g, src, b, f.1, mut out, mut count) {
+                    return false
+                }
+            }
+            true
+        },
+        _ => true,
+    }
+}
+
+/// `if self.field is pat { t } else { els }` where `self` is a `mut`
+/// parameter and `pat` binds a single non-copy alias `u`: tracks the
+/// shared hold in `cx.views` so `release_before_call` / `end_views` can
+/// release it once `u`'s last use finishes (letting a following `mut self`
+/// call lend `self` exclusively).
+pub fn if_mut_param_alias(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, pat: Pat, u: u32, t: Id[Block], els: Id[Block]?, take dest: Dest) -> Result[(), String] {
+    const whole = is_indexed(b, p)
+    const (a, _) = if whole { indexed(g, src, b, mut cx, p, true)? } else { place_access(g, src, b, cx, p)? }
+    if !(a is .Via(_, _)) {
+        return Err("oc: a match without the parameter's grant".to_string())
+    }
+    const how = if whole { Source.LentLeaf } else { Source.Lent }
+    const h = cx.holds
+    cx.holds += 1
+    add(mut cx, Op.Open(Region.Lent(h, Mode.Shared, a)))?
+    cx.open.push(h)
+    cx.depths[u as usize] = cx.scopes.len()
+    cx.views.push((h, u))
+    const (yes, no, after) = (label(mut cx), label(mut cx), label(mut cx))
+    test(g, held(h, List.new()), how, pat, yes, no, mut cx)?
+    synth(mut cx, Op.Label(no))
+    const e = end_in_arm(mut cx, h, false)?
+    match els {
+        Some(x) => {
+            synth(mut cx, Op.Open(Region.Block))
+            open_scope(mut cx)
+            contents(g, src, b, mut cx, x, clone_dest(dest))?
+            close_scope(mut cx)
+            reopen(mut cx, take e, after)
+        },
+        None => {
+            unit_to(mut cx, clone_dest(dest))?
+            synth(mut cx, Op.Open(Region.Block))
+            reopen(mut cx, take e, after)
+        },
+    }
+    synth(mut cx, Op.Label(yes))
+    commit(g, src, b, mut cx, held(h, List.new()), how, pat)?
+    contents(g, src, b, mut cx, t, take dest)?
+    if !cx.views.is_empty() && cx.views[cx.views.len() - 1].0 == h {
+        release_one_view(mut cx, h)
+    }
+    synth(mut cx, Op.Label(after))
+    Ok(())
+}
+
+/// The held view a call returned that `if c { t } else { els }`, a whole
+/// statement, mentions last, and a binding of `c` that reaches through
+/// it: `c` is tests joined by `&&` whose bindings are all aliases of
+/// parts of that view, and neither arm mentions the view's own name.
+pub fn view_chain(g: Globals, src: Sources, b: Body, cx: Cx, c: Id[Expr], t: Id[Block], els: Id[Block]?) -> (usize, u32)? {
+    const (h, u) = arm_view(b, cx, c)?
+    if mentioned(b, t, 0, u) || registers_defer(b, t) {
+        return None
+    }
+    if els is Some(x) && (mentioned(b, x, 0, u) || registers_defer(b, x)) {
+        return None
+    }
+    var out: u32? = None
+    var count: usize = 0
+    if !view_binds(g, src, b, c, u, mut out, mut count) {
+        return None
+    }
+    const v = out?
+    Some((h, v))
+}
+
+fn view_binds(g: Globals, src: Sources, b: Body, c: Id[Expr], u: u32, mut out: u32?, mut count: usize) -> bool {
+    ref x = b.exprs.get(c)
+    match x.kind {
+        .Binary(.And, l, r) => view_binds(g, src, b, l, u, mut out, mut count) && view_binds(g, src, b, r, u, mut out, mut count),
+        .Is(s, pat, moves) if moves || binds(pat) => {
+            const rooted = match place_in(b, s) {
+                Some(p) => p.root is .Local(r) && r == u && !is_indexed(b, p),
+                None => false,
+            }
+            !moves && rooted && collect_alias_binds(g, src, b, pat, mut out, mut count)
+        },
+        _ => !chained(b, c),
+    }
+}
+
+/// `if c { t } else { els }` for a `view_chain`: hold `h` ends at the
+/// start of `els`, and in `t` after the last use of a binding through it
+/// (end_views), so what follows in `t` may write what the view borrowed.
+pub fn if_view_chain(g: Globals, src: Sources, b: Body, mut cx: Cx, c: Id[Expr], h: usize, v: u32, t: Id[Block], els: Id[Block]?, take dest: Dest) -> Result[(), String] {
+    const (yes, no, after) = (label(mut cx), label(mut cx), label(mut cx))
+    branch_on(g, src, b, mut cx, c, yes, no)?
+    synth(mut cx, Op.Label(no))
+    const e = end_in_arm(mut cx, h, false)?
+    synth(mut cx, Op.Open(Region.Block))
+    match els {
+        Some(x) => {
+            open_scope(mut cx)
+            contents(g, src, b, mut cx, x, clone_dest(dest))?
+            close_scope(mut cx)
+        },
+        None => unit_to(mut cx, clone_dest(dest))?,
+    }
+    reopen(mut cx, take e, after)
+    synth(mut cx, Op.Label(yes))
+    // The arm tracks the hold by its binding, not by the view's name.
+    cx.views.remove(cx.views.len() - 1)
+    cx.depths[v as usize] = cx.scopes.len()
+    cx.views.push((h, v))
+    // An arm that never mentions the binding ends the hold at its start.
+    end_views(b, mut cx, t, 0)
+    contents(g, src, b, mut cx, t, take dest)?
+    if !cx.views.is_empty() && cx.views[cx.views.len() - 1].0 == h {
+        release_one_view(mut cx, h)
+    }
+    synth(mut cx, Op.Label(after))
+    Ok(())
+}
+
+/// Whether block `blk` registers a `defer` directly: the alias path keeps
+/// its hold open in `cx.open`, under which a `defer` is not registered
+/// (oc_flow.contents_from), so such a branch keeps the arm path.
+pub fn registers_defer(b: Body, blk: Id[Block]) -> bool {
+    ref bl = b.blocks.get(blk)
+    for st in bl.stmts {
+        if st is .Defer(_) {
+            return true
+        }
+    }
+    false
+}
+
+/// Whether name `w` has an origin in hold `h` or is an alias through it.
+pub fn views_through(cx: Cx, h: usize, w: usize) -> bool {
+    if w < cx.origins.len() {
+        for o in cx.origins[w] {
+            if o is .Grant(k) && k == h {
+                return true
+            }
+        }
+    }
+    w < cx.aliases.len() && cx.aliases[w] is Some((a, _)) && a is .Via(n, _) && held_of(n) == Some(h)
+}
+
+/// The innermost held view that a path which only returns, and mentions
+/// the names `set`, can end at its start: the path names neither the view
+/// nor anything seen through it, nor a local of the regions opened since
+/// the view, which it leaves first. A path that reaches its end after all
+/// joins the others with another region stack, which oc_live.flow_ok
+/// refuses.
+fn departing(cx: Cx, set: [u32]) -> usize? {
+    if !cx.live || cx.bodies > 0 || !cx.binds.is_empty() || !cx.loops.is_empty() || !cx.defers.is_empty() || cx.views.is_empty() || cx.open.is_empty() {
+        return None
+    }
+    const (h, u) = cx.views[cx.views.len() - 1]
+    if cx.open[cx.open.len() - 1] != h {
+        return None
+    }
+    for w in set {
+        if w == u || views_through(cx, h, w as usize) {
+            return None
+        }
+        for k in cx.depths[u as usize]..cx.scopes.len() {
+            for s in cx.scopes[k].2 {
+                if s == w as usize {
+                    return None
+                }
+            }
+        }
+    }
+    Some(h)
+}
+
+/// The view `return v` can end before `v` is evaluated.
+pub fn return_departs(b: Body, cx: Cx, v: Id[Expr]) -> usize? {
+    var set = List[u32].new()
+    expr_uses(b, v, mut set)
+    departing(cx, set[..])
+}
+
+/// The view block `blk`, whose last statement is a `return`, can end at
+/// its start.
+pub fn block_departs(b: Body, cx: Cx, blk: Id[Block]) -> usize? {
+    ref bl = b.blocks.get(blk)
+    const end = match bl.tail {
+        Some(t) => t,
+        None => {
+            if bl.stmts.is_empty() {
+                return None
+            }
+            match bl.stmts[bl.stmts.len() - 1] {
+                .Expr(e) => e,
+                _ => return None,
+            }
+        },
+    }
+    ref x = b.exprs.get(end)
+    if !(x.kind is .Return(_)) || registers_defer(b, blk) {
+        return None
+    }
+    var set = List[u32].new()
+    for st in bl.stmts {
+        stmt_uses(b, st, mut set)
+    }
+    expr_uses(b, end, mut set)
+    departing(cx, set[..])
+}
+
+/// Leaves the regions opened since held view `h`, but those a view ended
+/// before it left, and ends its hold, up to `returned`.
+pub fn depart(mut cx: Cx, h: usize) -> Result[Ended, String] {
+    const from = cx.depths[cx.views[cx.views.len() - 1].1 as usize]
+    const to = cx.scopes.len()
+    for k in from..to {
+        var gone = false
+        for (a, z) in cx.departed {
+            gone = gone || (a <= k && k < z)
+        }
+        if !gone {
+            const next = label(mut cx)
+            add(mut cx, Op.Fall(next))?
+            synth(mut cx, Op.Label(next))
+        }
+    }
+    const e = end_in_arm(mut cx, h, false)?
+    cx.departed.push((from, to))
+    Ok(e)
+}
+
+/// The end of a path `depart` started: the view is held again for what
+/// follows in order.
+pub fn returned(mut cx: Cx, take e: Ended, after: usize) {
+    const _ = cx.departed.pop()
+    reopen(mut cx, take e, after)
+}

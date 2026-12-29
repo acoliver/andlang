@@ -1,0 +1,149 @@
+// `defer` in the ownership graph lowering (og_lower). A deferred block
+// becomes the jobs of a Defer node, which the machine runs when its
+// region ends, later defers first. Only forms that are jobs are lowered:
+// printing places and names, an assignment of a literal, and a built-in
+// with one place argument, whose `mut` argument is read and then
+// written. A name a defer reads is kept until its region ends: no `Last`
+// in the code, and one after the reads of the earliest defer that reads
+// it, which runs last. Anything else in a defer is refused.
+import self.ir.{Expr, Stmt, Block, CallArg, FmtPart}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.types.{Ty}
+import self.core_place.{place_in}
+import self.og_graph.{Tree, Atom, Node, Job, Access}
+import self.og_types.{access}
+import self.og_facts.{clone_access}
+import self.og_live.{has, is_name, block_uses}
+import self.og_values.{literal_value}
+import self.og_format.{place_reads}
+import self.og_match.{view_names}
+import self.og_frozen.{waccess, collapses}
+import self.og_lower.{Fn, library_ok}
+
+/// Pushes the Defer node of block `d`. `ends` are the names whose last
+/// deferred read is in `d`.
+pub fn defer_stmt(g: Globals, src: Sources, f: Fn, b: Body, d: Id[Block], ends: [u32], mut code: List[Node]) -> Result[(), String] {
+    var jobs = List[Job].new()
+    ref bl = b.blocks.get(d)
+    for st in bl.stmts {
+        match st {
+            .Expr(e) => deferred_expr(g, src, f, b, e, mut jobs)?,
+            .Assign(p, e) => {
+                const (a, _) = waccess(g, src, f, b, p)?
+                // An element write writes its list, which must hold a
+                // value when it runs (og_lower.element_assign).
+                if collapses(g, f, b, p) {
+                    jobs.push(Job.Inspect(Atom.CopyInt(clone_access(a))))
+                }
+                match literal_value(g, src, b, e)? {
+                    Some(v) => jobs.push(Job.Assign(take a, Atom.Lit(v))),
+                    None => return Err("a deferred assignment of a computed value".to_string()),
+                }
+            },
+            _ => return Err("a deferred statement of this kind".to_string()),
+        }
+    }
+    if bl.tail is Some(e) {
+        deferred_expr(g, src, f, b, e, mut jobs)?
+    }
+    for u in ends {
+        match view_names(f, u) {
+            Some(ns) => for n in ns { jobs.push(Job.Last(n)) },
+            None => jobs.push(Job.Last(u as usize)),
+        }
+    }
+    const next = code.len() + 1
+    code.push(Node.Defer(jobs, next))
+    Ok(())
+}
+
+fn deferred_expr(g: Globals, src: Sources, f: Fn, b: Body, e: Id[Expr], mut jobs: List[Job]) -> Result[(), String] {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Print(_, parts) => {
+            var text = false
+            for part in parts {
+                const v = match part {
+                    .Text(_) => continue,
+                    .Value(v) => v,
+                    _ => return Err("a formatted value with a format specification".to_string()),
+                }
+                ref vx = b.exprs.get(v)
+                if vx.kind is .Str(_) {
+                    continue
+                }
+                match place_reads(g, src, f, b, v, mut text)? {
+                    Some(js) => {
+                        var rest = js
+                        while !rest.is_empty() {
+                            jobs.push(rest.remove(0))
+                        }
+                    },
+                    None => return Err("a computed value printed in a `defer`".to_string()),
+                }
+            }
+            Ok(())
+        },
+        .Intrinsic(_, args) => deferred_call(g, src, f, b, x.ty, args, mut jobs),
+        // A library function, trusted to touch only its argument.
+        .Call(callee, args) => {
+            if f.index[callee as usize] is Some(_) {
+                return Err("a deferred call of a function of the program".to_string())
+            }
+            if !library_ok(f, callee) {
+                return Err("a deferred call of a function outside the graph".to_string())
+            }
+            deferred_call(g, src, f, b, x.ty, args, mut jobs)
+        },
+        _ => Err("a deferred expression of this kind".to_string()),
+    }
+}
+
+/// A built-in or library call with a unit result on one place: a `mut`
+/// place is read and then written, a borrowed one read.
+fn deferred_call(g: Globals, src: Sources, f: Fn, b: Body, ty: Ty, args: List[CallArg], mut jobs: List[Job]) -> Result[(), String] {
+    if !(ty is .Unit) || args.len() != 1 {
+        return Err("a deferred built-in with other than one argument".to_string())
+    }
+    match args[0] {
+        .Mut(p, _) => {
+            const (a, pt) = waccess(g, src, f, b, p)?
+            if !(pt is .Int(_) || pt is .Bool || pt is .String || g.list_elem(pt) is Some(_)) {
+                return Err("a deferred built-in changing a value that is not a leaf".to_string())
+            }
+            jobs.push(Job.Inspect(Atom.CopyInt(clone_access(a))))
+            jobs.push(Job.Assign(take a, Atom.Lit(Tree.Int(0))))
+        },
+        .Borrow(v) => {
+            var text = false
+            match place_reads(g, src, f, b, v, mut text)? {
+                Some(js) => {
+                    var rest = js
+                    while !rest.is_empty() {
+                        jobs.push(rest.remove(0))
+                    }
+                },
+                None => return Err("a deferred built-in on a computed value".to_string()),
+            }
+        },
+        _ => return Err("a deferred built-in taking its argument".to_string()),
+    }
+    Ok(())
+}
+
+/// The names block `d` reads that no earlier defer of the region reads
+/// (`seen`) and that are not live after the region (`later`): their
+/// last read runs in `d`.
+pub fn defer_ends(b: Body, f: Fn, d: Id[Block], seen: [u32], later: [u32]) -> List[u32] {
+    var uses = List[u32].new()
+    block_uses(b, d, mut uses)
+    var out = List[u32].new()
+    for u in uses {
+        const named = is_name(b, u) || view_names(f, u) is Some(_)
+        if named && !has(seen, u) && !has(later, u) {
+            out.push(u)
+        }
+    }
+    out
+}

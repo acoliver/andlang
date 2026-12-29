@@ -1,0 +1,10 @@
+// `andlang og` lowers this into formal/theories/OgCopyUnits.v: `q = r` reads
+// `r`, which has no integer part, while the closure `reset` holds it
+// exclusively. The candidate and Rocq's validate10 reject the read.
+fn main() {
+    var r = ((), ())
+    const reset = () => { r = ((), ()) }
+    const q = r
+    reset()
+    println("done")
+}

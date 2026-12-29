@@ -1,0 +1,52 @@
+// `andlang og` lowers this into formal/theories/OgBuiltinTemp.v: values
+// lent to built-in methods that are not places. A `String` a call or a
+// format string returns, viewed with `as_str()`, is computed into a
+// temporary before the call: after `mut out` when nothing it runs reaches
+// `out`, and after shared lends (`out`, `keep[0]`) while they are held as
+// child loans. A `char` literal is stored like other literals. stage0, the
+// self-hosted compiler, the candidate and Rocq's validate10 accept it.
+struct Doc { title: String, count: i64 }
+
+fn header(n: i64) -> String {
+    var s = "h".to_string()
+    if n > 1 {
+        s.push_str("+")
+    }
+    s
+}
+
+fn render(mut out: String, d: Doc) {
+    out.push_str(header(d.count).as_str())
+    out.push_str("{d.title}!".as_str())
+    out.push('x')
+    const tail = out.ends_with(header(0).as_str())
+    if tail {
+        out.push('y')
+    }
+}
+
+fn main() {
+    more()
+    var out = String.new()
+    const d = Doc { title: "t".to_string(), count: 2 }
+    render(mut out, d)
+    println("{out}")
+}
+
+fn tag(s: String) -> String {
+    var t = s.clone()
+    t.push_str("!")
+    t
+}
+
+fn more() {
+    var out = "a".to_string()
+    var keep = List[String].new()
+    keep.push("k".to_string())
+    const pre = out.starts_with(tag(out).as_str())
+    if pre {
+        out.push('z')
+    }
+    const same = keep[0].ends_with(tag(keep[0]).as_str())
+    println("{out} {same}")
+}

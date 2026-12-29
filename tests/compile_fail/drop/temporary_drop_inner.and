@@ -1,0 +1,17 @@
+// spec: own.move, own.drop
+// since: v0.09
+// expect-error: E0532 at 16:13
+// no-other-diagnostics
+struct Guard { name: String }
+impl Drop for Guard {
+    fn drop(mut self) { println(self.name) }
+}
+
+struct Wrapper { guard: Guard }
+fn make() -> Wrapper { Wrapper { guard: Guard { name: "inner".to_string() } } }
+
+fn consume(take name: String) { println(name) }
+
+fn main() {
+    consume(make().guard.name)
+}

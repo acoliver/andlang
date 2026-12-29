@@ -204,7 +204,7 @@ impl Globals {
                 }
                 self.em_unwind(src, None)
                 match v {
-                    .C(c) => self.em_line("return {c};".as_str()),
+                    .C(c) => self.em_return_value(src, c.as_str()),
                     _ => self.em_line("return;"),
                 }
                 Val.Never

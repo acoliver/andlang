@@ -1,0 +1,36 @@
+// spec: trait.decl, trait.iter
+// since: v0.09
+// expect-error: E0703 at 15:17
+// expect-error: E0703 at 21:17
+// expect-error: E0703 at 27:17
+// expect-error: E0703 at 33:14
+// expect-error: E0703 at 34:18
+// expect-error: E0703 at 35:19
+// no-other-diagnostics
+// Check the associated type at its declaration and name the selected method at each use.
+struct Bag {}
+
+impl Iterable for Bag {
+    type Item = i32
+    type Iter = i32
+    fn iter(self) -> i32 { 0 }
+}
+
+impl IterableMut for Bag {
+    type Item = i32
+    type Iter = i32
+    fn iter_mut(mut self) -> i32 { 0 }
+}
+
+impl IntoIterator for Bag {
+    type Item = i32
+    type Iter = i32
+    fn into_iter(take self) -> i32 { 0 }
+}
+
+fn main() {
+    var bag = Bag {}
+    for x in bag {}
+    for x in mut bag {}
+    for x in take bag {}
+}

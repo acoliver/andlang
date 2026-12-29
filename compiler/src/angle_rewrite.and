@@ -1,0 +1,634 @@
+// Checked v0.1-to-v0.2 preview: `andlang fmt --to-angle FILE`, or
+// `andlang fmt --to-angle PACKAGE RELATIVE_SOURCE` for one loaded
+// source of a package: a `src/...` source of the root package, or a
+// `std/NAME.and` standard library source the package's checks loaded
+// (an imported `std:` module, or a bundled prelude file). The batch
+// form `andlang fmt --to-angle --batch PACKAGE RELATIVE_SOURCE...`
+// previews each requested source with the same validation and
+// formatting, from one normal/test check pair shared by all of
+// them, and writes each result to stdout as a decimal UTF-8
+// byte-length, a newline, then the raw source bytes, in request
+// order. Nothing is written. Each form is checked in normal and
+// test mode as v0.1; the checker marks are the union of the two
+// checks, and a file that checks in only one mode is refused. A
+// package file is refused when its root package is v0.2, when the
+// path is not a loaded root-package source in a check, or when it
+// has an item neither check sees (an inactive `cfg` item may hide
+// unmarked generic sites). A std file is refused when the selected
+// standard library is already v0.2 or when no check loaded it as a
+// std source.
+// Only parser `generic_opens` and checker `generic_uses` sites are
+// turned; indexing, slicing, array literals and `[T]` types keep
+// `[]`. The converted text is verified to re-read as v0.2 at exactly
+// the rewritten positions, then formatted as v0.2, before anything
+// is printed. The source text is the loader's stored text for the
+// file, so every offset used by the checks, the raw parse, and the
+// edit is in the same bytes.
+
+import std.fs
+import std.io
+import std.path
+import self.ast.{Span}
+import self.lexer.{lex}
+import self.parser.{parse_version, punct_of}
+import self.token.{Diag, Token}
+import self.driver.{parse_options}
+import self.check_main.{program_sources, owned, warned_unported}
+import self.globals.{new_globals, file_angle, Sources}
+import self.loader.{std_dir}
+import self.body.{Body}
+import self.fmt.{format_version}
+
+const USAGE: str = "usage: andlang fmt --to-angle FILE | andlang fmt --to-angle PACKAGE RELATIVE_SOURCE | andlang fmt --to-angle --batch PACKAGE RELATIVE_SOURCE..."
+
+pub fn to_angle_command(args: [String]) -> i32 {
+    if args.len() == 1 && !args[0].as_str().starts_with("-") && args[0].as_str().ends_with(".and") {
+        return standalone(args[0].as_str())
+    }
+    if args.len() == 2 && !args[0].as_str().starts_with("-") && !args[1].as_str().starts_with("-") {
+        return package_file(args[0].as_str(), args[1].as_str())
+    }
+    if args.len() >= 3 && args[0].as_str() == "--batch" && !args[1].as_str().starts_with("-") {
+        return batch(args[1].as_str(), args[2..args.len()])
+    }
+    eprintln("{USAGE}")
+    2
+}
+
+fn standalone(path: str) -> i32 {
+    const (normal, tested) = match check_pair(path) {
+        Ok(c) => c,
+        Err(status) => return status,
+    }
+    ref nsrc = normal.1
+    const nfile = match resolve_loaded(nsrc, path) {
+        Ok(f) => f,
+        Err(why) => {
+            eprintln("andlang fmt --to-angle: {path} cannot be converted: {why}")
+            return 1
+        },
+    }
+    ref tsrc = tested.1
+    const tfile = match resolve_loaded(tsrc, path) {
+        Ok(f) => f,
+        Err(why) => {
+            eprintln("andlang fmt --to-angle: {path} cannot be converted: {why}")
+            return 1
+        },
+    }
+    if nfile != 0 || tfile != 0 {
+        eprintln("andlang fmt --to-angle: {path} cannot be converted: the entry file is not file 0 in both checks")
+        return 1
+    }
+    const (source, bom) = match loaded_text(normal.1, nfile, tested.1, tfile) {
+        Ok(t) => t,
+        Err(why) => {
+            eprintln("andlang fmt --to-angle: {path} cannot be converted: {why}")
+            return 1
+        },
+    }
+    if unseen_items(normal.1, nfile, tested.1, tfile, source.as_str()) {
+        eprintln("andlang fmt --to-angle: {path} cannot be converted: it has an item neither the normal nor the test check sees, so its generic sites are not all marked")
+        return 1
+    }
+    const uses = package_uses(normal.0, nfile, tested.0, tfile)
+    match formatted_preview(path, source.as_str(), uses[..], bom) {
+        Ok(out) => {
+            print(out.as_str())
+            0
+        },
+        Err(status) => status,
+    }
+}
+
+fn package_file(package: str, rel: str) -> i32 {
+    if !valid_rel(rel) {
+        eprintln("{USAGE}")
+        return 2
+    }
+    const (normal, tested) = match check_pair(package) {
+        Ok(c) => c,
+        Err(status) => return status,
+    }
+    match convert_loaded(package, normal, tested, rel) {
+        Ok(text) => {
+            print(text.as_str())
+            0
+        },
+        Err(status) => status,
+    }
+}
+
+fn valid_rel(rel: str) -> bool {
+    if !rel.ends_with(".and") || rel.starts_with("/") || rel.contains("..") {
+        return false
+    }
+    if rel.starts_with("src/") {
+        return true
+    }
+    rel.starts_with("std/") && !rel[4..rel.len()].contains("/")
+}
+
+fn batch(package: str, rels: [String]) -> i32 {
+    for rel in rels {
+        if rel.as_str().starts_with("-") || !valid_rel(rel.as_str()) {
+            eprintln("{USAGE}")
+            return 2
+        }
+    }
+    const (normal, tested) = match check_pair(package) {
+        Ok(c) => c,
+        Err(status) => return status,
+    }
+    var out = String.new()
+    for rel in rels {
+        const text = match convert_loaded(package, normal, tested, rel.as_str()) {
+            Ok(t) => t,
+            Err(status) => return status,
+        }
+        out.push_str("{text.len()}\n{text}")
+    }
+    match io.stdout().write_str(out.as_str()) {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln("andlang fmt --to-angle: cannot write batch output: {e}")
+            1
+        },
+    }
+}
+
+/// Preview one loaded source from an already-run check pair, or the
+/// failure status to report (1) after printing the diagnostic.
+fn convert_loaded(package: str, normal: (List[(u32, usize)], Sources), tested: (List[(u32, usize)], Sources), rel: str) -> Result[String, i32] {
+    // Resolve in each check separately: file ids need not agree.
+    const (nfile, tfile) = match resolve_pair(package, normal.1, tested.1, rel) {
+        Ok(f) => f,
+        Err(why) => {
+            eprintln("andlang fmt --to-angle: {rel} cannot be converted: {why}")
+            return Err(1)
+        },
+    }
+    if file_angle(normal.1, nfile) || file_angle(tested.1, tfile) {
+        eprintln("andlang fmt --to-angle: {rel} cannot be converted: the selected source already uses language-version v0.2")
+        return Err(1)
+    }
+    const (source, bom) = match loaded_text(normal.1, nfile, tested.1, tfile) {
+        Ok(t) => t,
+        Err(why) => {
+            eprintln("andlang fmt --to-angle: {rel} cannot be converted: {why}")
+            return Err(1)
+        },
+    }
+    if unseen_items(normal.1, nfile, tested.1, tfile, source.as_str()) {
+        eprintln("andlang fmt --to-angle: {rel} cannot be converted: it has an item neither the normal nor the test check sees, so its generic sites are not all marked")
+        return Err(1)
+    }
+    const uses = package_uses(normal.0, nfile, tested.0, tfile)
+    formatted_preview(rel, source.as_str(), uses[..], bom)
+}
+
+fn resolve_pair(package: str, normal: Sources, tested: Sources, rel: str) -> Result[(u32, u32), String] {
+    if rel.starts_with("src/") {
+        const disk = path.join(package, rel)
+        const nfile = resolve_loaded(normal, disk.as_str())?
+        const tfile = resolve_loaded(tested, disk.as_str())?
+        if !is_root(normal, nfile) || !is_root(tested, tfile) {
+            return Err("the path is not a loaded source of the root package".to_string())
+        }
+        return Ok((nfile, tfile))
+    }
+    const nfile = resolve_std(normal, rel)?
+    const tfile = resolve_std(tested, rel)?
+    Ok((nfile, tfile))
+}
+
+fn resolve_loaded(src: Sources, disk: str) -> Result[u32, String] {
+    for i in 0..src.disk.len() {
+        if src.disk[i].as_str() == disk {
+            return Ok(i as! u32)
+        }
+    }
+    Err("the path is not a loaded source of the package".to_string())
+}
+
+fn resolve_std(src: Sources, rel: str) -> Result[u32, String] {
+    for i in 0..src.paths.len() {
+        if src.paths[i].as_str() == rel && is_std(src, i as! u32) {
+            return Ok(i as! u32)
+        }
+    }
+    Err("the path is not a loaded source of the standard library".to_string())
+}
+
+fn is_root(src: Sources, file: u32) -> bool {
+    (file as usize) < src.labels.len() && src.labels[file as usize].as_str().starts_with("u0:")
+}
+
+fn is_std(src: Sources, file: u32) -> bool {
+    if (file as usize) < src.labels.len() && src.labels[file as usize].as_str().starts_with("std:") {
+        return true
+    }
+    is_bundled_std(src, file)
+}
+
+/// A bundled prelude file: at or past `std_first` and past the
+/// labelled (user and imported) files. Unlike an imported module, a
+/// bundled file has no `disk` entry: the loader appends it without a
+/// label or a disk path, so its on-disk location is the selected
+/// std directory plus its display path.
+fn is_bundled_std(src: Sources, file: u32) -> bool {
+    file >= src.std_first && (file as usize) >= src.labels.len()
+}
+
+/// The loader's stored text for the file, confirmed against the disk
+/// bytes it was loaded from. The disk path is the one the loader
+/// recorded for the file, except for a bundled prelude file, which
+/// has none: its path is the selected std directory joined with the
+/// display path the loader recorded (`std/NAME.and`, so the part
+/// after `std/`). Both checks must have loaded the same bytes, and
+/// the file must not have changed since.
+fn loaded_text(normal: Sources, nfile: u32, tested: Sources, tfile: u32) -> Result[(String, bool), String] {
+    const ntext = normal.texts[nfile as usize].clone()
+    const ttext = tested.texts[tfile as usize].clone()
+    if ntext.as_str() != ttext.as_str() {
+        return Err("the normal and test checks loaded different bytes for the file".to_string())
+    }
+    const bundled = is_bundled_std(normal, nfile) || is_bundled_std(tested, tfile)
+    const disk = if bundled {
+        if !is_bundled_std(normal, nfile) || !is_bundled_std(tested, tfile)
+            || (nfile as usize) >= normal.paths.len() || (tfile as usize) >= tested.paths.len() {
+            return Err("the file has no disk path".to_string())
+        }
+        const shown = normal.paths[nfile as usize].clone()
+        if shown.as_str() != tested.paths[tfile as usize].as_str() || !shown.as_str().starts_with("std/") {
+            return Err("the file has no disk path".to_string())
+        }
+        path.join(std_dir().as_str(), shown.as_str()[4..shown.len()])
+    } else if (nfile as usize) >= normal.disk.len() || (tfile as usize) >= tested.disk.len() {
+        return Err("the file has no disk path".to_string())
+    } else {
+        normal.disk[nfile as usize].clone()
+    }
+    const raw = match fs.read_to_string(disk.as_str()) {
+        Ok(t) => t,
+        Err(e) => return Err("cannot read `{disk}`: {e}".to_string()),
+    }
+    const bom = raw.as_str().starts_with("\u{feff}")
+    const stripped = if bom { raw.as_str()[3..raw.len()] } else { raw.as_str() }
+    if stripped != ntext.as_str() {
+        return Err("the file changed between the checks and the preview".to_string())
+    }
+    Ok((ntext, bom))
+}
+
+fn unseen_items(normal: Sources, nfile: u32, tested: Sources, tfile: u32, source: str) -> bool {
+    const (toks, ldiags) = lex(source)
+    if !ldiags.is_empty() {
+        return true
+    }
+    const (ast, pdiags) = parse_version(take toks, false)
+    if has_parse_errors(pdiags[..]) {
+        return true
+    }
+    for item in ast.items {
+        if !seen_in(normal, nfile, item.span) && !seen_in(tested, tfile, item.span) {
+            return true
+        }
+    }
+    false
+}
+
+fn seen_in(src: Sources, file: u32, span: Span) -> bool {
+    if (file as usize) >= src.files.len() {
+        return false
+    }
+    for item in src.files[file as usize].items {
+        if item.span.start == span.start && item.span.end == span.end {
+            return true
+        }
+    }
+    false
+}
+
+fn package_uses(normal: List[(u32, usize)], nfile: u32, tested: List[(u32, usize)], tfile: u32) -> List[(u32, usize)] {
+    var out = List[(u32, usize)].new()
+    for u in normal[..] {
+        if u.0 == nfile {
+            out.push((0, u.1))
+        }
+    }
+    for u in tested[..] {
+        if u.0 == tfile {
+            out.push((0, u.1))
+        }
+    }
+    out
+}
+
+fn check_pair(path: str) -> Result[((List[(u32, usize)], Sources), (List[(u32, usize)], Sources)), i32] {
+    const normal = check_uses(path, false)?
+    const tested = check_uses(path, true)?
+    Ok((normal, tested))
+}
+
+fn check_uses(path: str, test: bool) -> Result[(List[(u32, usize)], Sources), i32] {
+    var argv = List[String].new()
+    argv.push("check".to_string())
+    argv.push("--error-format=short".to_string())
+    if test {
+        argv.push("--test".to_string())
+    }
+    argv.push(path.to_string())
+    const o = match parse_options(argv[..]) {
+        Ok(o) => o,
+        Err(_) => {
+            eprintln("{USAGE}")
+            return Err(2)
+        },
+    }
+    const src = match program_sources(o) {
+        Ok(s) => s,
+        Err(status) => return Err(status),
+    }
+    var g = new_globals(src)
+    var bodies = List[Body?].new()
+    const status = match owned(mut g, src, mut bodies) {
+        Ok(_) => if warned_unported(g, src) { 3 } else { 0 },
+        Err(status) => status,
+    }
+    if status != 0 {
+        return Err(status)
+    }
+    Ok((g.generic_uses.clone(), src))
+}
+
+fn formatted_preview(path: str, source: str, uses: [(u32, usize)], bom: bool) -> Result[String, i32] {
+    const (converted, intended) = match convert(source, uses) {
+        Ok(c) => c,
+        Err(why) => {
+            eprintln("andlang fmt --to-angle: {path} cannot be converted: {why}")
+            return Err(1)
+        },
+    }
+    match verify_v02(converted.as_str(), intended[..]) {
+        Ok(()) => {},
+        Err(why) => {
+            eprintln("andlang fmt --to-angle: {path} cannot be converted: {why}")
+            return Err(1)
+        },
+    }
+    var final_text = String.new()
+    if bom {
+        final_text.push_str("\u{feff}")
+    }
+    final_text.push_str(converted.as_str())
+    match format_version(final_text.as_str(), true) {
+        Ok(out) => Ok(out),
+        Err(why) => {
+            eprintln("andlang fmt --to-angle: {path} cannot be converted: {why}")
+            Err(1)
+        },
+    }
+}
+
+fn convert(text: str, uses: [(u32, usize)]) -> Result[(String, List[usize]), String] {
+    const (toks, ldiags) = lex(text)
+    if !ldiags.is_empty() {
+        return Err("it has lexical errors".to_string())
+    }
+    const (ast, pdiags) = parse_version(take toks, false)
+    if has_parse_errors(pdiags[..]) {
+        return Err("it has syntax errors".to_string())
+    }
+    const (toks2, _) = lex(text)
+    const intended = intended_opens(text, toks2[..], ast.marks.generic_opens[..], uses)?
+    const edits = bracket_edits(text, toks2[..], intended[..])?
+    Ok((apply_edits(text, edits[..])?, intended))
+}
+
+fn intended_opens(text: str, tokens: [Token], marks: [usize], uses: [(u32, usize)]) -> Result[List[usize], String] {
+    var opens = List[usize].new()
+    for at in marks {
+        opens.push(at)
+    }
+    for u in uses {
+        if u.0 == 0 {
+            opens.push(generic_open(text, tokens, u.1)?)
+        }
+    }
+    opens.sort()
+    var intended = List[usize].new()
+    for at in opens {
+        if intended.is_empty() || intended[intended.len() - 1] != at {
+            intended.push(at)
+        }
+    }
+    Ok(intended)
+}
+
+fn bracket_edits(text: str, tokens: [Token], intended: [usize]) -> Result[List[(usize, usize, String)], String] {
+    var edits = List[(usize, usize, String)].new()
+    for at in intended {
+        const close = if inside_string(tokens, at) {
+            interp_close(tokens, text, at)?
+        } else {
+            top_close(tokens, at)?
+        }
+        edits.push((at, at + 1, "<".to_string()))
+        edits.push((close.0, close.1, ">".to_string()))
+    }
+    edits.sort()
+    Ok(edits)
+}
+
+fn top_close(tokens: [Token], at: usize) -> Result[(usize, usize), String] {
+    const open = match token_at(tokens, at) {
+        Some(i) => i,
+        None => return Err("a generic bracket is not a token".to_string()),
+    }
+    if punct_of(tokens[open]) != "[" {
+        return Err("a generic bracket is not `[`".to_string())
+    }
+    const close = match matching_close(tokens, open) {
+        Some(i) => i,
+        None => return Err("a generic bracket has no matching `]`".to_string()),
+    }
+    Ok((tokens[close].start, tokens[close].end))
+}
+
+fn apply_edits(text: str, edits: [(usize, usize, String)]) -> Result[String, String] {
+    var out = String.new()
+    var at: usize = 0
+    for e in edits {
+        if e.0 < at || e.1 > text.len() {
+            return Err("generic bracket edits overlap".to_string())
+        }
+        out.push_str(text[at..e.0])
+        out.push_str(e.2.as_str())
+        at = e.1
+    }
+    out.push_str(text[at..text.len()])
+    Ok(out)
+}
+
+fn generic_open(text: str, tokens: [Token], from: usize) -> Result[usize, String] {
+    if inside_string(tokens, from) {
+        const (start, _, src) = interp_part(text, tokens, from)?
+        return Ok(start + bracket_in(src.as_str(), from - start)?)
+    }
+    const i = bracket_after(tokens, from)?
+    Ok(tokens[i].start)
+}
+
+fn bracket_in(src: str, from: usize) -> Result[usize, String] {
+    const (toks, ldiags) = lex(src)
+    if !ldiags.is_empty() {
+        return Err("an interpolation has lexical errors".to_string())
+    }
+    if inside_string(toks[..], from) {
+        const (start, _, inner) = interp_part(src, toks[..], from)?
+        return Ok(start + bracket_in(inner.as_str(), from - start)?)
+    }
+    const i = bracket_after(toks[..], from)?
+    Ok(toks[i].start)
+}
+
+fn interp_close(tokens: [Token], text: str, open: usize) -> Result[(usize, usize), String] {
+    const (start, _, src) = interp_part(text, tokens, open)?
+    const (s, e) = close_in_src(src.as_str(), open - start)?
+    Ok((start + s, start + e))
+}
+
+fn close_in_src(src: str, open: usize) -> Result[(usize, usize), String] {
+    const (toks, ldiags) = lex(src)
+    if !ldiags.is_empty() {
+        return Err("an interpolation has lexical errors".to_string())
+    }
+    if inside_string(toks[..], open) {
+        const (start, _, inner) = interp_part(src, toks[..], open)?
+        const (s, e) = close_in_src(inner.as_str(), open - start)?
+        return Ok((start + s, start + e))
+    }
+    const i = match token_at(toks[..], open) {
+        Some(i) => i,
+        None => return Err("a generic bracket inside an interpolation is not a token".to_string()),
+    }
+    if punct_of(toks[i]) != "[" {
+        return Err("a generic bracket inside an interpolation is not `[`".to_string())
+    }
+    const close = match matching_close(toks[..], i) {
+        Some(c) => c,
+        None => return Err("a generic bracket inside an interpolation has no matching `]`".to_string()),
+    }
+    Ok((toks[close].start, toks[close].end))
+}
+
+fn interp_part(text: str, tokens: [Token], at: usize) -> Result[(usize, usize, String), String] {
+    for i in 0..tokens.len() {
+        ref t = tokens[i]
+        if t.kind is .Str(_, _) && t.start < at && at < t.end {
+            if t.kind is .Str(_, ps) {
+                for p in ps {
+                    match p {
+                        .Interp(start, end, src, _) if start <= at && at < end => {
+                            if text[start..start + src.len()] != src.as_str() {
+                                return Err("an interpolation position does not match its source".to_string())
+                            }
+                            return Ok((start, end, src.clone()))
+                        },
+                        _ => {},
+                    }
+                }
+            }
+            return Err("a generic bracket inside a string literal is not in an interpolation".to_string())
+        }
+    }
+    Err("a generic bracket inside a string literal has no string token".to_string())
+}
+
+fn inside_string(tokens: [Token], at: usize) -> bool {
+    for i in 0..tokens.len() {
+        ref t = tokens[i]
+        if t.kind is .Str(_, _) && t.start < at && at < t.end {
+            return true
+        }
+    }
+    false
+}
+
+fn verify_v02(converted: str, intended: [usize]) -> Result[(), String] {
+    const (toks, ldiags) = lex(converted)
+    if !ldiags.is_empty() {
+        return Err("the converted text has lexical errors".to_string())
+    }
+    const (ast, pdiags) = parse_version(take toks, true)
+    if has_parse_errors(pdiags[..]) {
+        return Err("the converted text does not parse as v0.2; a comparison may be re-read as generic arguments, so parenthesize each comparison (for example `f((a < b), (c > (d)))`), and parenthesize the operand of a cast before a comparison (for example `(x as usize) < n`) and retry".to_string())
+    }
+    var found = List[usize].new()
+    for at in ast.marks.generic_opens {
+        found.push(at)
+    }
+    found.sort()
+    var found_unique = List[usize].new()
+    for at in found {
+        if found_unique.is_empty() || found_unique[found_unique.len() - 1] != at {
+            found_unique.push(at)
+        }
+    }
+    if found_unique.len() != intended.len() {
+        return Err("the v0.2 parse of the converted text opens generic lists at a different set of positions than the rewrite intended, so a comparison or a generic call would change meaning; parenthesize each comparison (for example `f((a < b), (c > (d)))`) and retry".to_string())
+    }
+    for i in 0..found_unique.len() {
+        if found_unique[i] != intended[i] {
+            return Err("the v0.2 parse of the converted text opens a generic list at a different position than the rewrite intended, so a comparison or a generic call would change meaning; parenthesize each comparison (for example `f((a < b), (c > (d)))`) and retry".to_string())
+        }
+    }
+    Ok(())
+}
+
+fn has_parse_errors(diags: [Diag]) -> bool {
+    for d in diags {
+        if !d.code.as_str().starts_with("W") {
+            return true
+        }
+    }
+    false
+}
+
+fn bracket_after(tokens: [Token], from: usize) -> Result[usize, String] {
+    for i in 0..tokens.len() {
+        if tokens[i].start >= from {
+            if punct_of(tokens[i]) == "[" {
+                return Ok(i)
+            }
+            return Err("the next token after a base the checker resolved as generic arguments is not `[`".to_string())
+        }
+    }
+    Err("no token follows a base the checker resolved as generic arguments".to_string())
+}
+
+fn token_at(tokens: [Token], at: usize) -> usize? {
+    for i in 0..tokens.len() {
+        if tokens[i].start == at {
+            return Some(i)
+        }
+    }
+    None
+}
+
+fn matching_close(tokens: [Token], open: usize) -> usize? {
+    var depth: usize = 0
+    for i in open..tokens.len() {
+        const p = punct_of(tokens[i])
+        if p == "[" {
+            depth += 1
+        } else if p == "]" {
+            depth -= 1
+            if depth == 0 {
+                return Some(i)
+            }
+        }
+    }
+    None
+}

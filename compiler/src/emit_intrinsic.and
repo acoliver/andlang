@@ -47,6 +47,9 @@ impl Globals {
     }
 
     pub fn em_intrinsic(mut self, src: Sources, e: Id[Expr], f: str, args: [CallArg]) -> Val {
+        if src.kernel && f.starts_with("x86.") {
+            return self.emit_dos(src, e, f[4..f.len()], args)
+        }
         if f == "AsPtr" {
             return self.em_as_ptr(src, e, args)
         }

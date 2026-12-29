@@ -228,5 +228,11 @@ specification ([std.fmt.spec]). An interpolated string has type `String`
 
 ## 1.9 Tokenization [lex.token] [core]
 
-Tokenization is greedy (longest match). Because generic arguments use
-`[ ]`, `>>` never needs to be split into two `>` tokens.
+Tokenization is greedy (longest match). In v0.1 generic lists use `[ ]`.
+From v0.2 (D026), when closing a generic list the parser consumes
+one leading `>` of `>>`, `>=` or `>>=`, leaving `>`, `=` or `>=`,
+respectively. Each part retains its own source range. Only the first
+part inherits any preceding line break. Thus `List<List<i32>>=xs` in a
+binding annotation closes two lists before `=`, but `x >>= 1` remains
+a shift assignment. A failed trial restores the original tokens
+([gram.ambiguity]).

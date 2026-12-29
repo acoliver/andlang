@@ -33,12 +33,8 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::rc::Rc;
 
-pub const RUNTIME_H: &str = include_str!("../../runtime/andlang_rt.h");
-pub const UNICODE_H: &str = include_str!("../../runtime/andlang_unicode.h");
-/// The freestanding kernel prelude, emitted in place of [`RUNTIME_H`] when
-/// compiling with `--kernel` (a kernel has no C library). See
-/// [`crate::driver`] and issue #96.
-pub const KERNEL_H: &str = include_str!("../../runtime/andlang_kernel.h");
+pub const RUNTIME_H: &str = include_str!("../../../runtime/andlang_rt.h");
+pub const UNICODE_H: &str = include_str!("../../../runtime/andlang_unicode.h");
 
 /// Turns an arbitrary name into a C identifier fragment.
 pub fn sanitize(name: &str) -> String {
@@ -302,36 +298,6 @@ fn c_init(p: &Program, t: Ty, v: &Value) -> Option<String> {
     })
 }
 
-/// True when a compile-time value is the all-zero (default) value of its type.
-///
-/// A `static` whose initializer is entirely zero can be emitted without an
-/// initializer (`static T name;`), which the C compiler places in `.bss`
-/// instead of `.data`. For a 16-bit DOS target that is the difference between
-/// costing file bytes and costing none: a COM program is capped at 64 KB and
-/// every initialized byte counts against it, while `.bss` is zeroed at load by
-/// the runtime startup and occupies no file space. Only aggregates and integer
-/// /bool/float zero values qualify; a zero-length string or a non-zero element
-/// keeps its explicit initializer.
-pub fn is_all_zero(p: &Program, t: Ty, v: &Value) -> bool {
-    match (t, v) {
-        (Ty::Int(_), Value::Int(x)) => *x == 0,
-        (Ty::Float(_), Value::Float(x)) => *x == 0.0,
-        (Ty::Bool, Value::Bool(b)) => !*b,
-        (Ty::Array(a), Value::Agg(vals)) => {
-            let et = p.arrays[a as usize].0;
-            vals.iter().all(|x| is_all_zero(p, et, x))
-        }
-        (Ty::Struct(_) | Ty::Tuple(_), Value::Agg(vals)) => vals
-            .iter()
-            .enumerate()
-            .all(|(i, x)| is_all_zero(p, p.field_ty(t, i as u32), x)),
-        // Str/String/Ptr/Slice/Boxed/Fn and any other shape keep an explicit
-        // initializer: a zero-length string still needs its `{ ptr, len }`
-        // pair, and the rest are not zero-initialized buffers.
-        _ => false,
-    }
-}
-
 fn int_ty(t: Ty) -> IntTy {
     match t {
         Ty::Int(i) => i,
@@ -453,26 +419,38 @@ macro_rules! lv {
 }
 
 mod block;
-mod c89;
 mod control;
 mod expr;
 mod frames;
 mod pat;
 mod program;
-pub use c89::transform as c89_transform;
+use pat::except_rules;
 pub use program::emit;
 
 type Path = Vec<u32>;
+
+/// A part not destroyed with its value: always, or unless the C condition
+/// holds.
+type Rule = (Path, Option<String>);
+
+/// A pattern binding that owns the part at `path`. If alternatives of an
+/// or-pattern bind it to different parts, `alt` numbers this one among them,
+/// and the C variable `w<id>` holds the number of the one that matched.
+struct PartBind {
+    id: LocalId,
+    path: Path,
+    alt: Option<usize>,
+}
 
 /// Parts of a temporary that are not destroyed with it: they were moved
 /// into pattern bindings.
 #[derive(Clone)]
 enum Except {
     None,
-    Static(Vec<Path>),
+    Static(Vec<Rule>),
     /// Selected at run time by the arm that matched (`sel` holds its
     /// index, or -1 if none did).
-    Dynamic(String, Vec<Vec<Path>>),
+    Dynamic(String, Vec<Vec<Rule>>),
 }
 
 #[derive(Clone)]
@@ -553,11 +531,9 @@ struct FnEmitter<'a> {
     /// matched place is, not that of a copy that ends with the function
     /// ([own.ref.return]).
     aliases: HashMap<LocalId, String>,
-    /// Whether the enclosing C function is an `@interrupt` handler: a
-    /// `return` in it must write the value to the saved-AX slot rather
-    /// than hand it to a C `return`, which the `iret` epilogue discards
-    /// (see [`Self::emit_interrupt_return`]).
-    interrupt: bool,
+    /// Bindings with a `w<id>` variable, and how many of their alternatives
+    /// have been emitted.
+    origins: HashMap<LocalId, usize>,
 }
 
 /// C functions lifted out of the program's functions ([abi.closure]).
@@ -585,58 +561,9 @@ impl<'a> FnEmitter<'a> {
         format!("t{}", self.tmp)
     }
 
-    /// The exit of an `@interrupt` handler carrying a value: the value is
-    /// the AX register the interrupted program sees on `iret`. OpenWatcom's
-    /// handler epilogue restores every register from the saved frame after
-    /// the body runs, so a C `return` (or a write to the by-value frame
-    /// parameter) is overwritten before `iret`. The value is therefore
-    /// written straight into the frame's saved-AX slot: wcc's prologue
-    /// pushes a fixed register set before `mov bp, sp`, and the slot ends
-    /// up at a fixed `bp` offset (+22) regardless of the handler body, so
-    /// the inline write survives the epilogue. The value is staged through
-    /// a local first, because wcc's inline assembler takes a bare symbol
-    /// rather than a C cast expression. The handler owns any stack switch:
-    /// a C helper cannot return through a different stack. Both explicit
-    /// and tail returns use the original interrupt frame.
-    pub(super) fn emit_interrupt_return(&mut self, value: Option<&str>) {
-        // A valueless return preserves AX.
-        if let Some(c) = value {
-            let tmp = self.declare_temp(Ty::Int(IntTy::U16), c);
-            self.line(&format!("_asm mov ax, {};", tmp));
-            self.line("_asm mov word ptr [bp+22], ax;");
-        }
-    }
-
-    /// Declares a fresh temporary of type `ty` initialized with `init`, and
-    /// returns its name. Used where a value must be staged into a bare C
-    /// local before it is consumed by inline assembly (wcc's assembler takes
-    /// a symbol, not a C cast expression).
-    pub(super) fn declare_temp(&mut self, ty: Ty, init: &str) -> String {
-        let ct = c_type(self.prog, ty).unwrap_or_else(|| "unsigned".into());
-        let t = self.temp();
-        self.line(&format!("{} {} = {};", ct, t, init));
-        t
-    }
-
     pub(super) fn label(&mut self) -> String {
         self.tmp += 1;
         format!("m{}", self.tmp)
-    }
-
-    /// An inline-assembly escape ([hw.asm]): the template is emitted verbatim
-    /// on the target. On the DOS target each `;`-separated instruction becomes
-    /// one OpenWatcom `_asm` statement, which wcc's inline assembler accepts
-    /// as long as each operand is a bare symbol or constant (never a C cast
-    /// expression). The template text is the kernel author's responsibility;
-    /// the emitter only splits it and wraps each piece.
-    pub(super) fn asm_code(&mut self, template: &str) {
-        for instr in template.split(';') {
-            let instr = instr.trim();
-            if instr.is_empty() {
-                continue;
-            }
-            self.line(&format!("_asm {};", instr));
-        }
     }
 
     pub(super) fn needs_drop(&self, t: Ty) -> bool {
@@ -938,28 +865,6 @@ pub(super) fn holds_ref(p: &Program, t: Ty) -> bool {
 }
 
 pub(super) fn signature(p: &Program, f: &Function) -> String {
-    // An `@interrupt` handler ([unsafe.x86]) uses the target's interrupt
-    // calling convention: OpenWatcom's `interrupt` keyword, which saves the
-    // registers the handler may clobber and returns with `iret`. The hardware
-    // pushes the flag, CS and IP (and, on a fault, an error code) onto the
-    // stack before the handler runs. A handler may declare a single parameter
-    // of a `@repr(C)` struct laid out like the target's saved-register frame
-    // (OpenWatcom's `INTPACKW`); the C emitter passes it by value and the
-    // target fills it from the frame, so the handler can read the incoming
-    // registers. The return value (when present) is written to the frame's
-    // saved AX slot by the handler's epilogue (see `fn_definition`).
-    if f.interrupt {
-        let mut params = Vec::new();
-        for &id in &f.params {
-            let l = &f.locals[id];
-            if let Some(ct) = c_type(p, l.ty) {
-                let name = format!("l{}_{}", id, sanitize(&l.name));
-                params.push(format!("{} {}", ct, name));
-            }
-        }
-        let params = if params.is_empty() { "void".to_string() } else { params.join(", ") };
-        return format!("static AND_UNUSED interrupt {}({})", mangle(p, f), params);
-    }
     let ret = match f.ret {
         Ty::Never => "AND_NORETURN void".to_string(),
         t => c_type(p, t).unwrap_or_else(|| "void".into()),

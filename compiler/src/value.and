@@ -48,6 +48,12 @@ pub fn int_min(t: IntTy) -> Wide { wide(true, min_mag(t)) }
 
 pub fn int_max(t: IntTy) -> Wide { wide(false, max_mag(t)) }
 
+/// The advice for a literal that does not fit `t`: the type's range.
+pub fn range_help(t: IntTy) -> String {
+    const lo = if int_min(t).is_zero() { "0".to_string() } else { int_min(t).to_string() }
+    "the range of `{t.name()}` is {lo} to {int_max(t).to_string()}"
+}
+
 impl Wide {
     pub fn fits(self, t: IntTy) -> bool { if self.neg { self.mag <= min_mag(t) } else { self.mag <= max_mag(t) } }
 
@@ -144,12 +150,24 @@ pub enum Value {
     Float(f64),
     Bool(bool),
     Str(String),
+    /// Internal to observation records and isolated predicate frames.
+    ObservedText(usize),
     Unit,
     /// A struct (fields in declaration order), tuple or array value.
     Agg(List[Value]),
     /// An enum value: the variant index and its payload.
     Variant(u32, List[Value]),
+    /// A pointer, in the interpreter only: an allocation (0 for none, the
+    /// null pointer), an element of it, and the path from that element
+    /// to the part pointed at.
+    Ptr(u32, i64, List[Part]),
+    /// Only in allocated interpreter storage. Unit is a valid written value.
+    Unwritten,
 }
+
+/// One step of a pointer's path: a field of a struct, tuple or variant
+/// payload, or an element of an array.
+pub copy enum Part { Field(u32), Elem(i64) }
 
 impl Clone for Value {
     fn clone(self) -> Value {
@@ -158,9 +176,18 @@ impl Clone for Value {
             .Float(f) => Value.Float(f),
             .Bool(b) => Value.Bool(b),
             .Str(s) => Value.Str(s.clone()),
+            .ObservedText(k) => Value.ObservedText(k),
             .Unit => Value.Unit,
+            .Unwritten => Value.Unwritten,
             .Agg(vs) => Value.Agg(clone_values(vs[..])),
             .Variant(i, vs) => Value.Variant(i, clone_values(vs[..])),
+            .Ptr(a, k, path) => {
+                var parts = List[Part].with_capacity(path.len())
+                for x in path {
+                    parts.push(x)
+                }
+                Value.Ptr(a, k, take parts)
+            },
         }
     }
 }
@@ -180,9 +207,12 @@ pub fn show_value(v: Value) -> String {
         .Float(f) => "{f}",
         .Bool(b) => "{b}",
         .Str(s) => quoted(s.as_str()),
+        .ObservedText(k) => "observed text {k}",
         .Unit => "()".to_string(),
+        .Unwritten => "<unwritten>".to_string(),
         .Agg(vs) => "[{show_values(vs[..])}]",
         .Variant(i, vs) => "variant {i}[{show_values(vs[..])}]",
+        .Ptr(a, k, _) => "ptr {a}+{k}",
     }
 }
 

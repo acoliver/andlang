@@ -1,57 +1,86 @@
-# Compiler and build architecture (long-term)
+# Compiler and build architecture
 
-This document describes where the toolchain is going after v0.1. It is not a
-description of stage0. Stage0's structure and the rules it follows are in
-[`../../stage0/ARCHITECTURE.md`](../../stage0/ARCHITECTURE.md); its
-original plan is in
-[`../roadmap/v0.01-hello-world.md`](../roadmap/v0.01-hello-world.md).
+The compiler and verifier share the meaning of an Andlang program.
+A developer can build a program with no proof tools installed. The
+[verification design](formal-verification.md) lets the developer also
+ask which application requirements hold, which assumptions they rely
+on and whether compilation preserves them.
+
+## Current implementation
+
+The [self-hosted compiler](../../compiler/) parses and checks Andlang,
+checks moves and borrows, and emits C11. The [C seed](../../bootstrap/README.md)
+can bootstrap it. [Stage0](../../stage0/ARCHITECTURE.md) remains the
+Rust bootstrap and a conformance reference during the transition.
+
+The interpreter executes [typed Core](executable-core.md). The compiler
+can expose Core and record [observed calls](observed-calls.md).
+The [ownership candidate](ownership-migration.md) and [lexer proofs](../../formal/pilot/README.md)
+exercise different parts of the formal design. The candidate does not
+yet decide which programs the regular compiler accepts. The lexer
+exporters handle specific functions. General static verification is
+still in development.
 
 ## Compilation stages
 
-```
-source (.and)
-  │ parse (per file, parallel, cacheable; no type information needed)
-  ▼
-AST ──► name resolution (per package)
-  │
-  ▼
-package interface (.andi)  ◄── the only thing downstream packages read
-  │
-  ▼
-typed IR ──► per-function checking (types, moves, borrows) in parallel
-  │
-  ▼
-AIR (Andlang IR: explicit drops, moves, layouts)
-  │
-  ├─► dev pipeline:    per-layout generics ─► LLVM (cheap codegen) ─► link (tier-1 dylibs)
-  └─► release pipeline: full specialization ─► LLVM (ThinLTO, PGO) ─► link
-```
+The remaining sections describe the target architecture. Each stage
+can reuse work according to its own dependencies.
+
+| Stage | Output and consumer |
+|---|---|
+| Parse, resolve and type-check | Declarations, types, contract predicates and the inputs each function reads |
+| Check ownership | Ordered operations with explicit loans, moves and cleanup edges. The [ownership MIR](ownership-migration.md#one-ownership-mir-2026-12-15) is intended to feed executable Core as well. |
+| Form package interfaces | Independently hashed public declarations, layout, imported bodies, contracts and proof dependencies |
+| Build | Emit objects, reuse compatible instances and link the selected providers. D022 targets direct LLVM emission in v0.4. |
+| Verify on request | Generate obligations from typed Core, contracts and requirements. Search for evidence and replay it against the exact goals. |
+| Check compilation on request | Relate the selected source and dependencies to Core and the exact pre-optimization LLVM module for the supported profile. |
 
 ## Packages and interfaces
 
-- A **package** is a directory with an `andlang.toml` manifest. It is the
-  unit of separate compilation and of interface generation.
-- Compiling a package produces a **package interface** (`.andi`): public
-  types, function signatures, trait declarations and impls, and the bodies of
-  functions explicitly marked `@inline` or `@inlinable` and of `comptime`
-  functions used across the boundary. Nothing else.
-- The interface is hashed. Downstream packages are recompiled only when that
-  hash changes. Editing a non-inline function body never changes it.
-- Packages form a DAG (decision D009).
+A package has an `andlang.toml` manifest. Dependencies form a directed
+acyclic graph (D009). The [v0.3 build model](build-architecture.md)
+records what each consumer reads from a package interface (`.andi`).
+For example, a caller may depend on the contract of `charged` while
+the linker needs the selected implementation and its ABI.
+
+- A private change to `charged` requires proving its body again. A caller
+  proved from the unchanged contract can reuse its proof. The application
+  claim still depends on the selected implementation meeting the contract.
+- A change to the fee rule invalidates proofs that used it, including
+  those that read it through another helper. Rebuild native code only
+  when the change also affects an input used for code generation.
+- An external implementation can introduce a named assumption. Propagate
+  it through callers until checked evidence discharges it for that provider.
+
+## Verifying an application
+
+[The withdrawal example](../verification.md) starts with a single call.
+The planned verifier checks the body, the adequacy of the public contract
+and the independent application rule separately. It uses the same
+semantics for programs in this repository, including the compiler itself.
+
+The compiler identifies each obligation and its source. The build driver
+schedules proof search, independent replay and assembly of the evidence
+for the selected packages. A solver can propose a proof. Only checked
+replay earns proof credit. The interpreter can confirm a concrete
+counterexample. A timeout remains an open obligation.
+
+The [edit loop](formal-verification.md#63-incrementality-operating-cost-and-coverage)
+reuses unaffected results. Release acceptance replays evidence from
+clean inputs. Runtime contract checks follow the chosen contract mode
+independently of either operation. Ordinary compilation does no proof work.
 
 ## Generics
 
 | Pipeline | Strategy |
 |---|---|
 | Dev / CI | One compiled copy per **layout class** (size, alignment, trivially-destructible, trivially-movable). Trait methods are called through a dictionary. |
-| Release | Full specialization per concrete type, then LLVM optimization. |
+| Release | Specialize where measurements justify it, then optimize with LLVM. |
 | Stable-ABI boundary (`@stable`) | One compiled copy, with value witness tables (size, align, copy, move, destroy) passed at run time, Swift-style. |
 
-Both pipelines have identical semantics. The nightly CI runs the full test
-suite against release builds to catch divergence.
-
-Generic instances are cached by content hash and shared across packages in a
-build, so `List[i64]` is compiled once per build, not once per package.
+Both pipelines must preserve the same semantics. The driver caches generic
+instances by their inputs across packages so matching requests can share
+an instance.
 
 ## Caching
 
@@ -74,45 +103,36 @@ Decision D013 ([abi.dylib], [abi.stable]).
 | Release | Static, with LTO across packages | Maximum performance; single self-contained binary |
 | Distributed binary libraries / plugins | `@stable` tier-2 ABI or C ABI | Compatibility across compiler versions |
 
-This is a large part of avoiding "CI from hell": a CI run that changes one
-leaf package rebuilds and relinks only that package.
+With compatible link inputs, an edit to a private body can rebuild
+and relink just its package. A change to an imported body, contract
+or ABI invalidates the consumers of that input.
 
 ## Release builds: the honest trade-off
 
-Matching Rust's speed requires full generic specialization and cross-package
-optimization in release builds, and that costs compile time. It is bounded
-by:
-
-- running release builds only where needed (nightly, tags, benchmarks), not
-  on every PR;
-- caching optimized per-package artifacts and ThinLTO summaries by content
-  hash, so unchanged packages are never re-optimized;
-- ThinLTO (parallel) rather than full LTO by default;
-- PGO as an opt-in for final releases.
-
-A cold release build of a large program will take minutes, as with C++ and
-Rust. A warm release build after a small change should take seconds to tens
-of seconds. The compile-speed suite tracks both
-([`../evals/compile-speed.md`](../evals/compile-speed.md)).
+Release builds can spend more time specializing generics and optimizing
+across packages. Measure this against the [compile-speed suite](../evals/compile-speed.md).
+Cache optimized objects and ThinLTO summaries by their inputs. Keep
+profile-guided optimization opt-in.
 
 ## Lazy analysis with a check-everything mode
 
-- `andlang build` analyzes only code reachable from entry points (`main`,
-  exports, tests), like Zig.
-- `andlang check --all` (used in CI) type-checks every declaration, so unused
-  code cannot hide errors.
+The design allows builds to start at entry points and exports. A separate
+whole-package check must still catch errors in unused declarations.
+Verification reports must identify which roots and dependencies they cover.
 
 ## Backends
 
 | Backend | Use | Status |
 |---|---|---|
-| C11 | Bootstrap and v0.1; per-module objects during the v0.3 build model; unusual targets; certified pipeline (Clight for CompCert) | v0.01, permanent |
-| LLVM (IR via C API) | Dev and CI builds (cheap code generation), release builds, LTO, PGO, cross-language LTO with clang-compiled C | v0.4 |
-| WASM | Through LLVM, plus Component Model glue | v0.7 |
-| Certified | Verified core checker → verified core-to-Clight → CompCert (`--certified`) | 0.9 (D019) |
+| C11 | Current compiler, bootstrap, planned v0.3 module objects and unusual targets | In use |
+| LLVM via the C API | Development, CI and release builds with different optimization settings | Planned for v0.4 |
+| WebAssembly | LLVM target and Component Model integration | Planned for v0.7 |
 
-Decisions D018, D019 and D022; the build model and the LLVM integration are
-in [`build-architecture.md`](build-architecture.md).
+The [build model](build-architecture.md) and [assurance boundary](../spec/full/20-semantics.md)
+share one planned LLVM path. For supported programs, the 1.0 goal is a
+proof up to the exact IR supplied to LLVM. The optimizer, machine code
+generator, linker, loader and named runtime and platform assumptions remain
+outside that proof.
 
 ## Debugging and profiling
 

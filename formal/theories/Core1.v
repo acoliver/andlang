@@ -20,7 +20,10 @@ Fixpoint borrowed_indices (ps : formals) (i : nat) : list nat :=
   end.
 Definition origin_indices (ps : formals) (o : origins) : list nat :=
   match o with Default true => [0] | Default false => borrowed_indices ps 0 | Named ns => ns end.
-Inductive result := Owned (t : ty) | View (m : mode) (t : ty) (o : origins).
+(* A scoped result is an owned tree that also holds shared loans on its
+   declared origins until the caller's binding ends. *)
+Inductive result := Owned (t : ty) | View (m : mode) (t : ty) (o : origins)
+                  | Scoped (t : ty) (o : origins).
 Definition view_mode (m source : mode) : Prop := may_use (borrow_intent m) source = true.
 Definition valid_origin (ps : formals) (r : result) : Prop :=
   match r with
@@ -30,7 +33,28 @@ Definition valid_origin (ps : formals) (r : result) : Prop :=
       ns <> [] /\ NoDup ns /\
       Forall (fun i => exists p t source, nth_error ps i = Some (p,t) /\
                    loan_mode p = Some source /\ view_mode m source) ns
+  | Scoped _ o =>
+      let ns := origin_indices ps o in
+      ns <> [] /\ NoDup ns /\
+      Forall (fun i => exists p t source, nth_error ps i = Some (p,t) /\
+                   loan_mode p = Some source /\ view_mode Shared source) ns
   end.
+Definition scoped_origin (r : result) : option origins :=
+  match r with Scoped _ o => Some o | _ => None end.
+(* The loan a return hands to its caller, selected through parameter n.
+   A scoped return hands a shared view of the whole origin parameter. *)
+Definition handed (ps : formals) (r : result) (n : nat) : option (mode * ty * origins) :=
+  match r with
+  | Owned _ => None
+  | View m t o => Some (m,t,o)
+  | Scoped _ o =>
+      match nth_error ps n with Some (_,u) => Some (Shared,u,o) | None => None end
+  end.
+Lemma handed_view : forall ps m t o n, handed ps (View m t o) n = Some (m,t,o).
+Proof. reflexivity. Qed.
+Lemma valid_origin_scoped : forall ps t u o,
+  valid_origin ps (Scoped t o) <-> valid_origin ps (View Shared u o).
+Proof. reflexivity. Qed.
 
 Inductive argument := Lend (a : access) | TakeMove (p : place) | TakeLiteral (v : value).
 Inductive expression := Atom (e : expr) | Call (f : nat) (args : list argument).
@@ -295,7 +319,7 @@ Definition advance (cfg : config) : outcome :=
       match stack with
       | Frame parent D (ViewDest d gs s k) :: rest =>
           match returns d with
-          | Owned _ => Wrong
+          | Owned _ | Scoped _ _ => Wrong
           | View m t o =>
               let N := firstn (bottom J) M in
               if return_live N gs n fs t then

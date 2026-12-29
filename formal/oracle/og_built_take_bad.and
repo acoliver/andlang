@@ -1,0 +1,20 @@
+// `andlang og` lowers this into formal/theories/OgBuiltTakeBad.v: building
+// the argument calls `wipe(mut s)` while `w` views `s`. The candidate and
+// Rocq's validate10 reject the call.
+enum Tok { Ident(String, i64), End }
+
+fn wipe(mut s: String) -> i64 {
+    s.clear()
+    0
+}
+
+fn consume(take t: Tok) -> i64 {
+    0
+}
+
+fn main() {
+    var s = "abc".to_string()
+    const w = s.as_str()
+    const n = consume(Tok.Ident("x".to_string(), wipe(mut s)))
+    println(w)
+}

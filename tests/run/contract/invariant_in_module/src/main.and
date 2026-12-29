@@ -1,0 +1,28 @@
+// spec: contract.meaning, contract.check, mod.file
+// since: v0.09
+// exit: 101
+// stdout: 4\n6\n
+// stderr: panic: invariant failed: level >= 0\n  in Tank.refill, on exit, at src/tank.and:3:5\n
+// A method added in another module than the one that declares the type
+// checks the type's invariant too, and a failure is reported where the
+// invariant is written: here in `tank.and`, although the method and its
+// own `ensures` clause, which holds, are in this file.
+import self.tank.{Tank}
+
+impl Tank {
+    pub fn refill(mut self, n: i64)
+        ensures self.level == old(self.level) + n
+    {
+        self.level += n
+    }
+}
+
+fn main() {
+    var t = Tank { level: 5 }
+    t.drain(1)
+    println("{t.level}")
+    t.refill(2)
+    println("{t.level}")
+    t.refill(-9)
+    println("{t.level}")
+}

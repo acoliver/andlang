@@ -1,0 +1,32 @@
+// `andlang og` lowers this into formal/theories/OgFormatTemp.v: format strings
+// lent with `as_str` to `str` parameters, each computed into a temporary
+// `String` like any computed lent value, and computed `String` parts of
+// formats and prints, each kept in a temporary of its own. The candidate
+// and Rocq's validate10 accept it.
+struct Item { name: String, n: i64 }
+
+fn label(it: Item) -> String {
+    "{it.name}#{it.n}"
+}
+
+fn show(text: str) -> i64 {
+    text.len() as! i64
+}
+
+fn note(mut out: List[i64], text: str) {
+    const n = show(text)
+    out.push(n)
+}
+
+fn report(it: Item) -> i64 {
+    var out = List[i64].new()
+    note(mut out, "item {label(it)}".as_str())
+    println("{label(it)} {it.n}")
+    const k = show("{it.n}: {label(it)}".as_str())
+    k + out.len() as! i64
+}
+
+fn main() {
+    const it = Item { name: "a".to_string(), n: 2 }
+    println("{report(it)}")
+}

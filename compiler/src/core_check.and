@@ -5,13 +5,20 @@
 // ownership check; that is done on the checked IR before lowering. A
 // violation is a bug in the lowering, so it is reported instead of run.
 
-import self.core.{CoreProgram, CoreFn, CoreBlock, CoreOp, CoreTerm, Input, Step}
+import self.core.{CoreProgram, CoreFn, CoreEnsure, CoreBlock, CoreOp, CoreTerm, Input, Step, Prim}
 
 /// The problems of `p`, each naming the function and block.
 pub fn validate(p: CoreProgram) -> List[String] {
     var problems = List[String].new()
     if p.entry as usize >= p.fns.len() {
         problems.push("entry function {p.entry} does not exist")
+    }
+    for (i, a) in p.anchors.enumerate() {
+        if a.file as usize >= p.files.len() {
+            problems.push("anchor {i}: file {a.file} does not exist")
+        } else if a.start > p.files[a.file as usize].text.len() {
+            problems.push("anchor {i}: declaration outside file {a.file}")
+        }
     }
     for (i, f) in p.fns.enumerate() {
         validate_fn(p, i, f, mut problems)
@@ -20,11 +27,26 @@ pub fn validate(p: CoreProgram) -> List[String] {
 }
 
 fn validate_fn(p: CoreProgram, i: usize, f: CoreFn, mut problems: List[String]) {
+    if f.anchor as usize >= p.anchors.len() {
+        problems.push("fn {i}: anchor {f.anchor} does not exist")
+    }
+    if f.predicate is Some(c) && c.index as usize >= p.clauses.len() {
+        problems.push("fn {i}: predicate clause {c.index} does not exist")
+    }
+    if f.observed_ensures is Some(checks) {
+        for c in checks {
+            if !valid_ensure(p, f, c) {
+                problems.push("fn {i}: invalid observed ensures predicate {c.target}")
+            }
+        }
+    }
     if f.entry as usize >= f.blocks.len() {
         problems.push("fn {i}: entry block {f.entry} does not exist")
     }
-    if f.params > f.slots {
-        problems.push("fn {i}: {f.params} parameters in {f.slots} slots")
+    for s in f.params {
+        if s >= f.slots {
+            problems.push("fn {i}: parameter slot s{s} of {f.slots} slots")
+        }
     }
     for (b, blk) in f.blocks.enumerate() {
         const at = "fn {i} block {b}"
@@ -32,6 +54,15 @@ fn validate_fn(p: CoreProgram, i: usize, f: CoreFn, mut problems: List[String]) 
             problems.push("{at}: {blk.sites.len()} sites for {blk.ops.len()} operations and a terminator")
         }
         for s in blk.sites {
+            const anchor = s.anchor.unwrap_or(f.anchor) as usize
+            if anchor >= p.anchors.len() {
+                problems.push("{at}: site anchor {anchor} does not exist")
+            } else if s.naming_span() is Some(span) {
+                const file = p.anchors[anchor].file as usize
+                if file < p.files.len() && (span.end < span.start || span.end > p.files[file].text.len()) {
+                    problems.push("{at}: naming span outside file {file}")
+                }
+            }
             if s.file as usize >= p.files.len() {
                 problems.push("{at}: file {s.file} does not exist")
             }
@@ -46,7 +77,60 @@ fn validate_fn(p: CoreProgram, i: usize, f: CoreFn, mut problems: List[String]) 
             const here = "{at} op {k}"
             validate_op(p, f, here.as_str(), op, mut defined, mut problems)
         }
+        if blk.term is .ContractFail(_, c, _) && c.index as usize >= p.clauses.len() {
+            problems.push("{at}: clause {c.index} does not exist")
+        }
         validate_term(f, at.as_str(), blk, defined[..], mut problems)
+    }
+}
+
+fn valid_ensure(p: CoreProgram, parent: CoreFn, c: CoreEnsure) -> bool {
+    if c.target as usize >= p.fns.len() {
+        return false
+    }
+    ref predicate = p.fns[c.target as usize]
+    if predicate.source != parent.source || predicate.env {
+        return false
+    }
+    if c.captures.len() != predicate.params.len() || c.result >= parent.slots || parent.params[..].contains(c.result) {
+        return false
+    }
+    for (k, capture) in c.captures.enumerate() {
+        if capture.local >= parent.slots || predicate.params[k] != k as! u32 {
+            return false
+        }
+        if capture.field is Some(_) && (capture.local != 0 || !(capture.ty is .Str) || capture.local == c.result) {
+            return false
+        }
+        for prev in c.captures[0..k] {
+            if prev.local == capture.local && prev.field == capture.field {
+                return false
+            }
+        }
+    }
+    if predicate.predicate is Some(id) && (id.index as usize) < p.clauses.len() {
+        return id.index == c.clause.index && p.clauses[id.index as usize].kind is .Ensures
+    }
+    false
+}
+
+/// What a primitive names exists: the function of a function value
+/// (with captures only if it takes an environment) and a static.
+fn validate_prim(p: CoreProgram, at: str, prim: Prim, inputs: usize, mut problems: List[String]) {
+    match prim {
+        .FnValue(callee) if callee as usize >= p.fns.len() || !p.fns[callee as usize].env && inputs != 0 => {
+            problems.push("{at}: function value of function {callee} with {inputs} captures")
+        },
+        .Host(h) if inputs != h.arity() => {
+            problems.push("{at}: {h.symbol()} with {inputs} arguments")
+        },
+        .LibcAbsI32 if inputs != 1 => {
+            problems.push("{at}: model.libc.abs.i32 with {inputs} arguments")
+        },
+        .StaticAddr(k) if k as usize >= p.statics.len() => {
+            problems.push("{at}: static {k} of {p.statics.len()} statics")
+        },
+        _ => {},
     }
 }
 
@@ -62,7 +146,7 @@ fn validate_op(p: CoreProgram, f: CoreFn, at: str, op: CoreOp, mut defined: List
             slot(f, at, s, mut problems)
             define(at, v, mut defined, mut problems)
         },
-        .Get(v, s, path) => {
+        .Get(v, s, path) | .AddrOf(v, s, path) => {
             slot(f, at, s, mut problems)
             steps(at, path[..], defined[..], mut problems)
             define(at, v, mut defined, mut problems)
@@ -72,31 +156,55 @@ fn validate_op(p: CoreProgram, f: CoreFn, at: str, op: CoreOp, mut defined: List
             steps(at, path[..], defined[..], mut problems)
             use_input(f, at, input, defined[..], mut problems)
         },
+        .Drop(s, path, glue) => {
+            slot(f, at, s, mut problems)
+            steps(at, path[..], defined[..], mut problems)
+            if glue as usize >= p.glues.len() {
+                problems.push("{at}: drop glue {glue} does not exist")
+            }
+        },
         .Store(s, input) => {
             slot(f, at, s, mut problems)
             use_input(f, at, input, defined[..], mut problems)
         },
-        .Compute(out, _, inputs) => {
-            for input in inputs {
-                use_input(f, at, input, defined[..], mut problems)
-            }
-            if out is Some(v) {
-                define(at, v, mut defined, mut problems)
-            }
+        .CallValue(out, fv, inputs) => {
+            use_value(at, fv, defined[..], mut problems)
+            no_loans(at, inputs[..], mut problems)
+            uses(f, at, out, inputs[..], mut defined, mut problems)
+        },
+        .Compute(out, prim, inputs) => {
+            validate_prim(p, at, prim, inputs.len(), mut problems)
+            uses(f, at, out, inputs[..], mut defined, mut problems)
         },
         .Call(out, callee, inputs) => {
             if callee as usize >= p.fns.len() {
                 problems.push("{at}: function {callee} does not exist")
-            } else if p.fns[callee as usize].params as usize != inputs.len() {
-                problems.push("{at}: {inputs.len()} arguments for the {p.fns[callee as usize].params} parameters of function {callee}")
+            } else if p.fns[callee as usize].env || p.fns[callee as usize].params.len() != inputs.len() {
+                problems.push("{at}: {inputs.len()} arguments for the {p.fns[callee as usize].params.len()} parameters of function {callee}")
             }
-            for input in inputs {
-                use_input(f, at, input, defined[..], mut problems)
-            }
-            if out is Some(v) {
-                define(at, v, mut defined, mut problems)
-            }
+            no_loans(at, inputs[..], mut problems)
+            uses(f, at, out, inputs[..], mut defined, mut problems)
         },
+    }
+}
+
+/// The arguments of a call are values: a `mut` argument is the address
+/// of its place, not a slot lent.
+fn no_loans(at: str, inputs: [Input], mut problems: List[String]) {
+    for input in inputs {
+        if input is .Loan(s) {
+            problems.push("{at}: slot s{s} is lent to a call")
+        }
+    }
+}
+
+/// An operation's inputs, then the value it defines, if any.
+fn uses(f: CoreFn, at: str, out: u32?, inputs: [Input], mut defined: List[bool], mut problems: List[String]) {
+    for input in inputs {
+        use_input(f, at, input, defined[..], mut problems)
+    }
+    if out is Some(v) {
+        define(at, v, mut defined, mut problems)
     }
 }
 
@@ -119,7 +227,7 @@ fn validate_term(f: CoreFn, at: str, blk: CoreBlock, defined: [bool], mut proble
             }
         },
         .Exit(v) => use_value(at, v, defined, mut problems),
-        .Unreachable => {},
+        .ContractFail(..) | .Unreachable | .Refuse(_) => {},
     }
 }
 
@@ -154,8 +262,9 @@ fn use_input(f: CoreFn, at: str, input: Input, defined: [bool], mut problems: Li
 
 fn steps(at: str, path: [Step], defined: [bool], mut problems: List[String]) {
     for st in path {
-        if st is .Index(v) {
-            use_value(at, v, defined, mut problems)
+        match st {
+            .Index(v) | .Cell(v) => use_value(at, v, defined, mut problems),
+            .Field(_) | .Deref => {},
         }
     }
 }

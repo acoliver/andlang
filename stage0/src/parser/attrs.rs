@@ -67,7 +67,6 @@ impl Parser {
                 "unchecked" => attrs.unchecked = Some(at.to(name.span)),
                 "inline" => attrs.inline = Some(self.inline_attr(at.to(name.span))?),
                 "cold" => attrs.cold = Some(at.to(name.span)),
-                "interrupt" => attrs.interrupt = Some(at.to(name.span)),
                 "test" => attrs.test = Some(self.test_attr(at.to(name.span))?),
                 "safety_doc_only" => attrs.safety_doc_only = Some(self.lang_name(at)?),
                 "export" => {
@@ -173,7 +172,6 @@ impl Parser {
             safety_doc_only: None,
             test: None,
             cfg,
-            interrupt: None,
         } = attrs
         else {
             self.error("E0200", at, METHOD_ATTRS);

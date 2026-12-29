@@ -1,0 +1,431 @@
+{
+  "functions": [
+    {
+      "artifact": "formal/pilot/ByteIsCore.v",
+      "core": "fresh",
+      "owner": "u0:lexer:Lexer.byte_is"
+    },
+    {
+      "artifact": "formal/pilot/SameBytesCore.v",
+      "core": "fresh",
+      "owner": "u0:lexer:same_bytes"
+    },
+    {
+      "artifact": "formal/pilot/BytesAtCore.v",
+      "core": "fresh",
+      "owner": "u0:lexer:Lexer.bytes_at"
+    }
+  ],
+  "rows": [
+    {
+      "evidence": [
+        {
+          "goal": "u0_lexer_Lexer_byte_is_body",
+          "theorem": "byte_is_body"
+        }
+      ],
+      "function": "u0:lexer:Lexer.byte_is",
+      "identity": "u0:lexer:Lexer.byte_is sem.desugar.intrinsic +3:31/19",
+      "judgment": "I",
+      "kind": "site-safe",
+      "premises": [
+        "core-export",
+        "core-fragment",
+        "str-length",
+        "usize-64"
+      ],
+      "status": "conditional"
+    },
+    {
+      "evidence": [
+        {
+          "goal": "u0_lexer_Lexer_byte_is_ensures_0",
+          "theorem": "byte_is_predicate"
+        }
+      ],
+      "function": "u0:lexer:Lexer.byte_is",
+      "identity": "u0:lexer:Lexer.byte_is.predicate.ensures.0 sem.desugar.intrinsic +1:50/19",
+      "judgment": "I",
+      "kind": "clause-defined",
+      "premises": [
+        "core-export",
+        "core-fragment",
+        "str-length",
+        "usize-64"
+      ],
+      "status": "conditional"
+    },
+    {
+      "evidence": [
+        {
+          "goal": "u0_lexer_Lexer_byte_is_body",
+          "theorem": "byte_is_body"
+        },
+        {
+          "goal": "u0_lexer_Lexer_byte_is_ensures_0_on_return",
+          "theorem": "byte_is_ensures"
+        }
+      ],
+      "function": "u0:lexer:Lexer.byte_is",
+      "identity": "u0:lexer:Lexer.byte_is ensures.0",
+      "judgment": "I",
+      "kind": "clause-holds",
+      "premises": [
+        "core-export",
+        "core-fragment",
+        "str-length",
+        "usize-64"
+      ],
+      "status": "conditional"
+    },
+    {
+      "evidence": [
+        {
+          "goal": "u0_lexer_Lexer_byte_is_ensures_0_determined",
+          "theorem": "byte_is_adequate"
+        }
+      ],
+      "function": "u0:lexer:Lexer.byte_is",
+      "identity": "u0:lexer:Lexer.byte_is",
+      "judgment": "A",
+      "kind": "determined",
+      "premises": [
+        "core-export",
+        "core-fragment",
+        "str-length",
+        "usize-64"
+      ],
+      "status": "conditional"
+    },
+    {
+      "evidence": [
+        {
+          "goal": "u0_lexer_same_bytes_full",
+          "theorem": "same_bytes_full"
+        },
+        {
+          "goal": "u0_lexer_same_bytes_requires_0_rejects",
+          "theorem": "same_bytes_rejects_requires"
+        }
+      ],
+      "function": "u0:lexer:same_bytes",
+      "identity": "u0:lexer:same_bytes sem.desugar.ops +1:57/11",
+      "judgment": "I",
+      "kind": "clause-defined",
+      "premises": [
+        "core-export",
+        "core-fragment",
+        "str-length",
+        "usize-64"
+      ],
+      "status": "conditional"
+    },
+    {
+      "evidence": [
+        {
+          "goal": "u0_lexer_same_bytes_full",
+          "theorem": "same_bytes_full"
+        }
+      ],
+      "function": "u0:lexer:same_bytes",
+      "identity": "u0:lexer:same_bytes sem.desugar.ops +3:32/5",
+      "judgment": "I",
+      "kind": "site-safe",
+      "premises": [
+        "core-export",
+        "core-fragment",
+        "str-length",
+        "usize-64"
+      ],
+      "status": "conditional"
+    },
+    {
+      "evidence": [
+        {
+          "goal": "u0_lexer_same_bytes_full",
+          "theorem": "same_bytes_full"
+        }
+      ],
+      "function": "u0:lexer:same_bytes",
+      "identity": "u0:lexer:same_bytes sem.desugar.intrinsic +3:22/16",
+      "judgment": "I",
+      "kind": "site-safe",
+      "premises": [
+        "core-export",
+        "core-fragment",
+        "str-length",
+        "usize-64"
+      ],
+      "status": "conditional"
+    },
+    {
+      "evidence": [
+        {
+          "goal": "u0_lexer_same_bytes_full",
+          "theorem": "same_bytes_full"
+        }
+      ],
+      "function": "u0:lexer:same_bytes",
+      "identity": "u0:lexer:same_bytes sem.desugar.intrinsic +3:42/12",
+      "judgment": "I",
+      "kind": "site-safe",
+      "premises": [
+        "core-export",
+        "core-fragment",
+        "str-length",
+        "usize-64"
+      ],
+      "status": "conditional"
+    },
+    {
+      "evidence": [
+        {
+          "goal": "u0_lexer_same_bytes_full",
+          "theorem": "same_bytes_full"
+        }
+      ],
+      "function": "u0:lexer:same_bytes",
+      "identity": "u0:lexer:same_bytes sem.desugar.ops +3:78/5",
+      "judgment": "I",
+      "kind": "site-safe",
+      "premises": [
+        "core-export",
+        "core-fragment",
+        "str-length",
+        "usize-64"
+      ],
+      "status": "conditional"
+    },
+    {
+      "evidence": [
+        {
+          "goal": "u0_lexer_same_bytes_boundary",
+          "theorem": "same_bytes_boundary"
+        },
+        {
+          "goal": "u0_lexer_same_bytes_full",
+          "theorem": "same_bytes_full"
+        }
+      ],
+      "function": "u0:lexer:same_bytes",
+      "identity": "u0:lexer:same_bytes sem.desugar.call +3:58/26",
+      "judgment": "I",
+      "kind": "call-permitted",
+      "premises": [
+        "core-export",
+        "core-fragment",
+        "str-length",
+        "usize-64"
+      ],
+      "status": "conditional"
+    },
+    {
+      "evidence": [
+        {
+          "goal": "u0_lexer_Lexer_bytes_at_body",
+          "theorem": "bytes_at_body"
+        },
+        {
+          "goal": "u0_lexer_Lexer_bytes_at_requires_0_rejects",
+          "theorem": "bytes_at_rejects_requires"
+        }
+      ],
+      "function": "u0:lexer:Lexer.bytes_at",
+      "identity": "u0:lexer:Lexer.bytes_at sem.desugar.ops +1:23/19",
+      "judgment": "I",
+      "kind": "clause-defined",
+      "premises": [
+        "core-export",
+        "core-fragment",
+        "str-length",
+        "usize-64"
+      ],
+      "status": "conditional"
+    },
+    {
+      "evidence": [
+        {
+          "goal": "u0_lexer_Lexer_bytes_at_body",
+          "theorem": "bytes_at_body"
+        }
+      ],
+      "function": "u0:lexer:Lexer.bytes_at",
+      "identity": "u0:lexer:Lexer.bytes_at sem.desugar.ops +4:12/11",
+      "judgment": "I",
+      "kind": "site-safe",
+      "premises": [
+        "core-export",
+        "core-fragment",
+        "str-length",
+        "usize-64"
+      ],
+      "status": "conditional"
+    },
+    {
+      "evidence": [
+        {
+          "goal": "u0_lexer_Lexer_bytes_at_body",
+          "theorem": "bytes_at_body"
+        }
+      ],
+      "function": "u0:lexer:Lexer.bytes_at",
+      "identity": "u0:lexer:Lexer.bytes_at sem.desugar.ops +8:33/5",
+      "judgment": "I",
+      "kind": "site-safe",
+      "premises": [
+        "core-export",
+        "core-fragment",
+        "str-length",
+        "usize-64"
+      ],
+      "status": "conditional"
+    },
+    {
+      "evidence": [
+        {
+          "goal": "u0_lexer_Lexer_bytes_at_body",
+          "theorem": "bytes_at_body"
+        }
+      ],
+      "function": "u0:lexer:Lexer.bytes_at",
+      "identity": "u0:lexer:Lexer.bytes_at sem.desugar.intrinsic +8:16/23",
+      "judgment": "I",
+      "kind": "site-safe",
+      "premises": [
+        "core-export",
+        "core-fragment",
+        "str-length",
+        "usize-64"
+      ],
+      "status": "conditional"
+    },
+    {
+      "evidence": [
+        {
+          "goal": "u0_lexer_Lexer_bytes_at_body",
+          "theorem": "bytes_at_body"
+        }
+      ],
+      "function": "u0:lexer:Lexer.bytes_at",
+      "identity": "u0:lexer:Lexer.bytes_at sem.desugar.intrinsic +8:43/12",
+      "judgment": "I",
+      "kind": "site-safe",
+      "premises": [
+        "core-export",
+        "core-fragment",
+        "str-length",
+        "usize-64"
+      ],
+      "status": "conditional"
+    },
+    {
+      "evidence": [
+        {
+          "goal": "u0_lexer_Lexer_bytes_at_body",
+          "theorem": "bytes_at_body"
+        }
+      ],
+      "function": "u0:lexer:Lexer.bytes_at",
+      "identity": "u0:lexer:Lexer.bytes_at sem.desugar.for +7:9/131",
+      "judgment": "I",
+      "kind": "site-safe",
+      "premises": [
+        "core-export",
+        "core-fragment",
+        "str-length",
+        "usize-64"
+      ],
+      "status": "conditional"
+    },
+    {
+      "evidence": [
+        {
+          "goal": "u0_lexer_Lexer_bytes_at_ensures_0",
+          "theorem": "bytes_at_predicate"
+        }
+      ],
+      "function": "u0:lexer:Lexer.bytes_at",
+      "identity": "u0:lexer:Lexer.bytes_at.predicate.ensures.0 sem.desugar.ops +2:28/11",
+      "judgment": "I",
+      "kind": "clause-defined",
+      "premises": [
+        "core-export",
+        "core-fragment",
+        "str-length",
+        "usize-64"
+      ],
+      "status": "conditional"
+    },
+    {
+      "evidence": [
+        {
+          "goal": "u0_lexer_Lexer_bytes_at_ensures_0",
+          "theorem": "bytes_at_predicate"
+        }
+      ],
+      "function": "u0:lexer:Lexer.bytes_at",
+      "identity": "u0:lexer:Lexer.bytes_at.predicate.ensures.0 sem.desugar.call +2:61/29",
+      "judgment": "I",
+      "kind": "call-permitted",
+      "premises": [
+        "core-export",
+        "core-fragment",
+        "str-length",
+        "usize-64"
+      ],
+      "status": "conditional"
+    },
+    {
+      "evidence": [
+        {
+          "goal": "u0_lexer_Lexer_bytes_at_body",
+          "theorem": "bytes_at_body"
+        },
+        {
+          "goal": "u0_lexer_Lexer_bytes_at_ensures_0_on_return",
+          "theorem": "bytes_at_ensures"
+        }
+      ],
+      "function": "u0:lexer:Lexer.bytes_at",
+      "identity": "u0:lexer:Lexer.bytes_at ensures.0",
+      "judgment": "I",
+      "kind": "clause-holds",
+      "premises": [
+        "core-export",
+        "core-fragment",
+        "str-length",
+        "usize-64"
+      ],
+      "status": "conditional"
+    },
+    {
+      "evidence": [
+        {
+          "goal": "u0_lexer_Lexer_bytes_at_ensures_0_determined",
+          "theorem": "bytes_at_adequate"
+        }
+      ],
+      "function": "u0:lexer:Lexer.bytes_at",
+      "identity": "u0:lexer:Lexer.bytes_at",
+      "judgment": "A",
+      "kind": "determined",
+      "premises": [
+        "core-export",
+        "core-fragment",
+        "str-length",
+        "usize-64"
+      ],
+      "status": "conditional"
+    }
+  ],
+  "schema": "andlang-contract-report-v1",
+  "source_gaps": [
+    {
+      "artifact": "formal/pilot/BytesAtProof.v",
+      "function": "u0:lexer:Lexer.bytes_at",
+      "identity": "u0:lexer:Lexer.bytes_at sem.desugar.for +7:9/131",
+      "kind": "loop-invariant",
+      "lemma": "bytes_at_loop"
+    }
+  ]
+}

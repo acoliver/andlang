@@ -1,0 +1,22 @@
+// `andlang og` lowers this into formal/theories/OgSliceParam.v: a slice
+// parameter is a borrowed parameter, the caller lends the list, and an
+// element read by a computed index reads a frozen slot. The candidate and
+// Rocq's validate10 accept it.
+struct Item { a: i64, b: i64 }
+
+fn total(xs: [Item], k: i64) -> i64 {
+    var t = k
+    for i in 0..xs.len() {
+        t += xs[i].a
+    }
+    t
+}
+
+fn main() {
+    var items = List[Item].new()
+    const i1 = Item { a: 1, b: 2 }
+    items.push(take i1)
+    const n = total(items[..], 3)
+    items.clear()
+    println("{n}")
+}

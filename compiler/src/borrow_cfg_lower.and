@@ -75,9 +75,11 @@ impl Globals {
         if pushed {
             const _ = cfg.registered.pop()
         }
-        entry = self.cfg_prefix_with_tail(src, mut cfg, p.prefix, std.mem.replace(mut p.exits, List.new()), entry)
+        const input = Some(p.terminal.cond)
+        const entry_input = self.first_entry_input(p.prefix, input)
+        entry = self.cfg_prefix_with_tail(src, mut cfg, p.prefix, std.mem.replace(mut p.exits, List.new()), entry, input)
         cfg.registered.truncate(base)
-        self.cfg_forwarded_prefixes(src, mut cfg, std.mem.replace(mut p.wrappers, List.new()), entry)
+        self.cfg_forwarded_prefixes(src, mut cfg, std.mem.replace(mut p.wrappers, List.new()), entry, entry_input)
     }
 
     fn cfg_result_arm(self, src: Sources, mut cfg: Cfg, take arm_in: CleanupArm, scopes: [Scope], exit: ConditionalExit, dest: usize) -> usize {
@@ -87,30 +89,31 @@ impl Globals {
             .BorrowedSequence(p) => self.cfg_borrowed_sequence(src, mut cfg, Box.into_inner(take p), dest),
             .ForwardedResult(p) => self.cfg_forwarded(src, mut cfg, take p, dest),
             .ConditionalResult(prefix, result) => {
+                const input = self.result_input(result, None)
                 const inner = with_scope(scopes, prefix)
                 const next = self.cfg_lower_result(src, mut cfg, take result, inner[..], dest)
-                self.cfg_node(mut cfg, Op.Statements(prefix), edges(next))
+                self.cfg_node(mut cfg, Op.Statements(prefix, input), edges(next))
             },
-            .ArmResult(b, result) => self.cfg_result_suffix(src, mut cfg, take result, scopes, self.whole(b), dest),
+            .ArmResult(b, result) => self.cfg_result_suffix(src, mut cfg, take result, scopes, self.whole(b), self.block_tail(b), dest),
             .Fallthrough(block, result) => {
-                const next = self.cfg_result_suffix(src, mut cfg, take result, scopes, exit.suffix, dest)
+                const next = self.cfg_result_suffix(src, mut cfg, take result, scopes, exit.suffix, exit.tail, dest)
                 match block {
                     Some(b) => self.cfg_node(mut cfg, Op.Block(b), edges(next)),
                     None => next,
                 }
             },
             .Mixed(plan, result) => {
-                const next = self.cfg_result_suffix(src, mut cfg, take result, scopes, exit.suffix, dest)
+                const next = self.cfg_result_suffix(src, mut cfg, take result, scopes, exit.suffix, exit.tail, dest)
                 self.cfg_mixed(src, mut cfg, Box.into_inner(take plan), next)
             },
             .MixedResult(plan, result) => self.cfg_mixed_result_entry(src, mut cfg, Box.into_inner(take plan), scopes, MixedTail.Result(result, dest)),
         }
     }
 
-    fn cfg_result_suffix(self, src: Sources, mut cfg: Cfg, take result: List[Part], scopes: [Scope], suffix: Scope, dest: usize) -> usize {
+    fn cfg_result_suffix(self, src: Sources, mut cfg: Cfg, take result: List[Part], scopes: [Scope], suffix: Scope, tail: Id[Expr]?, dest: usize) -> usize {
         const inner = with_scope(scopes, suffix)
         const next = self.cfg_result(src, mut cfg, take result, inner[..], dest)
-        self.cfg_node(mut cfg, Op.Statements(suffix), edges(next))
+        self.cfg_node(mut cfg, Op.Statements(suffix, tail), edges(next))
     }
 
     fn cfg_mixed_tail(self, src: Sources, mut cfg: Cfg, take tail_in: MixedTail, scopes: [Scope]) -> usize {
@@ -128,13 +131,13 @@ impl Globals {
                 var a = Box.into_inner(take arm)
                 const inner = with_scope(joined(scopes, a.prefixes[..])[..], a.suffix)
                 var next = self.cfg_mixed_tail(src, mut cfg, take tail, inner[..])
-                next = self.cfg_node(mut cfg, Op.Statements(a.suffix), edges(next))
+                next = self.cfg_node(mut cfg, Op.Statements(a.suffix, a.tail), edges(next))
                 self.cfg_mixed_edges(src, mut cfg, take a, next)
             },
             .Sequence(b, exits, _) => {
                 const inner = with_scope(scopes, self.whole(b))
                 const next = self.cfg_mixed_tail(src, mut cfg, take tail, inner[..])
-                self.cfg_prefix_with_tail(src, mut cfg, self.whole(b), take exits, next)
+                self.cfg_prefix_with_tail(src, mut cfg, self.whole(b), take exits, next, self.block_tail(b))
             },
         }
     }
@@ -150,19 +153,23 @@ impl Globals {
                 if a.tail is Some(t) {
                     next = self.cfg_node(mut cfg, Op.Eval(t), edges(next))
                 }
-                next = self.cfg_node(mut cfg, Op.Statements(a.suffix), edges(next))
+                next = self.cfg_node(mut cfg, Op.Statements(a.suffix, a.tail), edges(next))
                 self.cfg_mixed_edges(src, mut cfg, take a, next)
             },
             .Sequence(b, exits, tail_exit) => {
                 const whole = [self.whole(b)]
                 var next = self.cfg_cleanup(mut cfg, whole[..], next0)
+                var input: Id[Expr]? = None
                 var te = tail_exit
                 if te is Some(_) {
-                    next = self.cfg_scoped_statement_exit(src, mut cfg, self.whole(b), te.take_out().unwrap(), next)
+                    const exit = te.take_out().unwrap()
+                    input = exit.input
+                    next = self.cfg_scoped_statement_exit(src, mut cfg, self.whole(b), take exit, next)
                 } else if self.block_tail(b) is Some(t) {
+                    input = Some(t)
                     next = self.cfg_node(mut cfg, Op.Eval(t), edges(next))
                 }
-                self.cfg_prefix_with_tail(src, mut cfg, self.whole(b), take exits, next)
+                self.cfg_prefix_with_tail(src, mut cfg, self.whole(b), take exits, next, input)
             },
         }
     }
@@ -172,7 +179,7 @@ impl Globals {
         const ta = self.cfg_mixed_branch(src, mut cfg, std.mem.replace(mut a.then_arm, MixedBranch.Fallthrough(None)), next)
         const ea = self.cfg_mixed_branch(src, mut cfg, std.mem.replace(mut a.else_arm, MixedBranch.Fallthrough(None)), next)
         const n = self.cfg_node(mut cfg, Op.Eval(a.cond), edges2(ta, ea))
-        self.cfg_prepend_scopes(mut cfg, a.prefixes[..], n)
+        self.cfg_prepend_scopes(mut cfg, a.prefixes[..], n, Some(a.cond))
     }
 
     fn cfg_mixed_branch(self, src: Sources, mut cfg: Cfg, take branch_in: MixedBranch, next: usize) -> usize {
@@ -240,13 +247,13 @@ impl Globals {
                 self.cfg_capture_parts(src, mut cfg, take leading, slot, entry)
             },
             .Branch(br) => self.cfg_store_branch(src, mut cfg, Box.into_inner(take br), next, scopes, inherited),
-            .Forwarded(local, prefixes, result) => {
+            .Forwarded(local, prefixes, input, result) => {
                 const all = joined(scopes, local[..])
                 const base = cfg.registered.len()
                 self.cfg_register_prefixes(mut cfg, prefixes[..])
                 const entry = self.cfg_assignment(src, mut cfg, Box.into_inner(take result), next, all[..], inherited)
                 cfg.registered.truncate(base)
-                self.cfg_forwarded_prefixes(src, mut cfg, take prefixes, entry)
+                self.cfg_forwarded_prefixes(src, mut cfg, take prefixes, entry, input)
             },
             other => self.cfg_single_assignment(src, mut cfg, take a, take other, next, scopes, inherited),
         }
@@ -282,6 +289,7 @@ impl Globals {
     fn cfg_store_branch(self, src: Sources, mut cfg: Cfg, take branch: AssignmentStoreBranch, dest: usize, scopes: [Scope], inherited: [LiveUse]) -> usize {
         var br = branch
         const leading = std.mem.replace(mut br.leading, List.new())
+        const input = self.leading_input(leading[..], br.cond)
         const (slot, uses0) = self.cfg_reserve(mut cfg, leading[..])
         var uses = uses0
         for u in inherited {
@@ -294,7 +302,7 @@ impl Globals {
         var entry = self.cfg_node(mut cfg, Op.Eval(br.cond), edges2(ta, ea))
         entry = self.cfg_capture_parts(src, mut cfg, take leading, slot, entry)
         cfg.registered.truncate(base)
-        self.cfg_forwarded_prefixes(src, mut cfg, std.mem.replace(mut br.prefixes, List.new()), entry)
+        self.cfg_forwarded_prefixes(src, mut cfg, std.mem.replace(mut br.prefixes, List.new()), entry, input)
     }
 
     fn cfg_single_assignment(self, src: Sources, mut cfg: Cfg, take plan: AssignmentExit, take value_in: AssignmentValue, next: usize, scopes: [Scope], inherited: [LiveUse]) -> usize {
@@ -319,13 +327,13 @@ impl Globals {
         match take value {
             .Result(r) => self.cfg_lower_result(src, mut cfg, take r, scopes, target),
             .Retained(parts, .None) => self.cfg_capture_assignment(src, mut cfg, take parts, slot, take uses, scopes, target),
-            .Retained(parts, .Forwarded(local, prefixes, _)) => {
+            .Retained(parts, .Forwarded(local, prefixes, tail)) => {
                 const all = joined(scopes, local[..])
                 const base = cfg.registered.len()
                 self.cfg_register_prefixes(mut cfg, prefixes[..])
                 const entry = self.cfg_capture_assignment(src, mut cfg, take parts, slot, take uses, all[..], target)
                 cfg.registered.truncate(base)
-                self.cfg_forwarded_prefixes(src, mut cfg, take prefixes, entry)
+                self.cfg_forwarded_prefixes(src, mut cfg, take prefixes, entry, tail)
             },
             .Retained(parts, .Mixed(plan, local)) => {
                 const all = joined(scopes, local[..])

@@ -1,0 +1,19 @@
+// spec: own.drop, mem.box
+// since: v0.09
+// stdout: 7\n9\n
+struct Holder { boxed: Box[i32], n: i32 }
+fn make() -> Holder { Holder { boxed: Box.new(5), n: 7 } }
+
+fn nums() -> List[i32] {
+    var xs: List[i32] = List.new()
+    xs.push(4)
+    xs.push(9)
+    xs
+}
+
+fn main() {
+    const n = make().n
+    const item = nums()[1]
+    println("{n}")
+    println("{item}")
+}

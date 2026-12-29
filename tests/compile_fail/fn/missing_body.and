@@ -1,0 +1,30 @@
+// spec: items.fn, contract.syntax
+// since: v0.09
+// expect-error: E0203 at 13:1
+// expect-error: E0200 at 16:5
+// expect-error: E0203 at 21:5
+// expect-error: E0200 at 26:9
+// no-other-diagnostics
+// Only a trait method and a foreign function may leave out the body, and a
+// foreign function may not have contracts yet.
+trait Size {
+    fn size(self) -> i64
+}
+fn plain(x: i64) -> i64
+
+fn with_contract(x: i64) -> i64
+    requires x > 0
+
+struct P { x: i64 }
+
+impl P {
+    fn get(self) -> i64
+}
+
+extern "C" {
+    fn abs(x: i32) -> i32
+        requires x > 0
+    fn labs(x: i64) -> i64
+}
+
+fn main() {}

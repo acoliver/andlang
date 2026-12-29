@@ -1,0 +1,19 @@
+// `andlang og` lowers this into formal/theories/OgLiteralTempBad.v: `first`
+// views an element of `out` when `out` is lent `mut` alongside a literal
+// variant temporary. The candidate and Rocq's validate10 reject the call.
+// stage0 accepts it; the self-hosted checker reports E0601.
+enum Rule { Place, Read }
+
+fn emit(mut out: List[i64], r: Rule) {
+    if r is .Read {
+        out.push(1)
+    }
+}
+
+fn main() {
+    var out = List[i64].new()
+    out.push(0)
+    ref first = out[0]
+    emit(mut out, Rule.Read)
+    println("{first}")
+}

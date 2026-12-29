@@ -1,0 +1,91 @@
+// spec: own.ref, own.ref.return, own.param, own.drop
+// since: v0.09
+// stdout-file: mut_places.out
+// A `mut` argument and a `mut ref` are the place itself: a write
+// through one is seen at once, from any depth of calls. The place is
+// chosen when the argument is passed or the reference made, so a later
+// change to an index does not move it. A `Drop` implementation changes
+// the value its parts are then destroyed from.
+struct Guard { name: String }
+
+impl Drop for Guard {
+    fn drop(mut self) {
+        println("drop {self.name}")
+    }
+}
+
+struct Outer { inner: Guard, count: i64 }
+
+impl Drop for Outer {
+    fn drop(mut self) {
+        self.inner.name.push_str("!")
+        println("outer {self.count}")
+    }
+}
+
+struct Item { name: String, qty: i64 }
+
+struct Shelf { items: [Item; 2], total: i64 }
+
+impl Shelf {
+    fn at(mut self, i: usize) -> mut ref Item { self.items[i] }
+
+    fn recount(mut self) {
+        self.total = self.items[0].qty + self.items[1].qty
+    }
+}
+
+fn bump(mut n: i64, by: i64) { n += by }
+
+fn twice(mut n: i64) {
+    bump(mut n, 1)
+    bump(mut n, 1)
+}
+
+fn restock(mut item: Item, by: i64) {
+    twice(mut item.qty)
+    item.qty += by
+    item.name.push_str("+")
+}
+
+fn pick(mut xs: [i64; 3], i: usize) -> mut ref i64 { xs[i] }
+
+fn exchange(mut a: i64, mut b: i64) { std.mem.swap(mut a, mut b) }
+
+fn rename(mut g: Guard, name: str) {
+    g = Guard { name: name.to_string() }
+}
+
+fn main() {
+    var shelf = Shelf { items: [Item { name: "bolt".to_string(), qty: 1 }, Item { name: "nut".to_string(), qty: 2 }], total: 0 }
+    restock(mut shelf.items[1], 10)
+    const first = shelf.at(0)
+    first.qty += 5
+    restock(mut first, 100)
+    shelf.recount()
+    println("{shelf.items[0].name} {shelf.items[0].qty} {shelf.items[1].name} {shelf.items[1].qty} {shelf.total}")
+    println("{shelf.at(1).qty + 1} {shelf.at(1).name.len()}")
+    var xs = [1, 2, 3]
+    var i: usize = 0
+    const r = pick(mut xs, i)
+    i = 2
+    r += 10
+    bump(mut xs[i], 100)
+    bump(mut r, 1000)
+    var spare = 7
+    exchange(mut xs[1], mut spare)
+    println("{xs[0]} {xs[1]} {xs[2]} {i} {spare}")
+    var ys = List[i64].new()
+    ys.push(4)
+    ys.push(5)
+    if ys.get_mut(1) is Some(y) {
+        y += 1
+        bump(mut y, 10)
+    }
+    println("{ys[0]} {ys[1]} {ys.get_mut(7).is_none()}")
+    var g = Guard { name: "old".to_string() }
+    rename(mut g, "new")
+    println("renamed {g.name}")
+    const _ = Outer { inner: Guard { name: "inner".to_string() }, count: 3 }
+    println("end")
+}

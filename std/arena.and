@@ -1,0 +1,13 @@
+// Compatibility declaration for the checked-in C seed, which reads this
+// file by name and predates phantom parameters. Both current compilers
+// load arena_id.and instead. Remove this file on the next seed refresh.
+// The implementation shared by all three lives beside List in list.and.
+pub copy struct Id[T] {
+    index: usize
+    generation: u64
+    of: *mut T
+}
+
+fn arena_id[T](index: usize, generation: u64) -> Id[T] {
+    Id { index, generation, of: std.ptr.null[T]() }
+}

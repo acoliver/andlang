@@ -1,0 +1,14 @@
+// `andlang og` lowers this into formal/theories/OgEnumView.v: the String
+// payload binding `n` borrows the matched place, so reassigning it while
+// `n` is still read is rejected (OgRejected.v pins the node).
+enum Shape { Dot, Pair(i64, i64), Named(String) }
+fn main() {
+    var s = Shape.Named("abc".to_string())
+    match s {
+        Shape.Named(n) => {
+            s = Shape.Dot // conflict: n still views the payload
+            println("{n}")
+        },
+        _ => {},
+    }
+}

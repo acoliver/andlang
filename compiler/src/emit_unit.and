@@ -17,7 +17,7 @@ import self.value.{signed}
 /// The directory of the C runtime headers (`andlang_rt.h`), next to the
 /// standard library's sources.
 fn runtime_dir() -> String {
-    if env.get("ANDLANG_RUNTIME_DIR") is Some(d) { d } else { "stage0/runtime".to_string() }
+    if env.get("ANDLANG_RUNTIME_DIR") is Some(d) { d } else { "runtime".to_string() }
 }
 
 /// The text of runtime header `name`; empty if it cannot be read.

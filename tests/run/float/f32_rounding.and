@@ -1,0 +1,17 @@
+// spec: types.float, expr.op, stmt.assign
+// since: v0.09
+// stdout: 0 0 0\n0.1 1.5 -2.25\n
+// Each `f32` literal and each `f32` operation rounds to `f32`: 2^24 + 1
+// is not an `f32`, so adding 1 to 2^24 gives 2^24 back.
+fn main() {
+    const big: f32 = 16777216.0
+    const one: f32 = 1.0
+    const sum = big + one
+    const lit: f32 = 16777217.0
+    var acc: f32 = 16777216.0
+    acc += 1.0
+    println("{sum - big} {lit - big} {acc - big}")
+    const tenth: f32 = 0.1
+    const half: f32 = 0.5
+    println("{tenth} {half * 3.0} {-(half + 1.75)}")
+}

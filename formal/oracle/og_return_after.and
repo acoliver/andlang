@@ -1,0 +1,22 @@
+// `andlang og` lowers this into formal/theories/OgReturnAfter.v: `w` is
+// last used before `replace_text` changes `s`. The candidate and Rocq's
+// validate10 accept it.
+fn replace_text(mut s: String) -> i64 {
+    s = "replacement".to_string()
+    1
+}
+
+fn shout(s: str) -> i64 {
+    s.len() as! i64
+}
+
+fn probe() -> i64 {
+    var s = "abc".to_string()
+    const w = s.as_str()
+    const n = shout(w)
+    replace_text(mut s) + n
+}
+
+fn main() {
+    println("{probe()}")
+}

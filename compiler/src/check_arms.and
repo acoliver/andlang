@@ -26,7 +26,7 @@ impl Globals {
         const file = self.body.file
         for i in r.unreachable {
             if i < spans.len() {
-                self.error("W0801", file, spans[i], "unreachable match arm".to_string())
+                self.error_help("W0801", file, spans[i], "unreachable match arm".to_string(), "the arms before it match every value this one matches")
             }
         }
         if r.missing.is_empty() {
@@ -46,9 +46,9 @@ impl Globals {
         }
         list.push_str(if n == 1 { " is" } else { " are" })
         if is_match {
-            self.error("E0801", file, at, "non-exhaustive match: {list} not covered")
+            self.error_help("E0801", file, at, "non-exhaustive match: {list} not covered", "add arms for them, or a `_ => ...` arm for every other value")
         } else {
-            self.error("E0802", file, at, "refutable pattern in a binding: {list} not covered")
+            self.error_help("E0802", file, at, "refutable pattern in a binding: {list} not covered", "add `else \{ ... \}` that leaves the block (`const ... else`), or use `match`")
         }
     }
 

@@ -41,6 +41,7 @@ impl[A, B] Pair[A, B] {
 enum Tree[T] { Leaf, Node(T) }
 
 fn main() {
+    phantom_tags()
     const c = Circle { r: 2.0 }
     const t = describe(c) + describe(Sq { s: 3.0 })
     println("{t}")
@@ -53,4 +54,17 @@ fn main() {
         .Leaf => println("leaf"),
         .Node(v) => println("node {v}"),
     }
+}
+
+// A phantom distinguishes nominal types without occupying a field.
+copy struct Ticket[_Tag] { slot: usize }
+enum Status[_Tag] { Ready, Done }
+
+fn phantom_tags() {
+    const x: Ticket[String] = Ticket { slot: 42 }
+    const y = x
+    assert(x.slot == y.slot)
+    assert(std.mem.size_of[Ticket[String]]() == std.mem.size_of[usize]())
+    const s: Status[i64] = .Ready
+    assert(s is .Ready)
 }

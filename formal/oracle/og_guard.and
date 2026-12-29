@@ -1,0 +1,32 @@
+// `andlang og` lowers this into formal/theories/OgGuard.v: `match` arms
+// with guards, on variants, alternatives and wildcards. An arm binds in a
+// region of its own and then tests its guard; if it fails, the region is
+// left for the next arm; if it holds, the body runs. stage0, the
+// self-hosted compiler, the candidate and Rocq's validate10 accept it.
+enum Tok { Num(i64), Word(String), Pair(i64, i64), End }
+
+fn score(t: Tok, limit: i64) -> i64 {
+    match t {
+        .Num(n) if n > limit => n - limit,
+        .Num(n) => n,
+        .Word(w) if w.len() > 2 => 10,
+        .Pair(a, _) | .Num(a) if a == 0 => 0,
+        _ if limit < 0 => -1,
+        _ => 1,
+    }
+}
+
+fn kind(n: i64) -> i64 {
+    match n {
+        0 => 0,
+        _ if n < 0 => -1,
+        _ => 1,
+    }
+}
+
+fn main() {
+    const a = Tok.Num(7)
+    const b = Tok.Word("hello".to_string())
+    const c = Tok.Pair(0, 2)
+    println("{score(a, 3)} {score(b, 3)} {score(c, 3)} {kind(-4)}")
+}

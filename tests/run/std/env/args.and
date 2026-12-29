@@ -1,0 +1,24 @@
+// spec: std.modules
+// since: v0.09
+// args: one two-words é
+// stdout: 4 true\n1: [one] 3\n2: [two-words] 9\n3: [é] 2\ntrue true true\n
+// `env.args()` starts with the program's name (the compiled program's
+// is the path of its executable), then has the arguments it was given;
+// `env.get` is `None` for a variable that is not set and for a name no
+// variable can have.
+import std.env
+
+fn main() {
+    const args = env.args()
+    const name = "args"
+    println("{args.len()} {args[0].as_str().ends_with(name)}")
+    for (i, a) in args.enumerate() {
+        if i > 0 {
+            println("{i}: [{a}] {a.len()}")
+        }
+    }
+    const unset = "ANDLANG_NO_SUCH_VARIABLE_7"
+    const bad = "A=B"
+    const nul = "A\0B"
+    println("{env.get(unset) is None} {env.get(bad) is None} {env.get(nul) is None}")
+}

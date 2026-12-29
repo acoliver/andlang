@@ -1,0 +1,16 @@
+// `andlang og` lowers this into formal/theories/OgHoistLogicBad.v: the
+// `match` on the left of `&&` points `x` at what `y` views, `s`, and `s`
+// is then cleared while `x` is read after. Computing the `match` twice
+// would point `x` at a literal instead. The self-hosted compiler, the
+// candidate and Rocq's validate10 reject it; stage0 accepts it (#217).
+fn main() {
+    var s = "abc".to_string()
+    var y = s.as_str()
+    var x = s.as_str()
+    const n = 0
+    const k = (match n {
+        _ => { x = y; y = "safe"; true },
+    }) && true
+    s.clear()
+    println("{x} {k}")
+}

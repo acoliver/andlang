@@ -1,0 +1,198 @@
+// Watched `ref` locals in the ownership graph lowering (og_lower). A
+// `const x = call(..)` of type `ref T` whose origin arguments are places
+// that may change (a `mut` parameter's parts, owned locals) reads its own
+// frozen slot (og_frozen), as a frozen local does, and its declaration
+// holds a shared loan (`Borrow`) of each origin place, so nothing writes,
+// lends `mut` or moves them while the loans are held. The loans end, with
+// their region (`EndChild`, `FallTo`), after the first statement of the
+// declaring block past which neither `x` nor any local declared in that
+// block (or a block inside it) that may hold a view is live: such a local
+// (a pattern binding, a `str`, `ref` or other scoped local) may view
+// `x`'s slot, which stands for the origins only while the loans are held.
+// A view of `x` cannot be assigned to a local declared outside the block
+// (og_views.outlives). Loans of the innermost region end first; a region
+// that cannot end yet keeps the ones outside it. The block's value may
+// still need them, so the rest end after it (og_flow.block_body), and a
+// path that returns leaves them as it unwinds. Nodes under the loans are
+// renumbered past them (og_shift), and refused if they cannot be. A
+// block with a `defer` is refused: its jobs run after the loans end.
+// A loan's region must have no jobs left when it ends. So the plain
+// `let` locals of the rest of the block are declared before the loans
+// (`declare_let` then does not declare them again), and the other locals
+// and temporaries declared under the loans in a region of their own,
+// opened after the loans and left first: they are retired when the loans
+// end, before the block would retire them. The loans are kept while a
+// local declared under them is live; any other use of one after they
+// end is rejected, never missed.
+import self.ir.{Block, Stmt}
+import self.og_frozen.{slot_of}
+import self.og_viewlist.{is_view_list}
+import self.og_live.{is_name}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.og_graph.{Access, Node, Mode, Boundary}
+import self.og_shift.{shift_node}
+import self.og_lower.{Fn}
+import self.og_scopes.{encloses}
+
+/// A watched local's loans: the local, the block declaring it, the PC
+/// after its `Borrow` nodes, and how many there are.
+pub struct RefRegion {
+    pub local: u32
+    pub block: Id[Block]
+    pub start: usize
+    pub count: usize
+}
+
+/// Holds a shared loan of each origin of watched local `u`, declared in
+/// the block being lowered.
+pub fn open_ref(g: Globals, mut f: Fn, b: Body, u: u32, take origins: List[Access], mut code: List[Node]) -> Result[(), String] {
+    const blk = match f.block {
+        Some(k) => k,
+        None => return Err("a watched `ref` local outside a block".to_string()),
+    }
+    // The block's defers run as it ends, after the loans (inner_block).
+    ref bl = b.blocks.get(blk)
+    for st in bl.stmts {
+        if st is .Defer(_) {
+            return Err("a watched `ref` local in a block with a `defer`".to_string())
+        }
+    }
+    if !origins.is_empty() {
+        declare_early(g, mut f, b, u, mut code)
+    }
+    var rest = origins
+    var count = 0
+    while !rest.is_empty() {
+        const at = code.len()
+        // Each loan is taken under the ones before it.
+        match shift_node(Node.Borrow(Mode.Shared, rest.remove(0), at + 1), count) {
+            Some(n) => code.push(take n),
+            None => return Err("a watched `ref` local's loan".to_string()),
+        }
+        count += 1
+    }
+    if count > 0 {
+        const at = code.len()
+        code.push(Node.Open(Boundary.Block, at + 1))
+    }
+    f.refs.push(RefRegion { local: u, block: blk, start: code.len(), count })
+    Ok(())
+}
+
+/// Ends the innermost regions of `blk` that nothing in `live` keeps.
+pub fn end_dead(g: Globals, src: Sources, mut f: Fn, b: Body, blk: Id[Block], live: [u32], mut code: List[Node]) -> Result[(), String] {
+    while !f.refs.is_empty() {
+        const k = f.refs.len() - 1
+        if f.refs[k].block != blk {
+            return Ok(())
+        }
+        const x = f.refs[k].local
+        for u in live {
+            if u == x || (may_view(g, src, b, u) && encloses(f.scopes, x, u)) || declared(code[f.refs[k].start..], u) {
+                return Ok(())
+            }
+        }
+        end_ref(mut f, true, mut code)?
+    }
+    Ok(())
+}
+
+/// Declares the plain `let` locals of the statements of the block being
+/// lowered after the one declaring `u`.
+fn declare_early(g: Globals, mut f: Fn, b: Body, u: u32, mut code: List[Node]) {
+    ref bl = b.blocks.get(f.block.unwrap())
+    var after = false
+    for st in bl.stmts {
+        if st is .Let(v, _) {
+            // Once: two watched locals may precede it.
+            if after && plain_let(g, f, b, v) && !early(f, v) {
+                const at = code.len()
+                code.push(Node.Declare(v as usize, at + 1))
+                f.early.push(v)
+            }
+            after = after || v == u
+        }
+    }
+}
+
+/// Whether `let v` declares `v`'s slot where it is (og_lower.let_stmt's
+/// last case): not a frozen, `ref`, view-list, closure or name local.
+fn plain_let(g: Globals, f: Fn, b: Body, v: u32) -> bool {
+    ref t = b.locals[v as usize].ty
+    slot_of(f.frozen, v) is None && !(t is .Ref(_)) && !is_view_list(g, t) && !(t is .Fn(_)) && !is_name(b, v)
+}
+
+/// Whether `declare_early` has declared local `v` (`Fn.early`, reset for
+/// each function: a later let the lowering never reaches leaves its local
+/// there, which no other local of the function shares).
+fn early(f: Fn, v: u32) -> bool {
+    for x in f.early {
+        if x == v {
+            return true
+        }
+    }
+    false
+}
+
+/// Declares the slot of plain `let` local `id`, unless `declare_early` has.
+pub fn declare_let(mut f: Fn, id: u32, mut code: List[Node]) {
+    for k in 0..f.early.len() {
+        if f.early[k] == id {
+            f.early.remove(k)
+            return
+        }
+    }
+    const at = code.len()
+    code.push(Node.Declare(id as usize, at + 1))
+}
+
+/// Whether `code` declares local `u`'s slot.
+fn declared(code: [Node], u: u32) -> bool {
+    for n in code {
+        if n is .Declare(s, _) {
+            if s == u as usize {
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// Whether local `u` may view another's slot: a pattern binding, a `ref`
+/// local, or a local of a scoped type (a `str`, slice, closure or view).
+fn may_view(g: Globals, src: Sources, b: Body, u: u32) -> bool {
+    ref l = b.locals[u as usize]
+    l.pattern || l.kind is .Ref(_) || g.is_scoped_in(src, l.ty)
+}
+
+/// Ends every region of `blk`: with `EndChild` and `FallTo` if `emit`, or
+/// (a path that returned, which leaves them as it unwinds) only
+/// renumbering the nodes under them.
+pub fn end_block(mut f: Fn, blk: Id[Block], emit: bool, mut code: List[Node]) -> Result[(), String] {
+    while !f.refs.is_empty() && f.refs[f.refs.len() - 1].block == blk {
+        end_ref(mut f, emit, mut code)?
+    }
+    Ok(())
+}
+
+fn end_ref(mut f: Fn, emit: bool, mut code: List[Node]) -> Result[(), String] {
+    const r = f.refs.remove(f.refs.len() - 1)
+    for p in r.start..code.len() {
+        const n = std.mem.replace(mut code[p], Node.Continue)
+        code[p] = match shift_node(take n, r.count) {
+            Some(x) => x,
+            None => return Err("a node under a watched `ref` local's loans whose grant names cannot be renumbered".to_string()),
+        }
+    }
+    if emit && r.count > 0 {
+        const at = code.len()
+        code.push(Node.FallTo(at + 1))
+        for _ in 0..r.count {
+            const at = code.len()
+            code.push(Node.EndChild(at + 1))
+            code.push(Node.FallTo(at + 2))
+        }
+    }
+    Ok(())
+}

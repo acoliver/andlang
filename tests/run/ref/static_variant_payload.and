@@ -1,0 +1,28 @@
+// spec: own.ref.where, items.enum, expr.match
+// since: v0.09
+// stdout: x 2\nother 0\na\nb\n
+
+// A name bound to a `ref(static) str` payload holds static text, so it may
+// be stored in another static field after the value it came from is gone.
+enum Stop { Panic(ref(static) str, i32), Other }
+enum K { Named(ref(static) str, i32), Other }
+
+fn name(take k: K) -> Stop {
+    match k {
+        .Named(n, i) => Stop.Panic(n, i),
+        .Other => Stop.Panic("other", 0),
+    }
+}
+
+fn pick(d: bool) -> Stop { Stop.Panic(if d { "a" } else { "b" }, 1) }
+
+fn show(s: Stop) {
+    if s is .Panic(m, i) { println("{m} {i}") }
+}
+
+fn main() {
+    show(name(K.Named("x", 2)))
+    show(name(K.Other))
+    if pick(true) is .Panic(m, _) { println(m) }
+    if pick(false) is .Panic(m, _) { println(m) }
+}

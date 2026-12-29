@@ -1,0 +1,19 @@
+// spec: contract.check, types.int.overflow
+// since: v0.08
+// exit: 101
+// stdout: 2\n
+// stderr: panic: attempt to subtract with overflow\n  at requires_panics.and:10:14\n
+// A panic while a clause is evaluated is that panic, reported where it
+// happened: here in the `requires` itself, whose subtraction overflows.
+// It is not reported as a failed precondition.
+fn gap(a: usize, b: usize) -> usize
+    requires a - b < 10
+{
+    a - b
+}
+
+fn main() {
+    println("{gap(5, 3)}")
+    println("{gap(3, 5)}")
+    println("not reached")
+}

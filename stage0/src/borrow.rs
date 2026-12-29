@@ -27,6 +27,7 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod live;
+mod pattern;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Origin {
@@ -445,6 +446,13 @@ impl Analyzer<'_> {
         }
     }
 
+    /// A `ref(static) str` field built from `x` holds only static text.
+    fn static_field(&mut self, static_ref: bool, x: &Expr) {
+        if static_ref && self.value(x).iter().any(|o| *o != Origin::Static) {
+            self.static_field_error(x.loc.span);
+        }
+    }
+
     fn static_field_error(&mut self, span: Span) {
         self.error(
             "E0611",
@@ -597,6 +605,22 @@ impl Analyzer<'_> {
         }
     }
 
+    /// A `ref(static) str` field passed `mut` may be given any other
+    /// argument's text (`std.mem.replace`), so every other argument must be
+    /// static (E0611).
+    fn check_static_mut_args(&mut self, args: &[CallArg]) {
+        for (k, a) in args.iter().enumerate() {
+            let (CallArg::Mut(p, loc) | CallArg::MutView(_, p, loc)) = a else { continue };
+            let mut o = Origins::new();
+            for (j, b) in args.iter().enumerate() {
+                if j != k {
+                    o.extend(self.arg(b));
+                }
+            }
+            self.check_static_field(p, &o, loc.span);
+        }
+    }
+
     fn whole_owner(&self, p: &Place) -> Option<LocalId> {
         let Root::Local(owner) = p.root else { return None };
         (p.path.is_empty() && !self.alias[owner] && !self.scoped(self.f.locals[owner].ty)).then_some(owner)
@@ -717,24 +741,40 @@ impl Analyzer<'_> {
             ExprKind::Call(_, args)
             | ExprKind::CallValue(_, args)
             | ExprKind::GenericCall(_, _, args)
-            | ExprKind::Intrinsic(_, args) => self.check_bound_view_args(args),
+            | ExprKind::Intrinsic(_, args) => {
+                self.check_bound_view_args(args);
+                self.check_static_mut_args(args);
+            }
             ExprKind::Closure { params, body, locals, .. } => {
                 return self.closure_borrows(e.ty, params, body, locals.0, depth)
             }
             ExprKind::Struct(sid, fs) => {
                 for (i, x) in fs {
-                    if self.p.structs[*sid as usize].fields[*i as usize].static_ref
-                        && self.value(x).iter().any(|o| *o != Origin::Static)
-                    {
-                        self.static_field_error(x.loc.span);
-                    }
+                    self.static_field(self.p.structs[*sid as usize].fields[*i as usize].static_ref, x);
                 }
             }
-            ExprKind::Is(x, pat, moves) => self.bind_pat(x, pat, *moves, depth),
+            ExprKind::Variant(eid, v, fs) => {
+                let def = &self.p.enums[*eid as usize].variants[*v as usize];
+                for (i, x) in fs {
+                    self.static_field(def.fields[*i as usize].static_ref, x);
+                }
+            }
+            // Names bound inside the matched value get their origins first:
+            // origins only grow, so one read too early would stay wrong.
+            ExprKind::Is(x, pat, moves) => {
+                self.expr(x, depth);
+                return self.bind_pat(x, pat, *moves, depth);
+            }
             ExprKind::Match { scrutinee, arms, moves } => {
+                self.expr(scrutinee, depth);
                 for a in arms {
                     self.bind_pat(scrutinee, &a.pat, *moves, depth + 1);
+                    if let Some(g) = &a.guard {
+                        self.expr(g, depth);
+                    }
+                    self.expr(&a.body, depth);
                 }
+                return;
             }
             ExprKind::ForEach { var, index, src, body, .. } => {
                 return self.for_each_borrows(*var, *index, src, body, depth)
@@ -812,6 +852,7 @@ impl Analyzer<'_> {
         if let Some(i) = index {
             self.depth[i] = depth + 1;
         }
+        src.for_each_expr(&mut |x| self.expr(x, depth));
         let o = match src {
             IterSrc::Elems(p, ..) => {
                 self.alias[var] = true;
@@ -824,7 +865,6 @@ impl Analyzer<'_> {
         };
         self.add(var, &o);
         self.block(body, depth + 1);
-        src.for_each_expr(&mut |x| self.expr(x, depth));
     }
 
     /// A borrow with origins `o` assigned into local `id` (or a part of it).
@@ -845,30 +885,6 @@ impl Analyzer<'_> {
         // Through a `mut ref` the named place holds it, not the binding.
         if !self.alias[id] {
             self.add(id, o);
-        }
-    }
-
-    /// Pattern bindings take the origins of the matched value; bindings
-    /// that borrow parts of a place stand for that place.
-    fn bind_pat(&mut self, x: &Expr, pat: &crate::ir::Pat, moves: bool, depth: u32) {
-        let mut binds = Vec::new();
-        crate::flow::pat_binds_ref(pat, &mut Vec::new(), false, &mut binds);
-        let place = place_of(x);
-        let mut o = if self.scoped(x.ty) { self.value(x) } else { Origins::new() };
-        if let (Some(p), false) = (&place, moves) {
-            o.extend(self.place_origins(p));
-        }
-        for (id, _, through) in binds {
-            self.depth[id] = depth;
-            // Beneath a `Deref` a binding borrows what the matched borrow
-            // points to, so it has that borrow's origins.
-            let borrows = (place.is_some() && !moves) || through;
-            if borrows && !self.p.is_copy(self.f.locals[id].ty) {
-                self.alias[id] = true;
-            }
-            if self.scoped(self.f.locals[id].ty) || self.alias[id] {
-                self.add(id, &o);
-            }
         }
     }
 }

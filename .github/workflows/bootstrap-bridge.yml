@@ -1,0 +1,29 @@
+name: Bootstrap bridge
+on:
+  pull_request:
+    paths:
+      - tools/check-bootstrap-bridge
+      - tools/bootstrap
+      - tools/bootstrap-rust
+      - bootstrap/**
+      - .github/workflows/bootstrap-bridge.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install the pinned Rust toolchain
+        run: rustup show && cc --version
+      - name: Reject a linked compiler directory before building
+        run: |
+          src=$(mktemp -d "$RUNNER_TEMP/linked.XXXXXXXX")
+          ln -s "$PWD/compiler" "$src/compiler"
+          if ./tools/check-bootstrap-bridge "$src" "$PWD" 2> "$src/error"; then exit 1; fi
+          grep -F 'Unexpected symlink:' "$src/error"
+      - name: Compare the Rust bridge, checked-in seed and generated seed
+        run: ./tools/check-bootstrap-bridge "$PWD" "$PWD"

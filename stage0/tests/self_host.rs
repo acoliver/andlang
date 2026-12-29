@@ -29,7 +29,7 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
 fn files() -> Vec<(String, String)> {
     let root = repo_root();
     let mut paths = Vec::new();
-    for dir in ["tests", "stage0/std", "compiler"] {
+    for dir in ["tests", "std", "compiler"] {
         sources(&root.join(dir), &mut paths);
     }
     let files: Vec<(String, String)> = paths
@@ -77,8 +77,13 @@ fn stage2() -> &'static Path {
 /// Runs `compiler/ PHASE FILE...` on every source and compares its output
 /// with `want`, stage0's dump of one file.
 fn compare(phase: &str, want: impl Fn(&str) -> String) {
+    compare_with(compiler(), phase, want);
+}
+
+/// `compare`, for the build `exe` of the self-hosted compiler.
+fn compare_with(exe: &Path, phase: &str, want: impl Fn(&str) -> String) {
     let files = files();
-    let output = Command::new(compiler())
+    let output = Command::new(exe)
         .arg(phase)
         .args(files.iter().map(|(rel, _)| rel))
         .current_dir(repo_root())
@@ -109,6 +114,78 @@ fn lexer_matches_stage0() {
         let (tokens, diags) = stage0::lexer::lex(text);
         stage0::lexer::dump(&tokens, &diags)
     });
+}
+
+/// The package in `source` (a copy of `compiler/`) built by stage0 with
+/// every contract checked, as `name` in the temporary directory.
+fn build_with_contracts(source: &Path, name: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let exe = dir.join(name);
+    let cache = dir.join(format!("{name}-cache"));
+    let _ = std::fs::remove_dir_all(&cache);
+    let out = Command::new(env!("CARGO_BIN_EXE_andlang"))
+        .args(["build", "--contracts=all", "--error-format=short"])
+        .arg(source)
+        .arg("-o")
+        .arg(&exe)
+        .env("ANDLANG_CACHE_DIR", &cache)
+        .current_dir(repo_root())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "building {}: {}", source.display(), String::from_utf8_lossy(&out.stderr));
+    exe
+}
+
+/// The first contracts in the compiler's own source (v0.2 gate 4,
+/// `docs/roadmap/formal-plan.md` section 4): `Lexer.byte_is` and
+/// `Lexer.bytes_at` state what they return, `bytes_at` through
+/// `same_bytes`, a definition without its loop, and under the
+/// precondition that keeps `i + p.len()` from overflowing. With every
+/// contract checked, the compiler lexes every source as stage0 does, so
+/// the clauses hold on each call the corpus makes, through the real
+/// callers in `lex_strings.and`.
+#[test]
+fn lexer_contracts_hold_on_every_source() {
+    let exe = build_with_contracts(&repo_root().join("compiler"), "andlang-contracts");
+    compare_with(&exe, "lex", |text| {
+        let (tokens, diags) = stage0::lexer::lex(text);
+        stage0::lexer::dump(&tokens, &diags)
+    });
+}
+
+/// The contract of `Lexer.bytes_at` says what the function returns, so a
+/// body that returns something else fails it where it is called: with the
+/// comparison starting at the second byte, lexing a raw string stops at
+/// the postcondition. Built without contract checks, that body ends the
+/// string early and reports an error (E0107) in the source being lexed,
+/// which has none.
+#[test]
+fn a_wrong_lexer_body_fails_its_contract() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("andlang-wrong-lexer");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("compiler/src")).unwrap();
+    let from = repo_root().join("compiler");
+    std::fs::copy(from.join("andlang.toml"), dir.join("compiler/andlang.toml")).unwrap();
+    for entry in std::fs::read_dir(from.join("src")).unwrap() {
+        let p = entry.unwrap().path();
+        if p.extension().is_some_and(|e| e == "and") {
+            std::fs::copy(&p, dir.join("compiler/src").join(p.file_name().unwrap())).unwrap();
+        }
+    }
+    let lexer = dir.join("compiler/src/lexer.and");
+    let text = std::fs::read_to_string(&lexer).unwrap();
+    const RIGHT: &str = "for k in 0..p.len() {\n            if self.src.byte_at(i + k) != p.byte_at(k) {";
+    assert_eq!(text.matches(RIGHT).count(), 1, "the loop of `bytes_at`");
+    std::fs::write(&lexer, text.replace(RIGHT, &RIGHT.replace("0..p.len()", "1..p.len()"))).unwrap();
+    let exe = build_with_contracts(&dir.join("compiler"), "andlang-wrong-lexer-exe");
+    let program = dir.join("raw.and");
+    std::fs::write(&program, "fn main() {\n    const a = r#\"x#\"#\n    println(a)\n}\n").unwrap();
+    let out = Command::new(&exe).arg("lex").arg(&program).current_dir(repo_root()).output().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(101), "{stderr}");
+    let expected = "panic: postcondition failed: result == (i + p.len() <= self.src.len() && \
+                    same_bytes(self.src, i, p, 0))\n  in Lexer.bytes_at, at src/lexer.and:";
+    assert!(stderr.starts_with(expected), "{stderr}");
 }
 
 #[test]
@@ -367,7 +444,7 @@ fn compare_program(
 /// self-hosted `ir` command prints exactly stage0's dump.
 #[test]
 fn ir_matches_stage0() {
-    whole_dumps_match(IR, 1265);
+    whole_dumps_match(IR, 1337);
 }
 
 /// Move checking ([`docs/roadmap/v0.1-mvp.md`], Moves): for every program
@@ -376,7 +453,7 @@ fn ir_matches_stage0() {
 /// reads marked as moves and the same temporaries.
 #[test]
 fn flow_matches_stage0() {
-    whole_dumps_match(FLOW, 1246);
+    whole_dumps_match(FLOW, 1313);
 }
 
 /// Every program stage0 accepts in `phase`, and the compiler itself, has
@@ -452,7 +529,7 @@ fn compare_rejection(path: &Path, (phase, mode): (&str, stage0::driver::CompileM
 /// something not yet ported.
 #[test]
 fn diagnostics_match_stage0() {
-    rejections_match(IR, 191);
+    rejections_match(IR, 204);
 }
 
 /// The programs stage0 rejects by the end of move checking: those the
@@ -460,7 +537,7 @@ fn diagnostics_match_stage0() {
 /// moves out of borrows, statics and indexed places it then finds.
 #[test]
 fn flow_diagnostics_match_stage0() {
-    rejections_match(FLOW, 210);
+    rejections_match(FLOW, 226);
 }
 
 /// Diagnostics parity ([`docs/roadmap/v0.1-mvp.md`], criterion 3): every
@@ -469,14 +546,14 @@ fn flow_diagnostics_match_stage0() {
 /// may exit and branching members), gets the same diagnostics.
 #[test]
 fn check_diagnostics_match_stage0() {
-    rejections_match(CHECK, 901);
+    rejections_match(CHECK, 917);
 }
 
 /// Building runs the same checks: `emit-c` rejects every program stage0's
 /// rejects, with its diagnostics.
 #[test]
 fn emit_c_diagnostics_match_stage0() {
-    rejections_match(EMIT_C, 901);
+    rejections_match(EMIT_C, 917);
 }
 
 /// Whether stage0's `check` accepts a program: no errors after the
@@ -530,7 +607,7 @@ fn check_accepts_as_stage0() {
         results.iter().filter_map(|o| if let Outcome::Differs(d) = o { Some(d) } else { None }).collect();
     eprintln!("check: {same} programs accepted, {not_ported} not yet ported, {} rejected", differ.len());
     assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
-    assert_eq!((same, not_ported), (555, 0), "programs accepted, and not yet ported");
+    assert_eq!((same, not_ported), (620, 0), "programs accepted, and not yet ported");
 }
 
 /// Every program stage0 rejects in `phase` gets its diagnostics; at least
@@ -556,7 +633,7 @@ fn rejections_match(phase: (&str, stage0::driver::CompileMode), at_least: usize)
 /// `emit-c` prints exactly stage0's translation unit.
 #[test]
 fn c_matches_stage0() {
-    whole_dumps_match(EMIT_C, 555);
+    whole_dumps_match(EMIT_C, 620);
 }
 
 /// The fixed point ([`docs/roadmap/v0.1-mvp.md`], criterion 1): the
@@ -615,7 +692,7 @@ fn stage2_passes_the_run_fixtures() {
     let failed: Vec<&String> = results.iter().filter_map(|(_, r)| r.as_ref().err()).collect();
     eprintln!("stage2: {passed} run fixtures passed as units, {} builds failed", failed.len());
     assert!(failed.is_empty(), "{}", failed.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
-    assert_eq!(passed, 552, "run fixtures");
+    assert_eq!(passed, 618, "run fixtures");
     let objects = std::fs::read_dir(cache.join("objects")).unwrap();
     let units = objects.filter(|e| e.as_ref().unwrap().path().extension().is_some_and(|x| x == "o")).count();
     assert!(units > 536, "only {units} units compiled: the programs were not split");
@@ -651,8 +728,7 @@ fn bootstrap_c_builds_the_compiler() {
     let want = stage0_dump(&root.join("compiler"), stage0::driver::CompileMode::EmitC).unwrap();
     let compilers = distinct_c_compilers();
     assert!(!compilers.is_empty(), "no C compiler");
-    // Diverse double-compiling needs two C compilers; the Linux CI runner
-    // has GCC and Clang.
+    // Diverse double-compiling needs two C compilers (Linux CI: GCC and Clang).
     if cfg!(target_os = "linux") {
         assert!(compilers.len() >= 2, "only {compilers:?}: diverse double-compiling needs GCC and Clang");
     }
@@ -667,13 +743,14 @@ fn bootstrap_c_builds_the_compiler() {
                 .unwrap();
             assert!(status.success(), "{cc} failed on {}", c.display());
         };
-        let emit = |exe: &Path, c: &Path| {
-            let out = Command::new(exe)
-                .args(["emit-c", "compiler", "-o"])
-                .arg(c)
-                .current_dir(&root)
-                .output()
-                .unwrap();
+        // Seed invocations pin the new root paths (seed defaults: old `stage0/`).
+        let emit = |exe: &Path, c: &Path, seed: bool| {
+            let mut cmd = Command::new(exe);
+            cmd.args(["emit-c", "compiler", "-o"]).arg(c).current_dir(&root);
+            if seed {
+                cmd.env("ANDLANG_STD_DIR", root.join("std")).env("ANDLANG_RUNTIME_DIR", root.join("runtime"));
+            }
+            let out = cmd.output().unwrap();
             assert!(out.status.success(), "{}: {}", exe.display(), String::from_utf8_lossy(&out.stderr));
         };
         let (b0, b1) =
@@ -681,9 +758,9 @@ fn bootstrap_c_builds_the_compiler() {
         let (c0, c1) =
             (dir.join(format!("andlang-bootstrap0-{cc}.c")), dir.join(format!("andlang-bootstrap1-{cc}.c")));
         build(&root.join("bootstrap/andlang.c"), &b0);
-        emit(&b0, &c0);
+        emit(&b0, &c0, true);
         build(&c0, &b1);
-        emit(&b1, &c1);
+        emit(&b1, &c1, false);
         assert!(
             std::fs::read(&c1).unwrap() == want.as_bytes(),
             "the compiler built from bootstrap/andlang.c by {cc} emits different C"
@@ -715,7 +792,8 @@ fn copy_sources(from: &Path, to: &Path) {
 /// stage2 compiles the compiler, from a copy in another directory, and
 /// every run and maturity fixture, from its own directory, with other
 /// environment variables and another hash seed, to the same C as from the
-/// repository root, and the C names no absolute path.
+/// repository root, and the C names no absolute path. For a library
+/// package that is its test program, the only one it has.
 #[test]
 fn stage2_c_is_deterministic() {
     let root = repo_root();
@@ -723,11 +801,10 @@ fn stage2_c_is_deterministic() {
     let _ = std::fs::remove_dir_all(&elsewhere);
     copy_sources(&root.join("compiler"), &elsewhere.join("compiler"));
     let emit = |dir: &Path, file: &Path, moved: bool| {
-        let mut c = Command::new(stage2());
-        c.current_dir(dir).args(["emit-c", "--error-format=short"]).arg(file);
+        let mut c = fixtures::emit_c(stage2(), dir, file);
         if moved {
-            c.env("ANDLANG_STD_DIR", root.join("stage0/std"))
-                .env("ANDLANG_RUNTIME_DIR", root.join("stage0/runtime"))
+            c.env("ANDLANG_STD_DIR", root.join("std"))
+                .env("ANDLANG_RUNTIME_DIR", root.join("runtime"))
                 .env("ANDLANG_HASH_SEED", "different")
                 .env("LC_ALL", "C")
                 .env("TZ", "Pacific/Kiritimati")
@@ -773,8 +850,8 @@ fn stage2_rebuilds_one_unit_after_a_body_edit() {
             .args(["build", "--release", "--error-format=short", "compiler", "-o", "andc"])
             .current_dir(&dir)
             .env("ANDLANG_CACHE_DIR", &cache)
-            .env("ANDLANG_STD_DIR", root.join("stage0/std"))
-            .env("ANDLANG_RUNTIME_DIR", root.join("stage0/runtime"))
+            .env("ANDLANG_STD_DIR", root.join("std"))
+            .env("ANDLANG_RUNTIME_DIR", root.join("runtime"))
             .output()
             .unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
@@ -828,7 +905,7 @@ fn test_command_matches_stage0() {
     });
     let differ: Vec<&String> = results.iter().filter_map(|r| r.as_ref().err()).collect();
     assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
-    assert_eq!(results.len(), 6, "fixtures that use `andlang test`");
+    assert_eq!(results.len(), 9, "fixtures that use `andlang test`");
 }
 
 /// `andlang fmt` ([`docs/design/tooling.md`], "The formatter"): each
@@ -919,5 +996,5 @@ fn self_hosted_milestone_fixtures() {
         failed.len()
     );
     assert!(failed.is_empty(), "{}", failed.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
-    assert_eq!(new.len(), 7, "fixtures run");
+    assert_eq!(new.len(), 22, "fixtures run");
 }

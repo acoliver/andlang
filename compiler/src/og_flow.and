@@ -1,0 +1,789 @@
+// Control flow in the ownership graph lowering (og_lower): blocks,
+// `if`, `match` on integers and `bool`s, `while`, and `for` over a range.
+// A branch's value goes to a destination: discarded, stored to a place,
+// or bound to a `str` name, so a view may come from either arm.
+import self.og_viewret.{return_view}
+import self.ir.{Expr, Block, Arm, Pat}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.core_place.{place_in}
+import self.og_graph.{Tree, Atom, Expression, Argument, Sink, Node, Descriptor, Access, Boundary, Passing, Returns,
+    Job, Place as GPlace}
+import self.og_types.{shape, access}
+import self.og_facts.{clone_access, clone_value}
+import self.og_live.{has, add, expr_uses, block_uses, block_decls}
+import self.og_frozen.{faccess}
+import self.og_refs.{end_block}
+import self.og_lower.{Fn, Brk, statements, end_names, effect, expr, stand_in}
+import self.og_views.{store_into, name_bind, bare, fresh, outlives, str_lend, flush, close}
+import self.og_closure.{call_closure}
+import self.og_loop.{loop_expr}
+import self.og_logic.{effectful_logic, logic, logic_temp}
+import self.og_chain.{bound_chain, chain_if, bound_value, chain_value}
+import self.og_let.{moving_match}
+import self.og_hoist.{head_branch, hoisted}
+import self.og_match.{Binding, ArmKind, arm_kind, split_alternatives, is_test, bind_pattern, end_pattern, end_unused, read_place, scrutinee_place, binds, copied_scrutinee}
+
+/// Where a value goes: nowhere, a place (fresh: a new local), or a name.
+pub enum Dest {
+    Drop,
+    Store(Access, bool),
+    /// A `str` name, and whether it is declared here.
+    Name(u32, bool),
+    /// Returned from the function (a view-returning function's tail).
+    Ret,
+}
+
+pub fn clone_dest(d: Dest) -> Dest {
+    match d {
+        .Drop => Dest.Drop,
+        .Store(a, fresh) => Dest.Store(clone_access(a), fresh),
+        .Name(v, fresh) => Dest.Name(v, fresh),
+        .Ret => Dest.Ret,
+    }
+}
+
+/// Lowers `e` with its value sent to `d`; true if every path returned.
+pub fn deliver(g: Globals, src: Sources, mut f: Fn, b: Body, take d: Dest, e: Id[Expr], mut code: List[Node]) -> Result[bool, String] {
+    const hoisted = hoist(g, src, mut f, b, e, mut code)?
+    const r = deliver_now(g, src, mut f, b, take d, e, mut code)
+    // The temporary stands for its `match` only within `e`; another
+    // lowering of the same expression computes it again.
+    if hoisted {
+        const _ = f.hoists.remove(f.hoists.len() - 1)
+    }
+    r
+}
+
+fn deliver_now(g: Globals, src: Sources, mut f: Fn, b: Body, take d: Dest, e: Id[Expr], mut code: List[Node]) -> Result[bool, String] {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Return(_) => return effect(g, src, mut f, b, e, mut code),
+        .If(c, t, els) => return if_stmt(g, src, mut f, b, c, t, els, take d, mut code),
+        .Match(s, arms, _) => return match_stmt(g, src, mut f, b, e, s, arms, take d, mut code),
+        .Block(blk) => return Ok(inner_block(g, src, mut f, b, blk, take d, Binding.Plain, mut code)? is None),
+        .CallValue(c, args) => call_closure(g, src, mut f, b, c, args, take d, mut code)?,
+        .Loop(id, body) => return loop_expr(g, src, mut f, b, id, body, take d, mut code),
+        .Is(_, _, _) | .Binary(.And, _, _) if bound_value(b, e) => chain_value(g, src, mut f, b, e, take d, mut code)?,
+        .Binary(_, _, _) if effectful_logic(b, e) => return logic(g, src, mut f, b, take d, e, mut code),
+        // These never produce a value.
+        .Panic(_) | .Continue(_) | .Break(_, _) => return effect(g, src, mut f, b, e, mut code),
+        .Call(_, _) if x.ty is .Never => return effect(g, src, mut f, b, e, mut code),
+        _ => match take d {
+            .Drop => return effect(g, src, mut f, b, e, mut code),
+            .Store(a, fresh) => store_into(g, src, mut f, b, take a, e, fresh, mut code)?,
+            .Name(v, fresh) => {
+                if !fresh {
+                    outlives(f, b, v, e)?
+                }
+                name_bind(g, src, mut f, b, v, e, mut code)?
+            },
+            .Ret => {
+                return_view(g, src, mut f, b, e, mut code)?
+                return Ok(true)
+            },
+        },
+    }
+    Ok(false)
+}
+
+/// Computes the `match` or `if` value `e` evaluates first into a
+/// temporary (og_hoist), keeping every name `e` uses live meanwhile.
+/// Whether it did, with the temporary pushed on `f.hoists`.
+fn hoist(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], mut code: List[Node]) -> Result[bool, String] {
+    const h = match head_branch(b, e) {
+        Some(h) => h,
+        None => return Ok(false),
+    }
+    if hoisted(f, h) is Some(_) {
+        return Ok(false)
+    }
+    var keep = List[u32].new()
+    expr_uses(b, e, mut keep)
+    const _ = temp_scrutinee(g, src, mut f, b, h, keep[..], mut code)?
+    // temp_scrutinee records it last as a scrutinee; it is a hoist.
+    const t = f.scruts.remove(f.scruts.len() - 1)
+    f.hoists.push(t)
+    Ok(true)
+}
+
+/// Whether condition `c` branches as it is computed: a `match` (as `?`
+/// is), an `if` or a block, or an expression that computes one first
+/// (og_hoist).
+fn branching(b: Body, c: Id[Expr]) -> bool {
+    ref x = b.exprs.get(c)
+    x.kind is .Match(_, _, _) || x.kind is .If(_, _, _) || x.kind is .Block(_) || head_branch(b, c) is Some(_)
+}
+
+/// Condition `c`, computed as the source does, before the test, into a
+/// fresh `bool` temporary that the test then reads, the names `keep` of
+/// the `if`'s blocks staying live meanwhile.
+fn cond_temp(g: Globals, src: Sources, mut f: Fn, b: Body, c: Id[Expr], keep: [u32], mut code: List[Node]) -> Result[Expression, String] {
+    const a = temp_scrutinee(g, src, mut f, b, c, keep, mut code)?
+    // temp_scrutinee records it as a scrutinee; it is only a condition.
+    const _ = f.scruts.remove(f.scruts.len() - 1)
+    Ok(Expression.Atom(Atom.CopyInt(a)))
+}
+
+/// A block inside a function: its own region, its statements, its value
+/// sent to `d`, then on to the next node. The PC of its final `FallTo`,
+/// or None if every path through it returned.
+pub fn inner_block(g: Globals, src: Sources, mut f: Fn, b: Body, blk: Id[Block], take d: Dest, bind: Binding, mut code: List[Node]) -> Result[usize?, String] {
+    ref bl = b.blocks.get(blk)
+    // The source delivers a block's value after its defers run; delivery
+    // here comes first. The defers cannot reach a local declared by the
+    // statement itself, whose protection only starts earlier; any other
+    // destination of a block with defers is refused.
+    const fresh = match d {
+        .Drop | .Store(_, true) | .Name(_, true) => true,
+        _ => false,
+    }
+    if !fresh {
+        for st in bl.stmts {
+            if st is .Defer(_) {
+                return Err("a `defer` in a block whose value is used".to_string())
+            }
+        }
+    }
+    const first = code.len() + 1
+    code.push(Node.Open(Boundary.Block, first))
+    bind_pattern(g, src, mut f, b, bind, mut code)?
+    if !(bind is .Plain) {
+        var used = List[u32].new()
+        block_uses(b, blk, mut used)
+        end_unused(g, b, f, bind, used[..], mut code)
+    }
+    var outer = List[u32].new()
+    for u in f.live {
+        outer.push(u)
+    }
+    const done = block_body(g, src, mut f, b, blk, take d, mut code)?
+    f.live = outer
+    if done {
+        return Ok(None)
+    }
+    end_pattern(g, b, f, bind, mut code)
+    const at = code.len()
+    code.push(Node.FallTo(at + 1))
+    Ok(Some(at))
+}
+
+/// The statements and tail of block `blk`, the tail delivered to `d`.
+/// Whether the block always returns.
+fn block_body(g: Globals, src: Sources, mut f: Fn, b: Body, blk: Id[Block], take d: Dest, mut code: List[Node]) -> Result[bool, String] {
+    if statements(g, src, mut f, b, blk, mut code)? {
+        return Ok(true)
+    }
+    ref bl = b.blocks.get(blk)
+    if bl.tail is Some(e) {
+        if deliver(g, src, mut f, b, take d, e, mut code)? {
+            end_block(mut f, blk, false, mut code)?
+            return Ok(true)
+        }
+        var here = List[u32].new()
+        expr_uses(b, e, mut here)
+        end_names(f, b, here[..], f.live[..], mut code)
+    } else if !(d is .Drop) {
+        return Err("a branch without a value".to_string())
+    }
+    // Loans of watched `ref` locals the block's value needed (og_refs).
+    end_block(mut f, blk, true, mut code)?
+    Ok(false)
+}
+
+/// A `match` arm's body in a region of its own, like a block's.
+pub fn branch(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr], take d: Dest, bind: Binding, mut code: List[Node]) -> Result[usize?, String] {
+    ref x = b.exprs.get(e)
+    if x.kind is .Block(blk) {
+        return inner_block(g, src, mut f, b, blk, take d, bind, mut code)
+    }
+    const first = code.len() + 1
+    code.push(Node.Open(Boundary.Block, first))
+    bind_pattern(g, src, mut f, b, bind, mut code)?
+    var here = List[u32].new()
+    expr_uses(b, e, mut here)
+    end_unused(g, b, f, bind, here[..], mut code)
+    if deliver(g, src, mut f, b, take d, e, mut code)? {
+        return Ok(None)
+    }
+    end_names(f, b, here[..], f.live[..], mut code)
+    end_pattern(g, b, f, bind, mut code)
+    const at = code.len()
+    code.push(Node.FallTo(at + 1))
+    Ok(Some(at))
+}
+
+/// `if c { t } else { e }`: a test of `c` into either block, both falling
+/// to the node after it, each sending its value to `d`. Whether neither
+/// falls to it.
+fn if_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, c: Id[Expr], t: Id[Block], els: Id[Block]?, take d: Dest, mut code: List[Node]) -> Result[bool, String] {
+    if bound_chain(b, c) {
+        return chain_if(g, src, mut f, b, c, t, els, take d, mut code)
+    }
+    ref cx = b.exprs.get(c)
+    var bind = Binding.Plain
+    var test = match cx.kind {
+        .Is(s, pat, moves) => {
+            if moves {
+                return Err("an `is` test that moves its scrutinee".to_string())
+            }
+            if place_in(b, s) is None || copied_scrutinee(g, src, f, b, s) {
+                var keep = List[u32].new()
+                block_uses(b, t, mut keep)
+                if els is Some(x) {
+                    block_uses(b, x, mut keep)
+                }
+                const _ = temp_scrutinee(g, src, mut f, b, s, keep[..], mut code)?
+            }
+            bind = Binding.Is(c)
+            is_test(g, src, mut f, b, s, pat)?
+        },
+        _ => if effectful_logic(b, c) {
+            var keep = List[u32].new()
+            block_uses(b, t, mut keep)
+            if els is Some(x) {
+                block_uses(b, x, mut keep)
+            }
+            match logic_temp(g, src, mut f, b, c, keep[..], mut code)? {
+                Some(t) => Expression.Atom(Atom.CopyInt(Access.Owner(GPlace { slot: t, path: List.new() }))),
+                None => return Err("a logical condition that never completes".to_string()),
+            }
+        } else if branching(b, c) {
+            var keep = List[u32].new()
+            block_uses(b, t, mut keep)
+            if els is Some(x) {
+                block_uses(b, x, mut keep)
+            }
+            cond_temp(g, src, mut f, b, c, keep[..], mut code)?
+        } else {
+            expr(g, src, mut f, b, c, true)?
+        },
+    }
+    test = settle(mut f, take test, mut code)?
+    const at = code.len()
+    code.push(Node.Continue)
+    const then_end = inner_block(g, src, mut f, b, t, clone_dest(d), bind, mut code)?
+    const no = code.len()
+    var else_left = false
+    if els is Some(e) {
+        else_left = inner_block(g, src, mut f, b, e, take d, Binding.Plain, mut code)? is None
+    } else if !(d is .Drop) {
+        return Err("an `if` value without `else`".to_string())
+    }
+    code[at] = Node.Eval(take test, Sink.Test(at + 1, no))
+    if then_end is Some(k) {
+        code[k] = Node.FallTo(code.len())
+    }
+    Ok(then_end is None && else_left)
+}
+
+/// `match s { arms }` over an integer, `bool` or enum place: each
+/// literal or variant arm tests `s` in turn, a wildcard arm runs
+/// unconditionally. The last arm runs when every earlier test failed, as
+/// the checked match is exhaustive. A guarded arm tests its guard after
+/// binding (`guarded`); a guard on the last arm and other patterns are
+/// refused, as is a match with no arms, which would fall into the next
+/// node. Whether no arm falls to the node after it.
+fn match_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, m: Id[Expr], s: Id[Expr], arms: List[Arm], take d: Dest, mut code: List[Node]) -> Result[bool, String] {
+    if arms.is_empty() {
+        return Err("a `match` with no arms".to_string())
+    }
+    const keep = arm_uses(b, arms[..])
+    // A moving `match` of a place that is not copy consumes the whole
+    // value, as the source does, into a temporary its arms bind from.
+    ref mx = b.exprs.get(m)
+    const consumed = mx.kind is .Match(_, _, true) && !g.ir_is_copy(src, b.exprs.get(s).ty)
+    const scalar = scalar_match(b, s, arms[..])?
+    const copied = b.exprs.get(s).ty is .Enum(_) && copied_scrutinee(g, src, f, b, s)
+    const scrut = scrutinee(g, src, mut f, b, s, keep[..], consumed, mut code)?
+    var ends = List[usize].new()
+    for k in 0..arms.len() {
+        const n = split_alternatives(g, src, b, arms[k].pat)
+        if n > 0 {
+            alt_arms(g, src, mut f, b, m, s, k, n, k + 1 == arms.len(), clone_access(scrut), clone_dest(d), mut ends, mut code)?
+            continue
+        }
+        const kind = arm_kind(arms[k].pat)?
+        const bind = if kind is .Variant && (arms[k].pat is .Variant(_, _, _) || binds(arms[k].pat)) { Binding.Arm(m, k) } else { Binding.Plain }
+        if arms[k].guard is Some(c) {
+            guard_allowed(b, m, s, k + 1 == arms.len(), arms[k].pat, copied)?
+            const first = k == 0
+            if guarded_arm(g, src, mut f, b, s, first, c, arms[k].body, kind, bind, clone_access(scrut), clone_dest(d), mut code)? is Some(e) {
+                ends.push(e)
+            }
+            continue
+        }
+        if kind is .Always || k + 1 == arms.len() {
+            // The source checks the arms after it, which never run.
+            if k + 1 < arms.len() {
+                return Err("an arm after a wildcard arm".to_string())
+            }
+            if k == 0 && !scalar {
+                // No test reads the enum: read it here.
+                const read = read_place(g, src, mut f, b, s, clone_access(scrut))?
+                const next = code.len() + 1
+                code.push(Node.Eval(read, Sink.Ignore(next)))
+            }
+            if branch(g, src, mut f, b, arms[k].body, clone_dest(d), bind, mut code)? is Some(e) {
+                ends.push(e)
+            }
+            break
+        }
+        const at = code.len()
+        code.push(Node.Continue)
+        if branch(g, src, mut f, b, arms[k].body, clone_dest(d), bind, mut code)? is Some(e) {
+            ends.push(e)
+        }
+        const test = arm_test(g, src, mut f, b, s, kind, clone_access(scrut))?
+        code[at] = Node.Eval(test, Sink.Test(at + 1, code.len()))
+    }
+    const join = code.len()
+    const left = ends.is_empty()
+    for e in ends {
+        code[e] = Node.FallTo(join)
+    }
+    Ok(left)
+}
+
+/// Refuses a guard on the match's last arm, on a copied element (the
+/// copy is not the place the guard must leave unchanged), or on an arm
+/// that moves (the source tests a guard before it moves the bound parts).
+fn guard_allowed(b: Body, m: Id[Expr], s: Id[Expr], last: bool, pat: Pat, copied: bool) -> Result[(), String] {
+    if last {
+        return Err("a match guard on the last arm".to_string())
+    }
+    if copied {
+        return Err("a match guard on a copied element".to_string())
+    }
+    ref mx = b.exprs.get(m)
+    if mx.kind is .Match(_, _, moves) {
+        if moving_match(b, s, moves) && binds(pat) {
+            return Err("a match guard on an arm that moves".to_string())
+        }
+    }
+    Ok(())
+}
+
+/// The locals the arms of a match use, in their bodies and guards.
+fn arm_uses(b: Body, arms: [Arm]) -> List[u32] {
+    var keep = List[u32].new()
+    for arm in arms {
+        expr_uses(b, arm.body, mut keep)
+        if arm.guard is Some(c) {
+            expr_uses(b, c, mut keep)
+        }
+    }
+    keep
+}
+
+/// Arm `k` of match `m`, whose pattern has `n` alternatives binding parts
+/// at different places, as `n` arms of their own, each with the arm's
+/// body: a variant test (reading the scrutinee, so both outcomes stay
+/// possible) and the alternative's bindings. The last one of the match's
+/// last arm needs no test. The source runs the body once, for the
+/// alternative that matched; lowering it once per alternative checks it
+/// with each alternative's bindings.
+fn alt_arms(g: Globals, src: Sources, mut f: Fn, b: Body, m: Id[Expr], s: Id[Expr], k: usize, n: usize, last: bool, scrut: Access, take d: Dest, mut ends: List[usize], mut code: List[Node]) -> Result[(), String] {
+    ref mx = b.exprs.get(m)
+    const body = match mx.kind {
+        .Match(_, arms, _) => {
+            if arms[k].guard is Some(_) {
+                return Err("a match guard on alternatives binding parts".to_string())
+            }
+            arms[k].body
+        },
+        _ => return Err("a match expected".to_string()),
+    }
+    for j in 0..n {
+        const bind = Binding.Alt(m, k, j)
+        if last && j + 1 == n {
+            if branch(g, src, mut f, b, body, clone_dest(d), bind, mut code)? is Some(e) {
+                ends.push(e)
+            }
+            return Ok(())
+        }
+        const at = code.len()
+        code.push(Node.Continue)
+        if branch(g, src, mut f, b, body, clone_dest(d), bind, mut code)? is Some(e) {
+            ends.push(e)
+        }
+        const test = arm_test(g, src, mut f, b, s, ArmKind.Variant, clone_access(scrut))?
+        code[at] = Node.Eval(test, Sink.Test(at + 1, code.len()))
+    }
+    Ok(())
+}
+
+/// The test whether arm `kind` of a match of `s` at `scrut` matches.
+fn arm_test(g: Globals, src: Sources, mut f: Fn, b: Body, s: Id[Expr], kind: ArmKind, take scrut: Access) -> Result[Expression, String] {
+    match kind {
+        .Literal(v) => {
+            var args = List[Argument].new()
+            args.push(Argument.Lend(take scrut))
+            args.push(Argument.TakeLiteral(clone_value(v)))
+            Ok(Expression.Call(int_op(mut f, Passing.ByTake), args))
+        },
+        _ => read_place(g, src, mut f, b, s, take scrut),
+    }
+}
+
+/// A guarded arm of a match of `s` at `scrut` (`first` if no test came
+/// before it): its test, unless it always matches, then its guarded body
+/// (`guarded`), whose failure goes on to the next arm. The PC of its final
+/// `FallTo`, if any path reaches it.
+fn guarded_arm(g: Globals, src: Sources, mut f: Fn, b: Body, s: Id[Expr], first: bool, c: Id[Expr], body: Id[Expr], kind: ArmKind, bind: Binding, take scrut: Access, take d: Dest, mut code: List[Node]) -> Result[usize?, String] {
+    if kind is .Always && first && !(b.exprs.get(s).ty is .Int(_) || b.exprs.get(s).ty is .Bool) {
+        // No test reads the enum: read it here.
+        const read = read_place(g, src, mut f, b, s, clone_access(scrut))?
+        const next = code.len() + 1
+        code.push(Node.Eval(read, Sink.Ignore(next)))
+    }
+    const at = code.len()
+    if !(kind is .Always) {
+        code.push(Node.Continue)
+    }
+    const (end, fail) = guarded(g, src, mut f, b, c, body, take d, bind, clone_access(scrut), mut code)?
+    const next_arm = code.len()
+    code[fail] = Node.FallTo(next_arm)
+    if !(kind is .Always) {
+        const test = arm_test(g, src, mut f, b, s, kind, take scrut)?
+        code[at] = Node.Eval(test, Sink.Test(at + 1, next_arm))
+    }
+    Ok(end)
+}
+
+/// A `match` arm with guard `c`: a region holding the arm's bindings, then
+/// the guard's test. If it holds, the body runs in a region of its own;
+/// if not, the bindings' names end and the region is left for the next
+/// arm, through the `FallTo` at the second PC returned, which the caller
+/// points there. The first is the arm's final `FallTo`, if any path
+/// reaches it. The names the body uses stay live through the guard.
+/// The guard may not change the scrutinee `scrut`: later arms test the
+/// same place, which the source does not look up again (an index is not
+/// checked again) and whose state the graph does not keep. A shared name
+/// watches it until the guard's outcome; a shared parameter needs none.
+fn guarded(g: Globals, src: Sources, mut f: Fn, b: Body, c: Id[Expr], body: Id[Expr], take d: Dest, bind: Binding, take scrut: Access, mut code: List[Node]) -> Result[(usize?, usize), String] {
+    if effectful_logic(b, c) {
+        return Err("a match guard with effects in `&&` or `||`".to_string())
+    }
+    const first = code.len() + 1
+    code.push(Node.Open(Boundary.Block, first))
+    bind_pattern(g, src, mut f, b, bind, mut code)?
+    const guard_name: usize? = match take scrut {
+        .Owner(q) => {
+            const n = f.next_name
+            f.next_name += 1
+            const next = code.len() + 1
+            code.push(Node.Perform(Job.Watch(n, q, List.new()), next))
+            Some(n)
+        },
+        .Via(k, _) => {
+            if !(g.sigs[f.i].params[k].mode is .Borrow) {
+                return Err("a match guard on a place of a `mut` parameter".to_string())
+            }
+            None
+        },
+    }
+    var outer = List[u32].new()
+    for u in f.live {
+        outer.push(u)
+    }
+    expr_uses(b, body, mut f.live)
+    const raw = expr(g, src, mut f, b, c, true)?
+    const test = settle(mut f, take raw, mut code)?
+    f.live = outer
+    const at = code.len()
+    code.push(Node.Continue)
+    end_guard(guard_name, mut code)
+    var end: usize? = None
+    if branch(g, src, mut f, b, body, take d, Binding.Plain, mut code)? is Some(e) {
+        const after = code.len()
+        code[e] = Node.FallTo(after)
+        end_pattern(g, b, f, bind, mut code)
+        const at_end = code.len()
+        end = Some(at_end)
+        code.push(Node.FallTo(at_end + 1))
+    }
+    const fail = code.len()
+    code[at] = Node.Eval(test, Sink.Test(at + 1, fail))
+    end_guard(guard_name, mut code)
+    end_pattern(g, b, f, bind, mut code)
+    const out = code.len()
+    code.push(Node.FallTo(out + 1))
+    Ok((end, out))
+}
+
+fn end_guard(n: usize?, mut code: List[Node]) {
+    if n is Some(k) {
+        const next = code.len() + 1
+        code.push(Node.Perform(Job.Last(k), next))
+    }
+}
+
+/// A scrutinee that is not a place, stored to a fresh temporary of its
+/// type (as the source keeps a temporary scrutinee to the end of the
+/// statement), which its tests and bindings then read and borrow. The
+/// names `keep`, which the arms or branches use, stay live through it.
+pub fn temp_scrutinee(g: Globals, src: Sources, mut f: Fn, b: Body, s: Id[Expr], keep: [u32], mut code: List[Node]) -> Result[Access, String] {
+    ref x = b.exprs.get(s)
+    if x.ty is .Ref(_) {
+        return Err("a pattern on a view returned by a call".to_string())
+    }
+    const t = fresh(mut f, shape(g, src, x.ty)?)
+    const at = code.len()
+    code.push(Node.Declare(t, at + 1))
+    var outer = List[u32].new()
+    for u in f.live {
+        outer.push(u)
+    }
+    for u in keep {
+        add(mut f.live, u)
+    }
+    const r = deliver(g, src, mut f, b, Dest.Store(Access.Owner(GPlace { slot: t, path: List.new() }), true), s, mut code)
+    f.live = outer
+    if r? {
+        return Err("a scrutinee that returns".to_string())
+    }
+    f.scruts.push((s, t))
+    Ok(Access.Owner(GPlace { slot: t, path: List.new() }))
+}
+
+/// The place a `match` tests: its scrutinee's, or a fresh slot holding
+/// its value.
+fn scrutinee(g: Globals, src: Sources, mut f: Fn, b: Body, s: Id[Expr], keep: [u32], consumed: bool, mut code: List[Node]) -> Result[Access, String] {
+    ref x = b.exprs.get(s)
+    if x.ty is .Enum(_) {
+        if place_in(b, s) is None || consumed || copied_scrutinee(g, src, f, b, s) {
+            return temp_scrutinee(g, src, mut f, b, s, keep, mut code)
+        }
+        return scrutinee_place(g, src, f, b, s)
+    }
+    if x.ty is .Str {
+        return text_scrutinee(g, src, mut f, b, s, mut code)
+    }
+    if !(x.ty is .Int(_) || x.ty is .Bool) {
+        return Err("a match on a value that is not an integer, `bool`, `str` or enum".to_string())
+    }
+    if place_in(b, s) is Some(p) {
+        const (a, _) = faccess(g, src, f, b, p)?
+        // Read it even if no arm compares it.
+        const next = code.len() + 1
+        code.push(Node.Perform(Job.Inspect(Atom.CopyInt(clone_access(a))), next))
+        return Ok(a)
+    }
+    const value = expr(g, src, mut f, b, s, true)?
+    // The value is stored before the loans its work holds end (settle).
+    const slot = fresh(mut f, Tree.Int(()))
+    stored_out(slot, take value, mut f, mut code)?
+    Ok(Access.Owner(GPlace { slot, path: List.new() }))
+}
+
+/// Whether a match of `s` tests a scalar (an integer, `bool` or `str`)
+/// rather than reading an enum. A match on a `str` with a guard is
+/// refused (text_scrutinee).
+fn scalar_match(b: Body, s: Id[Expr], arms: [Arm]) -> Result[bool, String] {
+    ref x = b.exprs.get(s)
+    if x.ty is .Str {
+        for arm in arms {
+            if arm.guard is Some(_) {
+                return Err("a match guard in a match on a `str`".to_string())
+            }
+        }
+    }
+    Ok(x.ty is .Int(_) || x.ty is .Bool || x.ty is .Str)
+}
+
+/// A `str` scrutinee, a place or name lent as a view of what it views
+/// (og_views.str_lend), read here even if no arm compares it. Each arm's
+/// test lends it again; with no guard (refused in match_stmt) nothing
+/// runs between the tests, so each reads the same text.
+fn text_scrutinee(g: Globals, src: Sources, mut f: Fn, b: Body, s: Id[Expr], mut code: List[Node]) -> Result[Access, String] {
+    const a = match str_lend(g, src, mut f, b, s)? {
+        .Lend(acc) => acc,
+        _ => return Err("a `str` scrutinee that is not lent".to_string()),
+    }
+    bare(mut f, mut code)?
+    var params = List[(Passing, Tree[()])].new()
+    params.push((Passing.ByBorrow, Tree.Int(())))
+    const k = stand_in(mut f, Descriptor { params, returns: Returns.Owned(Tree.Int(())), locals: List.new() })
+    var args = List[Argument].new()
+    args.push(Argument.Lend(clone_access(a)))
+    const next = code.len() + 1
+    code.push(Node.Eval(Expression.Call(k, args), Sink.Ignore(next)))
+    Ok(a)
+}
+
+/// Adds one to the integer in `slot`, a loop's counter.
+pub fn step_counter(mut f: Fn, slot: usize, mut code: List[Node]) {
+    var step = List[Argument].new()
+    step.push(Argument.Lend(Access.Owner(GPlace { slot, path: List.new() })))
+    step.push(Argument.TakeLiteral(Tree.Int(1)))
+    const next = code.len() + 1
+    code.push(Node.Eval(Expression.Call(int_op(mut f, Passing.ByTake), step), Sink.Store(Access.Owner(GPlace { slot, path: List.new() }), next)))
+}
+
+/// The stand-in for an integer operation of a lent integer and one passed
+/// as `second`: equality, order, or an increment.
+pub fn int_op(mut f: Fn, second: Passing) -> usize {
+    var params = List[(Passing, Tree[()])].new()
+    params.push((Passing.ByBorrow, Tree.Int(())))
+    params.push((second, Tree.Int(())))
+    stand_in(mut f, Descriptor { params, returns: Returns.Owned(Tree.Int(())), locals: List.new() })
+}
+
+/// A test's integer `value`, after `flush`: if the work before it holds
+/// child loans (og_views.flush), which a test cannot end after it, the
+/// value is stored to a fresh temporary, the loans end, and the test
+/// reads the temporary. The loans are earlier arguments of a call the
+/// value comes from, whose source borrows end when the call returns; an
+/// integer result holds none of them.
+pub fn settle(mut f: Fn, take value: Expression, mut code: List[Node]) -> Result[Expression, String] {
+    if !holds(f) {
+        bare(mut f, mut code)?
+        return Ok(value)
+    }
+    const slot = fresh(mut f, Tree.Int(()))
+    stored_out(slot, take value, mut f, mut code)?
+    Ok(Expression.Atom(Atom.CopyInt(Access.Owner(GPlace { slot, path: List.new() }))))
+}
+
+/// Whether the work queued before a node holds child loans.
+fn holds(f: Fn) -> bool {
+    for p in f.pre {
+        if p is .Hold(_) {
+            return true
+        }
+    }
+    false
+}
+
+/// Stores `value` to `slot`, declared outside the child loans the work
+/// before it holds (a child with a retirement pending cannot end), then
+/// ends them.
+fn stored_out(slot: usize, take value: Expression, mut f: Fn, mut code: List[Node]) -> Result[(), String] {
+    if f.held > 0 {
+        return Err("a computed value lent in a test or a returned value".to_string())
+    }
+    const at = code.len()
+    code.push(Node.Declare(slot, at + 1))
+    flush(mut f, mut code)
+    const next = code.len() + 1
+    code.push(Node.Eval(take value, Sink.Store(Access.Owner(GPlace { slot, path: List.new() }), next)))
+    close(mut f, mut code)
+}
+
+/// Declares `slot` in the current region and stores `value` there.
+pub fn store_fresh(slot: usize, take value: Expression, mut code: List[Node]) {
+    const at = code.len()
+    code.push(Node.Declare(slot, at + 1))
+    code.push(Node.Eval(take value, Sink.Store(Access.Owner(GPlace { slot, path: List.new() }), at + 2)))
+}
+
+/// Keeps live through every iteration each name from outside the loop
+/// that the loop reads; names declared in the body are fresh each time.
+/// Returns the names live after the loop, to restore.
+pub fn loop_names(mut f: Fn, b: Body, c: Id[Expr]?, body: Id[Block]) -> List[u32] {
+    var later = List[u32].new()
+    for u in f.live {
+        later.push(u)
+    }
+    var reads = List[u32].new()
+    if c is Some(x) {
+        expr_uses(b, x, mut reads)
+    }
+    block_uses(b, body, mut reads)
+    var decls = List[u32].new()
+    block_decls(b, body, mut decls)
+    for u in reads {
+        if !has(decls[..], u) {
+            add(mut f.live, u)
+        }
+    }
+    later
+}
+
+/// `while c { body }`: an iteration region whose head tests `c`, runs the
+/// body and continues, or leaves the region.
+pub fn while_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, id: u32, c: Id[Expr], body: Id[Block], mut code: List[Node]) -> Result[(), String] {
+    const head = code.len()
+    code.push(Node.Open(Boundary.Iter(head, head), head + 1))
+    var test = while_test(g, src, mut f, b, c, body, mut code)?
+    test = settle(mut f, take test, mut code)?
+    const at = code.len()
+    code.push(Node.Continue)
+    const later = loop_names(mut f, b, Some(c), body)
+    f.loops.push(Brk { id: None, dest: Dest.Drop, cont: Some(id), step: None, broke: false })
+    const r = inner_block(g, src, mut f, b, body, Dest.Drop, Binding.Plain, mut code)
+    const _ = f.loops.pop()
+    const _ = r?
+    f.live = later
+    code.push(Node.Continue)
+    const exit = code.len()
+    code.push(Node.FallTo(exit + 1))
+    code[at] = Node.Eval(take test, Sink.Test(at + 1, exit))
+    Ok(())
+}
+
+/// A `while` condition `c`: an effectful `&&` or `||` goes through a
+/// temporary (`logic_temp`), keeping live every name the condition or
+/// the body uses, as the next iteration tests `c` again. The condition
+/// is inside the loop's region but not its body: a `break` or `continue`
+/// in it names an enclosing loop, which the graph's jumps (to the
+/// innermost region) cannot reach, so a barrier on `f.loops` refuses
+/// them and counts the loop's depth (og_viewlist). A chain binding names
+/// for the body (`x is Some(s) && ..`) is refused: delivering it as a
+/// value ends its names before the right operand and the body.
+fn while_test(g: Globals, src: Sources, mut f: Fn, b: Body, c: Id[Expr], body: Id[Block], mut code: List[Node]) -> Result[Expression, String] {
+    if !effectful_logic(b, c) {
+        return expr(g, src, mut f, b, c, true)
+    }
+    if bound_chain(b, c) {
+        return Err("a `while` condition binding names".to_string())
+    }
+    var keep = List[u32].new()
+    block_uses(b, body, mut keep)
+    expr_uses(b, c, mut keep)
+    f.loops.push(Brk { id: None, dest: Dest.Drop, cont: None, step: None, broke: false })
+    const r = logic_temp(g, src, mut f, b, c, keep[..], mut code)
+    const _ = f.loops.pop()
+    match r? {
+        Some(t) => Ok(Expression.Atom(Atom.CopyInt(Access.Owner(GPlace { slot: t, path: List.new() })))),
+        None => Err("a `while` condition that always leaves".to_string()),
+    }
+}
+
+/// `for v in lo..hi { body }`: `v` starts at `lo` and `hi` is kept in a
+/// fresh slot; an iteration region tests `v` against it, runs the body,
+/// steps `v` and continues. The bound's kind only changes how many
+/// iterations run, which the graph does not decide.
+pub fn for_stmt(g: Globals, src: Sources, mut f: Fn, b: Body, id: u32, v: u32, lo: Id[Expr], hi: Id[Expr], body: Id[Block], mut code: List[Node]) -> Result[(), String] {
+    if !(shape(g, src, b.locals[v as usize].ty)? is .Int(_)) {
+        return Err("a `for` over a range that is not of integers".to_string())
+    }
+    const counter = GPlace { slot: v as usize, path: List.new() }
+    const first = expr(g, src, mut f, b, lo, true)?
+    bare(mut f, mut code)?
+    store_fresh(v as usize, take first, mut code)
+    const last = expr(g, src, mut f, b, hi, true)?
+    bare(mut f, mut code)?
+    const bound = fresh(mut f, Tree.Int(()))
+    store_fresh(bound, take last, mut code)
+    const head = code.len()
+    code.push(Node.Open(Boundary.Iter(head, head), head + 1))
+    const at = code.len()
+    code.push(Node.Continue)
+    const later = loop_names(mut f, b, None, body)
+    f.loops.push(Brk { id: None, dest: Dest.Drop, cont: Some(id), step: Some(v as usize), broke: false })
+    const r = inner_block(g, src, mut f, b, body, Dest.Drop, Binding.Plain, mut code)
+    const _ = f.loops.pop()
+    const _ = r?
+    f.live = later
+    step_counter(mut f, counter.slot, mut code)
+    code.push(Node.Continue)
+    const exit = code.len()
+    code.push(Node.FallTo(exit + 1))
+    var test = List[Argument].new()
+    test.push(Argument.Lend(Access.Owner(GPlace { slot: v as usize, path: List.new() })))
+    test.push(Argument.Lend(Access.Owner(GPlace { slot: bound, path: List.new() })))
+    code[at] = Node.Eval(Expression.Call(int_op(mut f, Passing.ByBorrow), test), Sink.Test(at + 1, exit))
+    Ok(())
+}

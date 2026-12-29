@@ -119,7 +119,7 @@ impl Globals {
             }
         }
         const result = self.jump_result(src, operand, scopes[..])?
-        Some(CleanupPath { scopes, result, jump })
+        Some(CleanupPath { scopes, result, operand, jump })
     }
 
     /// The parts of a block's result (stage0's `cleanup_result`).

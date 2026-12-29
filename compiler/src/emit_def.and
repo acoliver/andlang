@@ -61,6 +61,9 @@ impl Globals {
             Some(.Inline) if f.export is None => "inline ",
             _ => "",
         }
+        if f.interrupt {
+            return "static AND_UNUSED interrupt {self.mangle(src, i)}({ps})"
+        }
         if f.export is Some(_) {
             // A library is compiled with everything hidden but these.
             const shown = if src.library { "__attribute__((visibility(\"default\"))) " } else { "" }
@@ -122,7 +125,7 @@ impl Globals {
             self.em_close(src, depth)
         }
         if v is .C(c) {
-            self.em_line("return {c};".as_str())
+            self.em_return_value(src, c.as_str())
         }
         if self.body.unported is Some(_) {
             return None
@@ -132,6 +135,19 @@ impl Globals {
         out.push_str(self.em.out.as_str())
         out.push_str("}}\n\n")
         Some(out)
+    }
+
+    pub fn em_return_value(mut self, src: Sources, c: str) {
+        const i = self.em.fn_index
+        if src.kernel && fn_decl(src, self.fns[i].decl, self.fns[i].member).interrupt {
+            const tmp = self.em_temp()
+            self.em_line("uint16_t {tmp} = {c};".as_str())
+            self.em_line("_asm mov ax, {tmp};".as_str())
+            self.em_line("_asm mov word ptr [bp+22], ax;")
+            self.em_line("return;")
+        } else {
+            self.em_line("return {c};".as_str())
+        }
     }
 
     fn em_start(mut self, src: Sources, i: usize) {
@@ -224,6 +240,7 @@ impl Globals {
     /// The panic site of a check at `span`: a library function's names its
     /// caller as well.
     pub fn em_loc(mut self, src: Sources, span: Span) -> String {
+        if src.kernel { return "0".to_string() }
         const file = self.body.file
         const (line, col) = self.em_line_col(src, file, span.start)
         if self.em.std_fn {

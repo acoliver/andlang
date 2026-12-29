@@ -1,0 +1,17 @@
+// `andlang og` lowers this into formal/theories/OgBoxField.v: `r` borrows a
+// field of a boxed record and the same field is then lent `mut`. Reaching
+// into a box uses the whole box, so the candidate and Rocq's validate10
+// reject at the call; the live-borrow pass accepts it (issue #196).
+struct P { a: i64, b: i64 }
+
+fn bump(mut x: i64) {
+    x += 1
+}
+
+fn main() {
+    const q = P { a: 1, b: 2 }
+    var p = Box.new(take q)
+    ref r = p.a
+    bump(mut p.a)
+    println("{r}")
+}

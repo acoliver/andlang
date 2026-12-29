@@ -1,0 +1,15 @@
+// `andlang og` lowers this into formal/theories/OgViewListAlias.v: a view
+// of `s` is pushed to a list through `t`, `t` is rebound, and `s` is
+// cleared while the list still holds the view. The list keeps its own
+// name for it, so the candidate and Rocq's validate10 reject at the
+// clear; the live-borrow pass accepts it (issue #195).
+fn main() {
+    var s = "a".to_string()
+    var vs = List[str].new()
+    var t = s.as_str()
+    vs.push(t)
+    t = "x"
+    s.clear()
+    println(vs[0])
+    println(t)
+}

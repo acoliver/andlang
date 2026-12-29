@@ -1,0 +1,14 @@
+// `andlang og` lowers this into formal/theories/OgClosureLoop.v: a closure
+// capturing `s` mutably is called in a loop. Each call releases its writer
+// name and takes it back, and the candidate and Rocq's validate10 accept
+// (docs/design/ownership-migration.md).
+fn main() {
+    var s = "abc".to_string()
+    var n = 0
+    const f = () => { s.push_str("d") }
+    while n < 3 {
+        f()
+        n += 1
+    }
+    println("{s}")
+}

@@ -1,0 +1,8 @@
+fn main() {
+    var xs = List[String].new()
+    xs.push("abc".to_string())
+    xs.push("xyz".to_string())
+    ref first = xs[0]
+    println("{first}")
+    xs[1] = "new".to_string()
+}

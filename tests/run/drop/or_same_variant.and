@@ -1,0 +1,75 @@
+// spec: own.drop, pat.bind
+// since: v0.09
+// stdout-file: or_same_variant.out
+// Alternatives of one variant that bind different parts: the part the
+// matched alternative leaves is destroyed with the value.
+struct T { n: i64 }
+impl Drop for T {
+    fn drop(mut self) { println("drop {self.n}") }
+}
+fn t(n: i64) -> T { T { n } }
+enum E { A(i64, T, T), B(T) }
+fn make(k: i64, n: i64) -> E { E.A(k, t(n), t(n + 1)) }
+fn place(take e: E) -> i64 {
+    match e {
+        .A(0, x, _) | .A(_, _, x) | .B(x) => x.n,
+    }
+}
+fn guarded(take e: E, want: bool) -> i64 {
+    match e {
+        .A(0, x, _) | .A(_, _, x) if want => x.n,
+        .A(_, y, _) | .B(y) => 1000 + y.n,
+    }
+}
+fn taken(take e: E) -> i64 {
+    match take e {
+        .A(0, x, _) | .A(_, _, x) | .B(x) => x.n,
+    }
+}
+fn taken_guarded(take e: E, want: bool) -> i64 {
+    match take e {
+        .A(0, x, _) | .A(_, _, x) if want => x.n,
+        .A(_, y, _) | .B(y) => 1000 + y.n,
+    }
+}
+fn temp(k: i64) -> i64 {
+    match make(k, 30) {
+        .A(0, x, _) | .A(_, _, x) | .B(x) => x.n,
+    }
+}
+fn is_temp(k: i64) -> i64 {
+    if make(k, 40) is (.A(0, x, _) | .A(1, _, x)) { x.n } else { -1 }
+}
+fn deferred(k: i64) -> i64 {
+    defer {
+        const n = match make(k, 60) { .A(0, x, _) | .A(_, _, x) | .B(x) => x.n }
+        println("deferred {n}")
+    }
+    if k == 0 {
+        return 1
+    }
+    2
+}
+fn main() {
+    println("{place(make(0, 10))}")
+    println("{place(make(1, 12))}")
+    println("{place(E.B(t(14)))}")
+    println("{guarded(make(0, 20), true)}")
+    println("{guarded(make(1, 22), true)}")
+    println("{guarded(make(1, 24), false)}")
+    println("{temp(0)}")
+    println("{temp(1)}")
+    println("{is_temp(0)}")
+    println("{is_temp(1)}")
+    println("{is_temp(2)}")
+    for k in 0..2 {
+        println("{place(make(k, 50 + 2 * k))}")
+        println("{deferred(k)}")
+    }
+    println("{taken(make(0, 70))}")
+    println("{taken(make(1, 72))}")
+    println("{taken(E.B(t(74)))}")
+    println("{taken_guarded(make(0, 80), true)}")
+    println("{taken_guarded(make(1, 82), true)}")
+    println("{taken_guarded(make(1, 84), false)}")
+}

@@ -5,18 +5,16 @@
 
 mod fixtures;
 
+use fixtures::compiler::self_hosted_command;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::OnceLock;
 
-/// The self-hosted compiler, built once by stage0 with `--release`.
-fn compiler() -> &'static Path {
-    static EXE: OnceLock<PathBuf> = OnceLock::new();
-    EXE.get_or_init(|| fixtures::build_stage1("andlang-stage1-library"))
-}
-
+// `--lib` is a self-hosted compiler feature: the Rust compiler rejects
+// the flag. The build and link cases therefore run on a self-hosted
+// compiler: the shared selection when it is self-hosted, or a stage1
+// compiler built by the Rust binary under `ANDLANG_TEST_COMPILER=rust`.
 fn andlang(args: &[&str]) -> std::process::Output {
-    Command::new(compiler()).args(args).current_dir(fixtures::root()).output().unwrap()
+    self_hosted_command().args(args).output().unwrap()
 }
 
 /// Builds `tests/lib/NAME.and` as `out` and fails with the compiler's

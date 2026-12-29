@@ -1,0 +1,10 @@
+fn main() {
+    var s = "abc".to_string()
+    var v = "initial"
+    v = s.as_str()
+    const alias = v
+    v = "safe"
+    println(alias)
+    println(v)
+    s.clear()
+}

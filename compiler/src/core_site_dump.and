@@ -1,0 +1,93 @@
+// Check-site names are assigned in finalized block order, not the order
+// in which lowering first reached an expression.
+import self.core.{CoreProgram, CoreFn, Site}
+import self.core_sites.{op_check, term_check}
+import self.token.{quoted}
+
+struct Lines {
+    starts: List[usize]
+    continuations: List[usize]
+}
+
+fn index_lines(text: str) -> Lines {
+    var starts = List[usize].new()
+    var continuations = List[usize].new()
+    starts.push(0)
+    for i in 0..text.len() {
+        const b = text.byte_at(i)
+        if b == 10 {
+            starts.push(i + 1)
+        } else if (b & 192) == 128 {
+            continuations.push(i)
+        }
+    }
+    Lines { starts, continuations }
+}
+
+/// Number of entries strictly before `at`.
+fn before(xs: [usize], at: usize) -> usize {
+    var lo: usize = 0
+    var hi = xs.len()
+    while lo < hi {
+        const mid = lo + (hi - lo) / 2
+        if xs[mid] < at { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+fn site_key(p: CoreProgram, f: CoreFn, site: Site, lines: [Lines]) -> String {
+    const rule = site.rule.label()
+    const Some(span) = site.naming_span() else { return rule.to_string() }
+    const id = site.anchor.unwrap_or(f.anchor)
+    ref anchor = p.anchors[id as usize]
+    ref ix = lines[anchor.file as usize]
+    const at = span.start
+    const n = before(ix.starts[..], at + 1) - 1
+    const begin = ix.starts[n]
+    const col = (at - begin) - (before(ix.continuations[..], at) - before(ix.continuations[..], begin)) + 1
+    const delta = n as! i64 - (before(ix.starts[..], anchor.start + 1) - 1) as! i64
+    var key = "{rule} +{delta}:{col}/{span.end - at}"
+    if id != f.anchor { key.push_str(" of {anchor.owner}") }
+    key
+}
+
+struct Row {
+    block: usize
+    offset: usize
+    key: String
+    ordinal: usize
+}
+
+fn add_row(p: CoreProgram, f: CoreFn, site: Site, lines: [Lines], b: usize, k: usize, mut rows: List[Row], mut totals: Map[String, usize]) {
+    const key = site_key(p, f, site, lines)
+    const n: usize = if totals.get(key) is Some(prev) { prev } else { 0 }
+    const _ = totals.insert(key.clone(), n + 1)
+    rows.push(Row { block: b, offset: k, key, ordinal: n })
+}
+
+/// The first pass numbers repeat keys; the second needs the final total
+/// so the first of two repeats is marked and a unique site is not.
+fn dump_fn_sites(p: CoreProgram, i: usize, lines: [Lines], mut out: String) {
+    ref f = p.fns[i]
+    var rows = List[Row].new()
+    var totals = Map[String, usize].new()
+    for (b, blk) in f.blocks.enumerate() {
+        for (k, op) in blk.ops.enumerate() {
+            if op_check(op) is Some(_) { add_row(p, f, blk.sites[k], lines, b, k, mut rows, mut totals) }
+        }
+        const k = blk.ops.len()
+        if term_check(blk.term) is Some(_) { add_row(p, f, blk.sites[k], lines, b, k, mut rows, mut totals) }
+    }
+    for row in rows {
+        const repeat = totals.get(row.key).unwrap() > 1
+        const suffix = if repeat { " #{row.ordinal}" } else { String.new() }
+        const name = "{f.owner} {row.key}{suffix}"
+        out.push_str("  site {i}:{row.block}:{row.offset} {quoted(name.as_str())}\n")
+    }
+}
+
+pub fn dump_check_sites(p: CoreProgram, mut out: String) {
+    var lines = List[Lines].new()
+    for file in p.files { lines.push(index_lines(file.text.as_str())) }
+    for i in 0..p.fns.len() { dump_fn_sites(p, i, lines[..], mut out) }
+}

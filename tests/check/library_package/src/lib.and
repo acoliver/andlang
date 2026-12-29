@@ -1,0 +1,14 @@
+// spec: pkg.manifest, mod.file
+// since: v0.09
+// no-other-diagnostics
+// A library package (`src/lib.and`, no `src/main.and`) is checked on its
+// own: it has no `main` and needs none. Its root module imports another
+// of its modules and a dependency, as a program's does.
+import self.shout.{loud}
+import words.{count}
+
+pub fn summary(text: str) -> String {
+    "{loud(text)}: {count(text)}"
+}
+
+fn private_helper(n: usize) -> usize { n + 1 }

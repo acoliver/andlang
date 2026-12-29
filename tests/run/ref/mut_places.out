@@ -1,0 +1,10 @@
+bolt+ 108 nut+ 14 122
+15 4
+1011 7 103 2 2
+4 16 true
+drop old
+renamed new
+outer 3
+drop inner!
+end
+drop new

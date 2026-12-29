@@ -1,0 +1,8 @@
+fn main() {
+    var s = "abc".to_string()
+    const g = (x: String) => {
+        s = "longer".to_string()
+        x.len()
+    }
+    println("{g(s)}") // conflict
+}

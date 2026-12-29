@@ -1,0 +1,19 @@
+// `andlang og` lowers this into formal/theories/OgFormatValue.v: format
+// strings as values, stored to a local, passed to a `take` parameter after
+// a `mut` receiver, and lent to a borrowed parameter; each reads its parts
+// just before the node. The candidate and Rocq's validate10 accept it.
+fn shout(s: String) -> i64 {
+    println(s)
+    s.len() as! i64
+}
+
+fn main() {
+    var name = "ann".to_string()
+    const k = 3
+    const msg = "{name} has {k} letters"
+    var out = List[String].new()
+    out.push("{msg}!")
+    const n = shout("{k + 1} {name}")
+    name = "bo".to_string()
+    println("{n} {out.len()} {msg} {name}")
+}

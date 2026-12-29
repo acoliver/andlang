@@ -1,0 +1,18 @@
+// spec: ffi.fnptr, expr.call
+// since: v0.07
+// stdout: 42 18 24\n
+// A C ABI is not a foreign implementation. All targets have Andlang
+// bodies; forwarding a pointer must preserve the target and argument order.
+extern "C" fn answer() -> i32 { 42 }
+extern "C" fn difference(a: i32, b: i32) -> i32 { a - b }
+extern "C" fn sum(a: i32, b: i32) -> i32 { a + b }
+
+fn apply(f: extern "C" fn(i32, i32) -> i32, a: i32, b: i32) -> i32 { f(a, b) }
+
+fn main() {
+    const get: extern "C" fn() -> i32 = answer
+    var callback: extern "C" fn(i32, i32) -> i32 = difference
+    const first = apply(callback, 21, 3)
+    callback = sum
+    println("{get()} {first} {apply(callback, 21, 3)}")
+}

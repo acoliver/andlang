@@ -1,0 +1,33 @@
+// spec: own.move, own.move.explicit, own.param, expr.method
+// since: v0.09
+// expect-error: E0505 at 18:15
+// expect-error: E0505 at 22:15
+// expect-error: E0505 at 26:15
+// expect-error: E0505 at 32:15
+// no-other-diagnostics
+struct Boxed[T] { value: T }
+struct Holder { item: Boxed[i32] }
+
+impl[T] Boxed[T] {
+    fn finish(take self) -> T { self.value }
+}
+
+fn main() {
+    const h = Holder { item: Boxed { value: 7 } }
+    const _ = h.item.finish()
+    const _ = h.item
+
+    var b = Boxed { value: 5 }
+    const _ = b.finish()
+    b.value = 6
+
+    const v = Some(Boxed { value: 2 })
+    const _ = v.expect("missing {1 + 2}")
+    const _ = v
+
+    var r = Boxed { value: 1 }
+    const _ = r.finish()
+    r = Boxed { value: 9 }
+    const _ = take r
+    const _ = r
+}

@@ -1,4 +1,10 @@
 //! Filesystem contracts for the manifest-only package dependency graph.
+//! The manifest-only cases below use the Rust package library directly.
+//! The `--package-dir` CLI cases run on the shared test compiler; they
+//! were pinned to Rust because the self-hosted compiler rejected the
+//! flag, and it accepts it now.
+
+mod fixtures;
 
 use stage0::cfg::Config;
 use stage0::package::{DependencyError, DependencyGraph, ModuleGraph};
@@ -208,4 +214,106 @@ fn a_same_package_module_cycle_is_legal() {
     assert_eq!(modules.get(modules.entry()).unwrap().1.imports[0].target, peer);
     assert_eq!(&modules.get(&peer).unwrap().1.imports[0].target, modules.entry());
     assert!(modules.bind_imports().unwrap().diagnostics().values().all(|d| !d.has_errors()));
+}
+
+const GENERATED: &str = "tables = { provider = \"generate\", path = \"gen/tables\" }";
+
+fn generated_app() -> Fixture {
+    let f = Fixture::new();
+    f.write(
+        "app/andlang.toml",
+        format!("[package]\nname = \"app\"\nversion = \"1.0.0\"\nedition = \"2027\"\n[dependencies]\n{GENERATED}\n"),
+    );
+    f.write("app/src/main.and", "fn main() {}\n");
+    f
+}
+
+fn stage0(f: &Fixture, args: &[&str]) -> std::process::Output {
+    fixtures::compiler::selected_at(&f.0).args(args).output().unwrap()
+}
+
+fn rejects(f: &Fixture, args: &[&str], status: i32, message: &str) {
+    let output = stage0(f, args);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(status), "{args:?}: {stderr}");
+    assert!(stderr.contains(message), "{args:?}: {stderr}");
+}
+
+/// The Rust compiler only: for the two `--package-dir` rejections
+/// whose status differs on the self-hosted compiler (a file target
+/// reports a diagnostic, not a usage error, and a missing library
+/// entry file is reported as `src/lib.and` only by Rust).
+fn rejects_rust(f: &Fixture, args: &[&str], status: i32, message: &str) {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_andlang"))
+        .current_dir(&f.0)
+        .args(args)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(status), "{args:?}: {stderr}");
+    assert!(stderr.contains(message), "{args:?}: {stderr}");
+}
+
+#[test]
+fn generated_output_is_relative_to_invocation_and_may_contain_equals() {
+    let f = generated_app();
+    f.package("out=ready", "generated_tables", &[]);
+    f.write("out=ready/src/lib.and", "pub fn value() -> i32 { 23 }\n");
+    f.write("app/src/main.and", "import tables\nfn main() { assert_eq(tables.value(), 23) }\n");
+    let out = stage0(&f, &["check", "--package-dir", "tables=out=ready", "app"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+}
+
+#[test]
+fn package_dir_requires_a_mapping_value_and_a_supported_package_command() {
+    let f = generated_app();
+    for args in [
+        &["check", "app", "--package-dir"][..],
+        &["check", "app", "--package-dir", "tables"],
+        &["check", "app", "--package-dir", "tables="],
+        &["check", "app", "--package-dir", "=out"],
+    ] {
+        rejects(&f, args, 2, "`--package-dir` needs `ALIAS=DIR`");
+    }
+    rejects(&f, &["run", "app", "--package-dir", "tables=out"], 2, "only to check, emit-c and test");
+    // The self-hosted compiler reports a file target as E0203, not a
+    // usage error, so this rejection stays on Rust.
+    rejects_rust(&f, &["check", "app/src/main.and", "--package-dir", "tables=out"], 2, "package directory");
+}
+
+#[test]
+fn mapped_output_must_be_a_leaf_even_when_not_imported() {
+    let f = generated_app();
+    f.write("out/src/lib.and", "pub fn value() -> i32 { 23 }\n");
+    for dep in [
+        "nested = { path = \"missing\" }",
+        "nested = { provider = \"cargo\", path = \"missing\" }",
+        GENERATED,
+    ] {
+        f.write(
+            "out/andlang.toml",
+            format!(
+                "[package]\nname = \"out\"\nversion = \"1.0.0\"\nedition = \"2027\"\n[dependencies]\n{dep}\n"
+            ),
+        );
+        rejects(&f, &["check", "app", "--package-dir", "tables=out"], 1, "must be a leaf package");
+    }
+}
+
+#[test]
+fn mapped_output_requires_a_library_and_its_entry_file() {
+    let f = generated_app();
+    for (dir, kind) in [("bin", "bin"), ("missing-lib", "lib")] {
+        f.write(
+            Path::new(dir).join("andlang.toml"),
+            format!(
+                "[package]\nname = \"out\"\nversion = \"1.0.0\"\nedition = \"2027\"\nkind = [\"{kind}\"]\n"
+            ),
+        );
+    }
+    f.write("bin/src/lib.and", "pub fn value() -> i32 { 23 }\n");
+    rejects(&f, &["check", "app", "--package-dir", "tables=bin"], 1, "must be a library package");
+    // The self-hosted compiler reports a missing entry file
+    // differently, so this rejection stays on Rust.
+    rejects_rust(&f, &["check", "app", "--package-dir", "tables=missing-lib"], 1, "src/lib.and");
 }

@@ -1,0 +1,21 @@
+// `andlang og` lowers this into formal/theories/OgForMutFieldBad.v: the body
+// of a `for` over the list field of a `mut` parameter replaces the whole
+// parameter, which contains the list. stage0, the self-hosted compiler,
+// the candidate and Rocq's validate10 reject it.
+struct Bag { items: List[i64], seen: List[i64], count: i64 }
+
+fn reset(mut b: Bag) -> i64 {
+    var t = 0
+    for x in b.items {
+        t += x
+        b = Bag { items: List[i64].new(), seen: List[i64].new(), count: 0 }
+    }
+    t
+}
+
+fn main() {
+    var items = List[i64].new()
+    items.push(3)
+    var b = Bag { items, seen: List[i64].new(), count: 0 }
+    println("{reset(mut b)}")
+}

@@ -1,0 +1,24 @@
+// spec: contract.check, expr.index
+// since: v0.08
+// exit: 101
+// stdout: 4\n
+// stderr: panic: index out of bounds: the len is 2 but the index is 2\n  at ensures_panics.and:10:5\n
+// A panic while a clause is evaluated is that panic, reported where it
+// happened: here in a function the `ensures` calls, which indexes past
+// the end. It is not reported as a failed postcondition.
+pure fn at(xs: [i64], i: usize) -> i64 {
+    xs[i]
+}
+
+fn first(xs: [i64], check: usize) -> i64
+    ensures result == xs[0] && at(xs, check) >= 0
+{
+    xs[0]
+}
+
+fn main() {
+    const xs: [i64; 2] = [4, 5]
+    println("{first(xs[..], 1)}")
+    println("{first(xs[..], 2)}")
+    println("not reached")
+}

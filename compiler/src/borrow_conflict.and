@@ -8,6 +8,15 @@ import self.ir.{Place, Expr, CallArg, copy_place}
 import self.globals.{Globals, Sources}
 import self.borrow_types.{LiveUse}
 import self.borrow_ir.{place_indices}
+import self.diag.{BorrowNote, borrow_extra}
+
+/// Where `capture` was made, if it is a capture of `owner`.
+fn capture_of(capture: (u32, Span)?, owner: u32) -> Span? {
+    match capture {
+        Some((local, span)) if local == owner => Some(span),
+        _ => None,
+    }
+}
 
 /// A live borrow of a changed place: its owner, the use, and how the
 /// diagnostic names it.
@@ -70,18 +79,27 @@ impl Globals {
                 if !in_chain && self.bw.alias_places[id as usize] is Some(ap) {
                     return Some(self.place_overlaps(ap, target))
                 }
-                for bp in self.bw.binding_places[id as usize] {
-                    if self.place_overlaps(bp, target) {
-                        return Some(true)
+                for view in self.bw.reaching {
+                    if view.local == id {
+                        return Some(self.any_overlaps(view.places[..], target))
                     }
                 }
-                Some(false)
+                Some(self.any_overlaps(self.bw.binding_places[id as usize][..], target))
             },
             .Argument(s, c, _, _) | .FormattedView(s, c, _, _) | .AggregateMember(s, c, _, _) if c == owner => self.captured_overlaps(s, target),
             .StringSlice(s, c, _, _) | .IndexedSlice(s, c, _, _) | .ArraySubview(s, c, _, _) if c == owner => self.captured_overlaps(s, target),
             .CleanupResult(s, c, _) if c == owner => self.captured_overlaps(s, target),
             _ => None,
         }
+    }
+
+    fn any_overlaps(self, places: [Place], target: Place) -> bool {
+        for p in places {
+            if self.place_overlaps(p, target) {
+                return true
+            }
+        }
+        false
     }
 
     fn captured_overlaps(self, slot: usize, target: Place) -> bool? {
@@ -97,7 +115,74 @@ impl Globals {
             "read" => "cannot use `{owner}` while {c.view} borrows it exclusively",
             _ => "`{owner}` is passed as `mut` while {c.view} still borrows it",
         }
-        self.bw_error(code, span, take msg)
+        const help = match what {
+            "move" => "use the view for the last time before moving its owner",
+            "assign" => "use the view for the last time before assigning to its owner",
+            "read" if c.use_ is .Local(id) && self.bw_local_ty(id) is .Fn(_) => "finish using the closure before borrowing its capture",
+            "read" => "use the `mut ref` binding for the last time before using its place",
+            _ => "use the view for the last time before the mutable call",
+        }
+        const note = self.conflict_note(c, what)
+        self.bw_error_extra(code, span, take msg, help, borrow_extra(take note))
+    }
+
+    /// What is known of conflict `c` (stage0's `BorrowConflict` in
+    /// `report_live_conflict`): the binding that holds the borrow, where
+    /// the borrow was made, and where it is used later.
+    fn conflict_note(self, c: Conflict, what: str) -> BorrowNote {
+        var binding: u32? = None
+        var creation: Span? = None
+        var later_use: Span? = None
+        match c.use_ {
+            .Local(id) => {
+                binding = Some(id)
+                creation = capture_of(self.bw.binding_captures[id as usize], c.owner)
+                for u in self.bw.pending_view_uses {
+                    if u.0 == id {
+                        later_use = Some(u.1)
+                    }
+                }
+            },
+            .Argument(_, _, made, later) | .FormattedView(_, _, made, later) | .AggregateMember(_, _, made, later) => {
+                creation = Some(made)
+                later_use = later
+            },
+            .StringSlice(_, _, made, later) | .IndexedSlice(_, _, made, later) | .ArraySubview(_, _, made, later) => {
+                creation = Some(made)
+                later_use = later
+            },
+            .CleanupResult(_, _, made) => { creation = Some(made) },
+            .SplitText(_, later, capture) => {
+                creation = capture_of(capture, c.owner)
+                later_use = later
+            },
+            .Iterator(id) => {
+                var k = self.bw.live_loops.len()
+                while k > 0 && later_use is None {
+                    k -= 1
+                    ref t = self.bw.live_loops[k]
+                    if t.id == id {
+                        later_use = Some(t.span)
+                        creation = if capture_of(t.captures[0], c.owner) is Some(s) { Some(s) } else { capture_of(t.captures[1], c.owner) }
+                    }
+                }
+            },
+        }
+        const operation = match what {
+            "move" | "assign" | "read" => what,
+            _ => "mutable_argument",
+        }
+        ref o = self.body.locals[c.owner as usize]
+        BorrowNote {
+            operation: operation.to_string(),
+            owner: o.name.clone(),
+            live_borrow: c.view.clone(),
+            binding: if binding is Some(id) { Some(self.body.locals[id as usize].name.clone()) } else { None },
+            owner_decl: o.decl,
+            binding_decl: if binding is Some(id) { Some(self.body.locals[id as usize].decl) } else { None },
+            creation,
+            later_use,
+        }
     }
 
     pub fn check_live_expr(mut self, src: Sources, e: Id[Expr], live: [LiveUse]) {
@@ -173,12 +258,20 @@ impl Globals {
             return
         }
         for u in live {
+            if u is .Local(id) && self.bw.exclusive_captures.contains((id, root)) {
+                return self.report_capture_read(id, root, span)
+            }
             if u is .Local(id) && id != root && self.bw_local_kind(id) is .Ref(true) && self.bw.alias_places[id as usize] is Some(ap) && self.place_overlaps(ap, p) {
                 const owner = self.owned_storage_root(src, p).unwrap()
                 const view = "`{self.body.locals[id as usize].name}`"
                 return self.report_live_conflict(Conflict { owner, use_: u, view }, "E0602", span, "read")
             }
         }
+    }
+
+    pub fn report_capture_read(mut self, id: u32, owner: u32, span: Span) {
+        const view = "closure `{self.body.locals[id as usize].name}`"
+        self.report_live_conflict(Conflict { owner, use_: .Local(id), view }, "E0602", span, "read")
     }
 
     pub fn check_live_store(mut self, src: Sources, p: Place, span: Span, live: [LiveUse]) {

@@ -1,0 +1,297 @@
+// Function values in the executable core ([types.fn], [expr.closure];
+// emit_closure.and, emit_misc.and `em_fn_value`). A function value is
+// held as C holds one: a function and an environment. A closure's body
+// is lifted into a function of its own that takes the environment
+// first; the environment is a pointer to each captured local, so the
+// closure reads and changes the local itself, as the compiled one does.
+// A function named as a value has no environment.
+
+import self.ast.{Span, ParamMode}
+import self.types.{Ty, IntTy}
+import self.ir.{Expr, CallArg, LocalKind}
+import self.emit_types.{param_by_pointer}
+import self.body.{Body}
+import self.globals.{Globals, Sources, fn_decl}
+import self.diag.{line_col}
+import self.core.{CoreOp, CoreTerm, CoreFn, Rule, Lit, Prim, Input, Step}
+import self.core_build.{new_builder}
+import self.core_lower.{Lower, Out, Unsupported, Pending}
+import self.core_place.{held, Located, place_in}
+import self.core_mem.{place_type}
+import self.value.{wide, Value}
+
+/// Whether the argument for a borrowed parameter of type `ty` is the
+/// address of its place, by the C emitter's own rule (emit_types.and
+/// `param_by_pointer`): an array, and every borrowed parameter of a
+/// function whose result may borrow from its parameters, so that the
+/// borrow points at the caller's value and not at a copy. A `()` has no
+/// place.
+pub fn borrowed_by_address(mode: ParamMode, ty: Ty, ret_borrows: bool) -> bool {
+    mode is .Borrow && !(ty is .Unit) && param_by_pointer(LocalKind.Param(mode), ty, ret_borrows)
+}
+
+impl Lower {
+    /// A named function with an Andlang body has no environment, even
+    /// with the C ABI. A foreign declaration has no Core body to call.
+    pub fn fn_ref(mut self, g: Globals, src: Sources, span: Span, f: u32) -> Result[Out, Unsupported] {
+        const i = f as usize
+        if g.fn_kind(src, i) == "extern" {
+            const name = g.fn_ir_name(src, i)
+            const symbol = name.as_str()[1..]
+            return Err(self.refuse(span, "the foreign function `{symbol}`, which has no model".as_str()))
+        }
+        const callee = self.callee(i)
+        Ok(Out.Value(self.compute(Prim.FnValue(callee), [][..], span, Rule.Call)))
+    }
+
+    /// A closure's value: its lifted function, and a pointer to each
+    /// captured local that has a value, in order.
+    pub fn closure(mut self, g: Globals, b: Body, span: Span, e: Id[Expr], captures: [(u32, bool)]) -> Result[Out, Unsupported] {
+        var ptrs = List[u32].new()
+        for c in captures {
+            if b.locals[c.0 as usize].ty is .Unit {
+                continue
+            }
+            ptrs.push(self.capture_ptr(c.0, span))
+        }
+        const lifted = self.closure_body(e)
+        var here = List[u32].new()
+        for v in ptrs {
+            here.push(self.fb.here(v, span))
+        }
+        Ok(Out.Value(self.compute(Prim.FnValue(lifted), here[..], span, Rule.Call)))
+    }
+
+    /// A deferred expression can be lowered on several exits. Reuse its
+    /// lifted code, but not the environment built at each creation. The
+    /// expression id is local to one checked function instance.
+    fn closure_body(mut self, e: Id[Expr]) -> u32 {
+        for (k, p) in self.pending.enumerate() {
+            if p is .Closure(i, id) && i == self.cur_fn && id.index() == e.index() {
+                return k as! u32
+            }
+        }
+        self.pending.push(Pending.Closure(self.cur_fn, e))
+        (self.pending.len() - 1) as! u32
+    }
+
+    /// A pointer to local `id`: the address of its slot, or of the place
+    /// it names (a `mut ref` binding, or a local captured by an enclosing
+    /// closure, which is reached through the pointer that closure was
+    /// given).
+    fn capture_ptr(mut self, id: u32, span: Span) -> u32 {
+        var slot = id
+        var steps = List[Step].new()
+        for a in self.aliases {
+            if a.0 == id {
+                slot = a.1.slot
+                for st in a.1.steps {
+                    steps.push(st)
+                }
+            }
+        }
+        self.addr_at(slot, steps[..], span)
+    }
+
+    /// A call of a function value: the value, the arguments left to
+    /// right, then the call (emit_misc.and `em_call_value`).
+    pub fn call_value(mut self, g: Globals, src: Sources, b: Body, ty: Ty, span: Span, c: Id[Expr], args: [CallArg]) -> Result[Out, Unsupported] {
+        const f = match b.exprs.get(c).ty {
+            .Fn(f) => f as usize,
+            _ => return Err(self.refuse(span, "a call of this value")),
+        }
+        for p in g.tables.fn_types[f].params {
+            if !held(g, p.ty) {
+                return Err(self.refuse(span, "a parameter of type `{g.ty_name(src, p.ty)}`".as_str()))
+            }
+        }
+        const fv = match self.operand(g, src, b, c)? {
+            Some(v) => v,
+            None => return Ok(Out.Never),
+        }
+        const ret_ref = g.holds_ref(g.tables.fn_types[f].ret)
+        var by_addr = List[bool].new()
+        for p in g.tables.fn_types[f].params {
+            by_addr.push(borrowed_by_address(p.mode, p.ty, ret_ref))
+        }
+        const inputs = match self.call_arguments(g, src, b, span, args, by_addr[..])? {
+            Some(x) => x,
+            None => return Ok(Out.Never),
+        }
+        const callee = self.fb.here(fv, span)
+        const out = if ty is .Unit || ty is .Never { None } else { Some(self.fb.value()) }
+        self.emit(CoreOp.CallValue(out, callee, inputs), span, Rule.Call)
+        if ty is .Never {
+            self.end(CoreTerm.Unreachable, span, Rule.Call)
+            return Ok(Out.Never)
+        }
+        Ok(if out is Some(v) { Out.Value(v) } else { Out.Unit })
+    }
+
+    /// The arguments of a call, left to right: each a value; a `mut` one,
+    /// and a borrowed one the callee takes by address (`by_addr`, one flag
+    /// per parameter), the address of its place, its indices evaluated in
+    /// turn, as the compiled program passes a pointer. None if one never
+    /// completes.
+    pub fn call_arguments(mut self, g: Globals, src: Sources, b: Body, span: Span, args: [CallArg], by_addr: [bool]) -> Result[List[Input]?, Unsupported] {
+        var vals = List[u32].new()
+        for (k, a) in args.enumerate() {
+            match a {
+                .Borrow(e) if by_addr[k] => match self.borrowed_address(g, src, b, e, span)? {
+                    Some(v) => vals.push(v),
+                    None => return Ok(None),
+                },
+                // A `()` argument is evaluated, and passed as the unit
+                // value: the parameter holds nothing.
+                .Borrow(e) | .Take(e) => match self.expr(g, src, b, e)? {
+                    .Value(v) => vals.push(v),
+                    .Unit => vals.push(self.lit(Lit.Static(Value.Unit), span)),
+                    .Never => return Ok(None),
+                },
+                // A `mut` view is passed as the view: what is written
+                // through it are the elements it points at
+                // (emit_types.and `param_by_pointer`).
+                .Mut(p, _) if place_type(g, b, p) is .Slice(_) => match self.read_place(g, src, b, p, span)? {
+                    .Value(v) => vals.push(v),
+                    _ => return Ok(None),
+                },
+                .Mut(p, at) => match self.mut_ref(g, src, b, p, at)? {
+                    .Value(v) => vals.push(v),
+                    _ => return Ok(None),
+                },
+                .MutView(e, _, _) => match self.operand(g, src, b, e)? {
+                    Some(v) => vals.push(v),
+                    None => return Ok(None),
+                },
+            }
+        }
+        var inputs = List[Input].new()
+        for v in vals {
+            inputs.push(Input.Copy(self.fb.here(v, span)))
+        }
+        Ok(Some(inputs))
+    }
+
+    /// The address a borrowed argument is passed as: of its place, or,
+    /// for any other expression, of a new slot holding its value (the C
+    /// emitter's temporary, emit_expr.and `em_addr_of`). None if it never
+    /// completes.
+    fn borrowed_address(mut self, g: Globals, src: Sources, b: Body, e: Id[Expr], span: Span) -> Result[u32?, Unsupported] {
+        if place_in(b, e) is Some(p) {
+            var found = self.locate(g, src, b, p, span)?
+            return Ok(match take found {
+                Some(at) => Some(self.addr_at(at.slot, at.steps[..], span)),
+                None => None,
+            })
+        }
+        const v = match self.operand(g, src, b, e)? {
+            Some(v) => v,
+            None => return Ok(None),
+        }
+        const slot = self.fb.slot()
+        self.store(slot, v, span, Rule.Call)
+        Ok(Some(self.addr_at(slot, [][..], span)))
+    }
+
+    /// A `mut` parameter, and a borrowed one taken by address
+    /// (`borrowed_by_address`), holds the address of the argument's
+    /// place: the parameter names what that points at. A `mut` view is
+    /// the view itself.
+    pub fn by_address(mut self, b: Body, params: [u32], ret_borrows: bool) {
+        for p in params {
+            ref l = b.locals[p as usize]
+            const lent = match l.kind {
+                .Param(.Mut) => !(l.ty is .Slice(_)),
+                .Param(mode) => borrowed_by_address(mode, l.ty, ret_borrows),
+                _ => false,
+            }
+            if lent {
+                var steps = List[Step].new()
+                steps.push(Step.Deref)
+                self.aliases.push((p, Located { slot: p, steps, ty: l.ty }))
+            }
+        }
+    }
+
+    /// Name a lifted body from the lexical expression, not the order of
+    /// pending functions. For a closure inside an inherited clause the
+    /// position belongs to the trait declaration, not the checking impl.
+    pub fn closure_owner(self, g: Globals, src: Sources, b: Body, e: Id[Expr], origin: usize) -> String {
+        const i = self.cur_fn
+        ref info = g.fns[origin]
+        const base = fn_decl(src, info.decl, info.member).sig_span.start
+        const span = b.exprs.get(e).span
+        const text = src.texts[info.decl.file as usize].as_str()
+        const (line, col) = line_col(text, span.start)
+        const (start, _) = line_col(text, base)
+        const owner = g.site_fn_name(src, i)
+        const pos = "+{line - start}:{col}/{span.end - span.start}"
+        if origin == i { "{owner}.closure{pos}" } else { "{owner}.closure{pos} of {g.clause_owner(src, origin)}" }
+    }
+
+    /// A closure's body as a function: the environment, then the
+    /// parameters; each captured local is reached through its pointer.
+    pub fn lifted(mut self, g: Globals, src: Sources, b: Body, e: Id[Expr]) -> Result[CoreFn, Unsupported] {
+        ref x = b.exprs.get(e)
+        const span = x.span
+        const (params, body, captures) = match x.kind {
+            .Closure(ps, body, caps, _, _) => (ps[..], body, caps[..]),
+            _ => panic("a lifted closure of another kind"),
+        }
+        const ret = match x.ty {
+            .Fn(f) => g.tables.fn_types[f as usize].ret,
+            _ => Ty.Error,
+        }
+        if !(held(g, ret) || ret is .Never) {
+            return Err(self.refuse(span, "a closure returning `{g.ty_name(src, ret)}`".as_str()))
+        }
+        self.fb = new_builder(self.file(src, b.file))
+        self.frames.clear()
+        self.aliases.clear()
+        self.fb.slots = b.locals.len() as! u32
+        const env = self.fb.slot()
+        var slots = List[u32].new()
+        slots.push(env)
+        for p in params {
+            slots.push(p)
+        }
+        var k: u32 = 0
+        for c in captures {
+            const t = b.locals[c.0 as usize].ty
+            if t is .Unit {
+                continue
+            }
+            var steps = List[Step].new()
+            steps.push(Step.Field(k))
+            steps.push(Step.Deref)
+            self.aliases.push((c.0, Located { slot: env, steps, ty: t }))
+            k += 1
+        }
+        self.by_address(b, params, g.holds_ref(ret))
+        self.lifted_body(g, src, b, params, body)?
+        const blocks = self.fb.take_blocks()
+        Ok(CoreFn { source: self.cur_fn as! u32, owner: self.anchor_owner(), anchor: self.fn_anchor, name: "{g.fn_ir_name(src, self.cur_fn)}.closure", params: slots, env: true, slots: self.fb.slots, values: self.fb.values, blocks, entry: 0, library: false, predicate: None, observed_ensures: None })
+    }
+
+    /// The body of a lifted closure: a scope owning its `take`
+    /// parameters, and the body's value with its temporaries.
+    fn lifted_body(mut self, g: Globals, src: Sources, b: Body, params: [u32], body: Id[Expr]) -> Result[(), Unsupported] {
+        const end = Span { start: 0, end: 0 }
+        const depth = self.push_scope()
+        for p in params {
+            self.scope_add(g, b, p)
+        }
+        const out = self.block_tail(g, src, b, body)?
+        if out is .Never || !self.close(g, src, b, depth, end)? {
+            return Ok(())
+        }
+        match out {
+            .Value(v) => {
+                const r = self.fb.here(v, end)
+                self.end(CoreTerm.Ret(Some(r)), end, Rule.Jump)
+            },
+            _ => self.end(CoreTerm.Ret(None), end, Rule.Jump),
+        }
+        Ok(())
+    }
+}

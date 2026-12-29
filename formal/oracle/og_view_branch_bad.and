@@ -1,0 +1,23 @@
+// `andlang og` lowers this into formal/theories/OgViewBranchBad.v: a
+// `match` returns a view of `it.name`, which a defer clears as the
+// function returns. Every compiler rejects it (E0601), and so do the
+// candidate and Rocq's validate10.
+copy enum P { A, B }
+
+struct Item {
+    name: String,
+    kind: P,
+}
+
+fn shown(mut it: Item) -> str {
+    defer { it.name.clear() }
+    match it.kind {
+        .A => it.name.as_str(),
+        .B => "other",
+    }
+}
+
+fn main() {
+    var it = Item { name: "box".to_string(), kind: P.A }
+    println("{shown(mut it)}")
+}

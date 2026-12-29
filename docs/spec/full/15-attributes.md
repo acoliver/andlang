@@ -66,3 +66,12 @@ builds.
 
 Other packages must include a wildcard arm when matching the enum and cannot
 construct the struct with a literal.
+
+### Performance requirements (proposal only, #135)
+
+The [proposed guarantees](../../design/goose.md) for allocation, bounds
+checks and panic behavior use the existing attribute grammar. No name
+is added to the accepted table by this proposal. Unknown attributes
+still produce E0920. A future request would require evidence for its
+scope. It could never disable a check, change overflow behavior or
+justify an optimizer assumption. [attr.unchecked] keeps its own meaning.

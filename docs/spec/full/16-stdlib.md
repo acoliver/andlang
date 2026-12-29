@@ -1,8 +1,17 @@
 # 16. Standard library surface
 
 This chapter lists the standard library items the language depends on and
-the minimum API each must provide. Full API documentation is generated from
-the library source.
+the minimum API each must provide. The [core profile](../core/stdlib.md)
+describes the bootstrap subset.
+
+**Release requirement (D031).** Before 1.0, every shipped standard
+library implementation must have machine-checked proofs of its safety
+and specified behavior. This includes private code, generic operations
+and safe interfaces backed by `unsafe` code. The
+[standard library proof plan](../../roadmap/formal-plan.md#standard-library-proofs-before-10)
+defines coverage, independent requirements and the release check.
+This chapter describes the required API. It makes no claim that the
+library has been proved yet.
 
 ## 16.1 Prelude [std.prelude] [core]
 
@@ -29,8 +38,8 @@ otherwise, and flushed at normal exit.
 | `std.io` | `Reader`, `Writer`, `stdin`, `stdout`, `stderr`, buffered I/O, `io.Error` | core |
 | `std.fs` | `read_file`, `read_to_string`, `write_file`, `copy_file`, `rename`, `exists`, `open`, `create`, `metadata`, `read_dir`, `create_dir_all`, `remove_file`, `remove_dir` | core |
 | `std.path` | `Path`, `PathBuf`, `join`, `extension`, `parent` | core |
-| `std.env` | `args`, `var`, `current_dir`, `target_os`, `target_arch`, `target_family` (the target as `@cfg` names it), `available_parallelism` | core |
-| `std.process` | `exit`, `id`, `Command` (args, `stderr_to`, spawn, status, output), `Child` (wait) | core |
+| `std.env` | `args`, `get`, `current_dir`, `target_os`, `target_arch`, `target_family` (the target as `@cfg` names it), `available_parallelism` | core |
+| `std.process` | `exit`, `id`, `Command` (args, `stderr_to`, `cwd`, `env`, spawn, status, output), `Child` (wait) | core |
 | `std.mem` | `size_of`, `align_of`, `swap`, `replace`, `take`, `forget` | core |
 | `std.ptr` | raw pointer helpers | core |
 | `std.arena` | `Arena[T]`, `Id[T]` | core |
@@ -75,3 +84,23 @@ every other character as itself.
 - `Map` and `Set` iterate in insertion order, so program output does not
   depend on hashing. (This costs some memory; `HashMapUnordered` is [full].)
 - The self-hosted compiler relies on this for reproducible output.
+
+## 16.5 Slice operations (proposed) [std.array_ops] [full]
+
+Proposed library surface for [types.slice] under
+[the array plan](../../design/array-pipelines.md). All views borrow the
+input. Operations are sequential and allocate no element buffers.
+
+| Operation | Required behavior |
+|---|---|
+| `split_at(m)` | Return two shared views in order. Panic if m exceeds len. |
+| `chunks(w)`, `windows(w)` | Shared chunks advance by w with a short final chunk allowed. Shared windows advance by one and have exactly w elements. Zero width panics on construction. Empty input yields no views for positive w. |
+| `with_split_mut(mut xs, m, visit)` | Return false for m greater than len, without calling visit. Otherwise call once with both parts under [own.partition], including empty parts, then return true. |
+| `with_chunks_mut(mut xs, w, visit)` | Zero width panics before any visit. Otherwise visit each chunk in order with an exclusive view that expires before the next visit. |
+| `zip(other)` | Like Rust, stop at the shorter slice. Each pair is in source order. |
+| `zip_eq(other)` | Compare lengths before yielding or invoking user code. Panic on mismatch. |
+| `try_zip_eq(other)` | Return None on mismatch, otherwise Some of the same scoped iterator as zip_eq. Empty equal inputs succeed. |
+
+Pairs borrow from both sources. Sized zip checks use the two slice
+descriptors, never a size hint or a preliminary traversal. Construction
+does not invoke element callbacks. Checks obey [contract.array_ops].

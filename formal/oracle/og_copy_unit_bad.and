@@ -1,0 +1,17 @@
+// `andlang og` lowers this into formal/theories/OgCopyUnitBad.v: `m`, of an
+// empty copy struct, is copied into a `take` argument while the closure
+// `change` still holds it `mut`. The copy lends the whole place, so the
+// candidate and Rocq's validate10 reject it.
+copy struct Marker {}
+
+fn keep(take m: Marker) -> i64 {
+    1
+}
+
+fn main() {
+    var m = Marker {}
+    var change = () => { m = Marker {} }
+    const w = keep(m)
+    change()
+    println("{w}")
+}

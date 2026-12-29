@@ -1,0 +1,260 @@
+// A slice `xs[lo..hi]` (of a list, array, `String` or text) lent to a
+// call with bounds that are computed, in the ownership graph lowering
+// (og_lower). As a literal-bounded slice is (og_views.lent_place), the
+// slice lends its whole base: the graph has no place for part of it.
+// Each computed bound is computed into an integer temporary before the
+// call, under the earlier arguments' loans as any computed lend is
+// (og_lower.call). A bound may only read: shared lends of places and
+// operators. Whether the source takes the base's loan before or after
+// the bounds then does not matter, since a read conflicts with neither.
+// An index inside a bound or the base is not evaluated here: as for any
+// place, the access (og_types.access, og_frozen.faccess) refuses one
+// that is not inert, so `reads_only` alone is not the safety argument.
+// The slice's flag is inclusivity (`..=`): only half-open ones are taken.
+//
+// Likewise `*c(args)`, the view a call returns, lent to a call, as in
+// `walk(b.pats.get(id))`. The view derives from the call's borrowed
+// arguments ([own.ref.return]), so each that is a place is lent shared
+// through the outer call: the first as the argument, the rest held as
+// child loans. Each other argument is a scalar computed by reads only,
+// into a fresh temporary first as the call would compute it; a view of
+// that temporary has no other alias to conflict with. The outer call is
+// then of a stand-in whose parameter there has the shape of that first
+// place (og_adapt), as for a list element lent as its list, and its
+// result must not borrow: the other origins are held only through it.
+// The inner call does not run in the graph, so it must be one the graph
+// would run: a function of the graph, which is checked to return a view
+// of a borrowed parameter (`ReturnView`), or a trusted library function
+// (og_trust), resolved with the arguments' modes (og_adapt.matched) and
+// returning a shared `ref T`.
+import self.ir.{Expr, CallArg}
+import self.types.{Ty}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.core_place.{place_in}
+import self.og_graph.{Tree, Argument}
+import self.og_lower.{Fn, Pre, expr, lend, library_ok}
+import self.og_adapt.{matched}
+import self.og_types.{param_shape}
+import self.og_views.{fresh, str_lend, lent_place}
+import self.og_facts.{clone_access}
+
+/// Whether `e`, lent to a call, is a view of places this module lends:
+/// a `computed_slice` or a `call_view`.
+pub fn place_view(g: Globals, src: Sources, f: Fn, b: Body, e: Id[Expr]) -> bool {
+    computed_slice(b, e) || call_view(g, src, f, b, e) is Some(_)
+}
+
+/// The lend of a `place_view` passed to `outer`. A call's view is not
+/// lent to a call whose result may borrow: the view's other origins are
+/// held only through the call.
+pub fn view_lend(g: Globals, src: Sources, mut f: Fn, b: Body, outer: u32, e: Id[Expr]) -> Result[Argument, String] {
+    if computed_slice(b, e) {
+        return slice_lend(g, src, mut f, b, e)
+    }
+    if g.is_scoped_in(src, g.sigs[outer as usize].ret) {
+        return Err("a call's view lent to a call whose result borrows".to_string())
+    }
+    // The call does not run, but its signature must have shapes.
+    const inner = call_view(g, src, f, b, e).unwrap()
+    for p in g.sigs[inner as usize].params {
+        const _ = param_shape(g, src, p.mode, p.ty)?
+    }
+    ref x = b.exprs.get(e)
+    const c = match x.kind {
+        .Deref(c) => c,
+        _ => return Err("a view lent".to_string()),
+    }
+    var first = List[Argument].new()
+    ref cx = b.exprs.get(c)
+    if cx.kind is .Call(_, args) {
+        for a in args {
+            match a {
+                .Borrow(y) if lent_place(b, y) is Some(_) => {
+                    const arg = place_lend(g, src, mut f, b, y)?
+                    if first.is_empty() {
+                        first.push(take arg)
+                    } else if arg is .Lend(acc) {
+                        f.pre.push(Pre.Hold(clone_access(acc)))
+                    } else {
+                        return Err("a view's argument that is not lent".to_string())
+                    }
+                },
+                .Borrow(y) | .Take(y) => {
+                    const value = expr(g, src, mut f, b, y, true)?
+                    const slot = fresh(mut f, Tree.Int(()))
+                    f.pre.push(Pre.Compute(slot, value))
+                },
+                _ => return Err("a view's argument lent `mut`".to_string()),
+            }
+        }
+    }
+    if first.is_empty() {
+        return Err("a view of no borrowed argument".to_string())
+    }
+    Ok(first.remove(0))
+}
+
+/// The type of the place a `call_view` `e` is lent as, its call's first
+/// borrowed place argument; None for any other argument.
+pub fn view_base(g: Globals, src: Sources, f: Fn, b: Body, e: Id[Expr]) -> Ty? {
+    if call_view(g, src, f, b, e) is None {
+        return None
+    }
+    ref x = b.exprs.get(e)
+    if x.kind is .Deref(c) {
+        ref cx = b.exprs.get(c)
+        if cx.kind is .Call(_, args) {
+            for a in args {
+                if a is .Borrow(y) {
+                    if lent_place(b, y) is Some(_) {
+                        ref yx = b.exprs.get(y)
+                        return Some(yx.ty)
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// The function of `*c(args)`, a call `c` of a function of the graph or
+/// a trusted library function whose resolved signature returns a shared
+/// `ref T` and takes the arguments in their modes (og_adapt.matched),
+/// whose borrowed arguments are places or scalars and whose other
+/// arguments are scalars, each computed by reads only.
+fn call_view(g: Globals, src: Sources, f: Fn, b: Body, e: Id[Expr]) -> u32? {
+    ref x = b.exprs.get(e)
+    const c = match x.kind {
+        .Deref(c) => c,
+        _ => return None,
+    }
+    ref cx = b.exprs.get(c)
+    if !(cx.ty is .Ref(_)) {
+        return None
+    }
+    match cx.kind {
+        .Call(callee, args) => {
+            const shared = match g.sigs[callee as usize].ret {
+                .Ref(r) => !g.tables.refs[r as usize].1,
+                _ => false,
+            }
+            const known = f.index[callee as usize] is Some(_) || library_ok(f, callee)
+            if !shared || !known || matched(g, callee, args[..]) is Err(_) {
+                return None
+            }
+            var lent = false
+            for a in args {
+                match a {
+                    .Borrow(y) if lent_place(b, y) is Some(_) => {
+                        lent = true
+                    },
+                    // A scalar computed into a temporary of its own.
+                    .Borrow(y) | .Take(y) => {
+                        ref yx = b.exprs.get(y)
+                        if !(yx.ty is .Int(_) || yx.ty is .Bool) || !reads_only(b, y) {
+                            return None
+                        }
+                    },
+                    _ => return None,
+                }
+            }
+            if lent { Some(callee) } else { None }
+        },
+        _ => None,
+    }
+}
+
+/// A place `y` lent: a `str` one as text is (og_views.str_lend).
+fn place_lend(g: Globals, src: Sources, mut f: Fn, b: Body, y: Id[Expr]) -> Result[Argument, String] {
+    ref yx = b.exprs.get(y)
+    if yx.ty is .Str {
+        return str_lend(g, src, mut f, b, y)
+    }
+    lend(g, src, mut f, b, lent_place(b, y).unwrap())
+}
+
+/// Whether `e` is a shared slice of a place with a bound that is computed
+/// and only reads.
+fn computed_slice(b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Slice(base, lo, hi, false) => {
+            var computed = false
+            for bound in [lo, hi] {
+                if bound is Some(k) {
+                    ref kx = b.exprs.get(k)
+                    if !(kx.kind is .Int(_)) {
+                        if !reads_only(b, k) {
+                            return false
+                        }
+                        computed = true
+                    }
+                }
+            }
+            computed && place_in(b, base) is Some(_)
+        },
+        _ => false,
+    }
+}
+
+/// Whether evaluating `e` only reads: literals, places, operators and
+/// conversions, and calls whose arguments are all lent shared.
+fn reads_only(b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Int(_) | .Bool(_) | .Local(_) => true,
+        .Field(_, _) | .Index(_, _) => place_in(b, e) is Some(_),
+        .Unary(op, y) => !(op is .Deref) && reads_only(b, y),
+        .Binary(_, l, r) => reads_only(b, l) && reads_only(b, r),
+        .Convert(_, y) => reads_only(b, y),
+        .Call(_, args) | .Intrinsic(_, args) => shared_args(b, args[..]),
+        .StrCall(_, xs) => {
+            for y in xs {
+                if !reads_only(b, y) {
+                    return false
+                }
+            }
+            true
+        },
+        _ => false,
+    }
+}
+
+fn shared_args(b: Body, args: [CallArg]) -> bool {
+    for a in args {
+        match a {
+            .Borrow(y) => if !reads_only(b, y) {
+                return false
+            },
+            _ => return false,
+        }
+    }
+    true
+}
+
+/// The lend of `computed_slice` `e`: each computed bound into a fresh
+/// integer temporary before the node, then the base lent whole.
+fn slice_lend(g: Globals, src: Sources, mut f: Fn, b: Body, e: Id[Expr]) -> Result[Argument, String] {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Slice(base, lo, hi, _) => {
+            for bound in [lo, hi] {
+                if bound is Some(k) {
+                    ref kx = b.exprs.get(k)
+                    if !(kx.kind is .Int(_)) {
+                        const value = expr(g, src, mut f, b, k, true)?
+                        const slot = fresh(mut f, Tree.Int(()))
+                        f.pre.push(Pre.Compute(slot, value))
+                    }
+                }
+            }
+            ref bx = b.exprs.get(base)
+            if bx.ty is .Str {
+                return str_lend(g, src, mut f, b, base)
+            }
+            lend(g, src, mut f, b, place_in(b, base).unwrap())
+        },
+        _ => Err("a slice lent".to_string()),
+    }
+}

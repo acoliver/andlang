@@ -1,0 +1,46 @@
+// `andlang og` lowers this into formal/theories/OgCallView.v: the view a
+// call returns, `pick(pool, i + 1)`, lent to `tag_of`. The view derives
+// from `pick`'s borrowed argument, so `pool` is lent shared through the
+// call of a stand-in whose parameter has `Pool`'s shape, after `i + 1`
+// is computed. stage0, the self-hosted compiler, the candidate and
+// Rocq's validate10 accept it.
+struct Node {
+    tag: i64,
+    name: String,
+}
+
+struct Pool {
+    head: Node,
+    nodes: List[Node],
+    extra: List[i64],
+}
+
+fn tag_of(n: Node) -> i64 {
+    n.tag + n.name.len() as! i64
+}
+
+fn pick(p: Pool, i: usize) -> ref Node {
+    p.head
+}
+
+fn sum(p: Pool) -> i64 {
+    var t = 0
+    var i: usize = 0
+    while i < p.nodes.len() {
+        const k = p.nodes[i].tag
+        t += k
+        i += 1
+    }
+    t
+}
+
+fn main() {
+    var nodes = List[Node].new()
+    nodes.push(Node { tag: 1, name: "ab".to_string() })
+    nodes.push(Node { tag: 2, name: "c".to_string() })
+    const head = Node { tag: 7, name: "h".to_string() }
+    const pool = Pool { head, nodes, extra: List[i64].new() }
+    const i: usize = 1
+    const a = tag_of(pick(pool, i + 1))
+    println("{a} {sum(pool)}")
+}

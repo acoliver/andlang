@@ -1,0 +1,19 @@
+// `andlang og` lowers this into formal/theories/OgWhileLogicBad.v: the
+// condition reads `v`, a view of `xs[0]`, and the body pushes to `xs`
+// before the next iteration reads `v` again. stage0, the self-hosted
+// compiler (E0601), the candidate and Rocq's validate10 reject it.
+fn grow(k: usize) -> usize {
+    var xs = List[String].new()
+    xs.push("ab".to_string())
+    const v = xs[0].as_str()
+    var i: usize = 0
+    while i < k && v.len() > i {
+        xs.push("c".to_string())
+        i += 1
+    }
+    i
+}
+
+fn main() {
+    println("{grow(3)}")
+}

@@ -1,0 +1,10 @@
+// `andlang og` lowers this into formal/theories/OgCopySelf.v: `r = r` reads
+// `r` before it is assigned. The candidate and Rocq's validate10 reject
+// the read.
+copy struct Pt { x: i64, y: i64 }
+
+fn main() {
+    var r: Pt
+    r = r
+    println("{r.x}")
+}

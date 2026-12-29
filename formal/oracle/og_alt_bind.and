@@ -1,0 +1,42 @@
+// `andlang og` lowers this into formal/theories/OgAltBind.v: match arms
+// whose alternatives bind a part that is not a copy at different places
+// (`.Mut(p, _) | .View(_, p)`), as the last arm and as an earlier one,
+// with `p` passed to a function. Each alternative is lowered as an arm of
+// its own. stage0, the self-hosted compiler, the candidate and Rocq's
+// validate10 accept it.
+struct Place { root: i64, path: List[i64] }
+
+enum Arg { Mut(Place, bool), View(bool, Place), Take(i64) }
+
+fn depth(p: Place) -> usize {
+    p.path.len()
+}
+
+fn arg_depth(a: Arg) -> usize {
+    match a {
+        .Mut(p, _) | .View(_, p) => depth(p) + (p.root as! usize),
+        .Take(_) => 0,
+    }
+}
+
+fn own_depth() -> usize {
+    var path = List[i64].new()
+    path.push(1)
+    var a = Arg.View(true, Place { root: 2, path })
+    var n: usize = 0
+    match a {
+        .Take(_) => {},
+        .Mut(p, _) | .View(_, p) => {
+            n += depth(p)
+        },
+    }
+    a = Arg.Take(1)
+    n
+}
+
+fn main() {
+    var path = List[i64].new()
+    path.push(1)
+    const a = Arg.Mut(Place { root: 2, path }, true)
+    println("{arg_depth(a)} {own_depth()}")
+}

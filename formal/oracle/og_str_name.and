@@ -1,0 +1,13 @@
+// `andlang og` lowers this into formal/theories/OgStrName.v: the name `v`
+// views `x`, which is cleared while `v` is still used by a later call.
+// The candidate and Rocq's validate10 reject the clear.
+fn shout(s: str) -> usize {
+    s.len()
+}
+
+fn main() {
+    var x = "abc".to_string()
+    const v = x.as_str()
+    x.clear()
+    println("{shout(v)}")
+}

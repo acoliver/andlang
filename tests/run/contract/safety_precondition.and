@@ -1,0 +1,17 @@
+// spec: contract.safety, contract.check
+// since: v0.09
+// exit: 101
+// stdout: 4\n
+// stderr: panic: precondition failed: n > 0\n  in halve, called at safety_precondition.and:16:24\n
+// A `requires(safety)` clause is checked at every contract level but
+// `none`, including the `--release` default.
+unsafe fn halve(n: i32) -> i32
+    requires(safety) n > 0
+{
+    n / 2
+}
+
+fn main() {
+    println("{unsafe { halve(8) }}")
+    println("{unsafe { halve(-2) }}")
+}

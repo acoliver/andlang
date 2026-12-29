@@ -1,0 +1,41 @@
+// `andlang og` lowers this into formal/theories/OgElementRead.v: copies
+// of list elements of a struct type and `is` tests of a field of an
+// element, which read the list the element stands for, and a copy of an
+// element of a shared parameter list, read from its own slot. stage0,
+// the self-hosted compiler, the candidate and Rocq's validate10 accept
+// it.
+copy struct Key { a: i64, b: i64 }
+struct Field { name: String, default: i64? }
+struct Def { name: String, fields: List[Field] }
+
+fn reversed(xs: [Key]) -> List[Key] {
+    var out = List[Key].new()
+    var k = xs.len()
+    while k > 0 {
+        k -= 1
+        out.push(xs[k])
+    }
+    out
+}
+
+fn has(ds: List[Def], sid: usize, i: usize) -> bool {
+    ds[sid].fields[i].default is Some(_)
+}
+
+fn main() {
+    var v = List[Key].new()
+    v.push(Key { a: 1, b: 2 })
+    v.push(Key { a: 3, b: 4 })
+    const i: usize = 0
+    const k = v[i]
+    v.push(k)
+    const r = reversed(v[..])
+    const z = r[0].a
+    var fs = List[Field].new()
+    fs.push(Field { name: "a".to_string(), default: Some(1) })
+    var ds = List[Def].new()
+    ds.push(Def { name: "d".to_string(), fields: fs })
+    const h = has(ds, 0, 0)
+    const d = ds[i].fields[i].default is Some(_)
+    println("{z} {h} {d}")
+}

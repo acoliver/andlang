@@ -1,0 +1,15 @@
+// `andlang og` lowers this into formal/theories/OgStrResult.v: a function
+// returning `str` returns a view of a parameter, and the caller protects
+// every borrowed argument while it prints the result. The candidate and
+// Rocq's validate10 accept it.
+fn first(s: str, t: str) -> str {
+    s
+}
+
+fn main() {
+    var x = "abc".to_string()
+    var y = "de".to_string()
+    println("{first(x.as_str(), y.as_str())}")
+    y.clear()
+    println("{y}")
+}

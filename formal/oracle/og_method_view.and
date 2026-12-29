@@ -1,0 +1,17 @@
+// `andlang og` lowers this into formal/theories/OgMethodView.v: a method
+// returns a borrow of a parameter other than `self` (E0613 in the source).
+// A method's view may only come from `self`, so the candidate and Rocq's
+// validate10 reject the return.
+struct Pair { a: i64, b: i64 }
+
+impl Pair {
+    fn wrong(self, other: Pair) -> ref i64 {
+        other.b
+    }
+}
+
+fn main() {
+    const p = Pair { a: 1, b: 2 }
+    const q = Pair { a: 3, b: 4 }
+    println("{p.wrong(q)}")
+}

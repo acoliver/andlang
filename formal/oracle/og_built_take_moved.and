@@ -1,0 +1,12 @@
+// `andlang og` lowers this into formal/theories/OgBuiltTakeMoved.v: the
+// built value moves `name` while `w` views it. The candidate and Rocq's
+// validate10 reject the move.
+enum Tok { Ident(String, i64), End }
+
+fn main() {
+    var name = "ab".to_string()
+    const w = name.as_str()
+    var out = List[Tok].new()
+    out.push(Tok.Ident(take name, 1))
+    println(w)
+}

@@ -1,0 +1,9 @@
+/// A level that is never negative.
+pub struct Tank { pub level: i64 }
+    invariant level >= 0
+
+impl Tank {
+    pub fn drain(mut self, n: i64) {
+        self.level -= n
+    }
+}

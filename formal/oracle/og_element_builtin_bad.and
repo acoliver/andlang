@@ -1,0 +1,25 @@
+// `andlang og` lowers this into formal/theories/OgElementBuiltinBad.v: an
+// element of `xs` replaced while `for` iterates over `xs`, which the spec
+// rejects ("Modifying a collection while iterating over it is rejected").
+// The candidate and Rocq's validate10 reject it; stage0 and the
+// self-hosted compiler accept it, and `andlang run` prints 0 (#217).
+enum Value {
+    Unit,
+    Text(String),
+}
+
+fn main() {
+    var xs = List[Value].new()
+    xs.push(Value.Text("a".to_string()))
+    var n = 0
+    for x in xs {
+        const old = std.mem.replace(mut xs[0], Value.Unit)
+        if x is .Text(_) {
+            n += 1
+        }
+        if old is .Unit {
+            n += 2
+        }
+    }
+    println("{n}")
+}

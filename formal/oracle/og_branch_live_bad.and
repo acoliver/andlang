@@ -1,0 +1,38 @@
+// `andlang og` lowers this into formal/theories/OgBranchLiveBad.v: the arm's
+// binding `c` views `q`, is read in the block computing `n`, and again by
+// the later part `seen`; the block replaces `q` in between. The block must
+// keep `c` live for the later part, so the replacement is caught. stage0
+// accepts it (#217); the self-hosted compiler (E0603), the candidate and
+// Rocq's validate10 reject it.
+enum Out { Text(String), Empty }
+
+struct Count { n: i64, seen: bool }
+
+fn render(n: i64) -> Out {
+    if n > 0 {
+        var t = "v".to_string()
+        t.push_str("1")
+        return Out.Text(t)
+    }
+    Out.Empty
+}
+
+fn count(k: i64) -> Count {
+    var q = render(k)
+    match q {
+        .Text(c) => Count {
+            n: {
+                const m = c.len() as! i64
+                q = Out.Empty
+                m
+            },
+            seen: c.is_empty(),
+        },
+        .Empty => Count { n: 0, seen: false },
+    }
+}
+
+fn main() {
+    const c = count(1)
+    println("{c.n} {c.seen}")
+}

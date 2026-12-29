@@ -20,6 +20,7 @@ pub(crate) fn check(
     sources: &SourceMap,
     names: [&str; 2],
     depth: ir::Depth,
+    no_main: bool,
 ) -> (Option<ir::Program>, Diagnostics) {
     let [package, file_name] = names;
     let mut g = Globals::new(sources, modules, derived.map(|(id, _)| id), prelude);
@@ -62,11 +63,16 @@ pub(crate) fn check(
     g.set_view(0);
     g.register_invariants();
     g.check_assoc_bounds();
+    g.check_supertraits();
     g.check_derives();
     for i in 0..g.fns.len() {
         g.compute_sig(i);
     }
-    let main = g.find_main();
+    g.check_impl_sigs();
+    // A library package checked on its own has no entry point and needs
+    // none. Function 0 stands in for it; nothing reads it, since `check`
+    // emits nothing.
+    let main = if no_main { Some(0) } else { g.find_main() };
     g.eval_items();
     let fns = match depth {
         ir::Depth::Types => unreachable!("returned above"),
@@ -558,6 +564,7 @@ impl<'a> Globals<'a> {
             ret,
             locals: Vec::new(),
             body,
+            receiver_moves: std::mem::take(&mut c.receiver_moves),
             loops: 0,
             borrows_first,
             export: f.export.as_ref().map(|e| e.name.clone()),
@@ -567,7 +574,6 @@ impl<'a> Globals<'a> {
                 .chain(&plan.inherited)
                 .any(|c| c.kind != ast::ContractKind::Ensures),
             inline: f.inline,
-            interrupt: f.interrupt,
         };
         c.finish(&mut func);
         self.pop_env(mark);
@@ -609,6 +615,7 @@ impl<'a> Globals<'a> {
             ret: self.sigs[i].ret,
             locals,
             body: ir::Block { stmts: Vec::new(), tail: None, ty: Ty::Unit },
+            receiver_moves: Vec::new(),
             loops: 0,
             borrows_first: matches!(self.fn_lang(template), Some(Lang::OptionExpect | Lang::ResultExpect)),
             export: f.export.as_ref().map(|e| e.name.clone()),
@@ -618,7 +625,6 @@ impl<'a> Globals<'a> {
                 .chain(&plan.inherited)
                 .any(|c| c.kind != ast::ContractKind::Ensures),
             inline: f.inline,
-            interrupt: f.interrupt,
         }
     }
 
@@ -739,12 +745,7 @@ impl<'a> Globals<'a> {
                 let ConstState::Done(ty, v) = &self.static_state[i] else {
                     unreachable!("static not evaluated")
                 };
-                ir::StaticDef {
-                    name: self.statics[i].name.name.clone(),
-                    ty: *ty,
-                    value: v.clone(),
-                    mut_: self.statics[i].mut_,
-                }
+                ir::StaticDef { name: self.statics[i].name.name.clone(), ty: *ty, value: v.clone() }
             })
             .collect()
     }
@@ -845,11 +846,11 @@ fn template_stub(f: &ast::FnDecl, module: ModuleId) -> ir::Function {
         ret: Ty::Unit,
         locals: Vec::new(),
         body: ir::Block { stmts: Vec::new(), tail: None, ty: Ty::Unit },
+        receiver_moves: Vec::new(),
         loops: 0,
         borrows_first: false,
         export: None,
         preconditions: false,
         inline: None,
-        interrupt: false,
     }
 }

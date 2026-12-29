@@ -1,0 +1,24 @@
+// `andlang og` lowers this into formal/theories/OgRefLaterBad.v: `twice`
+// is declared before `it`'s loan of `s`, and `s.head` is written while
+// `it` is still to be read. stage0 and the self-hosted compiler accept
+// it (#217); the candidate and Rocq's validate10 reject the write.
+struct Item { kind: i64, name: String }
+
+struct Store { head: Item, count: i64 }
+
+fn item(s: Store, k: usize) -> ref Item {
+    s.head
+}
+
+fn bump(mut s: Store) -> i64 {
+    const z: usize = 0
+    const it = item(s, z)
+    const twice = it.kind * 2
+    s.head.kind = twice
+    it.kind + twice
+}
+
+fn main() {
+    var s = Store { head: Item { kind: 5, name: "hd".to_string() }, count: 0 }
+    println("{bump(mut s)}")
+}

@@ -1,0 +1,15 @@
+// `andlang og` lowers this into formal/theories/OgTempIsBad.v: the tested
+// call lends `xs` `mut` and pops it while `v` still views its first
+// element. stage0, the self-hosted compiler (E0601), the candidate and
+// Rocq's validate10 reject it.
+fn take_last(mut xs: List[String]) -> String? {
+    xs.pop()
+}
+
+fn main() {
+    var xs = List[String].new()
+    xs.push("ab".to_string())
+    const v = xs[0].as_str()
+    const gone = take_last(mut xs) is Some(_)
+    println("{gone} {v}")
+}

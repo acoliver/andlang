@@ -274,8 +274,8 @@ def main():
     args.work.mkdir(parents=True)
     repo = KIT.parent.parent
     env = dict(os.environ, CARGO_TERM_COLOR="never", ANDLANG=str(args.andlang))
-    env.setdefault("ANDLANG_STD_DIR", str(repo / "stage0/std"))
-    env.setdefault("ANDLANG_RUNTIME_DIR", str(repo / "stage0/runtime"))
+    env.setdefault("ANDLANG_STD_DIR", str(repo / "std"))
+    env.setdefault("ANDLANG_RUNTIME_DIR", str(repo / "runtime"))
     for name in ("CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR", "CARGO_INCREMENTAL", "RUSTC_WRAPPER", "RUSTFLAGS"):
         env.pop(name, None)
     if args.jobs:

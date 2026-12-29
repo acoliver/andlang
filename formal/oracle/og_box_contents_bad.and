@@ -1,0 +1,21 @@
+// `andlang og` lowers this into formal/theories/OgBoxContentsBad.v: a
+// box's contents lent through `get()` in a `for` over a list of boxes,
+// which the loop then clears. stage0, the self-hosted compiler, the
+// candidate and Rocq's validate10 reject it.
+struct Item { tag: i64, text: String }
+
+fn weight(x: Item) -> i64 {
+    x.tag
+}
+
+fn main() {
+    var xs = List[Box[Item]].new()
+    const bx = Box.new(Item { tag: 1, text: "ab".to_string() })
+    xs.push(take bx)
+    var n = 0
+    for x in xs {
+        n += weight(x.get())
+        xs.clear()
+    }
+    println("{n}")
+}

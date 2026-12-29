@@ -1,0 +1,14 @@
+// `andlang og` lowers this into formal/theories/OgElementStoreBad.v: an
+// element of `xs` is replaced while `n` views its text. The
+// self-hosted compiler, the candidate and Rocq's validate10 reject it;
+// stage0 accepts it (#217).
+struct Value { tag: i64, text: String }
+
+fn main() {
+    var xs = List[Value].new()
+    xs.push(Value { tag: 1, text: "a".to_string() })
+    const n = xs[0].text.as_str()
+    const nv = Value { tag: 2, text: "b".to_string() }
+    xs[0] = nv
+    println(n)
+}

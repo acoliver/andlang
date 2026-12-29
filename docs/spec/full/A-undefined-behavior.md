@@ -16,6 +16,7 @@ sanitizers.
 | [ub.free] | Freeing memory with the wrong allocator, or twice |
 | [ub.ffi] | Calling a foreign function with the wrong signature or ABI, or a foreign function unwinding into Andlang code |
 | [ub.static] | Data races on `static mut` |
+| [ub.immutable] | Writing through a raw pointer to an immutable `static` ([items.static]) |
 | [ub.transmute] | `transmute` between types of different sizes, or producing an invalid value |
 | [ub.target] | Executing code compiled with `@target_feature` on a CPU that lacks the feature |
 | [ub.asm] | Inline assembly that violates its declared operands, clobbers or options |

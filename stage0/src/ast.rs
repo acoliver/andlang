@@ -220,10 +220,6 @@ pub struct StaticDecl {
     pub name: Ident,
     pub ty: TypeExpr,
     pub value: Expr,
-    /// `static mut`: the global is mutable ([items.static]). The kernel's
-    /// drive tables, current-drive index and FAT pointer are written as the
-    /// system runs, so they are not compile-time constants.
-    pub mut_: bool,
 }
 
 /// Patterns ([gram.pat], [pat.forms]).
@@ -413,9 +409,6 @@ pub struct FnDecl {
     /// Defined with the C calling convention: `extern "C" fn f() { ... }`
     /// ([ffi.extern]). Its value is an `extern "C" fn` pointer.
     pub c_abi: bool,
-    /// `@interrupt`: an 8086 interrupt handler with the target's interrupt
-    /// calling convention and an `iret` epilogue ([unsafe.x86]).
-    pub interrupt: bool,
     /// The C symbol from `@export("name")`, for a `c_abi` function.
     pub export: Option<Ident>,
     pub safe: bool,
@@ -745,11 +738,6 @@ pub enum ExprKind {
     /// `@unchecked { ... }`: integer arithmetic in the block wraps
     /// ([attr.unchecked]).
     Unchecked(Block),
-    /// An inline-assembly escape (`asm "..."`), a statement that emits the
-    /// template's instructions verbatim on the target ([hw.asm]). Only
-    /// allowed inside an `unsafe` block: it bypasses the type system's
-    /// account of what the surrounding code does.
-    Asm(String),
 }
 
 #[derive(Debug, Clone)]

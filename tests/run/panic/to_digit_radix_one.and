@@ -1,0 +1,11 @@
+// spec: types.char, err.panic
+// since: v0.09
+// exit: 101
+// stdout: before\n
+// stderr: panic: to_digit: radix must be between 2 and 36\n  at to_digit_radix_one.and:9:15\n
+fn main() {
+    println("before")
+    const c = '0'
+    const d = c.to_digit(1)
+    println("{d.is_some()}")
+}

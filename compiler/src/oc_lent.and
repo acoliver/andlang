@@ -1,0 +1,352 @@
+// Copies of a part of a parameter lent shared (gate 3 batch 34). Nothing
+// writes such a part while the function runs, so a `const` copy binding
+// of it and the part hold the same value for the binding's whole life: a
+// call borrowing the binding borrows the part itself, not a temporary
+// copy, and a view the call returns of that argument is a view of the
+// caller's parameter, which the caller may return or name.
+//
+// The binding has the part's value, not its address. That is enough for
+// the only view that may escape here, a `str` (param_part): a copy value
+// holds no text but static text. A `ref` a call returns of the binding
+// is of the binding's own storage, so no rule may let one escape as the
+// part (both checkers accept that today, #217).
+
+import self.body.{Body}
+import self.ir.{Expr, CallArg, Place}
+import self.types.{Ty}
+import self.core_place.{place_in}
+import self.core_fn.{borrowed_by_address}
+import self.globals.{Globals, Sources}
+import self.og_graph.{Access, Field, Descriptor, Mode, Passing, Tree}
+import self.og_types.{shape, signature}
+import self.og_views_ok.{selectorb, origin_indices, paths_of}
+import self.og_facts.{clone_access, clone_path, get_fields_ty}
+import self.oc_mir.{Rv, Dest, Op, held_of}
+import self.oc_build.{Cx, add}
+import self.oc_view.{shared_grant, names}
+import self.oc_args.{Pend, viewed, pure, static_text, literal_arg}
+
+/// Records `const` copy binding `u` of `part` when `part` is a part of a
+/// parameter passed shared, reached through that parameter's grant.
+pub fn note_copy(g: Globals, b: Body, mut cx: Cx, u: usize, part: Access) {
+    if part is .Via(n, _) {
+        if held_of(n) is None && shared_grant(g, b, cx, n) {
+            cx.copies.push((u, clone_access(part)))
+        }
+    }
+}
+
+/// The part of a parameter that the copy binding `e` names stands for
+/// (note_copy), lent shared in its place.
+pub fn lent_copy(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr], mut ps: List[(Passing, Tree[()])]) -> Result[Pend?, String] {
+    ref x = b.exprs.get(e)
+    if x.kind is .Local(u) {
+        for c in cx.copies {
+            if c.0 == u as usize {
+                ps.push((Passing.ByBorrow, shape(g, src, x.ty)?))
+                return Ok(Some(Pend.Lend(clone_access(c.1), Mode.Shared)))
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// The part of a parameter this function may return that the `str`
+/// view call `e`, built as `rv`, returns: the callee's one origin was
+/// lent a part of a parameter passed shared, under which this function's
+/// result can select exactly one part, so the view is within it.
+pub fn param_part(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr], rv: Rv) -> Result[(usize, List[Field])?, String] {
+    ref x = b.exprs.get(e)
+    const f = match x.kind {
+        .Call(f, _) => f as usize,
+        _ => return Ok(None),
+    }
+    if !(x.ty is .Str) || cx.index[f] is None {
+        return Ok(None)
+    }
+    const d = signature(g, src, f)?
+    const ns = match d.returns {
+        .View(.Shared, _, o) => origin_indices(d.params[..], o),
+        _ => return Ok(None),
+    }
+    const k = if ns.len() == 1 { ns[0] } else { return Ok(None) }
+    const (n, fs) = match lent_at(rv, k) {
+        Some(.Via(n, fs)) => (n, clone_path(fs)),
+        _ => return Ok(None),
+    }
+    if held_of(n) is Some(_) || !shared_grant(g, b, cx, n) {
+        return Ok(None)
+    }
+    const own = signature(g, src, cx.i)?
+    match only_inside(own, n, fs[..]) {
+        Some(path) => Ok(Some((n, path))),
+        None => Ok(None),
+    }
+}
+
+/// The place argument `k` of call `rv` lends at the call, if it does.
+fn lent_at(rv: Rv, k: usize) -> Access? {
+    if rv is .Call(_, args) {
+        if k >= args.len() {
+            return None
+        }
+        if args[k] is .Lend(a) {
+            return Some(clone_access(a))
+        }
+    }
+    None
+}
+
+/// The one part under part `fs` of parameter `n` that a view `d`
+/// returns may select, if exactly one may.
+pub fn only_inside(d: Descriptor, n: usize, fs: [Field]) -> List[Field]? {
+    if d.returns is .View(m, t, o) {
+        if n >= d.params.len() {
+            return None
+        }
+        const sub = get_fields_ty(d.params[n].1, fs)?
+        var found = List[List[Field]].new()
+        for q in paths_of(sub) {
+            var path = List[Field].new()
+            for f in fs {
+                path.push(f)
+            }
+            for f in q {
+                path.push(f)
+            }
+            if selectorb(d.params[..], m, t, o, n, path[..]) {
+                found.push(take path)
+            }
+        }
+        if found.len() == 1 {
+            return found.pop()
+        }
+    }
+    None
+}
+
+/// Holds the view `rv` returns for no longer than its call: what it
+/// views is the part param_part found, which outlives it.
+pub fn ended_view(mut cx: Cx, take rv: Rv) -> Result[(), String] {
+    const h = cx.holds
+    cx.holds += 1
+    add(mut cx, Op.Assign(Dest.View(h), rv))?
+    if cx.live { add(mut cx, Op.Release(h)) } else { Ok(()) }
+}
+
+/// Whether argument `a`, the `k`th of a call of `f`, is a copy-type place
+/// the call receives by address, by the compiler's own rule
+/// (core_fn.borrowed_by_address: every borrowed parameter of a function
+/// whose result may borrow). The call reads the place itself: a later
+/// argument that moves or frees its owner would leave the call reading
+/// freed storage, which both checkers allow (#217). An array or a
+/// non-copy place is lent in place already (oc_args.lent_place), and a
+/// view (`str`, a slice, a `ref`, a pointer or a function) through what
+/// it views, by the lowering's view rules.
+pub fn by_address(g: Globals, src: Sources, b: Body, f: usize, k: usize, a: CallArg) -> bool {
+    const y = match a {
+        .Borrow(e) => viewed(b, e),
+        _ => return false,
+    }
+    ref x = b.exprs.get(y)
+    if place_in(b, y) is None || !g.ir_is_copy(src, x.ty) || x.ty is .Array(_) {
+        return false
+    }
+    if x.ty is .Str || x.ty is .Slice(_) || x.ty is .Ref(_) || x.ty is .Ptr(_) || x.ty is .Fn(_) || shape(g, src, x.ty) is Err(_) {
+        return false
+    }
+    ref p = g.sigs[f].params[k]
+    borrowed_by_address(p.mode, p.ty, g.holds_ref(g.sigs[f].ret))
+}
+
+/// Whether the result of that call, of type `result`, may view such an
+/// argument after the call. A `ref T` points at a `T`: storage of a type
+/// with no `T` in it, a `usize` index lent beside a list, is never what
+/// it views, and neither is an argument that is no origin of the result.
+/// Any other borrowing result is assumed to view it. Such an argument is
+/// lent where it is, and the result borrows from it. One the result
+/// cannot view is still copied, so the result does not depend on it
+/// (`exposed` refuses the calls where that is not enough).
+pub fn viewable(g: Globals, src: Sources, b: Body, f: usize, k: usize, a: CallArg, result: Ty) -> bool {
+    if !by_address(g, src, b, f, k, a) {
+        return false
+    }
+    const target = match result {
+        .Ref(r) => g.tables.refs[r as usize].0,
+        _ => return true,
+    }
+    const ty = match a {
+        .Borrow(e) => b.exprs.get(viewed(b, e)).ty,
+        _ => return false,
+    }
+    if !may_hold(g, ty, target, 0) {
+        return false
+    }
+    match signature(g, src, f) {
+        Ok(d) => match d.returns {
+            .View(_, _, o) => origin_indices(d.params[..], o).contains(k),
+            _ => true,
+        },
+        Err(_) => true,
+    }
+}
+
+/// Whether the call of `f` reads through its address (`by_address`) a
+/// copy place that its result cannot view (`viewable`), so that the
+/// argument is a copy and nothing keeps the place borrowed, while another
+/// argument may move, free or change that place before the call reads
+/// it. Such a call is refused: holding the place until the call ends
+/// needs a returned view bound over open argument holds (not yet).
+pub fn exposed(g: Globals, src: Sources, b: Body, cx: Cx, f: usize, result: Ty, args: [CallArg]) -> bool {
+    for k in 0..args.len() {
+        if args[k] is .Borrow(e) {
+            if by_address(g, src, b, f, k, args[k]) && !viewable(g, src, b, f, k, args[k], result) && !settled(g, src, b, cx, e) {
+                const q = place_in(b, viewed(b, e)).unwrap()
+                for j in 0..args.len() {
+                    if j != k && !harmless(g, src, b, cx, args[j], j < k, q) {
+                        return true
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Whether nothing can move, free or change copy place `e` while this
+/// function runs: a part of a parameter lent shared; a field path of a
+/// binding that stands for such a part (a loop variable over a slice
+/// parameter); or a field path of a `const` copy-type local with storage
+/// of its own, which owns nothing, is never moved from and is never
+/// written. A binding that stands for a part of a local (a loop variable
+/// over a local list) is not: it points into that local's storage. A
+/// `var` local is not either: a later argument may lend it `mut`, and the
+/// call then reads what that argument wrote (#217).
+fn settled(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr]) -> bool {
+    const p = place_in(b, viewed(b, e)).unwrap()
+    const u = match p.root {
+        .Local(u) => u as usize,
+        _ => return false,
+    }
+    if shared_grant(g, b, cx, u) {
+        return true
+    }
+    for r in p.path {
+        if !(r is .Field(_)) {
+            return false
+        }
+    }
+    if cx.aliases[u] is Some(alias) {
+        if alias.0 is .Via(n, _) {
+            return held_of(n) is None && shared_grant(g, b, cx, n)
+        }
+        return false
+    }
+    ref l = b.locals[u]
+    l.kind is .Const && !(l.ty is .Ref(_) || l.ty is .Ptr(_)) && g.ir_is_copy(src, l.ty)
+}
+
+/// Whether argument `a` of a call gives neither its evaluation nor the
+/// callee a way to move, free or change copy place `q`, another argument
+/// of the call: one evaluated `earlier` than `q` and passed shared or as
+/// a copy; a later one that only reads (a literal, pure arithmetic, a
+/// named view, a place whose indices are pure); or a place lent `mut`
+/// that is `apart` from `q`.
+fn harmless(g: Globals, src: Sources, b: Body, cx: Cx, a: CallArg, earlier: bool, q: Place) -> bool {
+    match a {
+        .Borrow(e) => earlier || static_text(b, e) || literal_arg(b, e) || pure(g, src, b, e) || names(b, e) is Some(_) || reads_place(g, src, b, e),
+        .Take(e) => g.ir_is_copy(src, b.exprs.get(e).ty) && (earlier || literal_arg(b, e) || pure(g, src, b, e) || reads_place(g, src, b, e)),
+        .Mut(p, _) => apart(g, src, b, cx, p, q),
+        .MutView(_, _, _) => false,
+    }
+}
+
+/// Whether places `p` and `q` lie in different locals, each with storage
+/// of its own, and no index of `p` is computed by anything but pure
+/// arithmetic: exclusive access to `p` then reaches no part of `q`.
+fn apart(g: Globals, src: Sources, b: Body, cx: Cx, p: Place, q: Place) -> bool {
+    const u = match p.root {
+        .Local(u) => u as usize,
+        _ => return false,
+    }
+    const w = match q.root {
+        .Local(w) => w as usize,
+        _ => return false,
+    }
+    if u == w || !own_storage(b, cx, u) || !own_storage(b, cx, w) {
+        return false
+    }
+    for r in p.path {
+        if r is .Index(x, _) {
+            if !pure(g, src, b, x) {
+                return false
+            }
+        }
+    }
+    true
+}
+
+/// Whether local `u` is no binding into another place: not a `ref`, a
+/// pointer, or an alias (a pattern binding, a loop variable).
+fn own_storage(b: Body, cx: Cx, u: usize) -> bool {
+    ref l = b.locals[u]
+    cx.aliases[u] is None && !(l.kind is .Ref(_)) && !(l.ty is .Ref(_) || l.ty is .Ptr(_))
+}
+
+/// Whether evaluating `e` only reads a place: no index of it is computed
+/// by anything but pure arithmetic.
+fn reads_place(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> bool {
+    const p = match place_in(b, viewed(b, e)) {
+        Some(p) => p,
+        None => return false,
+    }
+    for r in p.path {
+        if r is .Index(x, _) {
+            if !pure(g, src, b, x) {
+                return false
+            }
+        }
+    }
+    true
+}
+
+/// Whether a value of type `t` may contain a `target`: `t` is one, or a
+/// struct, tuple, enum or array with a part that may. A scalar or other
+/// plain data of another type cannot; anything else (a view, a pointer, a
+/// box, a generic) is assumed to.
+pub fn may_hold(g: Globals, t: Ty, target: Ty, depth: usize) -> bool {
+    if t == target || depth > 8 {
+        return true
+    }
+    match t {
+        .Int(_) | .Float(_) | .Bool | .Char | .Unit | .Never => false,
+        .Struct(s) => {
+            for f in g.structs[s as usize].fields {
+                if may_hold(g, f.ty, target, depth + 1) {
+                    return true
+                }
+            }
+            false
+        },
+        .Tuple(id) => {
+            for e in g.tables.tuples[id as usize] {
+                if may_hold(g, e, target, depth + 1) {
+                    return true
+                }
+            }
+            false
+        },
+        .Enum(e) => {
+            for v in g.enums[e as usize].variants {
+                for f in v.fields {
+                    if may_hold(g, f.ty, target, depth + 1) {
+                        return true
+                    }
+                }
+            }
+            false
+        },
+        .Array(a) => may_hold(g, g.tables.arrays[a as usize].0, target, depth + 1),
+        _ => true,
+    }
+}

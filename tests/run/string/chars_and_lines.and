@@ -1,0 +1,35 @@
+// spec: types.char, types.string, expr.loop, expr.interp
+// since: v0.09
+// stdout: h é ! 3\n0h 1é 3!\n[one] [two] [] [three\x0d]\n[last]\nless true\n
+// The characters of a `str` with their byte offsets, its lines (a
+// `\r` is dropped only before a `\n`), and `char` comparison and text.
+fn main() {
+    const word = "hé!"
+    var shown = String.new()
+    var count = 0
+    for c in word.chars() {
+        shown.push_str("{c} ")
+        count += 1
+    }
+    println("{shown}{count}")
+    var at = String.new()
+    for (i, c) in word.char_indices() {
+        if i > 0 {
+            at.push_str(" ")
+        }
+        at.push_str("{i}{c}")
+    }
+    println(at)
+    var ls = String.new()
+    for l in "one\ntwo\r\n\nthree\r".lines() {
+        ls.push_str("[{l}] ")
+    }
+    println(ls.as_str()[0..ls.len() - 1])
+    for l in "last\n".lines() {
+        println("[{l}]")
+    }
+    const a = 'a'
+    if a < 'b' {
+        println("less {a == 'a'}")
+    }
+}

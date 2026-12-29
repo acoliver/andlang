@@ -150,9 +150,7 @@ impl Globals {
             Some(x) => x,
             None => {
                 if !display {
-                    const msg = "`{self.show_ty(src, self.ty_of(v))}` does not implement `Display`, so it cannot be formatted with `{{}}`"
-                    const code = if t is .Param(_) { "E0702" } else { "E0703" }
-                    self.error(code, self.body.file, span, take msg)
+                    self.not_displayed(src, v, t is .Param(_), span)
                     return None
                 }
                 return Some(FmtPart.Value(v))
@@ -161,7 +159,7 @@ impl Globals {
         const sp = match parse_spec(text) {
             Some(x) => x,
             None => {
-                self.error("E0203", self.body.file, span, "invalid format specification `{text}`")
+                self.error_help("E0203", self.body.file, span, "invalid format specification `{text}`", "the form is `[[fill]align][sign][#][0][width][.precision][type]`, for example `\{x:>8.2\}`")
                 return None
             },
         }
@@ -184,6 +182,17 @@ impl Globals {
             return Some(FmtPart.Debug(v))
         }
         Some(FmtPart.Spec(v, sp))
+    }
+
+    /// E0702 for a type parameter without the `Display` bound, E0703 for
+    /// another type that `{}` cannot format.
+    fn not_displayed(mut self, src: Sources, v: Id[Expr], param: bool, span: Span) {
+        const msg = "`{self.show_ty(src, self.ty_of(v))}` does not implement `Display`, so it cannot be formatted with `{{}}`"
+        if param {
+            self.error_help("E0702", self.body.file, span, take msg, "add the bound: `[T: Display]`")
+        } else {
+            self.error_help("E0703", self.body.file, span, take msg, "implement `Display` for the type, or format its fields, for example `\{p.x\}`")
+        }
     }
 
     /// The `fmt` method of `Display` or `Debug` that formats `t`, if `t`

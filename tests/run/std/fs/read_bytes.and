@@ -1,0 +1,33 @@
+// spec: std.modules, err.result
+// since: v0.09
+// stdout: read [65, 0, 255]\nempty file: 0 bytes\nmissing file: error 2\n
+// `std.fs.read` returns a file's bytes unchanged, including NUL and bytes
+// that are not UTF-8; an empty file gives no bytes, and a missing file the
+// OS error code.
+import std.fs
+import std.process
+import std.process.{Command}
+
+fn main() {
+    const path = "/tmp/andlang-fixture-read-{process.id()}"
+    // `fs.write_file` takes text, so the bytes come from printf.
+    const made = Command.new("sh").arg("-c").arg("printf 'A\\000\\377' > \"$1\"").arg("sh").arg(path.as_str()).status().unwrap()
+    assert(made.success())
+    match fs.read(path.as_str()) {
+        Ok(bytes) => println("read {bytes:?}"),
+        Err(e) => println("read failed: {e}"),
+    }
+    fs.remove_file(path.as_str()).unwrap()
+
+    fs.write_file(path.as_str(), "").unwrap()
+    match fs.read(path.as_str()) {
+        Ok(bytes) => println("empty file: {bytes.len()} bytes"),
+        Err(e) => println("empty file failed: {e}"),
+    }
+    fs.remove_file(path.as_str()).unwrap()
+
+    match fs.read(path.as_str()) {
+        Ok(_) => println("missing file: unexpected success"),
+        Err(e) => println("missing file: error {e.code()}"),
+    }
+}

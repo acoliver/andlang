@@ -1,0 +1,58 @@
+// `andlang og` lowers this into formal/theories/OgContinue.v: `continue` in
+// `for` over elements, enumerated elements, `while`, a range and `loop`,
+// which steps the counter, if any, and goes back to the loop's head; and
+// `panic`, which reads its message and raises. The candidate and Rocq's
+// validate10 accept it.
+fn count(xs: [i64], limit: i64) -> i64 {
+    var n = 0
+    for x in xs {
+        if x > limit {
+            continue
+        }
+        n += x
+    }
+    for (i, x) in xs.enumerate() {
+        if i == 0 {
+            continue
+        }
+        n += x
+    }
+    var k = 0
+    while k < 3 {
+        k += 1
+        if k == 2 {
+            continue
+        }
+        n += k
+    }
+    for j in 0..4 {
+        if j == 1 {
+            continue
+        }
+        n += j
+    }
+    var m = 0
+    const last = loop {
+        m += 1
+        if m < 3 {
+            continue
+        }
+        break m
+    }
+    n + last
+}
+
+fn check(n: i64) -> i64 {
+    if n < 0 {
+        panic("negative {n}")
+    }
+    n
+}
+
+fn main() {
+    var xs = List[i64].new()
+    xs.push(1)
+    xs.push(9)
+    xs.push(2)
+    println("{check(count(xs[..], 5))}")
+}

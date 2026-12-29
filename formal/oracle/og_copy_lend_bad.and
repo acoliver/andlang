@@ -1,0 +1,30 @@
+// `andlang og` lowers this into formal/theories/OgCopyLendBad.v: a copy
+// value of `other`, lent after a `mut` receiver, after `other` has moved.
+// stage0, the self-hosted compiler, the candidate and Rocq's validate10
+// reject it.
+struct Body { file: u32, size: i64 }
+
+struct Checker { body: Body, errors: List[String], count: i64 }
+
+impl Checker {
+    fn report(mut self, code: str, file: u32) {
+        self.errors.push(code.to_string())
+        self.count += file as i64
+    }
+}
+
+fn keep(take b: Body) -> i64 {
+    b.size
+}
+
+fn check(mut c: Checker, take other: Body) -> i64 {
+    const n = keep(take other)
+    c.report("E0401", other.file)
+    n
+}
+
+fn main() {
+    var c = Checker { body: Body { file: 3, size: 4 }, errors: List.new(), count: 0 }
+    const o = Body { file: 1, size: 2 }
+    println("{check(mut c, take o)}")
+}

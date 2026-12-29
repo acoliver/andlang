@@ -1,0 +1,777 @@
+// Emits the ownership MIR (oc_mir) as the graph the gate 1 validator
+// checks (og_graph), one node per operation in order. A hold is a child
+// loan (`Borrow`) and its release is `EndChild`. Grants are resolved
+// here, against the holds open at each operation: the innermost hold is
+// `Via 0`, and a borrowed parameter's position moves out by one for each
+// open hold. Nothing renumbers the graph afterwards.
+
+import self.body.{Body}
+import self.ir.{CallArg, Place, copy_place}
+import self.core_mem.{place_type}
+import self.emit_walk.{preorder}
+import self.globals.{Globals, Sources, fn_decl}
+import self.og_graph.{Job, Tree, Atom, Expression, Argument, Sink, Node, Program, Descriptor, Access, Boundary, Returns, Field, Mode, Place as GPlace}
+import self.og_types.{shape, described}
+import self.og_views_ok.{selectable, first_selector}
+import self.og_facts.{clone_ty, clone_place, clone_path, clone_value, clone_access}
+import self.og_values.{default_value}
+import self.og_trust.{trusted_fns, foreign_fns, library_closed, foreign}
+import self.og_lower.{Lowered, included}
+import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, MFn, held, held_of}
+import self.oc_hand.{scoped_calls}
+import self.oc_build.{Cx, build_fn}
+import self.oc_state.{reset}
+import self.oc_live.{flow_ok, ends_edge}
+
+/// The graph of the program through the MIR; PC 0 calls main. With
+/// `dump`, also each function's MIR as text; `premises` gets the C symbols
+/// the program calls under foreign premises, and `RAW_POINTER`.
+pub fn oc_program(g: Globals, src: Sources, bodies: List[Body?], main: u32, mut dump: String, mut premises: List[String]) -> Result[Lowered, String] {
+    library_closed(g, src)?
+    const trusted = trusted_fns(g, src, bodies)
+    var index = List[usize?].new()
+    var order = List[usize].new()
+    for i in 0..g.fns.len() {
+        // A generic definition's body is checked as written, for every
+        // type: its instances' graphs assume what their types allow (a
+        // copy of `T = i64`) and stand in for none of it. One that holds
+        // no value of a type parameter has the same graph for every type,
+        // so an instance of it checks it (`unchecked_instance`); with no
+        // instance nothing would. An instance at `String` checks any
+        // other (`string_instance`).
+        if generic_definition(g, bodies, i) {
+            if string_instance(g, i) is None && (!param_free_at(g, bodies[..], i) || !instantiated(g, i)) {
+                return Err("oc: a generic definition (in function {i}) (not yet)")
+            }
+            index.push(None)
+            continue
+        }
+        if oc_included(g, src, bodies, trusted[..], i) {
+            index.push(Some(order.len()))
+            order.push(i)
+        } else {
+            index.push(None)
+        }
+    }
+    const entry = match index[main as usize] {
+        Some(k) => k,
+        None => return Err("a `main` outside the graph".to_string()),
+    }
+    var code = List[Node].new()
+    code.push(Node.Eval(Expression.Call(entry, List[Argument].new()), Sink.Give))
+    var cx = context(take index, take trusted, foreign_fns(g, src))
+    var functions = List[(Descriptor, usize)].new()
+    var recv = List[(usize, Access, usize)].new()
+    var calls = List[usize].new()
+    const base = order.len()
+    for i in order {
+        if bodies[i] is Some(b) {
+            cx.i = i
+            var d = function(g, src, b, mut cx, base, mut code, mut recv, mut dump, mut calls)
+            match take d {
+                Ok(pair) => functions.push(take pair),
+                Err(why) => return Err("{why} (in function {i})"),
+            }
+        }
+    }
+    for p in cx.premises {
+        add_symbol(mut premises, symbol(g, src, p.2))
+    }
+    if !cx.raw.is_empty() {
+        add_symbol(mut premises, RAW_POINTER.to_string())
+    }
+    stand_ins(mut cx, mut functions, mut code)
+    var receive = receive_table(code.len(), take recv)
+    const result = shape(g, src, g.sigs[main as usize].ret)?
+    Ok(Lowered { program: Program { functions, code, receive }, result })
+}
+
+/// The builder's state for a program whose graph functions are `index`
+/// and whose trusted library functions are `trusted` and foreign ones
+/// `foreign` (og_trust).
+pub fn context(take index: List[usize?], take trusted: List[bool], take foreign: List[bool]) -> Cx {
+    Cx {
+        i: 0, index, trusted, foreign, premises: List.new(), raw: List.new(), param_temps: List.new(), fixed_locals: List.new(), stands: List.new(), ops: List.new(),
+        temps: List.new(), first_temp: 0, holds: 0, open: List.new(), labels: 0, loops: List.new(), scopes: List.new(), departed: List.new(), live: true, targets: List.new(), origins: List.new(), depths: List.new(), aliases: List.new(), views: List.new(), closures: List.new(), names: 0, bodies: 0, frozen: List.new(), guarded: List.new(), defers: List.new(), dynamic: List.new(), lit: None, base: 1, shadows: List.new(), arrays: List.new(), stills: List.new(), reached: List.new(), derefs: List.new(), leafy: List.new(), binds: List.new(), named: List.new(), released: List.new(), at: List.new(), text_temps: List.new(), copies: List.new(), staging: false, staged: List.new(),
+    }
+}
+
+/// The premise of a function that uses a raw pointer, named beside the C
+/// symbols. No C symbol has a `-` in it.
+pub const RAW_POINTER: str = "raw-pointer"
+
+/// The built-ins that are defined only for some raw pointers.
+fn raw_builtin(name: str) -> bool {
+    match name {
+        "PtrAdd" | "PtrOffset" | "PtrRead" | "PtrWrite" | "PtrCopy" | "PtrCopyNonoverlapping" => true,
+        "MemRealloc" | "MemFree" => true,
+        _ => false,
+    }
+}
+
+/// Whether `b` reaches a place through a raw pointer, moves one or frees
+/// one. The graph does not follow what a pointer reaches, so that the
+/// access is defined ([ub.deref], [ub.bounds], [ub.free]) is a premise.
+fn uses_raw(g: Globals, b: Body) -> bool {
+    for e in preorder(b) {
+        ref x = b.exprs.get(e)
+        const raw = match x.kind {
+            .Deref(y) => b.exprs.get(y).ty is .Ptr(_),
+            .Intrinsic(name, args) => raw_builtin(name) || raw_args(g, b, args[..]),
+            .Call(_, args) | .GenericCall(_, _, args) | .CallValue(_, args) => raw_args(g, b, args[..]),
+            .Take(p) | .Move(p) | .AddrOf(p, _) | .ForEach(_, _, _, .Elems(p, _, _), _) => raw_place(g, b, p),
+            _ => false,
+        }
+        if raw {
+            return true
+        }
+    }
+    for (_, blk) in b.blocks {
+        for s in blk.stmts {
+            const raw = match s {
+                .LetRef(_, p) | .Assign(p, _) | .CompoundAssign(p, _, _, _) => raw_place(g, b, p),
+                _ => false,
+            }
+            if raw {
+                return true
+            }
+        }
+    }
+    false
+}
+
+fn raw_args(g: Globals, b: Body, args: [CallArg]) -> bool {
+    for a in args {
+        const raw = match a {
+            .Mut(p, _) | .MutView(_, p, _) => raw_place(g, b, p),
+            _ => false,
+        }
+        if raw {
+            return true
+        }
+    }
+    false
+}
+
+/// Whether place `p` is reached through a raw pointer.
+fn raw_place(g: Globals, b: Body, p: Place) -> bool {
+    var t = place_type(g, b, Place { root: copy_place(p).root, path: List.new() })
+    for pr in p.path {
+        if pr is .Deref && t is .Ptr(_) {
+            return true
+        }
+        t = g.proj_ty(t, pr)
+    }
+    false
+}
+
+/// The C symbol of foreign function `f`.
+pub fn symbol(g: Globals, src: Sources, f: u32) -> String {
+    const name = g.fn_ir_name(src, f as usize)
+    name.as_str()[1..].to_string()
+}
+
+/// Adds `s` to the sorted set `to`.
+pub fn add_symbol(mut to: List[String], take s: String) {
+    var at = 0
+    while at < to.len() && to[at].as_str() < s.as_str() {
+        at += 1
+    }
+    if at == to.len() || to[at].as_str() != s.as_str() {
+        to.insert(at, take s)
+    }
+}
+
+/// The library stand-ins the functions built so far use, after them.
+pub fn stand_ins(mut cx: Cx, mut functions: List[(Descriptor, usize)], mut code: List[Node]) {
+    while !cx.stands.is_empty() {
+        var d = cx.stands.remove(0)
+        const at = code.len()
+        // A library view returns a part some argument it may come from
+        // can hold (oc_elem.library_view checked that one exists).
+        const view = first_selector(d)
+        if view is Some((n, fs)) {
+            code.push(Node.ReturnView(n, clone_path(fs)))
+            functions.push((take d, at))
+            continue
+        }
+        // A scoped result is handed: an owned value of its declared shape,
+        // its view parts placeholders (the library-view premise).
+        const (value, sink) = match d.returns {
+            .Owned(t) => (default_value(t), Sink.Give),
+            .Scoped(t, _) => (default_value(t), Sink.Hand),
+            _ => (Tree.Unit(0), Sink.Give),
+        }
+        functions.push((take d, at))
+        code.push(Node.Eval(Expression.Atom(Atom.Lit(value)), sink))
+    }
+}
+
+/// Whether function `i` is a graph function of the MIR: one of the
+/// program's (og_lower), or a library function with a body the graph
+/// cannot trust (it runs program code, as `ne` of a program's `eq` does),
+/// which is then built and checked as the program's are.
+pub fn oc_included(g: Globals, src: Sources, bodies: List[Body?], trusted: [bool], i: usize) -> bool {
+    if included(g, src, bodies, i) {
+        return true
+    }
+    ref f = g.fns[i]
+    bodies[i] is Some(_) && g.is_std(f.decl.file) && (f.generics.is_empty() || f.inst is Some(_)) && !foreign(g, src, i) && !trusted[i]
+}
+
+pub fn generic_definition(g: Globals, bodies: List[Body?], i: usize) -> bool {
+    ref f = g.fns[i]
+    bodies[i] is Some(_) && !g.is_std(f.decl.file) && !f.generics.is_empty() && f.inst is None
+}
+
+/// Whether function `i` is an instance of a generic definition nothing
+/// checks: one that holds a value of a type parameter, in a program with
+/// no instance of it at `String` (`string_instance`).
+pub fn unchecked_instance(g: Globals, bodies: List[Body?], i: usize) -> bool {
+    match g.fns[i].inst {
+        Some(inst) => generic_definition(g, bodies, inst.0 as usize) && !param_free_at(g, bodies[..], inst.0 as usize) && string_instance(g, inst.0 as usize) is None,
+        None => false,
+    }
+}
+
+/// The function whose check stands for the definition function `i` is an
+/// instance of, if that is another function.
+pub fn definition_check(g: Globals, bodies: List[Body?], i: usize) -> usize? {
+    if g.fns[i].inst is Some(inst) && generic_definition(g, bodies, inst.0 as usize) {
+        if string_instance(g, inst.0 as usize) is Some(k) && k != i {
+            return Some(k)
+        }
+    }
+    None
+}
+
+/// The instance of definition `i` with `String` for every type parameter,
+/// if the program has one. It has the graph of the definition as written:
+/// in generic code a parameter is never a copy type ([gen.decl]), and
+/// `String` is an owned type whose shape is one opaque leaf. So where that
+/// instance is valid, the definition is.
+pub fn string_instance(g: Globals, i: usize) -> usize? {
+    for k in 0..g.fns.len() {
+        if g.fns[k].inst is Some(inst) && inst.0 as usize == i {
+            var all = true
+            for t in inst.1 {
+                all = all && t is .String
+            }
+            if all {
+                return Some(k)
+            }
+        }
+    }
+    None
+}
+
+/// Whether some function is an instance of definition `i`.
+fn instantiated(g: Globals, i: usize) -> bool {
+    for f in g.fns {
+        if f.inst is Some(inst) && inst.0 as usize == i {
+            return true
+        }
+    }
+    false
+}
+
+fn param_free_at(g: Globals, bodies: [Body?], i: usize) -> bool {
+    match bodies[i] {
+        Some(b) => param_free(g, b),
+        None => false,
+    }
+}
+
+/// Whether body `b` holds no value of a type parameter: no local of such
+/// a type, and no expression of one but a variant with no payload, or a
+/// block or choice yielding one (`None` of `T?`). Its ownership graph is
+/// then the same for every type the parameters stand for, but the shape
+/// of payloads it never sets.
+fn param_free(g: Globals, b: Body) -> bool {
+    for l in b.locals {
+        if g.has_params(l.ty) {
+            return false
+        }
+    }
+    for (_, x) in b.exprs {
+        if g.has_params(x.ty) {
+            const ok = match x.kind {
+                .Variant(_, _, fs) => fs.is_empty(),
+                .Block(_) | .If(_, _, _) | .Match(_, _, _) => true,
+                _ => false,
+            }
+            if !ok {
+                return false
+            }
+        }
+    }
+    true
+}
+
+/// For each PC, the slot and continuation of the loop region opened there.
+pub fn receive_table(n: usize, take recv: List[(usize, Access, usize)]) -> List[(Access, usize)?] {
+    var receive = List[(Access, usize)?].new()
+    for _ in 0..n {
+        receive.push(None)
+    }
+    var rest = take recv
+    while !rest.is_empty() {
+        const (pc, a, q) = rest.remove(0)
+        receive[pc] = Some((a, q))
+    }
+    receive
+}
+
+/// Function `cx.i`: its MIR emitted at the end of `code`, with its
+/// descriptor (the temporaries after its locals) and entry PC. `calls`
+/// becomes the graph functions it calls.
+pub fn function(g: Globals, src: Sources, b: Body, mut cx: Cx, base: usize, mut code: List[Node], mut recv: List[(usize, Access, usize)], mut dump: String, mut calls: List[usize]) -> Result[(Descriptor, usize), String] {
+    if uses_raw(g, b) {
+        cx.raw.push(cx.i)
+    }
+    // The preflight reads only state set for this function: what a
+    // previous function left would make its verdict depend on order.
+    reset(g, src, b, mut cx)?
+    scoped_calls(g, src, b, cx)?
+    var d = described(g, src, cx.i, b, true)?
+    // As its callers require (oc_build.view_call).
+    if !selectable(d) {
+        return Err("oc: a view result no part of a parameter it may come from can hold".to_string())
+    }
+    const m = build_fn(g, src, b, mut cx)?
+    // Each alternative declares the same local on its own path. Give it
+    // one slot shape, leaving aliases (no declaration) empty.
+    const first = d.params.len()
+    for u in first..m.first_temp {
+        // A text, slice or `ref` binding is a name, never stored.
+        const named = b.locals[u].ty is .Str || b.locals[u].ty is .Slice(_) || b.locals[u].ty is .Ref(_)
+        if b.locals[u].pattern && cx.depths[u] != 0 && !named {
+            d.locals[u - first] = shape(g, src, b.locals[u].ty)?
+        }
+    }
+    for t in m.temps {
+        d.locals.push(clone_ty(t))
+    }
+    calls.clear()
+    for k in cx.reached {
+        calls.push(k)
+    }
+    for op in m.ops {
+        if op is .Assign(_, rv) {
+            if rv is .Call(c, _) {
+                if c is .Graph(k) {
+                    calls.push(k)
+                }
+                if c is .Adapted(k, _) {
+                    calls.push(k)
+                }
+            }
+        }
+    }
+    const text = mir_text(g, src, m)
+    dump.push_str(text.as_str())
+    const entry = emit_fn(m, base, d.returns is .Scoped(_, _), mut code, mut recv)?
+    Ok((take d, entry))
+}
+
+/// The graph of `m` at the end of `code`, entering at a block that
+/// declares its temporaries. Labels are placed first, from the number of
+/// nodes each operation emits, so every jump is known when emitted. A
+/// loop's region names, for its breaks, its unit slot and exit (`recv`).
+/// `hand`: the function returns a scoped value, which it hands.
+fn emit_fn(m: MFn, base: usize, hand: bool, mut code: List[Node], mut recv: List[(usize, Access, usize)]) -> Result[usize, String] {
+    const entry = code.len()
+    code.push(Node.Open(Boundary.Block, entry + 1))
+    // Every path must stay among the function's own nodes: the validator
+    // follows a graph wherever it leads, and past the last node is the
+    // next function's code.
+    if !flow_ok(m.ops[..]) {
+        return Err("oc: a path outside the function or unbalanced regions".to_string())
+    }
+    const vias = grant_names(m.ops[..])?
+    const labels = label_pcs(m.ops[..], code.len(), vias[..])
+    var open = List[usize].new()
+    // The loans a jump's edge ended (`Exit`) are held again after it.
+    var gone = List[usize].new()
+    // And those an arm ended (`Leave`) after its `Join`, innermost last.
+    var left = List[List[usize]].new()
+    var prev_leave = false
+    // Regions inside holds and returned views are balanced by flow_ok.
+    for op in m.ops {
+        if op is .Exit(h) {
+            gone.push(h)
+        }
+        if op is .Leave(h) {
+            if !prev_leave {
+                left.push(List.new())
+            }
+            const n = left.len()
+            left[n - 1].push(h)
+        }
+        prev_leave = op is .Leave(_)
+        emit_op(op, base, hand, labels[..], vias[..], mut open, mut code, mut recv)?
+        if ends_edge(op) {
+            while !gone.is_empty() {
+                open.push(gone.remove(gone.len() - 1))
+            }
+        }
+        if op is .Join(_) && !left.is_empty() {
+            var hs = left.remove(left.len() - 1)
+            while !hs.is_empty() {
+                open.push(hs.remove(hs.len() - 1))
+            }
+        }
+    }
+    if !open.is_empty() {
+        return Err("oc: a hold open at the end of a function".to_string())
+    }
+    Ok(entry)
+}
+
+/// The PC of each label, the function's code starting at `start`.
+fn label_pcs(ops: [Op], start: usize, vias: [usize]) -> List[usize] {
+    var labels = List[usize].new()
+    var pc = start
+    for op in ops {
+        if op is .Label(n) {
+            while labels.len() <= n {
+                labels.push(0)
+            }
+            labels[n] = pc
+        }
+        pc += node_count(op, vias)
+    }
+    labels
+}
+
+/// The names watched through a grant (`WatchAt`), whose uses are checked
+/// by `TouchAt`. A name watched both ways is refused.
+fn grant_names(ops: [Op]) -> Result[List[usize], String] {
+    var vias = List[usize].new()
+    var locals = List[usize].new()
+    for op in ops {
+        if op is .Watch(n, a) {
+            if a is .Via(_, _) { vias.push(n) } else { locals.push(n) }
+        }
+    }
+    for n in vias {
+        if locals.contains(n) {
+            return Err("oc: a name watched both through a grant and locally".to_string())
+        }
+    }
+    Ok(vias)
+}
+
+fn node_count(op: Op, vias: [usize]) -> usize {
+    match op {
+        .Use(n) if vias.contains(n) => 1,
+        .Label(_) | .Use(_) => 0,
+        .Release(_) | .Exit(_) | .Leave(_) => 2,
+        _ => 1,
+    }
+}
+
+fn emit_op(op: Op, base: usize, hand: bool, labels: [usize], vias: [usize], mut open: List[usize], mut code: List[Node], mut recv: List[(usize, Access, usize)]) -> Result[(), String] {
+    const next = code.len() + 1
+    match op {
+        .Label(_) => {},
+        .Open(r) => match r {
+            .Block => code.push(Node.Open(Boundary.Block, next)),
+            .Lent(h, m, a) => {
+                code.push(Node.Borrow(m, shifted(a, open[..])?, next))
+                open.push(h)
+            },
+            .Loop(slot, exit) => {
+                const head = code.len()
+                recv.push((head, Access.Owner(GPlace { slot, path: List.new() }), labels[exit]))
+                code.push(Node.Open(Boundary.Iter(head, head), next))
+            },
+        },
+        .Fall(l) | .Join(l) => code.push(Node.FallTo(labels[l])),
+        .Again(_) => code.push(Node.Continue),
+        .Stop => code.push(Node.Perform(Job.Raise, next)),
+        .Break(_) => code.push(Node.Eval(Expression.Atom(Atom.Lit(Tree.Unit(0))), Sink.Leave)),
+        .Watch(_, _) | .Alias(_, _) | .Touch(_) | .End(_) | .Use(_) | .ReturnView(_, _) | .WatchMut(_, _) | .EndMut(_) => names(op, open[..], vias, mut code)?,
+        .Branch(a, yes, no) => code.push(Node.Eval(Expression.Atom(Atom.CopyInt(shifted(a, open[..])?)), Sink.Test(labels[yes], labels[no]))),
+        .Declare(s) => code.push(Node.Declare(s, next)),
+        // A reservation is a shared hold (oc_build.flush).
+        .Hold(h, m, a, _) => {
+            code.push(Node.Borrow(m, shifted(a, open[..])?, next))
+            open.push(h)
+        },
+        .Release(h) | .Exit(h) | .Leave(h) => {
+            if open.is_empty() || open[open.len() - 1] != h {
+                return Err("oc: a release out of order".to_string())
+            }
+            // The loan ends and its name stays vacant (CallGraph.end_child);
+            // leaving the loan's region then restores the enclosing grants.
+            open.remove(open.len() - 1)
+            code.push(Node.EndChild(next))
+            code.push(Node.FallTo(next + 1))
+        },
+        .Assign(d, rv) => {
+            const e = expression(rv, base, open[..])?
+            const sink = match d {
+                .Discard => Sink.Ignore(next),
+                .To(a) | .Init(a) => Sink.Store(shifted(a, open[..])?, next),
+                .Return if hand && !open.is_empty() => return Err("oc: a scoped value handed while a loan is held".to_string()),
+                .Return => if hand { Sink.Hand } else { Sink.Give },
+                .Name(_) => return Err("oc: a view stored".to_string()),
+                .View(_) => Sink.BindView(next),
+                .Bind(_, slot) => Sink.BindScoped(Box.new(Sink.Store(Access.Owner(GPlace { slot, path: List.new() }), next))),
+            }
+            code.push(Node.Eval(e, sink))
+            // A returned view or a scoped binding opens a region with its
+            // grant (CallGraph return_step, GraphHandoff), as a hold does.
+            match d {
+                .View(h) | .Bind(h, _) => open.push(h),
+                _ => {},
+            }
+        },
+    }
+    Ok(())
+}
+
+/// An operation on view names, or the return of a view. A name watched
+/// through a grant (`vias`) is a `WatchAt`, its uses `TouchAt`.
+fn names(op: Op, open: [usize], vias: [usize], mut code: List[Node]) -> Result[(), String] {
+    const next = code.len() + 1
+    match op {
+        .Watch(n, a) => match a {
+            .Owner(p) => code.push(Node.Perform(Job.Watch(n, clone_place(p), List.new()), next)),
+            .Via(_, _) => code.push(Node.Perform(Job.WatchAt(n, shifted(a, open)?, List.new()), next)),
+        },
+        .Alias(n, m) => {
+            if vias.contains(n) || vias.contains(m) {
+                return Err("oc: an alias of a name watched through a grant (not yet)".to_string())
+            }
+            code.push(Node.Perform(Job.Alias(n, m), next))
+        },
+        .Touch(n) => code.push(Node.Perform(if vias.contains(n) { Job.TouchAt(n) } else { Job.Touch(n) }, next)),
+        // A read through a name watched through a grant is checked as one.
+        .Use(n) if vias.contains(n) => code.push(Node.Perform(Job.TouchAt(n), next)),
+        .End(n) => code.push(Node.Perform(Job.Last(n), next)),
+        .WatchMut(n, a) => match a {
+            .Owner(p) => code.push(Node.Perform(Job.WatchMut(n, clone_place(p), List.new()), next)),
+            .Via(_, _) => return Err("oc: a writer of a parameter's part".to_string()),
+        },
+        .EndMut(n) => code.push(Node.Perform(Job.LastMut(n), next)),
+        .ReturnView(n, fs) => {
+            if !open.is_empty() {
+                return Err("oc: a view returned while a loan is held".to_string())
+            }
+            code.push(Node.ReturnView(n, clone_path(fs)))
+        },
+        _ => {},
+    }
+    Ok(())
+}
+
+/// `a` seen from under `n` open holds.
+fn shifted(a: Access, open: [usize]) -> Result[Access, String] {
+    match a {
+        .Owner(p) => Ok(Access.Owner(clone_place(p))),
+        .Via(k, p) => match held_of(k) {
+            None => Ok(Access.Via(k + open.len(), clone_path(p))),
+            Some(h) => {
+                for j in 0..open.len() {
+                    if open[j] == h {
+                        return Ok(Access.Via(open.len() - 1 - j, clone_path(p)))
+                    }
+                }
+                Err("oc: a place reached through a released loan".to_string())
+            },
+        },
+    }
+}
+
+fn expression(rv: Rv, base: usize, open: [usize]) -> Result[Expression, String] {
+    match rv {
+        .Use(v) => {
+            const a = atom(v, open)?
+            Ok(Expression.Atom(a))
+        },
+        .Call(c, args) => {
+            const k = match c {
+                .Graph(k) => k,
+                .Stand(n) | .Adapted(_, n) => base + n,
+            }
+            var out = List[Argument].new()
+            for a in args {
+                const x = argument(a, open)?
+                out.push(take x)
+            }
+            Ok(Expression.Call(k, out))
+        },
+    }
+}
+
+fn atom(v: Value, open: [usize]) -> Result[Atom, String] {
+    match v {
+        .Lit(t) => Ok(Atom.Lit(clone_value(t))),
+        .Copy(a) => Ok(Atom.CopyInt(shifted(a, open)?)),
+        .Move(a) => match a {
+            .Owner(p) => Ok(Atom.Move(clone_place(p))),
+            .Via(_, _) => Err("oc: a move through a grant".to_string()),
+        },
+    }
+}
+
+fn argument(a: Arg, open: [usize]) -> Result[Argument, String] {
+    match a {
+        .Lend(x) => Ok(Argument.Lend(shifted(x, open)?)),
+        .Held(h) => Ok(Argument.Lend(shifted(held(h, List.new()), open)?)),
+        .Give(v) => match v {
+            .Lit(t) => Ok(Argument.TakeLiteral(clone_value(t))),
+            .Move(x) => match x {
+                .Owner(p) => Ok(Argument.TakeMove(clone_place(p))),
+                .Via(_, _) => Err("oc: a move through a grant".to_string()),
+            },
+            .Copy(x) => Ok(Argument.TakeExpr(Expression.Atom(Atom.CopyInt(shifted(x, open)?)))),
+        },
+    }
+}
+
+/// The MIR of one function as text, one operation a line.
+pub fn mir_text(g: Globals, src: Sources, m: MFn) -> String {
+    ref d = fn_decl(src, g.fns[m.index].decl, g.fns[m.index].member)
+    ref name = d.name.name
+    const idx = m.index
+    var out = "fn {idx} {name}\n".to_string()
+    for op in m.ops {
+        const line = op_text(op)
+        out.push_str(if op is .Label(_) { "" } else { "  " })
+        out.push_str(line.as_str())
+        out.push_str("\n")
+    }
+    out
+}
+
+fn op_text(op: Op) -> String {
+    match op {
+        .Declare(s) => "declare s{s}".to_string(),
+        .Hold(h, m, a, r) => {
+            const mode = if m is .Shared { "shared" } else { "exclusive" }
+            const at = access_text(a)
+            const kind = if r { "reserve" } else { "hold" }
+            "{kind} #{h} {mode} {at}".to_string()
+        },
+        .Release(h) => "release #{h}".to_string(),
+        .Exit(h) => "exit #{h}".to_string(),
+        .Leave(h) => "leave #{h}".to_string(),
+        .Open(r) => match r {
+            .Block => "open block".to_string(),
+            .Lent(h, m, a) => {
+                const at = access_text(a)
+                const mode = if m is .Shared { "shared" } else { "mut" }
+                "open {mode} #{h} {at}".to_string()
+            },
+            .Loop(slot, exit) => "open loop (break: s{slot}, L{exit})".to_string(),
+        },
+        .Fall(l) => "fall L{l}".to_string(),
+        .Join(l) => "join L{l}".to_string(),
+        .Again(l) => "again L{l}".to_string(),
+        .Break(l) => "break L{l}".to_string(),
+        .Watch(n, a) => {
+            const t = access_text(a)
+            "watch n{n} {t}".to_string()
+        },
+        .Alias(n, m) => "alias n{n} = n{m}".to_string(),
+        .Touch(n) => "touch n{n}".to_string(),
+        .End(n) => "end n{n}".to_string(),
+        .WatchMut(n, a) => {
+            const t = access_text(a)
+            "watch mut n{n} {t}".to_string()
+        },
+        .EndMut(n) => "end mut n{n}".to_string(),
+        .Use(n) => "use n{n}".to_string(),
+        .Stop => "stop".to_string(),
+        .ReturnView(n, fs) => {
+            const t = access_text(Access.Via(n, clone_path(fs)))
+            "return view {t}".to_string()
+        },
+        .Branch(a, yes, no) => {
+            const t = access_text(a)
+            "branch {t} L{yes} L{no}".to_string()
+        },
+        .Label(l) => "L{l}:".to_string(),
+        .Assign(d, rv) => {
+            const to = dest_text(d)
+            const what = rv_text(rv)
+            "{to} = {what}".to_string()
+        },
+    }
+}
+
+fn dest_text(d: Dest) -> String {
+    match d {
+        .Discard => "_".to_string(),
+        .To(a) | .Init(a) => access_text(a),
+        .Return => "return".to_string(),
+        .Name(n) => "n{n}".to_string(),
+        .View(h) => "view #{h}".to_string(),
+        .Bind(h, slot) => "bind #{h} s{slot}".to_string(),
+    }
+}
+
+fn rv_text(rv: Rv) -> String {
+    match rv {
+        .Use(v) => value_text(v),
+        .Call(c, args) => {
+            var out = match c {
+                .Graph(k) => "call f{k}(".to_string(),
+                .Stand(n) => "stand {n}(".to_string(),
+                .Adapted(k, n) => "call f{k} as stand {n}(".to_string(),
+            }
+            for k in 0..args.len() {
+                if k > 0 {
+                    out.push_str(", ")
+                }
+                const a = arg_text(args[k])
+                out.push_str(a.as_str())
+            }
+            out.push_str(")")
+            out
+        },
+    }
+}
+
+fn arg_text(a: Arg) -> String {
+    match a {
+        .Lend(x) => {
+            const t = access_text(x)
+            "lend {t}".to_string()
+        },
+        .Held(h) => "held #{h}".to_string(),
+        .Give(v) => value_text(v),
+    }
+}
+
+fn value_text(v: Value) -> String {
+    match v {
+        .Lit(_) => "lit".to_string(),
+        .Copy(a) => {
+            const t = access_text(a)
+            "copy {t}".to_string()
+        },
+        .Move(a) => {
+            const t = access_text(a)
+            "move {t}".to_string()
+        },
+    }
+}
+
+/// `sN` for a slot's owner, `pN` for borrowed parameter N, then fields.
+fn access_text(a: Access) -> String {
+    var (out, path) = match a {
+        .Owner(p) => {
+            const slot = p.slot
+            ("s{slot}".to_string(), clone_path(p.path))
+        },
+        .Via(k, p) => ("p{k}".to_string(), clone_path(p)),
+    }
+    for f in path {
+        out.push_str(if f is .Fst { ".0" } else { ".1" })
+    }
+    out
+}

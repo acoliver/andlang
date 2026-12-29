@@ -1,0 +1,14 @@
+// `andlang og` lowers this into formal/theories/OgViewListSort.v: `s` is
+// cleared while a list still holds a view of it, and sorting the list
+// afterwards reads that view. The sort is a use of the list, so the
+// candidate and Rocq's validate10 reject at the clear; the live-borrow
+// pass accepts it (issue #195).
+fn main() {
+    var s = "abc".to_string()
+    var vs = List[str].new()
+    vs.push("z")
+    vs.push(s.as_str())
+    println(vs[0])
+    s.clear()
+    vs.sort()
+}

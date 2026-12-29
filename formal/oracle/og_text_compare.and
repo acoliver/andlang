@@ -1,0 +1,38 @@
+// `andlang og` lowers this into formal/theories/OgTextCompare.v: comparisons
+// of `str` parameters, names and literals, `String` fields and `char`
+// parameters, each operand lent to the operator's stand-in. The
+// candidate and Rocq's validate10 accept it.
+struct Tok { text: String, n: i64 }
+
+fn is_kw(name: str) -> bool {
+    name == "fn" || name == "struct"
+}
+
+fn same(a: Tok, b: Tok) -> bool {
+    a.text == b.text && a.n == b.n
+}
+
+fn same_ch(a: char, b: char) -> bool {
+    a == b
+}
+
+fn count(xs: [i64], key: str, name: str) -> i64 {
+    var n = 0
+    for x in xs {
+        if key == name {
+            n += x
+        }
+    }
+    n
+}
+
+fn main() {
+    const t = Tok { text: "fn".to_string(), n: 1 }
+    const u = Tok { text: "fn".to_string(), n: 1 }
+    const v = t.text.as_str()
+    var xs = List[i64].new()
+    xs.push(1)
+    const other = v != "x"
+    const c = count(xs[..], v, "fn")
+    println("{is_kw(v)} {same(t, u)} {c} {other}")
+}

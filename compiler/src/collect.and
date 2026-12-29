@@ -9,6 +9,7 @@ import self.globals.{
     item_of, trait_decl, fn_decl, fn_info, struct_info, struct_decl, enum_decl, declared_name, visible, copy_ids, copy_tys,
 }
 import self.types.{IntTy}
+import self.diag.{related_extra}
 
 impl Globals {
     /// Every declaration of the user's files, then the library's, each in
@@ -58,7 +59,11 @@ impl Globals {
         }
         const (name, span) = declared_name(item).unwrap()
         if self.lookup(name.as_str()) is Some(_) && !self.is_std(d.file) {
-            self.error("E0301", d.file, span, "the name `{name}` is defined more than once".to_string())
+            if first_definition(src, d, name.as_str()) is Some(first) {
+                self.error_extra("E0301", d.file, span, "the name `{name}` is defined more than once".to_string(), None, related_extra(first, "first defined here"))
+            } else {
+                self.error("E0301", d.file, span, "the name `{name}` is defined more than once".to_string())
+            }
             return
         }
         const entry = self.item_entry(src, d)
@@ -76,7 +81,7 @@ impl Globals {
             .Fn(f) => {
                 if f.self_param is Some(sp) {
                     const msg = "a `self` parameter is only allowed in a method".to_string()
-                    self.error("E0203", d.file, sp.span, take msg)
+                    self.error_help("E0203", d.file, sp.span, take msg, "methods are functions inside an `impl Type \{ ... \}` block")
                 }
                 const generics = self.new_params(d.file, f.generics[..])
                 self.fns.push(fn_info(d, None, None, take generics))
@@ -197,12 +202,7 @@ impl Globals {
             }
             self.params[ap as usize].bounds = bs
         }
-        var supers = List[Bound].new()
-        for s in decl.supers {
-            if self.resolve_bound(src, d.file, s) is Some(bound) {
-                supers.push(take bound)
-            }
-        }
+        const supers = self.resolve_supers(src, tid, d)
         self.traits[tid].supers = supers
         self.pop_env(mark)
     }
@@ -272,8 +272,14 @@ impl Globals {
             self.fns[i].generics.push(h)
         }
         for b in decl.outer_bounds {
-            const msg = "`{b.name.name}` is not a generic parameter of this item"
-            self.error("E0305", d.file, b.name.span, take msg)
+            if self.env_lookup(b.name.name.as_str()) is Some(.Param(_)) {
+                const msg = "a `where` bound on the impl's parameter `{b.name.name}` for one method is not yet supported by stage0"
+                const help = "put the method in its own impl block: `impl[{b.name.name}: ...] ...`"
+                self.error_help("E0200", d.file, b.name.span, take msg, help.as_str())
+            } else {
+                const msg = "`{b.name.name}` is not a generic parameter of this item"
+                self.error("E0305", d.file, b.name.span, take msg)
+            }
         }
         self.pop_env(mark)
     }
@@ -414,7 +420,7 @@ impl Globals {
                 Ty.Param(h)
             } else {
                 const msg = "stage0 needs the associated type `{an}` of `{name}` given here: `{name}[{an} = T]`"
-                self.error("E0200", file, span, take msg)
+                self.error_help("E0200", file, span, take msg, "only the bounds of a function's own parameters may leave it open")
                 Ty.Error
             }
             map.push((ap, t))
@@ -422,6 +428,18 @@ impl Globals {
         }
         (tys, map)
     }
+}
+
+/// The name span of the first item of `d`'s file that declares `name`.
+fn first_definition(src: Sources, d: DeclRef, name: str) -> Span? {
+    for i in 0..d.item as usize {
+        if declared_name(item_of(src, DeclRef { file: d.file, item: i as! u32 })) is Some((n, s)) {
+            if n.as_str() == name {
+                return Some(s)
+            }
+        }
+    }
+    None
 }
 
 fn has_name(xs: [(String, u32)], name: str) -> bool { assoc_index(xs, name) is Some(_) }

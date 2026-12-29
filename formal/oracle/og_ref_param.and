@@ -1,0 +1,51 @@
+// `andlang og` lowers this into formal/theories/OgRefParam.v: shared
+// `ref` parameters, read through their grant (`p.count`, `p.ops`, a
+// match on `op`), returned as a view of a field and passed on; `run`'s
+// caller lends `prog` for the call and writes it after. stage0, the
+// self-hosted compiler, the candidate and Rocq's validate10 accept it.
+enum Op {
+    Add(i64),
+    Neg,
+}
+
+struct Prog {
+    names: List[String],
+    ops: List[Op],
+    count: i64,
+}
+
+fn total(p: ref Prog, extra: i64) -> i64 {
+    p.count + extra + p.names.len() as! i64
+}
+
+fn names(p: ref Prog) -> ref List[String] {
+    p.names
+}
+
+fn weight(op: ref Op) -> i64 {
+    match op {
+        .Add(n) => n,
+        .Neg => 0,
+    }
+}
+
+fn run(p: ref Prog) -> i64 {
+    var sum = 0
+    for op in p.ops {
+        sum += weight(op)
+    }
+    const n = names(p).len() as! i64
+    total(p, n + sum)
+}
+
+fn main() {
+    var names = List[String].new()
+    names.push("ab".to_string())
+    var ops = List[Op].new()
+    ops.push(Op.Add(5))
+    ops.push(Op.Neg)
+    var prog = Prog { names, ops, count: 3 }
+    const k = run(prog)
+    prog.count = k
+    println("{prog.count}")
+}

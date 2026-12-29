@@ -42,7 +42,7 @@ fn files(dir: &Path, ext: &str, out: &mut Vec<PathBuf>) {
 }
 
 /// The path relative to stage0/, or `../` and the path relative to the
-/// repository for the self-hosted compiler.
+/// repository for the self-hosted compiler and the root standard library.
 fn rel(path: &Path) -> String {
     let rel = match path.strip_prefix(root()) {
         Ok(p) => p.to_path_buf(),
@@ -55,7 +55,7 @@ fn sources() -> Vec<PathBuf> {
     let mut out = Vec::new();
     files(&root().join("src"), "rs", &mut out);
     files(&root().join("tests"), "rs", &mut out);
-    files(&root().join("std"), "and", &mut out);
+    files(&root().parent().unwrap().join("std"), "and", &mut out);
     files(&root().parent().unwrap().join("compiler"), "and", &mut out);
     out.sort();
     out

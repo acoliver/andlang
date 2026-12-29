@@ -1,0 +1,50 @@
+-- failed is
+make 1
+drop 1
+-- is binding
+make 70
+bound 70
+drop 70
+after is
+-- else binding
+make 2
+took 2
+drop 2
+-- while binding
+make 70
+got 70
+drop 70
+make 71
+got 71
+drop 71
+-- match a temporary
+make 10
+make 11
+kept 10
+drop 10
+drop 11
+-- guard fails
+make 20
+make 21
+yes 20
+drop 20
+drop 21
+-- break value
+make 30
+drop 30
+make 31
+drop 31
+found 31
+-- overwrite in an enum
+make 40
+make 41
+drop 40
+-- take parameter
+make 50
+eat 50
+drop 50
+make 51
+eat 51
+drop 51
+end
+drop 41

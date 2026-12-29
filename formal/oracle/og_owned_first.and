@@ -1,0 +1,43 @@
+// `andlang og` lowers this into formal/theories/OgOwnedFirst.v: a call's
+// owned result passed before a lent argument, `grab(mut pats)`,
+// `clone_pat(pats[0])` and `change(mut x)`, is computed into a temporary
+// before the call, after the shared arguments before it, as the source
+// evaluates it; the later lend then follows the call. stage0, the
+// self-hosted compiler, the candidate and Rocq's validate10 accept it.
+struct Pat {
+    name: String,
+    width: i64,
+}
+
+fn clone_pat(p: Pat) -> Pat {
+    Pat { name: p.name.clone(), width: p.width }
+}
+
+fn grab(mut pats: List[Pat]) -> Pat {
+    pats.remove(0)
+}
+
+fn zonk(first: Pat, take p: Pat, rest: List[Pat]) -> i64 {
+    p.width + first.width + rest.len() as! i64
+}
+
+fn change(mut x: i64) -> i64 {
+    x = 2
+    1
+}
+
+fn consume(take n: i64, x: i64) -> i64 {
+    n + x
+}
+
+fn main() {
+    var pats = List[Pat].new()
+    pats.push(Pat { name: "a".to_string(), width: 3 })
+    pats.push(Pat { name: "b".to_string(), width: 4 })
+    const head = Pat { name: "h".to_string(), width: 1 }
+    const a = zonk(head, grab(mut pats), pats)
+    const b = zonk(head, clone_pat(pats[0]), pats)
+    var x: i64 = 0
+    const c = consume(change(mut x), x)
+    println("{a} {b} {c}")
+}

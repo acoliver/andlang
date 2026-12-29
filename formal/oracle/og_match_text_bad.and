@@ -1,0 +1,18 @@
+// `andlang og` lowers this into formal/theories/OgMatchTextBad.v: `w`
+// views `words[0]`, the list is cleared, and then `w` is matched. stage0,
+// the self-hosted compiler, the candidate and Rocq's validate10 reject
+// it.
+fn first() -> i64 {
+    var words = List[String].new()
+    words.push("a".to_string())
+    const w = words[0].as_str()
+    words.clear()
+    match w {
+        "a" => 1,
+        _ => 0,
+    }
+}
+
+fn main() {
+    println("{first()}")
+}

@@ -1,0 +1,39 @@
+// `andlang og` lowers this into formal/theories/OgCallViewHoldBad.v:
+// `set` captures `q` `mut` until its last call, and in between the view
+// `second(p, q)` is lent, which holds `q` as a child loan. The candidate
+// and Rocq's validate10 reject it at that loan; stage0 and the
+// self-hosted compiler accept it (#217).
+struct Node {
+    tag: i64,
+    name: String,
+}
+
+struct Pool {
+    head: Node,
+    nodes: List[Node],
+    extra: List[i64],
+}
+
+fn tag_of(n: Node) -> i64 {
+    n.tag + n.name.len() as! i64
+}
+
+fn second(a: Pool, b: Pool) -> ref Node {
+    b.head
+}
+
+fn pool(t: i64) -> Pool {
+    const head = Node { tag: t, name: "h".to_string() }
+    Pool { head, nodes: List[Node].new(), extra: List[i64].new() }
+}
+
+fn main() {
+    const p = pool(1)
+    var q = pool(2)
+    var set = (v: i64) => {
+        q.head.tag = v
+    }
+    const t = tag_of(second(p, q))
+    set(3)
+    println("{t}")
+}

@@ -1,0 +1,26 @@
+// spec: mod.import, mod.resolve, items.vis
+// since: v0.09
+// expect-error: E0305 at 1:18
+// expect-error: E0305 at 19:18
+// expect-error: E0306 at 19:24
+// expect-error: E0305 at 20:20
+// expect-error: E0303 at 20:26
+// expect-error: E0305 at 21:18
+// expect-error: E0303 at 21:18
+// no-other-diagnostics
+// stderr-contains: no item named `missing_too` in module `zed`
+// stderr-contains: item `hidden` is private to its declaring module
+// An import names a declaration its module has and the importer may see:
+// a missing one is E0305 and a private one E0306, at the name. Every
+// module's imports are resolved before anything is checked, in module
+// order, so the errors of `alpha` come first, and the mismatched type in
+// `main` is not reported with them. A name that also conflicts is
+// reported for both.
+import self.zed.{gone, hidden, shown}
+import self.alpha.{nope, shown}
+import self.zed.{lost as main}
+
+fn main() {
+    const x: i32 = "s"
+    println("{shown()} {x}")
+}

@@ -1,0 +1,27 @@
+// `andlang og` lowers this into formal/theories/OgFrozenSlots.v: `total`
+// has a frozen local (`it`) and a frozen element of a shared parameter
+// (`s.items[k]`), each in a slot of its own after the locals and before
+// the temporaries. The candidate and Rocq's validate10 accept it.
+struct Item { kind: i64, name: String }
+
+struct Store { head: Item, items: List[Item] }
+
+fn first(s: Store) -> ref Item {
+    s.head
+}
+
+fn total(s: Store) -> i64 {
+    const it = first(s)
+    var n = it.kind
+    const k: usize = 0
+    n += s.items[k].kind
+    var t = 0
+    t += 1
+    n + t
+}
+
+fn main() {
+    var s = Store { head: Item { kind: 5, name: "a".to_string() }, items: List.new() }
+    s.items.push(Item { kind: 2, name: "b".to_string() })
+    println("{total(s)}")
+}

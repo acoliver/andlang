@@ -329,6 +329,17 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         }
     }
 
+    /// Retains the resolved method that consumes a local receiver place.
+    pub(super) fn record_receiver_move(&mut self, place: &ir::Place, span: Span, method: &str) {
+        let ir::Root::Local(local) = place.root else { return };
+        self.receiver_moves.push(ir::ReceiverMove {
+            local,
+            path: place.field_prefix(),
+            span,
+            method: method.to_string(),
+        });
+    }
+
     /// `x.m(args)` and `Type.f(args)` ([expr.method]).
     pub(super) fn method_call(
         &mut self,

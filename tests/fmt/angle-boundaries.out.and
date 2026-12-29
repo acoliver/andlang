@@ -1,0 +1,31 @@
+// Angle boundaries: `[ ]` generics, `<`/`>` as comparisons/shifts; parser/formatter only (direct indexed calls are E0200 under `check`).
+
+fn f(a: bool, b: bool) -> bool { a && b }
+
+fn first[T: Clone](xs: [T]) -> T { xs[0].clone() }
+
+fn main() {
+    const a = 1
+    const b = 2
+    const c = 3
+    const d = 4
+    const pair = f(a < b, c >= d)
+    const trap = f(a < b, c > (d))
+    const left = 1 << 4
+    const right = 256 >> 2 >> 1
+    const hi = (8 >> 1) > 3
+    var bits = 0b1100
+    bits <<= 2
+    bits >>= 1
+    var grid: List[List[i32]] = List.new()
+    var by_key: Map[i64, List[i32]] = Map.new()
+    const lookup = Map[List[i32], str].new()
+    const xs = [a, b, c, d]
+    const head = first[i64](xs[..])
+    const ops = [(x: i64) => x + 1, (x: i64) => x * 2]
+    const bumped = ops[0](41)
+    const doubled = ops[1](21)
+    const grid2 = [[1, 2], [3, 4]]
+    const picked = grid2[1][0]
+    const part = xs[1..3]
+}

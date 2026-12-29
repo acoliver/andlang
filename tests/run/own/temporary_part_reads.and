@@ -1,0 +1,29 @@
+// spec: own.move, own.drop
+// since: v0.09
+// stdout: drop copy\n7\ndrop move\nname\ndrop tuple\n3\ndrop first\ndrop second\ndrop condition\nseven\n
+struct Loud { tag: String }
+impl Drop for Loud {
+    fn drop(mut self) { println("drop {self.tag}") }
+}
+
+struct Pair { name: String, n: i32, loud: Loud }
+fn make(tag: str) -> Pair {
+    Pair { name: "name".to_string(), n: 7, loud: Loud { tag: tag.to_string() } }
+}
+
+fn pair() -> (Loud, i32) { (Loud { tag: "tuple".to_string() }, 3) }
+
+fn main() {
+    const n = make("copy").n
+    println("{n}")
+    const s = make("move").name
+    println("{s}")
+    const part = pair().1
+    println("{part}")
+    for tag in ["first", "second"] {
+        const _ = make(tag).n
+    }
+    if make("condition").n == 7 {
+        println("seven")
+    }
+}

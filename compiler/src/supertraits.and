@@ -1,0 +1,89 @@
+// Supertraits ([trait.decl], [trait.impl]; stage0/src/check/supertraits.rs):
+// the bounds a bound implies, the ban on cycles (E0717), and the impls a
+// trait's impl requires (E0703).
+
+import self.types.{Ty}
+import self.globals.{Globals, Sources, Bound, DeclRef, trait_decl}
+
+impl Globals {
+    /// The traits that `b` implies of `t`: itself and its supertraits,
+    /// transitively, in terms of `t` and `b`'s arguments. It ends because
+    /// no trait is its own supertrait.
+    pub fn bound_closure(mut self, src: Sources, t: Ty, b: Bound, mut out: List[Bound]) {
+        for x in out {
+            if x == b {
+                return
+            }
+        }
+        out.push(b.clone())
+        for s in self.supers_of(src, t, b) {
+            self.bound_closure(src, t, s, mut out)
+        }
+    }
+
+    /// The direct supertraits of `b`'s trait, for `t` implementing `b`.
+    fn supers_of(mut self, src: Sources, t: Ty, b: Bound) -> List[Bound] {
+        const tr = b.trait_id as usize
+        var map = List[(u32, Ty)].new()
+        map.push((self.traits[tr].self_param, t))
+        for k in 0..b.args.len() {
+            map.push((self.traits[tr].params[k], b.args[k]))
+        }
+        var out = List[Bound].new()
+        for i in 0..self.traits[tr].supers.len() {
+            const s = self.traits[tr].supers[i].clone()
+            out.push(self.subst_bound(src, s, map[..]))
+        }
+        out
+    }
+
+    /// The supertraits trait `tid` declares, without any that would make
+    /// it its own supertrait (E0717).
+    pub fn resolve_supers(mut self, src: Sources, tid: usize, d: DeclRef) -> List[Bound] {
+        const decl = trait_decl(src, d)
+        var supers = List[Bound].new()
+        for s in decl.supers {
+            if self.resolve_bound(src, d.file, s) is Some(b) {
+                if self.reaches(b.trait_id, tid as! u32) {
+                    const span = src.files[d.file as usize].types.get(s).span()
+                    self.error("E0717", d.file, span, "the trait `{decl.name.name}` is its own supertrait")
+                    continue
+                }
+                supers.push(b.clone())
+            }
+        }
+        supers
+    }
+
+    /// Whether trait `from` is `to` or has it among its supertraits.
+    fn reaches(self, from: u32, to: u32) -> bool {
+        if from == to {
+            return true
+        }
+        for s in self.traits[from as usize].supers {
+            if self.reaches(s.trait_id, to) {
+                return true
+            }
+        }
+        false
+    }
+
+    /// A type that implements a trait implements its supertraits, under the
+    /// impl's own bounds (E0703). Run once every impl is known.
+    pub fn check_supertraits(mut self, src: Sources) {
+        for i in 0..self.impls.len() {
+            const b = match self.impls[i].bound {
+                Some(b) => b.clone(),
+                None => continue,
+            }
+            const t = self.impls[i].self_ty
+            for want in self.supers_of(src, t, b) {
+                if self.any_error(want.args[..]) || self.implements(src, t, want.clone()) {
+                    continue
+                }
+                const msg = "the type `{self.ty_name(src, t)}` does not implement `{self.trait_name(src, want)}`, which the trait `{self.trait_name(src, b)}` requires"
+                self.error_help("E0703", self.impls[i].file, self.impls[i].span, take msg, "an impl of a trait needs an impl of each supertrait, under the same bounds")
+            }
+        }
+    }
+}

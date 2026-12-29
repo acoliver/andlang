@@ -1,0 +1,6 @@
+fn main() {
+    var s = "abc".to_string()
+    const v = s.as_str()
+    defer { println(v) }
+    defer { s.clear() } // conflict
+}

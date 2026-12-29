@@ -1,0 +1,25 @@
+// `andlang og` lowers this into formal/theories/OgOwnedFirstBad.v: in
+// `zonk(pats, grab(mut pats), n)` `pats` is lent to `zonk` first, then
+// `mut` to `grab` while that loan is held. The self-hosted compiler
+// (E0601), the candidate and Rocq's validate10 reject it; stage0
+// accepts it (#217).
+struct Pat {
+    name: String,
+    width: i64,
+}
+
+fn grab(mut pats: List[Pat]) -> Pat {
+    pats.remove(0)
+}
+
+fn zonk(first: List[Pat], take p: Pat, n: i64) -> i64 {
+    p.width + first.len() as! i64 + n
+}
+
+fn main() {
+    var pats = List[Pat].new()
+    pats.push(Pat { name: "a".to_string(), width: 3 })
+    pats.push(Pat { name: "b".to_string(), width: 4 })
+    const n = 5
+    println("{zonk(pats, grab(mut pats), n)}")
+}

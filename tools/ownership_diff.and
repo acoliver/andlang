@@ -1,0 +1,194 @@
+// Compare only check/og. Never execute a fixture, even after acceptance.
+// See tools/ownership_diff.md for the distinction between the graph and
+// the source checker, and for the status of incomplete cases.
+import std.env
+import std.fs
+import std.process
+import std.process.{Command}
+
+const ROOT: str = "formal/cases/ownership"
+const YES: str = "Example verdict :\n  GraphApply.validate10 g ifc own ph evidence 0 start main_rows result after = true.\nProof. vm_compute. reflexivity. Qed.\n"
+const NO: str = "Example verdict :\n  GraphApply.validate10 g ifc own ph evidence 0 start main_rows result after = false.\nProof. vm_compute. reflexivity. Qed.\n"
+
+fn digits(s: str) -> bool {
+    if s.is_empty() { return false }
+    for i in 0..s.len() {
+        const b = s.byte_at(i)
+        if b < b'0' || b > b'9' { return false }
+    }
+    true
+}
+
+// One ownership diagnostic at the marked source line. Keep its column
+// and rule for comparing rejections between source checkers.
+fn conflict(err: str, file: str, line: usize) -> bool {
+    const path = "{file}:"
+    if !err.starts_with(path.as_str()) || err.contains("\n") { return false }
+    const rest = err[path.len()..err.len()]
+    const Some(end) = rest.find(":") else { return false }
+    if !digits(rest[0..end]) { return false }
+    // Legal cases have no marker. Report a rejection on any line.
+    if line != 0 && rest[0..end] != "{line}" { return false }
+    const start = path.len() + end + 1
+    const Some(at) = err.find(": error[") else { return false }
+    if at <= start || !digits(err[start..at]) { return false }
+    const tail = err[at..err.len()]
+    tail.starts_with(": error[E0601]:") || tail.starts_with(": error[E0602]:") || tail.starts_with(": error[E0603]:")
+}
+
+fn graph(out: str, err: str) -> String {
+    if out.ends_with(YES) && err.is_empty() { return "accept".to_string() }
+    if err.starts_with("ownership: the table outgrew its budget") { return "budget {err}" }
+    if !out.ends_with(NO) { return "invalid exporter output".to_string() }
+    // A false validator result alone could mean missing evidence.
+    const prefix = "ownership: rejected at PC "
+    if err.starts_with(prefix) && !err.contains("\n") {
+        const rest = err[prefix.len()..err.len()]
+        if rest.find(" (") is Some(k) && digits(rest[0..k]) && rest.ends_with(")") {
+            return "graph-reject {err}"
+        }
+    }
+    "validation-failed {err}"
+}
+
+fn classify(code: i32, out: str, err: str, file: str, line: usize, og: bool) -> String {
+    if code == 3 && err.starts_with("not yet ported:") { return "unsupported {err}" }
+    if code == 0 && og { return graph(out, err) }
+    if code == 0 && err.is_empty() && out.is_empty() { return "accept".to_string() }
+    if code == 1 && out.is_empty() && conflict(err, file, line) {
+        return if og { "before-graph {err}" } else { "reject {err}" }
+    }
+    "unexpected status {code} {err}"
+}
+
+fn probe(bin: str, file: str, line: usize, og: bool) -> String {
+    const mode = if og { "og" } else { "check" }
+    const cmd = Command.new(bin).arg(mode).arg("--error-format=short").arg(file)
+    const result = match cmd.output() {
+        Ok(o) => o,
+        Err(e) => return "spawn failed {e}",
+    }
+    const Some(code) = result.status.code() else { return "terminated by {result.status}" }
+    classify(code, result.stdout.as_str(), result.stderr.as_str().trim(), file, line, og)
+}
+
+fn comparison(old: str, new: str, bad: bool) -> str {
+    const was = old.starts_with("reject ")
+    const now = new.starts_with("reject ")
+    const pc = new.starts_with("graph-reject ")
+    if !was && old != "accept" { return "baseline-error" }
+    if !now && !pc && new != "accept" { return "incomplete" }
+    if !bad {
+        return if now || pc { "legal-rejected" } else { "legal" }
+    }
+    if new == "accept" {
+        return if was { "lost-rejection" } else { "shared-miss" }
+    }
+    if pc {
+        return if was { "graph-only" } else { "new-graph-rejection" }
+    }
+    if !was { return "new-rejection" }
+    if old != new { return "changed-diagnostic" }
+    "same-rejection"
+}
+
+fn marker(file: str) -> usize {
+    const text = fs.read_to_string(file).expect("cannot read negative")
+    var found: usize = 0
+    var line: usize = 0
+    for s in text.as_str().lines() {
+        line += 1
+        if s.contains("// conflict") {
+            if found != 0 { return 0 }
+            found = line
+        }
+    }
+    found
+}
+
+fn scan(dir: str, old: str, candidate: str, og: bool) -> usize {
+    const files = fs.read_dir(dir).expect("cannot list ownership cases")
+    var pairs: usize = 0
+    var issues: usize = 0
+    for name in files {
+        const s = name.as_str()
+        if !s.ends_with(".and") { continue }
+        if s.ends_with(".good.and") && files.contains("{s[0..s.len() - 9]}.bad.and") { continue }
+        if !s.ends_with(".bad.and") || !files.contains("{s[0..s.len() - 8]}.good.and") {
+            eprintln("unpaired input: {dir}/{s}")
+            process.exit(2)
+        }
+        const stem = s[0..s.len() - 8]
+        const at = marker("{dir}/{s}")
+        if at == 0 {
+            eprintln("missing or ambiguous conflict marker: {dir}/{s}")
+            process.exit(2)
+        }
+        pairs += 1
+        for side in ["good", "bad"] {
+            const file = "{dir}/{stem}.{side}.and"
+            const line = if side == "bad" { at } else { 0 }
+            const a = probe(old, file.as_str(), line, false)
+            const b = probe(candidate, file.as_str(), line, og)
+            const delta = comparison(a.as_str(), b.as_str(), side == "bad")
+            println("{file}\t{delta}\t{a}\t{b}")
+            if delta != "legal" && delta != "same-rejection" && delta != "new-rejection" {
+                issues += 1
+            }
+        }
+    }
+    if pairs == 0 { process.exit(2) }
+    println("{dir}: {pairs} pairs, {issues} inputs need review")
+    issues
+}
+
+fn main() {
+    const args = env.args()
+    if args.len() != 4 || (args[3].as_str() != "og" && args[3].as_str() != "check") {
+        eprintln("usage: ownership_diff OLD CANDIDATE og|check")
+        process.exit(2)
+    }
+    const og = args[3].as_str() == "og"
+    const base = scan(ROOT, args[1].as_str(), args[2].as_str(), og)
+    const extra = scan("{ROOT}/challenges", args[1].as_str(), args[2].as_str(), og)
+    if base + extra > 0 { process.exit(1) }
+}
+
+@test
+fn require_the_conflict_site() {
+    const msg = "case.and:4:8: error[E0601]: conflict"
+    assert(conflict(msg, "case.and", 4))
+    assert(conflict(msg, "case.and", 0))
+    assert(!conflict(msg, "case.and", 5))
+    assert(!conflict(msg, "other.and", 4))
+    assert(!conflict("{msg}\n{msg}", "case.and", 4))
+    assert(!conflict("case.and:4:8: error[E0505]: unrelated", "case.and", 4))
+    assert(classify(1, "", msg, "case.and", 4, true).as_str().starts_with("before-graph "))
+    assert(classify(1, "", msg, "case.and", 4, false).as_str().starts_with("reject "))
+}
+
+@test
+fn exporter_success_is_not_a_verdict() {
+    const pc = "ownership: rejected at PC 8 (function 0)"
+    assert(graph(YES, "").as_str() == "accept")
+    assert(graph(NO, pc).as_str().starts_with("graph-reject "))
+    assert(graph(NO, "").as_str().starts_with("validation-failed"))
+    assert(graph(NO, "ownership: the table outgrew its budget (main)").as_str().starts_with("budget "))
+    assert(graph(YES, pc).as_str() != "accept")
+    assert(graph("true.", "").as_str() != "accept")
+    assert(classify(3, "", "not yet ported: X", "x", 1, true).as_str().starts_with("unsupported "))
+    assert(classify(2, YES, "", "x", 1, true).as_str() != "accept")
+}
+
+@test
+fn flag_shared_misses_and_regressions() {
+    assert(comparison("accept", "accept", true) == "shared-miss")
+    assert(comparison("accept", "accept", false) == "legal")
+    assert(comparison("accept", "reject x", true) == "new-rejection")
+    assert(comparison("reject x", "accept", true) == "lost-rejection")
+    assert(comparison("reject x", "reject y", true) == "changed-diagnostic")
+    assert(comparison("reject x", "graph-reject x", true) == "graph-only")
+    assert(comparison("accept", "graph-reject x", false) == "legal-rejected")
+    assert(comparison("reject x", "unsupported x", true) == "incomplete")
+    assert(comparison("accept", "terminated by signal", false) == "incomplete")
+}

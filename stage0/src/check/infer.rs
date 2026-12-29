@@ -28,6 +28,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             contract: None,
             purity: None,
             invariant_of: None,
+            receiver_moves: Vec::new(),
         }
     }
 

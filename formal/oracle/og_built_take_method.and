@@ -1,0 +1,24 @@
+// `andlang og` lowers this into formal/theories/OgBuiltTakeMethod.v: a value
+// built by a call is passed after a `mut` receiver; the call reads `name`,
+// which `w` views. The candidate and Rocq's validate10 accept it.
+enum Tok { Ident(String, i64), End }
+
+struct Lexer { toks: List[Tok], n: i64 }
+
+impl Lexer {
+    fn add(mut self, take t: Tok) {
+        self.toks.push(take t)
+    }
+}
+
+fn width(s: String) -> i64 {
+    s.len() as! i64
+}
+
+fn main() {
+    var lx = Lexer { toks: List.new(), n: 0 }
+    var name = "abc".to_string()
+    const w = name.as_str()
+    lx.add(Tok.Ident("x".to_string(), width(name)))
+    println(w)
+}

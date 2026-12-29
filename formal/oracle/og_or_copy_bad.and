@@ -1,0 +1,18 @@
+// `andlang og` lowers this into formal/theories/OgOrCopyBad.v: the closure
+// `set` holds `a` exclusively until it is called, and the `match` with
+// alternatives reads `a` in between. stage0 and the self-hosted compiler
+// accept it (#217); the candidate and Rocq's validate10 reject the read.
+enum Arg { Borrow(i64), Take(i64), Empty }
+
+fn main() {
+    var a = Arg.Take(4)
+    var set = () => {
+        a = Arg.Borrow(7)
+    }
+    const n = match a {
+        .Borrow(v) | .Take(v) => v,
+        .Empty => 0,
+    }
+    set()
+    println("{n}")
+}

@@ -315,7 +315,10 @@ const k = largest[i64](nums[..])  // explicit generic args when needed
 const empty = List[Key].new()
 ```
 
-- Generic parameters use `[ ]`. Bounds inline or in `where` clauses.
+- The examples use v0.1 brackets. From v0.2, write `fn largest<T: Ord>` and
+  `largest<i64>(nums[..])`. Indexing and slices keep `[ ]`. See
+  [the ambiguity rule](../full/02-grammar.md#generic-arguments-in-expressions-v02-d026).
+  Bounds go inline or in `where` clauses.
 - Generic bodies are checked once against their bounds.
 - `impl Trait for Type` must live in the trait's or the type's package.
 - Iteration: implement `Iterable` (returning a `scoped` iterator) and
@@ -404,9 +407,11 @@ pure fn is_sorted(xs: [i64]) -> bool { ... }
   `unsafe`).
 - Every `pub unsafe fn` states its safety condition with
   `requires(safety)` (or `@safety_doc_only("why")`).
-- Debug and test builds check all contracts; release builds check only
-  `requires(safety)`. A failure panics with the contract text.
-- `assert(cond)` is always checked; `debug_assert(cond)` only in debug.
+- By default, debug and test builds check all contracts and release builds
+  check only `requires(safety)`. A failure panics with the contract text.
+- `assert(cond)` is always checked. `debug_assert(cond)` runs only in
+  [all-contracts mode](../full/19-contracts.md#195-checking-modes-contractcheck-core),
+  including when `--contracts=all` overrides the release default.
 
 ## 14. Tests
 

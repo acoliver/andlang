@@ -1,0 +1,21 @@
+// `andlang og` lowers this into formal/theories/OgTempScrutineeCapture.v: the
+// closure `f` shares `s` and is called in the scrutinee and again in the
+// arm, so its capture stays live across `s.clear()`. The candidate and
+// Rocq's validate10 reject the clear.
+enum Pick { One, Other }
+
+fn main() {
+    var s = "abc".to_string()
+    const f = () => s.len()
+
+    match ({
+        println("{f()}")
+        Pick.One
+    }) {
+        .One => {
+            s.clear()
+            println("{f()}")
+        },
+        _ => {},
+    }
+}

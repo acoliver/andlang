@@ -1,0 +1,28 @@
+// `andlang og` lowers this into formal/theories/OgViewReturnBad.v: the
+// returned field read runs `dispose(take xs)` and then reads `x`, an
+// element of `xs`, so it must run while the loop still watches `xs`.
+// The candidate and Rocq's validate10 reject it; stage0 and the
+// self-hosted compiler accept it (#217).
+struct Item { n: i64 }
+
+fn dispose(take xs: List[Item]) -> i64 {
+    xs.len() as! i64
+}
+
+fn copy_item(x: Item) -> Item {
+    Item { n: x.n }
+}
+
+fn bad(mut m: Map[i64, Item], take xs: List[Item]) -> i64 {
+    for x in xs {
+        return m.entry_or_insert(dispose(take xs), copy_item(x)).n
+    }
+    0
+}
+
+fn main() {
+    var m = Map[i64, Item].new()
+    var xs = List[Item].new()
+    xs.push(Item { n: 4 })
+    println("{bad(mut m, take xs)}")
+}

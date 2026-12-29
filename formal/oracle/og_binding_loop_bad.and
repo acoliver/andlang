@@ -1,0 +1,13 @@
+// `andlang og` lowers this into formal/theories/OgBindingLoopBad.v: `x` is
+// replaced while `r`, a `ref` of the binding `xs` of its payload, is still
+// to be iterated. The candidate and Rocq's validate10 reject the store.
+fn main() {
+    var x: List[i64]? = Some(List[i64].new())
+    if x is Some(xs) {
+        ref r = xs
+        x = None
+        for n in r {
+            println("{n}")
+        }
+    }
+}

@@ -1,0 +1,22 @@
+// spec: std.modules, err.result
+// since: v0.09
+// stdout: parent is this process: true\nwaited in order [1, 2]\n
+// `std.process.id` is the id a child sees as its parent's, and
+// `Child.wait` waits for that child: the first one started here ends
+// last and is still the first waited for.
+import std.process.{Command, Child}
+import std.process
+
+fn main() {
+    const out = Command.new("sh").arg("-c").arg("echo $PPID").output().unwrap()
+    const me = "{process.id()}"
+    println("parent is this process: {out.stdout.trim() == me.as_str()}")
+    var children = List[Child].new()
+    children.push(Command.new("sh").arg("-c").arg("sleep 0.4; exit 1").spawn().unwrap())
+    children.push(Command.new("sh").arg("-c").arg("exit 2").spawn().unwrap())
+    var statuses = List[i32].new()
+    for c in take children {
+        statuses.push(c.wait().unwrap().code().unwrap())
+    }
+    println("waited in order {statuses:?}")
+}

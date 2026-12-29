@@ -5,7 +5,8 @@ mod test_runner;
 use stage0::diag::{self, Format};
 use stage0::driver::{self, CompileMode, Contracts, LoadError, Profile, Timings};
 use stage0::package::{DependencyError, DependencyGraph, ModuleGraph, PackageKind};
-use std::path::Path;
+use std::collections::{btree_map::Entry, BTreeMap};
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 const USAGE: &str = "\
@@ -27,22 +28,17 @@ Usage:
   andlang explain <CODE>                    explain a diagnostic code, such as E0401
 
 A package directory containing andlang.toml and src/main.and may replace <file.and>.
+A library package (src/lib.and and no src/main.and) can be checked and tested.
 
 Options:
   --release              optimize (-O2) instead of the debug default (-O1)
   --contracts=MODE       run-time contract checks: `all` (debug default),
                          `safety` (release default: only `requires(safety)`), or `none`
-  --c89                  emit strict C89 (for toolchains that predate C99, such as
-                         OpenWatcom `wcc`); also compiles the generated C with -std=c89
-  --target=dos           emit for the OpenWatcom DOS target: implies --c89 and defines
-                         AND_DOS so the runtime drops its POSIX facilities (signals,
-                         process spawn, file descriptors) for the 16-bit C library
-  --kernel               emit freestanding 8086 real-mode C for a bare-metal kernel:
-                         implies --c89 and --target=dos, omits the hosted runtime and
-                         C main, and emits only the kernel prelude and your functions
   --error-format=FORMAT  `human` (default), `short`, or `json`
   --format=json          alias for --error-format=json (JSON Lines on stderr)
   --timings              report stage wall times on stderr (not with JSON diagnostics)
+  --package-dir ALIAS=DIR  bind a root generate dependency for check, emit-c, or test;
+                          repeat for each alias. Relative DIR is from the working directory.
   -h, --help             show this help
   -V, --version          show the version
 
@@ -57,21 +53,13 @@ struct Options {
     out: Option<String>,
     release: bool,
     contracts: Option<Contracts>,
-    /// `--c89`: emit strict C89 and compile with `-std=c89`.
-    c89: bool,
-    /// `--target=dos`: emit for the OpenWatcom DOS target (implies `--c89`
-    /// and defines `AND_DOS` so the runtime drops its POSIX facilities).
-    target_dos: bool,
-    /// `--kernel`: emit freestanding 8086 real-mode C for a bare-metal kernel
-    /// (implies `--c89` and `--target=dos`): no hosted runtime, no C `main`,
-    /// only the kernel prelude and the user's own functions (issue #96).
-    kernel: bool,
     syntax_only: bool,
     /// `check --fix`: apply machine-applicable fixes to the file.
     fix: bool,
     format: Format,
     timings: bool,
     run_args: Vec<String>,
+    package_dirs: BTreeMap<String, PathBuf>,
 }
 
 fn parse_args() -> Result<Options, String> {
@@ -81,14 +69,12 @@ fn parse_args() -> Result<Options, String> {
     let mut out = None;
     let mut release = false;
     let mut contracts = None;
-    let mut c89 = false;
-    let mut target_dos = false;
-    let mut kernel = false;
     let mut syntax_only = false;
     let mut fix = false;
     let mut format = Format::Human;
     let mut timings = false;
     let mut run_args = Vec::new();
+    let mut package_dirs = BTreeMap::new();
     while let Some(a) = args.next() {
         match a.as_str() {
             "-h" | "--help" | "help" => {
@@ -100,22 +86,6 @@ fn parse_args() -> Result<Options, String> {
                 std::process::exit(0);
             }
             "--release" => release = true,
-            "--c89" => c89 = true,
-            // `--target=dos` implies `--c89` and defines AND_DOS; other values unsupported.
-            "--target=dos" => {
-                c89 = true;
-                target_dos = true;
-            }
-            s if s.starts_with("--target=") => {
-                return Err(format!("unknown target `{}`: expected dos", &s[9..]))
-            }
-            // `--kernel` implies `--c89` and `--target=dos`: freestanding
-            // 8086 real-mode emit for a bare-metal kernel (issue #96).
-            "--kernel" => {
-                c89 = true;
-                target_dos = true;
-                kernel = true;
-            }
             s if s.starts_with("--contracts=") => {
                 let mode = &s["--contracts=".len()..];
                 let parsed = Contracts::parse(mode);
@@ -127,6 +97,7 @@ fn parse_args() -> Result<Options, String> {
             "--fix" => fix = true,
             "--timings" => timings = true,
             "-o" => out = Some(args.next().ok_or("`-o` needs a path")?),
+            "--package-dir" => insert_package_dir(&mut package_dirs, args.next().as_deref())?,
             "--error-format=short" => format = Format::Short,
             "--error-format=human" => format = Format::Human,
             "--error-format=json" | "--format=json" => format = Format::Json,
@@ -139,41 +110,6 @@ fn parse_args() -> Result<Options, String> {
             s => run_args.push(s.to_string()),
         }
     }
-    build_options(
-        command,
-        file,
-        out,
-        release,
-        contracts,
-        c89,
-        target_dos,
-        kernel,
-        syntax_only,
-        fix,
-        format,
-        timings,
-        run_args,
-    )
-}
-
-/// Validate the parsed command and file, then build the [`Options`]. Split
-/// out of [`parse_args`] so the argument loop stays within the line budget.
-#[allow(clippy::too_many_arguments)]
-fn build_options(
-    command: Option<String>,
-    file: Option<String>,
-    out: Option<String>,
-    release: bool,
-    contracts: Option<Contracts>,
-    c89: bool,
-    target_dos: bool,
-    kernel: bool,
-    syntax_only: bool,
-    fix: bool,
-    format: Format,
-    timings: bool,
-    run_args: Vec<String>,
-) -> Result<Options, String> {
     let command = command.ok_or("no command given")?;
     if !matches!(
         command.as_str(),
@@ -188,21 +124,46 @@ fn build_options(
     if fix && (command != "check" || Path::new(&file).is_dir()) {
         return Err("`--fix` applies to `check` on a single file".into());
     }
+    if !package_dirs.is_empty() {
+        validate_package_dir_usage(&command, Path::new(&file))?;
+    }
     Ok(Options {
         command,
         file,
         out,
         release,
         contracts,
-        c89,
-        target_dos,
-        kernel,
         syntax_only,
         fix,
         format,
         timings,
         run_args,
+        package_dirs,
     })
+}
+
+fn validate_package_dir_usage(command: &str, input: &Path) -> Result<(), String> {
+    if !matches!(command, "check" | "emit-c" | "test") {
+        return Err("`--package-dir` applies only to check, emit-c and test".into());
+    }
+    if !input.is_dir() {
+        return Err("`--package-dir` requires a package directory".into());
+    }
+    Ok(())
+}
+
+fn insert_package_dir(dirs: &mut BTreeMap<String, PathBuf>, value: Option<&str>) -> Result<(), String> {
+    let (alias, dir) = value
+        .and_then(|value| value.split_once('='))
+        .filter(|(alias, dir)| !alias.is_empty() && !dir.is_empty())
+        .ok_or("`--package-dir` needs `ALIAS=DIR`")?;
+    match dirs.entry(alias.to_owned()) {
+        Entry::Vacant(entry) => {
+            entry.insert(dir.into());
+        }
+        Entry::Occupied(_) => return Err(format!("duplicate `--package-dir` mapping for `{alias}`")),
+    }
+    Ok(())
 }
 
 /// `andlang explain CODE` ([`stage0::explain`]): exit 2 for a usage error
@@ -270,7 +231,6 @@ fn execute(opts: &Options, timings: &mut Timings) -> ExitCode {
         "decls" => CompileMode::Ir(stage0::ir::Depth::Declarations),
         "ir" => CompileMode::Ir(stage0::ir::Depth::Bodies),
         "flow" => CompileMode::Flow,
-        _ if opts.c89 => CompileMode::C89 { dos: opts.target_dos, kernel: opts.kernel },
         _ => CompileMode::EmitC,
     };
     if Path::new(&opts.file).is_dir() {
@@ -333,16 +293,26 @@ fn dump_syntax(command: &str, text: &str) -> ExitCode {
 
 fn execute_package(opts: &Options, mode: CompileMode, timings: &mut Timings) -> ExitCode {
     let root = Path::new(&opts.file);
-    let dependencies = match timings.measure("load-manifests", || DependencyGraph::load(root)) {
+    let dependencies = timings
+        .measure("load-manifests", || DependencyGraph::load_with_package_dirs(root, &opts.package_dirs));
+    let dependencies = match dependencies {
         Ok(graph) => graph,
         Err(error) => return report_dependency_error(opts, &error),
     };
     let manifest = &dependencies.get(dependencies.root()).expect("loaded root").manifest;
-    if manifest.package.kind.as_ref().is_some_and(|kinds| !kinds.contains(&PackageKind::Binary)) {
-        return opts.driver_error("E0200", "only executable packages are currently supported", &opts.file);
+    let library = is_library(root, manifest.package.kind.as_deref());
+    if library && !matches!(opts.command.as_str(), "check" | "test") {
+        let msg = format!(
+            "`{}` needs a program, and this package is a library; a library can be checked and tested",
+            opts.command
+        );
+        return opts.driver_error("E0200", &msg, &opts.file);
     }
-    let graph = timings
-        .measure("load-package", || ModuleGraph::load_with_dependencies(&dependencies, "main", opts.cfg()));
+    let entry = if library { "lib" } else { "main" };
+    let mut config = opts.cfg();
+    config.library_package = library;
+    let graph =
+        timings.measure("load-package", || ModuleGraph::load_with_dependencies(&dependencies, entry, config));
     let graph = match graph {
         Ok(graph) => graph,
         Err(e) => return opts.driver_error("E0003", &e.to_string(), &opts.file),
@@ -352,14 +322,27 @@ fn execute_package(opts: &Options, mode: CompileMode, timings: &mut Timings) -> 
     if compiled.diags.has_errors() {
         return ExitCode::from(1);
     }
-    let source = root.join("src/main.and");
+    let source = root.join("src").join(entry).with_extension("and");
     finish(opts, compiled.output.clone(), compiled.link_libraries(), &source.to_string_lossy(), timings)
+}
+
+/// Whether the package in `root` is a library package ([pkg.manifest]):
+/// its `kind` lists no `bin`, or it gives no `kind` and has `src/lib.and`
+/// and no `src/main.and`.
+fn is_library(root: &Path, kind: Option<&[PackageKind]>) -> bool {
+    match kind {
+        Some(kinds) => !kinds.contains(&PackageKind::Binary),
+        None => !root.join("src/main.and").is_file() && root.join("src/lib.and").is_file(),
+    }
 }
 
 fn report_dependency_error(opts: &Options, error: &DependencyError) -> ExitCode {
     match error {
         DependencyError::Manifest { path, error } => {
             opts.driver_error("E0203", &error.to_string(), &path.to_string_lossy())
+        }
+        DependencyError::Resolution { path, message } => {
+            opts.driver_error("E0203", message, &path.to_string_lossy())
         }
         DependencyError::Io { path, error } => {
             opts.driver_error("E0003", &error.to_string(), &path.to_string_lossy())
@@ -406,7 +389,6 @@ fn finish(
     if let Some(contracts) = opts.contracts {
         profile.contracts = contracts;
     }
-    profile.c89 = opts.c89;
     let built =
         timings.measure("build-executable", || driver::build_executable(source, &c, libraries, profile));
     let exe = match built {

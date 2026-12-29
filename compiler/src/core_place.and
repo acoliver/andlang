@@ -2,11 +2,10 @@
 // arrays, reads and writes of a path into a local, indexing, slicing
 // and `mut` arguments (docs/design/executable-core.md, section 4).
 //
-// An aggregate is a value in its slot, and a view (`[T]`) is a copy of
-// the elements it views. The law of exclusivity ([own.excl]) makes
-// that the same as reading through the original: nothing can change
-// the viewed elements while the view is live, and a `mut` argument is
-// the only access to its place for the call (`interp.and` `call`).
+// An aggregate is a value in its slot. A view (`[T]`) is a pointer to
+// its first element and a length, as the compiled program holds one, so
+// an element of a view is the element of what it views, to read and to
+// write (`core_mem.and` `seq_parts`).
 
 import self.ast.{Span}
 import self.types.{Ty, IntTy}
@@ -15,34 +14,52 @@ import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.core.{CoreOp, Rule, Lit, Prim, Input, Step}
 import self.core_lower.{Lower, Out, Unsupported}
-import self.value.{wide}
+import self.value.{wide, Value}
 
 /// A type whose values the core holds so far: integers, booleans, text,
-/// tuples, arrays and views of them, structs whose destruction and
-/// construction run nothing (no `Drop`, no `invariant`), and shared
-/// references, held as a copy of what they refer to. A type with a
+/// tuples, arrays and views of them, structs and enums of them, and
+/// shared references, held as a copy of what they refer to. A type with a
 /// `Never` part has no values, so a local of it is never written.
 pub fn held(g: Globals, t: Ty) -> bool {
+    var seen = List[Ty].new()
+    held_in(g, t, mut seen)
+}
+
+/// `held`, assuming the structs and enums in `seen` (being checked
+/// further out) are, so that a type that holds itself in a `Box` ends.
+fn held_in(g: Globals, t: Ty, mut seen: List[Ty]) -> bool {
     match t {
-        .Int(_) | .Bool | .Str | .String | .Unit | .Never => true,
-        .Array(a) => held(g, g.tables.arrays[a as usize].0),
-        .Slice(s) => held(g, g.tables.slices[s as usize]),
-        .Ref(r) => !g.tables.refs[r as usize].1 && held(g, g.tables.refs[r as usize].0),
-        .Struct(s) => {
-            ref info = g.structs[s as usize]
-            if info.drop_fn is Some(_) || !info.invariants.is_empty() {
-                return false
-            }
-            for f in info.fields {
-                if !held(g, f.ty) || f.ty is .Unit {
-                    return false
+        .Int(_) | .Float(_) | .Bool | .Char | .Str | .String | .Unit | .Never => true,
+        // A raw pointer is an allocation and an element in it (`core_mem.and`).
+        .Ptr(_) => true,
+        // A function value is a function and pointers to what it
+        // captured (`core_fn.and`); a C function pointer is held without
+        // an environment.
+        .Fn(_) => true,
+        // A formatter is held as the text written to it so far.
+        .Formatter => true,
+        .Array(a) => held_in(g, g.tables.arrays[a as usize].0, mut seen),
+        .Slice(s) => held_in(g, g.tables.slices[s as usize], mut seen),
+        // A shared reference is a copy of what it refers to; a `mut ref`
+        // is its address (`core_fn.and`).
+        .Ref(r) => held_in(g, g.tables.refs[r as usize].0, mut seen),
+        // A box is held as its contents: it is their only owner.
+        .Boxed(x) => {
+            const inner = g.tables.boxes[x as usize]
+            held_in(g, inner, mut seen)
+        },
+        .Enum(_) | .Struct(_) => {
+            for s in seen {
+                if s == t {
+                    return true
                 }
             }
-            true
+            seen.push(t)
+            parts_held(g, t, mut seen)
         },
         .Tuple(id) => {
             for x in g.tables.tuples[id as usize] {
-                if !held(g, x) {
+                if !held_in(g, x, mut seen) {
                     return false
                 }
             }
@@ -52,11 +69,42 @@ pub fn held(g: Globals, t: Ty) -> bool {
     }
 }
 
+/// The fields of struct or enum `t` are held. A struct with invariants
+/// is held like any other: its checks are calls in the bodies of its
+/// `pub` methods, put there by the checker.
+fn parts_held(g: Globals, t: Ty, mut seen: List[Ty]) -> bool {
+    var fields = List[Ty].new()
+    match t {
+        .Enum(e) => {
+            ref info = g.enums[e as usize]
+            for v in info.variants {
+                for f in v.fields {
+                    fields.push(f.ty)
+                }
+            }
+        },
+        .Struct(s) => {
+            ref info = g.structs[s as usize]
+            for f in info.fields {
+                fields.push(f.ty)
+            }
+        },
+        _ => return false,
+    }
+    for f in fields {
+        if !held_in(g, f, mut seen) {
+            return false
+        }
+    }
+    true
+}
+
 /// The place an expression names, if it is one.
 pub fn place_in(b: Body, e: Id[Expr]) -> Place? {
     ref x = b.exprs.get(e)
     match x.kind {
         .Local(id) => Some(Place { root: .Local(id), path: List.new() }),
+        .Static(i) => Some(Place { root: .Static(i), path: List.new() }),
         .Field(base, i) => {
             var p = place_in(b, base)?
             p.path.push(Proj.Field(i))
@@ -97,13 +145,18 @@ impl Lower {
     /// to right, each against the length of what it indexes
     /// (`sem.desugar.place`). None if an index never completes.
     pub fn locate(mut self, g: Globals, src: Sources, b: Body, p: Place, span: Span) -> Result[Located?, Unsupported] {
-        const id = match p.root {
-            .Local(id) => id,
-            .Static(_) => return Err(self.refuse(span, "a static")),
-        }
-        var t = b.locals[id as usize].ty
-        var steps = List[Step].new()
-        for pr in p.path {
+        var found = self.root_of(g, b, p, span)?
+        const (id, t) = (found.0, found.1)
+        const steps = std.mem.replace(mut found.2, List.new())
+        self.locate_path(g, src, b, id, t, take steps, p.path[..], span)
+    }
+
+    /// Walks the same checked path whether its root is a place or a
+    /// temporary held for the statement.
+    pub fn locate_path(mut self, g: Globals, src: Sources, b: Body, id: u32, ty: Ty, take prefix: List[Step], path: [Proj], span: Span) -> Result[Located?, Unsupported] {
+        var t = ty
+        var steps = prefix
+        for pr in path {
             match pr {
                 .Field(i) => steps.push(Step.Field(i)),
                 .Index(idx, at) => {
@@ -112,20 +165,108 @@ impl Lower {
                         None => return Ok(None),
                     }
                     const len = self.length_at(g, id, steps[..], t, at)
-                    var inputs = List[Input].new()
-                    inputs.push(Input.Copy(self.fb.here(k, at)))
-                    inputs.push(Input.Copy(len))
-                    const checked = self.fb.value()
-                    self.emit(CoreOp.Compute(Some(checked), Prim.Bound, take inputs), at, Rule.Place)
-                    steps.push(Step.Index(checked))
+                    const here0 = self.fb.here(k, at)
+                    const checked = self.compute(Prim.Bound, [here0, len][..], at, Rule.Place)
+                    // An array's element is a part of it; a view's and a
+                    // `List`'s is reached through its pointer.
+                    if t is .Array(_) {
+                        steps.push(Step.Index(checked))
+                    } else {
+                        steps.push(Step.Field(0))
+                        steps.push(Step.Cell(checked))
+                    }
                 },
-                // A shared reference is held as what it refers to.
-                .Deref if t is .Ref(r) && !g.tables.refs[r as usize].1 => {},
+                // A box is held as its contents.
+                .Deref if t is .Boxed(_) => {},
+                // A reference and a raw pointer are the address of what
+                // they refer to.
+                .Deref if t is .Ptr(_) || t is .Ref(_) => steps.push(Step.Deref),
                 .Deref => return Err(self.refuse(span, "a dereference of this type")),
             }
             t = g.proj_ty(t, pr)
         }
         Ok(Some(Located { slot: id, steps: self.steps_here(steps[..], span), ty: t }))
+    }
+
+    /// Binds the `mut ref` local `id` to the place `at`. A block lowered
+    /// more than once (a `defer` block, at each exit it runs on) binds
+    /// it again, to the place as that copy of the block evaluated it.
+    pub fn bind_alias(mut self, id: u32, take at: Located) {
+        var k: usize = 0
+        while k < self.aliases.len() {
+            if self.aliases[k].0 == id {
+                const _ = self.aliases.remove(k)
+            } else {
+                k += 1
+            }
+        }
+        self.aliases.push((id, take at))
+    }
+
+    /// Whether local `id` is a `mut ref` binding.
+    pub fn is_alias(self, id: u32) -> bool {
+        for a in self.aliases {
+            if a.0 == id {
+                return true
+            }
+        }
+        false
+    }
+
+    /// A new slot holding the address of static `i`, and the static's
+    /// type. A static is one object for the whole run ([items.static]),
+    /// reached through its address as what a pointer points at is.
+    fn static_slot(mut self, g: Globals, i: u32, span: Span) -> Result[(u32, Ty), Unsupported] {
+        const t = match g.static_state[i as usize] {
+            .Done(t, _) if held(g, t) => t,
+            .Done(_, _) => return Err(self.refuse(span, "a static of a type not held yet")),
+            _ => return Err(self.refuse(span, "a static that was not evaluated")),
+        }
+        const addr = self.compute(Prim.StaticAddr(self.static_index(g, i)), [][..], span, Rule.Read)
+        const slot = self.fb.slot()
+        self.store(slot, addr, span, Rule.Read)
+        Ok((slot, t))
+    }
+
+    /// The program's index of checked static `i`, added at its first use.
+    fn static_index(mut self, g: Globals, i: u32) -> u32 {
+        for (k, s) in self.statics.enumerate() {
+            if s == i {
+                return k as! u32
+            }
+        }
+        self.statics.push(i)
+        match g.static_state[i as usize] {
+            .Done(_, v) => self.static_vals.push(v.clone()),
+            _ => panic("a static that was not evaluated"),
+        }
+        (self.statics.len() - 1) as! u32
+    }
+
+    /// Where place `p` starts: the slot of its local, or for a `ref`
+    /// binding or a parameter taken by address the place it names; for a
+    /// static, a slot holding its address. With the steps from there.
+    fn root_of(mut self, g: Globals, b: Body, p: Place, span: Span) -> Result[(u32, Ty, List[Step]), Unsupported] {
+        var steps = List[Step].new()
+        const l = match p.root {
+            .Local(l) => l,
+            .Static(i) => {
+                const (slot, t) = self.static_slot(g, i, span)?
+                steps.push(Step.Deref)
+                return Ok((slot, t, take steps))
+            },
+        }
+        var (id, t) = (l, b.locals[l as usize].ty)
+        for a in self.aliases {
+            if a.0 == l {
+                id = a.1.slot
+                t = a.1.ty
+                for st in a.1.steps {
+                    steps.push(st)
+                }
+            }
+        }
+        Ok((id, t, take steps))
     }
 
     /// The steps, their index values made available in the current block.
@@ -134,26 +275,27 @@ impl Lower {
         for st in steps {
             match st {
                 .Index(v) => out.push(Step.Index(self.fb.here(v, span))),
+                .Cell(v) => out.push(Step.Cell(self.fb.here(v, span))),
+                .Deref => out.push(Step.Deref),
                 .Field(i) => out.push(Step.Field(i)),
             }
         }
         out
     }
 
-    /// The length of the sequence of type `t` at `steps` into slot `id`.
+    /// The length of the sequence of type `t` at `steps` into slot `id`:
+    /// an array's is its type's, a view's and a `List`'s its second part.
     fn length_at(mut self, g: Globals, id: u32, steps: [Step], t: Ty, span: Span) -> u32 {
         if t is .Array(a) {
             const n = g.tables.arrays[a as usize].1
             return self.lit(Lit.Int(wide(false, n), IntTy.Usize), span)
         }
-        const seq = self.fb.value()
-        if steps.is_empty() {
-            self.emit(CoreOp.Load(seq, id), span, Rule.Place)
-        } else {
-            const path = self.steps_here(steps, span)
-            self.emit(CoreOp.Get(seq, id, take path), span, Rule.Place)
+        var path = List[Step].new()
+        for st in steps {
+            path.push(st)
         }
-        self.count(seq, span)
+        path.push(Step.Field(1))
+        self.get_at(id, path[..], span)
     }
 
     /// The number of elements of the sequence value `seq`.
@@ -191,6 +333,11 @@ impl Lower {
             None => return Ok(false),
         }
         const x = self.fb.here(v, span)
+        // The old value is destroyed after the new one is computed.
+        if g.needs_drop(at.ty) {
+            const path = self.steps_here(at.steps[..], span)
+            self.destroy(g, src, at.slot, take path, at.ty, span)
+        }
         if at.steps.is_empty() {
             self.emit(CoreOp.Store(at.slot, Input.Copy(x)), span, rule)
         } else {
@@ -201,11 +348,23 @@ impl Lower {
 
     /// A field or element: of a place, read in place; of any other
     /// value, projected from it.
-    pub fn projection(mut self, g: Globals, src: Sources, b: Body, e: Id[Expr]) -> Result[Out, Unsupported] {
+    pub fn projection(mut self, g: Globals, src: Sources, b: Body, e: Id[Expr], borrowed: bool) -> Result[Out, Unsupported] {
         ref x = b.exprs.get(e)
         const span = x.span
+        if self.predicate_helper is Some(_) && x.kind is .Field(base, field) {
+            ref recv = b.exprs.get(base)
+            if recv.kind is .Local(local) {
+                const v = self.fb.value()
+                const slot = self.predicate_slot(local, Some(field))
+                self.emit(CoreOp.Load(v, slot), span, Rule.Read)
+                return Ok(Out.Value(v))
+            }
+        }
         if place_in(b, e) is Some(p) {
             return self.read_place(g, src, b, p, span)
+        }
+        if self.temp_projection(g, src, b, e, borrowed)? is Some(out) {
+            return Ok(out)
         }
         match x.kind {
             .Field(base, i) => self.apply(g, src, b, span, Prim.Field(i), base, Rule.Place),
@@ -214,13 +373,29 @@ impl Lower {
                     Some(v) => v,
                     None => return Ok(Out.Never),
                 }
+                // A root with no destruction is held just for the read.
+                const held = self.fb.slot()
+                self.store(held, seq, span, Rule.Place)
                 const k = match self.operand(g, src, b, idx)? {
                     Some(v) => v,
                     None => return Ok(Out.Never),
                 }
-                const n = self.count(seq, span)
-                const checked = self.compute(Prim.Bound, [self.fb.here(k, span), n][..], span, Rule.Place)
-                Ok(Out.Value(self.compute(Prim.Element, [self.fb.here(seq, span), checked][..], span, Rule.Place)))
+                const (ptr, n) = self.seq_parts(g, held, [][..], b.exprs.get(base).ty, span)
+                const here0 = self.fb.here(k, span)
+                const checked = self.compute(Prim.Bound, [here0, n][..], span, Rule.Place)
+                const at = self.compute(Prim.Raw("PtrAdd"), [ptr, checked][..], span, Rule.Place)
+                Ok(Out.Value(self.compute(Prim.Raw("PtrRead"), [at][..], span, Rule.Place)))
+            },
+            // A box is its contents.
+            .Deref(base) if b.exprs.get(base).ty is .Boxed(_) => self.expr(g, src, b, base),
+            // What a raw pointer or a reference that is not a place points
+            // at; a `()` has nothing to read.
+            .Deref(base) if x.ty is .Unit => match self.expr(g, src, b, base)? {
+                .Never => Ok(Out.Never),
+                _ => Ok(Out.Unit),
+            },
+            .Deref(base) if b.exprs.get(base).ty is .Ptr(_) || b.exprs.get(base).ty is .Ref(_) => {
+                self.apply(g, src, b, span, Prim.Raw("PtrRead"), base, Rule.Place)
             },
             _ => Err(self.refuse(span, "a projection of this expression")),
         }
@@ -241,7 +416,7 @@ impl Lower {
     pub fn build(mut self, g: Globals, src: Sources, b: Body, span: Span, xs: [Id[Expr]]) -> Result[Out, Unsupported] {
         var vals = List[u32].new()
         for x in xs {
-            match self.operand(g, src, b, x)? {
+            match self.part_operand(g, src, b, x)? {
                 Some(v) => vals.push(v),
                 None => return Ok(Out.Never),
             }
@@ -253,12 +428,22 @@ impl Lower {
         Ok(Out.Value(self.compute(Prim.Build, here[..], span, Rule.Aggregate)))
     }
 
-    /// A struct value: its fields evaluated in source order, then put in
-    /// declaration order (`sem.desugar.aggregate`).
-    pub fn build_struct(mut self, g: Globals, src: Sources, b: Body, span: Span, fields: [(u32, Id[Expr])]) -> Result[Out, Unsupported] {
+    /// The value of a part of an aggregate; a `()` part is held as the
+    /// unit value. None if it never completes.
+    fn part_operand(mut self, g: Globals, src: Sources, b: Body, e: Id[Expr]) -> Result[u32?, Unsupported] {
+        match self.expr(g, src, b, e)? {
+            .Value(v) => Ok(Some(v)),
+            .Unit => Ok(Some(self.lit(Lit.Static(Value.Unit), b.exprs.get(e).span))),
+            .Never => Ok(None),
+        }
+    }
+
+    /// A struct or variant value: its fields evaluated in source order,
+    /// then put in declaration order (`sem.desugar.aggregate`).
+    pub fn build_struct(mut self, g: Globals, src: Sources, b: Body, span: Span, prim: Prim, fields: [(u32, Id[Expr])]) -> Result[Out, Unsupported] {
         var vals = List[(u32, u32)].new()
         for f in fields {
-            match self.operand(g, src, b, f.1)? {
+            match self.part_operand(g, src, b, f.1)? {
                 Some(v) => vals.push((f.0, v)),
                 None => return Ok(Out.Never),
             }
@@ -274,17 +459,28 @@ impl Lower {
         if here.len() != vals.len() {
             return Err(self.refuse(span, "a struct value without every field"))
         }
-        Ok(Out.Value(self.compute(Prim.Build, here[..], span, Rule.Aggregate)))
+        Ok(Out.Value(self.compute(prim, here[..], span, Rule.Aggregate)))
     }
 
     /// `seq[lo..hi]` (or `..=`): the sequence, then the bounds; a
-    /// missing bound is the start or the end (`sem.desugar.slice`).
+    /// missing bound is the start or the end (`sem.desugar.slice`). A
+    /// view of a sequence points into it; a `str`'s is its text.
     pub fn slice(mut self, g: Globals, src: Sources, b: Body, span: Span, base: Id[Expr], lo: Id[Expr]?, hi: Id[Expr]?, inclusive: bool) -> Result[Out, Unsupported] {
         const bt = b.exprs.get(base).ty
         const text = bt is .Str || bt is .String
-        const seq = match self.operand(g, src, b, base)? {
-            Some(v) => v,
-            None => return Ok(Out.Never),
+        var (seq, len): (u32, u32) = (0, 0)
+        if text {
+            seq = match self.operand(g, src, b, base)? {
+                Some(v) => v,
+                None => return Ok(Out.Never),
+            }
+        } else {
+            const parts = match self.view_parts(g, src, b, base, span)? {
+                Some(x) => x,
+                None => return Ok(Out.Never),
+            }
+            seq = parts.0
+            len = parts.1
         }
         var l = self.lit(Lit.Int(wide(false, 0), IntTy.Usize), span)
         if lo is Some(x) {
@@ -293,7 +489,7 @@ impl Lower {
                 None => return Ok(Out.Never),
             }
         }
-        var h: u32 = 0
+        var h = len
         if hi is Some(x) {
             h = match self.operand(g, src, b, x)? {
                 Some(v) => v,
@@ -301,16 +497,58 @@ impl Lower {
             }
             if inclusive {
                 const one = self.lit(Lit.Int(wide(false, 1), IntTy.Usize), span)
-                h = self.compute(Prim.Arith(.Add, IntTy.Usize), [self.fb.here(h, span), one][..], span, Rule.Slice)
+                const here0 = self.fb.here(h, span)
+                h = self.compute(Prim.Arith(.Add, IntTy.Usize), [here0, one][..], span, Rule.Slice)
             }
         } else if text {
-            h = self.compute(Prim.Text("Len"), [self.fb.here(seq, span)][..], span, Rule.Slice)
-        } else {
-            h = self.count(seq, span)
+            const here0 = self.fb.here(seq, span)
+            h = self.compute(Prim.Text("Len"), [here0][..], span, Rule.Slice)
         }
-        const vs = [self.fb.here(seq, span), self.fb.here(l, span), self.fb.here(h, span)]
-        const prim = if text { Prim.TextRange(lo is Some(_), hi is Some(_)) } else { Prim.Range(lo is Some(_), hi is Some(_)) }
-        Ok(Out.Value(self.compute(prim, vs[..], span, Rule.Slice)))
+        const (s, l, h) = (self.fb.here(seq, span), self.fb.here(l, span), self.fb.here(h, span))
+        if text {
+            return Ok(Out.Value(self.compute(Prim.TextRange(lo is Some(_), hi is Some(_)), [s, l, h][..], span, Rule.Slice)))
+        }
+        const n = self.fb.here(len, span)
+        Ok(Out.Value(self.compute(Prim.Range(lo is Some(_), hi is Some(_)), [s, n, l, h][..], span, Rule.Slice)))
+    }
+
+    /// The pointer to the first element and the length of the sequence
+    /// `base`: of a place, where it is; of any other value, in a slot
+    /// that holds it. None if it never completes.
+    pub fn view_parts(mut self, g: Globals, src: Sources, b: Body, base: Id[Expr], span: Span) -> Result[(u32, u32)?, Unsupported] {
+        const t = b.exprs.get(base).ty
+        if place_in(b, base) is Some(p) {
+            var found = self.locate(g, src, b, p, span)?
+            return Ok(match take found {
+                Some(at) => Some(self.seq_parts(g, at.slot, at.steps[..], t, span)),
+                None => None,
+            })
+        }
+        const v = match self.operand(g, src, b, base)? {
+            Some(v) => v,
+            None => return Ok(None),
+        }
+        const held = self.fb.slot()
+        self.store(held, v, span, Rule.Slice)
+        Ok(Some(self.seq_parts(g, held, [][..], t, span)))
+    }
+
+    /// The length of the sequence `r`: of a place, read where it is; of
+    /// any other expression, of its value. None if it never completes.
+    fn place_length(mut self, g: Globals, src: Sources, b: Body, r: Id[Expr], span: Span) -> Result[u32?, Unsupported] {
+        const t = b.exprs.get(r).ty
+        if place_in(b, r) is Some(p) && (t is .Slice(_) || t is .Array(_)) {
+            return Ok(match self.locate(g, src, b, p, span)? {
+                Some(at) => Some(self.length_at(g, at.slot, at.steps[..], t, span)),
+                None => None,
+            })
+        }
+        const v = match self.operand(g, src, b, r)? {
+            Some(v) => self.fb.here(v, span),
+            None => return Ok(None),
+        }
+        // A view's length is its second part.
+        Ok(Some(if t is .Slice(_) { self.compute(Prim.Field(1), [v][..], span, Rule.Place) } else { self.count(v, span) }))
     }
 
     /// `len()` of a sequence, or (`empty`) `is_empty()`.
@@ -319,11 +557,10 @@ impl Lower {
             .Borrow(r) => r,
             _ => return Err(self.refuse(span, "a sequence query of this argument")),
         }
-        const seq = match self.operand(g, src, b, r)? {
-            Some(v) => v,
+        const len = match self.place_length(g, src, b, r, span)? {
+            Some(n) => n,
             None => return Ok(Out.Never),
         }
-        const len = self.count(seq, span)
         if !empty {
             return Ok(Out.Value(len))
         }
@@ -336,7 +573,7 @@ impl Lower {
     /// back after the call (`write_back`). None if an index never
     /// completes.
     pub fn loan(mut self, g: Globals, src: Sources, b: Body, p: Place, span: Span, mut back: List[WriteBack]) -> Result[u32?, Unsupported] {
-        if p.path.is_empty() && p.root is .Local(id) {
+        if p.path.is_empty() && p.root is .Local(id) && !self.is_alias(id) {
             return Ok(Some(id))
         }
         var at = match self.locate(g, src, b, p, span)? {

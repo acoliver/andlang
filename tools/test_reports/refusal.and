@@ -1,0 +1,13 @@
+// The default interpreter must refuse a foreign call without a model.
+extern "C" {
+    @safe fn abs(x: i32) -> i32
+}
+
+@test
+fn completed() {}
+
+@test
+fn refused() {
+    println("guest output")
+    assert_eq(abs(-1), 1)
+}

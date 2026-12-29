@@ -1,0 +1,8 @@
+# Written by andlang-build: the package graph this workspace resolves to.
+# Commit it. It changes only when a manifest changes the graph.
+version = 1
+
+[package."compiler"]
+name = "andlang"
+source = "path"
+dependencies = {}

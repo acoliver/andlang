@@ -5,6 +5,44 @@ compiler design decision. Record the answers in the pull request or in
 [`decisions.md`](decisions.md). A "no" is not automatically fatal, but it must
 be justified against the goals in [`goals.md`](goals.md).
 
+## Formal semantics and user programs (D023, D028)
+
+- [ ] Where is the feature's meaning defined independently of its
+      implementation? Include failure paths, cleanup and observable effects.
+- [ ] What can a caller specify and prove about code using the feature?
+      Can the caller rely on a contract without reading the callee's body?
+- [ ] Which properties have checked evidence? Name the assumptions,
+      unsupported cases and remaining obligations in the
+      [coverage plan](../roadmap/formal-plan.md).
+- [ ] Would weakening a contract or one of its helpers change a protected
+      requirement? Which callers and proofs would need checking again?
+- [ ] For a library change, which requirements, contracts and proofs
+      cover every affected implementation? Record open obligations in
+      the [library inventory](../roadmap/formal-plan.md#standard-library-proofs-before-10)
+      during development. All must be discharged before 1.0.
+- [ ] Does the [verification workflow](../verification.md) keep ordinary
+      builds independent of proof tools and runtime costs?
+
+## Proposed feature cost review (#135)
+
+Use the [feature cost rule](goals.md) for both library and compiler
+changes. A design PR can name the experiment. Before promotion record
+the evidence and disposition. Do not waive the existing gates.
+
+- [ ] Compare the baseline, feature enabled and unused feature on matched
+      workloads. Include run time, memory, cold build, private edit,
+      check time, cache growth and affected packages.
+- [ ] For extra specialization, compare shared and specialized versions.
+      Count actual instances, build and runtime costs, bytes and cache
+      invalidations. Which measured result warrants the extra code?
+- [ ] Show that runtime lengths, owner IDs and callback identities alone
+      create no additional generic bodies in development.
+- [ ] Check that ordinary compilation invokes no solver or proof replay.
+      Test absent and stale evidence, safe fallback, independent audit
+      caching and rejection of an unmet strict requirement.
+- [ ] Name the experiment that would cause deferral. See the
+      [workload matrix](goose.md) for examples.
+
 ## 1. Build speed and caching (G3)
 
 - [ ] Can a change to a function body be made without changing any
@@ -62,9 +100,9 @@ be justified against the goals in [`goals.md`](goals.md).
 
 ## 6. Self-hosting and implementation cost (G6)
 
-- [ ] Can stage0 (the Rust bootstrap compiler) implement it simply, or can it
-      be deferred until after self-hosting without breaking code written
-      before it lands?
+- [ ] Can the current bootstrap seed build the self-hosted compiler after
+      this change? Which compatibility checks apply during the v0.2
+      bootstrap transition?
 - [ ] Does it need a backend capability beyond portable C11?
 
 ## 7. Evolution

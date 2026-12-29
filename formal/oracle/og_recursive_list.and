@@ -1,0 +1,9 @@
+// `andlang og` lowers this into formal/theories/OgRecursiveList.v: a record
+// whose list holds records of its own type has a shape, since a list is
+// an opaque leaf whose element type only has to have one. The candidate
+// and Rocq's validate10 accept it.
+struct Node { children: List[Node] }
+fn main() {
+    const n = Node { children: List[Node].new() }
+    println("{n.children.len()}")
+}

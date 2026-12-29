@@ -25,8 +25,7 @@ impl<'a> Globals<'a> {
                 let bs = bounds.iter().filter_map(|b| self.resolve_bound(b)).collect();
                 self.params[ap as usize].bounds = bs;
             }
-            let supers = decl.supers.iter().filter_map(|s| self.resolve_bound(s)).collect();
-            self.traits[tid].supers = supers;
+            self.traits[tid].supers = self.resolve_supers(tid);
             self.pop_env(mark);
             for f in &decl.fns {
                 if self.traits[tid].methods.iter().any(|(n, _)| *n == f.name.name) {
@@ -361,7 +360,7 @@ impl<'a> Globals<'a> {
             .iter()
             .map(|(an, _)| imp.assoc.iter().find(|(n, _)| n.name == *an).map_or(tspan, |(_, te)| te.span()))
             .collect();
-        self.impls.push(ImplInfo { params, trait_: Some(b), self_ty, methods, assoc_spans });
+        self.impls.push(ImplInfo { params, trait_: Some(b), self_ty, methods, span: tspan, assoc_spans });
     }
 
     /// The types an impl gives the trait's associated types satisfy the
@@ -485,6 +484,29 @@ impl<'a> Globals<'a> {
         }
     }
 
+    /// Method `m` of impl `imp`, called through the trait method `idx`:
+    /// `binds` are the types of the impl's parameters, and `rest` starts with
+    /// those of the method's own.
+    fn instantiate_impl(
+        &mut self,
+        idx: usize,
+        (imp, m): (usize, usize),
+        binds: &[(u32, Ty)],
+        rest: &[Ty],
+        span: Span,
+    ) -> usize {
+        let own = self.fns[idx].decl.generics.len();
+        // E0716 was reported at the method; its parameters have no types here.
+        if self.fns[m].decl.generics.len() != own {
+            return idx;
+        }
+        let of = |p: &u32| binds.iter().find(|(q, _)| q == p).map_or(Ty::Error, |(_, t)| *t);
+        let mut tys: Vec<Ty> = self.impls[imp].params.iter().map(of).collect();
+        tys.extend_from_slice(&rest[..own]);
+        let tys = self.with_open_assoc(m, tys);
+        self.instantiate(m, tys, span)
+    }
+
     /// The function to call for generic function `idx` with these types for
     /// its generic parameters. A trait method dispatches to the impl for the
     /// `Self` type; a generic function is specialized.
@@ -495,13 +517,7 @@ impl<'a> Globals<'a> {
             let name = self.fns[idx].decl.name.name.clone();
             if let Some((imp, binds)) = self.find_impl_declared(tys[0], &b) {
                 if let Some(&m) = self.impls[imp].methods.get(&name) {
-                    let mut mtys: Vec<Ty> = self.impls[imp]
-                        .params
-                        .iter()
-                        .map(|p| binds.iter().find(|(q, _)| q == p).map(|(_, t)| *t).unwrap_or(Ty::Error))
-                        .collect();
-                    mtys.extend_from_slice(&tys[1 + np..]);
-                    return self.instantiate(m, mtys, span);
+                    return self.instantiate_impl(idx, (imp, m), &binds, &tys[1 + np..], span);
                 }
             }
             // No impl method: the trait's default body, or nothing to call.
@@ -595,6 +611,9 @@ impl<'a> Globals<'a> {
         }
         self.pop_env(mark);
         for (&p, gp) in params.iter().zip(&decl.generics) {
+            if gp.name.name.starts_with('_') {
+                continue;
+            }
             if !fields.iter().any(|f| self.param_in(f.ty, p)) {
                 let msg =
                     format!("the generic parameter `{}` is not used by `{}`", gp.name.name, decl.name.name);

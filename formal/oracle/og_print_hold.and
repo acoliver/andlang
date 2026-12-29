@@ -1,0 +1,32 @@
+// `andlang og` lowers this into formal/theories/OgPrintHold.v: format
+// strings, printed and as values, with a computed part after a `String`
+// place, including two borrowed `String` parameters each read before a
+// call: each place is held as a shared loan while the later parts are
+// computed, until the string is built. stage0, the self-hosted compiler,
+// the candidate and Rocq's validate10 accept it.
+fn count(s: String) -> i64 {
+    s.len() as! i64
+}
+
+fn bump(mut n: i64) -> i64 {
+    n += 1
+    n
+}
+
+fn label(name: String, n: i64) -> String {
+    "{name}={n}"
+}
+
+fn show(a: String, b: String) {
+    println("{a} {count(a)} {b} {count(b)}")
+}
+
+fn main() {
+    var name = "ab".to_string()
+    var n: i64 = 1
+    println("{name} has {count(name)} and {bump(mut n)}")
+    const s = "{name}: {count(name)} {label(name, n)}"
+    println(s)
+    println("{label(name, 2)} {name} {n}")
+    show(name, label(name, n))
+}

@@ -64,7 +64,7 @@ impl Globals {
         }
         const tname = self.struct_name(src, sid)
         if !self.struct_kind_is(src, sid, true) {
-            self.error("E0403", self.body.file, span, "`{tname}` has no named fields")
+            self.error_help("E0403", self.body.file, span, "`{tname}` has no named fields", "match a tuple struct as `{tname}(...)`".as_str())
             return Some(Pat.Wild)
         }
         if !self.unify(t, Ty.Struct(sid)) {
@@ -120,9 +120,9 @@ impl Globals {
         }
         if !has_fields || decl.is_empty() {
             if !has_fields && !decl.is_empty() {
-                self.error("E0813", self.body.file, span, "the variant `{vname}` has fields")
+                self.error_help("E0813", self.body.file, span, "the variant `{vname}` has fields", "match them, or write `{vname}(..)` to ignore them".as_str())
             } else if has_fields {
-                self.error("E0402", self.body.file, span, "`{vname}` has no fields")
+                self.error_help("E0402", self.body.file, span, "`{vname}` has no fields", "write `{vname}` without parentheses".as_str())
             }
             return Some(Pat.Variant(eid, v, List.new()))
         }
@@ -139,7 +139,7 @@ impl Globals {
             .Error => None,
             _ => {
                 const msg = if r is .Infer(_) { "the enum of `.{name.name}` cannot be inferred here" } else { "`.{name.name}` matches an enum, but the value has type `{self.show_ty(src, r)}`" }
-                self.error("E0404", self.body.file, span, take msg)
+                self.error_help("E0404", self.body.file, span, take msg, "name the enum: `Type.{name.name}`".as_str())
                 None
             },
         }
@@ -197,7 +197,7 @@ impl Globals {
     fn tuple_struct_pat(mut self, src: Sources, sid: u32, fields: [FieldPat], rest: bool, span: Span, t: Ty, kind: LocalKind, mut b: List[Bind], first: [Bind], in_or: bool) -> Pat? {
         const tname = self.struct_name(src, sid)
         if !self.struct_kind_is(src, sid, false) {
-            self.error("E0403", self.body.file, span, "`{tname}` is not a tuple struct")
+            self.error_help("E0403", self.body.file, span, "`{tname}` is not a tuple struct", "match its fields as `{tname} \{ ... \}`".as_str())
             return Some(Pat.Wild)
         }
         if !self.structs[sid as usize].params.is_empty() {
@@ -285,7 +285,7 @@ impl Globals {
             }
             list.push_str(missing[k].as_str())
         }
-        self.error("E0813", self.body.file, span, "the pattern of `{what}` does not mention the field{s} {list}")
+        self.error_help("E0813", self.body.file, span, "the pattern of `{what}` does not mention the field{s} {list}", "match them too, or end the pattern with `..` to ignore the rest")
     }
 }
 

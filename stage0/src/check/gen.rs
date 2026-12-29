@@ -48,6 +48,8 @@ pub(super) struct ImplInfo {
     /// The implementing type; may mention `params`.
     pub self_ty: Ty,
     pub methods: HashMap<String, usize>,
+    /// The implementing type as the impl writes it.
+    pub span: Span,
     /// Where the impl gives each of the trait's associated types, in the
     /// trait's order.
     pub assoc_spans: Vec<Span>,
@@ -131,7 +133,7 @@ impl<'a> Globals<'a> {
             Ty::Param(p) => {
                 let mut all = Vec::new();
                 for b in self.params[p as usize].bounds.clone() {
-                    self.bound_closure(&b, &mut all);
+                    self.bound_closure(t, &b, &mut all);
                 }
                 for b in all {
                     let tr = &self.traits[b.trait_id as usize];
@@ -314,7 +316,7 @@ impl<'a> Globals<'a> {
         if let Ty::Param(p) = t {
             let mut all = Vec::new();
             for pb in self.params[p as usize].bounds.clone() {
-                self.bound_closure(&pb, &mut all);
+                self.bound_closure(t, &pb, &mut all);
             }
             return all
                 .into_iter()
@@ -625,18 +627,6 @@ impl<'a> Globals<'a> {
 
     // ----------------------------------------------------------- traits
 
-    /// The traits a bound implies: itself and its supertraits, transitively.
-    pub(super) fn bound_closure(&self, b: &Bound, out: &mut Vec<Bound>) {
-        if out.contains(b) {
-            return;
-        }
-        out.push(b.clone());
-        let supers = self.traits[b.trait_id as usize].supers.clone();
-        for s in &supers {
-            self.bound_closure(s, out);
-        }
-    }
-
     /// Whether `t` implements `b` ([trait.impl]). Parameters implement what
     /// their bounds imply; primitives implement the built-in traits;
     /// tuples, arrays, `Option` and `Result` implement the comparison and
@@ -648,7 +638,7 @@ impl<'a> Globals<'a> {
             Ty::Param(p) => {
                 let mut all = Vec::new();
                 for pb in self.params[p as usize].bounds.clone() {
-                    self.bound_closure(&pb, &mut all);
+                    self.bound_closure(t, &pb, &mut all);
                 }
                 return all.contains(b);
             }

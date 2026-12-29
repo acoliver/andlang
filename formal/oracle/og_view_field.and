@@ -1,0 +1,15 @@
+// `andlang og` lowers this into formal/theories/OgViewField.v: `pick`
+// returns a view of a field of its second parameter, the caller prints it
+// and then changes its first argument. The view ends after the print,
+// so the candidate and Rocq's validate10 accept it.
+struct Pair { a: i64, b: i64 }
+fn pick(p: Pair, q: Pair) -> ref i64 {
+    q.b
+}
+fn main() {
+    var p = Pair { a: 1, b: 2 }
+    const q = Pair { a: 3, b: 4 }
+    println("{pick(p, q)}")
+    p.a = 5
+    println("{p.a}")
+}

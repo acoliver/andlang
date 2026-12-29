@@ -1,0 +1,12 @@
+// `andlang og` lowers this into formal/theories/OgFrozenPushBad.v: elements
+// of `out` pushed to `out` itself. The loop's name watches `out` through
+// the body, so the `mut` lend of the push is rejected, though the element
+// read is moved before it.
+fn main() {
+    var out = List[i64].new()
+    out.push(1)
+    for x in out {
+        out.push(x)
+    }
+    println("{out.len()}")
+}

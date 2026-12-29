@@ -1,0 +1,42 @@
+// spec: items.static, unsafe.ptr, own.ref.return
+// since: v0.09
+// stdout: true false true\n40 6 2 7\n45 18 13 bc\n
+// A static is one object with a fixed address: its address is the same
+// from every function, a pointer into it moves within it, and a borrow of
+// it, a view of it and a result that borrows from it read the object.
+struct Config { level: i64, table: [i64; 3] }
+
+static LIMIT: i64 = 40
+static CONFIG: Config = Config { level: 2, table: [5, 6, 7] }
+static WORDS: [str; 2] = ["a", "bc"]
+
+fn level(c: Config) -> ref i64 { c.level }
+
+fn third(xs: [i64; 3]) -> ref i64 { xs[2] }
+
+fn limit_address() -> *i64 {
+    unsafe { std.ptr.addr_of(LIMIT) }
+}
+
+fn total(xs: [i64]) -> i64 {
+    var t = 0
+    for x in xs {
+        t += x
+    }
+    t
+}
+
+fn longest(ws: [str; 2]) -> ref str {
+    if ws[0].len() > ws[1].len() { ws[0] } else { ws[1] }
+}
+
+fn main() {
+    const a = unsafe { std.ptr.addr_of(LIMIT) }
+    const b = limit_address()
+    const t0 = unsafe { std.ptr.addr_of(CONFIG.table[0]) }
+    const t1 = unsafe { std.ptr.addr_of(CONFIG.table[1]) }
+    println("{a == b} {t0 == t1} {unsafe { t0.add(1) } == t1}")
+    println("{unsafe { *a }} {unsafe { *t1 }} {level(CONFIG)} {third(CONFIG.table)}")
+    ref r = CONFIG.table
+    println("{r[0] + LIMIT} {total(CONFIG.table[..])} {total(r[1..])} {longest(WORDS)}")
+}

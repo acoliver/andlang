@@ -2,7 +2,7 @@
 
 ## Goal
 
-G2: **match Rust** by the first public release (0.9). Geometric mean of Andlang/Rust time ratios
+G2: **match Rust** by 0.9. Geometric mean of Andlang/Rust time ratios
 within 1.05×, with no benchmark worse than 1.25×. C is the reference for
 "what the hardware can do".
 
@@ -113,9 +113,10 @@ Targeted tests for costs specific to Andlang's design decisions:
 |---|---|---|
 | v0.03–v0.09 | stage0 C output | recorded only |
 | v0.1 | self-hosted, C output at `-O2` | ≤ 1.5×, no benchmark > 3× |
-| v0.3 | LLVM | ≤ 1.25×, no benchmark > 2× |
+| v0.3 | C output per module | Track the [build model](../design/build-architecture.md#10-milestones-and-unresolved-risks) against the C baseline |
+| v0.4 | Direct LLVM | ≤ 1.25×, no benchmark > 2× |
 | v0.5 | LLVM + SIMD | group E ≤ 1.1× Rust |
-| 0.9 (first public release) | LLVM, ThinLTO, PGO optional | ≤ 1.05×, no benchmark > 1.25× (groups A–F) |
+| 0.9 | LLVM, ThinLTO, PGO optional | ≤ 1.05×, no benchmark > 1.25× (groups A–F) |
 
 Any regression of more than 3% geomean between releases needs an
 explanation in the release notes.
@@ -145,3 +146,22 @@ that has `main.and`, `main.c` and `main.rs`, checks that the outputs are
 byte-identical, and times them. Results by milestone are in
 [`results/`](results/): [v0.03 baseline](results/v0.03-baseline.md),
 [v0.1](results/v0.1.md).
+
+## Proposed slice and iterator cases (#128)
+
+Follow the protocol above for a checksum of filtered, mapped byte pairs.
+Compare a hand loop, a lazy chain, an explicitly materialized chain and
+Rust iterators on identical inputs (0, 1, 31, 32, 33 and 1,048,576
+elements). Use a u64 accumulator and consume the checksum. Verify
+answers before timing. Count allocations inside the computation,
+excluding setup, output and instrumentation. For the copy-only lazy
+case require zero intermediate allocations in dev and release and one
+pull per input pair on full consumption. Measure early stop separately.
+Retain the eager version as a control. Check callback order, abort site
+and drops in untimed runs. Apply the milestone performance targets to
+the sequential case and publish time, memory and text size.
+
+Report parallel and kernel experiments separately. Record worker count,
+chunk size, crossover against the sequential loop and exact integer
+agreement, including uneven tails. Include transfer and synchronization
+costs. See [the proposed operations](../design/array-pipelines.md).

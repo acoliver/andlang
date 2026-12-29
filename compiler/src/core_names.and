@@ -1,0 +1,126 @@
+// Stable declaration and instance identities for check sites (D030).
+
+import self.globals.{Globals, Sources, fn_decl, struct_decl}
+import self.types.{Ty}
+import self.fields.{mode_prefix, mut_word}
+
+impl Globals {
+    /// The declaration or concrete instance that owns a check site.
+    /// Simple functions retain the clause-owner spelling; methods add a
+    /// module-qualified receiver when it is not local to their declaration.
+    pub fn site_fn_name(self, src: Sources, i: usize) -> String {
+        if self.fns[i].inst is Some((template, args)) {
+            const base = self.site_fn_declaration(src, template as usize, i)
+            return "{base}[{self.site_types(src, args[..])}]"
+        }
+        self.site_fn_declaration(src, i, i)
+    }
+
+    fn site_fn_declaration(self, src: Sources, template: usize, actual: usize) -> String {
+        ref d = self.fns[template]
+        const Some(receiver) = self.fns[actual].owner else { return self.clause_owner(src, template) }
+        if d.trait_id is Some(_) {
+            return self.clause_owner(src, template)
+        }
+        const module = self.module_label(src, d.decl.file)
+        const of = self.site_nominal_or_type(src, receiver, module.as_str())
+        if d.invariant_of is Some(_) {
+            return "{module}:{of}.invariant.{d.member.unwrap()}"
+        }
+        const method = fn_decl(src, d.decl, d.member)
+        var name = "{module}:{of}.{method.name.name}"
+        if d.implements is Some(m) && self.fns[m as usize].trait_id is Some(tid) {
+            const tm = self.module_label(src, self.traits[tid as usize].decl.file)
+            const tr = qualify(tm.as_str(), self.trait_decl_name(src, tid).as_str(), module.as_str())
+            name.push_str(" (impl {tr})")
+        }
+        name
+    }
+
+    fn site_types(self, src: Sources, ts: [Ty]) -> String {
+        var out = String.new()
+        for (k, t) in ts.enumerate() {
+            if k > 0 {
+                out.push_str(", ")
+            }
+            out.push_str(self.site_type_name(src, t).as_str())
+        }
+        out
+    }
+
+    fn site_type_name(self, src: Sources, t: Ty) -> String {
+        match t {
+            .Struct(_) | .Enum(_) => self.site_nominal_or_type(src, t, ""),
+            .Tuple(id) => "({self.site_types(src, self.tables.tuples[id as usize][..])})",
+            .Array(id) => {
+                const (elem, len) = self.tables.arrays[id as usize]
+                "[{self.site_type_name(src, elem)}; {len}]"
+            },
+            .Slice(id) => "[{self.site_type_name(src, self.tables.slices[id as usize])}]",
+            .Boxed(id) => "Box[{self.site_type_name(src, self.tables.boxes[id as usize])}]",
+            .Fn(id) => self.site_fn_type_name(src, id),
+            .Ref(id) => {
+                const (inner, mutable) = self.tables.refs[id as usize]
+                "{mut_word(mutable)}ref {self.site_type_name(src, inner)}"
+            },
+            .Ptr(id) => {
+                const (inner, mutable) = self.tables.refs[id as usize]
+                "*{mut_word(mutable)}{self.site_type_name(src, inner)}"
+            },
+            _ => self.ty_name(src, t),
+        }
+    }
+
+    /// A receiver is relative to its declaration's module. Type
+    /// arguments use the empty context and are always fully qualified.
+    fn site_nominal_or_type(self, src: Sources, t: Ty, context: str) -> String {
+        match t {
+            .Struct(id) => {
+                ref st = self.structs[id as usize]
+                const module = self.module_label(src, st.decl.file)
+                ref decl = struct_decl(src, st.decl)
+                const name = qualify(module.as_str(), decl.name.name.as_str(), context)
+                match st.generic {
+                    Some((_, args)) => "{name}[{self.site_types(src, args[..])}]",
+                    None => name,
+                }
+            },
+            .Enum(id) => {
+                ref en = self.enums[id as usize]
+                const module = if en.decl is Some(d) { self.module_label(src, d.file) } else { "std:std".to_string() }
+                const name = qualify(module.as_str(), en.name.as_str(), context)
+                match en.generic {
+                    Some((_, args)) => "{name}[{self.site_types(src, args[..])}]",
+                    None => name,
+                }
+            },
+            _ => self.site_type_name(src, t),
+        }
+    }
+
+    fn site_fn_type_name(self, src: Sources, id: u32) -> String {
+        ref f = self.tables.fn_types[id as usize]
+        var out = String.new()
+        if f.c_abi {
+            out.push_str("extern \"C\" ")
+        }
+        out.push_str("fn(")
+        for (k, p) in f.params.enumerate() {
+            if k > 0 {
+                out.push_str(", ")
+            }
+            out.push_str(mode_prefix(p.mode))
+            out.push_str(self.site_type_name(src, p.ty).as_str())
+        }
+        out.push_str(")")
+        if !(f.ret is .Unit) {
+            out.push_str(" -> ")
+            out.push_str(self.site_type_name(src, f.ret).as_str())
+        }
+        out
+    }
+}
+
+fn qualify(module: str, name: str, context: str) -> String {
+    if module == context { name.to_string() } else { "{module}:{name}" }
+}

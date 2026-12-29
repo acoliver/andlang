@@ -1,0 +1,12 @@
+// `andlang og` lowers this into formal/theories/OgMatchViewBad.v: `v` views
+// the payload `s` moved out of a temporary, and is kept after the arm
+// that owns `s` ends. The candidate and Rocq's validate10 reject leaving
+// the arm while the view is live.
+fn main() {
+    const x: String? = Some("abc".to_string())
+    const v = match take x {
+        Some(s) => s.as_str(),
+        None => "",
+    }
+    println(v)
+}

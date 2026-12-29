@@ -3,61 +3,65 @@
 // tests pass, then its guard (docs/design/executable-core.md, section 4,
 // `sem.desugar.match`, `sem.desugar.pattern`, `sem.desugar.is`).
 //
-// The scrutinee is a value, as places are (`core_place.and`): a
-// binding of a place's part that is not a copy would move out of the
-// place, which is not lowered yet.
+// The scrutinee is a value, as places are (`core_place.and`). When the
+// match owns it (it is a temporary, or the match moves out of a place),
+// the bindings that need destroying own their parts once the arm is
+// chosen, and those parts are marked moved out of the scrutinee
+// (`core_drop.and`), whose remainder is destroyed as before.
 
 import self.ast.{Span, BinOp}
 import self.types.{Ty, IntTy}
 import self.ir.{Expr, Pat, Arm}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
-import self.core.{CoreOp, CoreTerm, Rule, Lit, Prim, Input}
+import self.core.{CoreOp, CoreTerm, Rule, Lit, Prim, Input, Step}
 import self.core_lower.{Lower, Out, Unsupported}
-import self.core_place.{place_in}
-import self.value.{Wide}
+import self.core_place.{place_in, Located}
+import self.value.{Wide, wide}
+import self.ir_types.{variant_field}
 
 impl Lower {
     /// `match scrut { arms }`: an arm whose pattern or guard fails goes on
     /// to the next; none failing is unreachable, since matches are
     /// exhaustive.
     pub fn match_expr(mut self, g: Globals, src: Sources, b: Body, ty: Ty, span: Span, scrut: Id[Expr], arms: [Arm], moves: bool) -> Result[Out, Unsupported] {
-        const v = match self.scrutinee(g, src, b, scrut, moves, span)? {
-            Some(v) => v,
+        var found = self.scrutinee(g, src, b, scrut, moves, span)?
+        const s = match take found {
+            Some(x) => x,
             None => return Ok(Out.Never),
         }
         const st = b.exprs.get(scrut).ty
+        const owns = moves || place_in(b, scrut) is None
         const result = if ty is .Unit || ty is .Never { None } else { Some(self.fb.slot()) }
         const end = self.fb.new_block()
         var reaches = false
         for a in arms {
             const fail = self.fb.new_block()
-            self.pat(g, src, b, v, st, a.pat, fail, span)?
+            const depth = self.push_scope()
+            self.chosen = List.new()
+            self.pat(g, src, b, s.v, st, a.pat, s.place, fail, span)?
+            // Before the guard, which may match patterns of its own.
+            const chosen = std.mem.replace(mut self.chosen, List.new())
             if a.guard is Some(c) {
                 const ok = self.fb.new_block()
-                match self.operand(g, src, b, c)? {
-                    Some(x) => {
-                        const here = self.fb.here(x, span)
-                        self.end(CoreTerm.Branch(here, ok, fail), span, Rule.Match)
-                    },
-                    None => {},
+                if self.condition(g, src, b, c)? is Some(x) {
+                    // A failed guard destroys what its `is` tests bound.
+                    const failed = self.fb.new_block()
+                    self.end(CoreTerm.Branch(x, ok, failed), span, Rule.Match)
+                    self.fb.start(failed)
+                    if self.cleanup(g, src, b, depth, span)? {
+                        self.end(CoreTerm.Goto(fail), span, Rule.Match)
+                    }
                 }
                 self.fb.start(ok)
             }
-            match self.expr(g, src, b, a.body)? {
-                .Value(x) => {
-                    if result is Some(slot) {
-                        self.store(slot, x, span, Rule.Match)
-                    }
-                    self.end(CoreTerm.Goto(end), span, Rule.Match)
-                    reaches = true
-                },
-                .Unit => {
-                    self.end(CoreTerm.Goto(end), span, Rule.Match)
-                    reaches = true
-                },
-                .Never => {},
+            if owns {
+                self.bound(g, b, a.pat, chosen[..], clone_owner(s.owner), span)
             }
+            if self.arm_body(g, src, b, a.body, result, depth, end, span)? {
+                reaches = true
+            }
+            self.frames.truncate(depth)
             self.fb.start(fail)
         }
         self.end(CoreTerm.Unreachable, span, Rule.Match)
@@ -75,18 +79,51 @@ impl Lower {
         }
     }
 
-    /// `scrut is pat`: true, with the bindings stored, if it matches.
+    /// An arm's body with its own temporaries, its value to `result`,
+    /// then the arm's scope from `depth` left, on to `end`. Whether it
+    /// reaches `end`.
+    fn arm_body(mut self, g: Globals, src: Sources, b: Body, body: Id[Expr], result: u32?, depth: usize, end: u32, span: Span) -> Result[bool, Unsupported] {
+        const _ = self.push_temps()
+        match self.expr(g, src, b, body)? {
+            .Value(x) => {
+                if result is Some(slot) {
+                    self.store(slot, x, span, Rule.Match)
+                }
+            },
+            .Unit => {},
+            .Never => return Ok(false),
+        }
+        if !self.close(g, src, b, depth, span)? {
+            return Ok(false)
+        }
+        self.end(CoreTerm.Goto(end), span, Rule.Match)
+        Ok(true)
+    }
+
+    /// `scrut is pat`: true, with the bindings stored, if it matches. Its
+    /// owned bindings belong to the enclosing scope, and hold `()` if it
+    /// does not match.
     pub fn is_expr(mut self, g: Globals, src: Sources, b: Body, span: Span, scrut: Id[Expr], p: Pat, moves: bool) -> Result[Out, Unsupported] {
-        const v = match self.scrutinee(g, src, b, scrut, moves, span)? {
-            Some(v) => v,
+        var found = self.scrutinee(g, src, b, scrut, moves, span)?
+        const s = match take found {
+            Some(x) => x,
             None => return Ok(Out.Never),
         }
+        const binds = if moves || place_in(b, scrut) is None { self.owned_binds(g, b, p) } else { List.new() }
         const result = self.fb.slot()
         const (fail, end) = (self.fb.new_block(), self.fb.new_block())
-        self.pat(g, src, b, v, b.exprs.get(scrut).ty, p, fail, span)?
+        self.chosen = List.new()
+        self.pat(g, src, b, s.v, b.exprs.get(scrut).ty, p, s.place, fail, span)?
+        const chosen = std.mem.replace(mut self.chosen, List.new())
+        if !binds.is_empty() {
+            self.bound(g, b, p, chosen[..], clone_owner(s.owner), span)
+        }
         self.store(result, self.lit(Lit.Bool(true), span), span, Rule.Is)
         self.end(CoreTerm.Goto(end), span, Rule.Is)
         self.fb.start(fail)
+        for x in binds {
+            self.mark_moved(x.0, List.new(), span)
+        }
         self.store(result, self.lit(Lit.Bool(false), span), span, Rule.Is)
         self.end(CoreTerm.Goto(end), span, Rule.Is)
         self.fb.start(end)
@@ -95,28 +132,75 @@ impl Lower {
         Ok(Out.Value(x))
     }
 
-    /// The scrutinee's value, evaluated once. None if it never completes.
-    fn scrutinee(mut self, g: Globals, src: Sources, b: Body, scrut: Id[Expr], moves: bool, span: Span) -> Result[u32?, Unsupported] {
+    /// The scrutinee, evaluated once (`Scrut`). None if it never
+    /// completes. A place is located once, and read where it is; any
+    /// other value that needs destroying is held in a slot, destroyed
+    /// with its statement's temporaries.
+    fn scrutinee(mut self, g: Globals, src: Sources, b: Body, scrut: Id[Expr], moves: bool, span: Span) -> Result[Scrut?, Unsupported] {
         const st = b.exprs.get(scrut).ty
-        if moves && !g.is_copy(src, st) && place_in(b, scrut) is Some(_) {
-            return Err(self.refuse(span, "a match that moves out of a place"))
+        if place_in(b, scrut) is Some(p) && !(st is .Unit) {
+            var found = self.locate(g, src, b, p, span)?
+            var at = match take found {
+                Some(x) => x,
+                None => return Ok(None),
+            }
+            const v = self.get_at(at.slot, at.steps[..], span)
+            const here = (at.slot, std.mem.replace(mut at.steps, List.new()))
+            if !moves {
+                return Ok(Some(Scrut { v, owner: None, place: Some(take here) }))
+            }
+            const owner = if g.needs_drop(st) { Some(take here) } else { None }
+            return Ok(Some(Scrut { v, owner, place: None }))
         }
-        self.operand(g, src, b, scrut)
+        const v = match self.operand(g, src, b, scrut)? {
+            Some(v) => v,
+            None => return Ok(None),
+        }
+        const owner = if g.needs_drop(st) { Some((self.temp_slot(v, st, span), List.new())) } else { None }
+        Ok(Some(Scrut { v, owner, place: None }))
+    }
+
+    /// Binds `id` to the matched part: its value `v`, or, for a binding
+    /// that borrows (a `const` of a type that is not copy, of a place
+    /// matched without moving: emit_pat.and `em_bind_local`), the address
+    /// of the part at `at`, which the binding then names.
+    fn bind(mut self, g: Globals, src: Sources, b: Body, id: u32, v: u32, t: Ty, at: (u32, List[Step])?, span: Span) {
+        if t is .Unit {
+            return
+        }
+        match at {
+            Some(a) if b.locals[id as usize].kind is .Const && !g.ir_is_copy(src, t) => {
+                const addr = self.addr_at(a.0, a.1[..], span)
+                self.store(id, addr, span, Rule.Pattern)
+                var steps = List[Step].new()
+                steps.push(Step.Deref)
+                self.bind_alias(id, Located { slot: id, steps, ty: t })
+            },
+            _ => self.store(id, v, span, Rule.Pattern),
+        }
+    }
+
+    /// Field `k` of `v`, of type `ft`, against `q`; `at` is where `v` is.
+    fn field_pat(mut self, g: Globals, src: Sources, b: Body, v: u32, k: u32, ft: Ty, q: Pat, at: (u32, List[Step])?, fail: u32, span: Span) -> Result[(), Unsupported] {
+        const here0 = self.fb.here(v, span)
+        const x = self.compute(Prim.Field(k), [here0][..], span, Rule.Pattern)
+        self.pat(g, src, b, x, ft, q, sub_place(at, Step.Field(k)), fail, span)
     }
 
     /// Tests value `v` of type `t` against `p`, going to `fail` if it does
     /// not match, else continuing in the current block with the
-    /// bindings stored.
-    fn pat(mut self, g: Globals, src: Sources, b: Body, v: u32, t: Ty, p: Pat, fail: u32, span: Span) -> Result[(), Unsupported] {
+    /// bindings stored. `at` is the place `v` was read from, if its
+    /// bindings may borrow from it.
+    fn pat(mut self, g: Globals, src: Sources, b: Body, v: u32, t: Ty, p: Pat, at: (u32, List[Step])?, fail: u32, span: Span) -> Result[(), Unsupported] {
         match p {
             .Wild => Ok(()),
+            // A copy would not write through.
+            .Bind(id, _) if b.locals[id as usize].kind is .Ref(true) => Err(self.refuse(span, "a `mut ref` pattern binding")),
             .Bind(id, sub) => {
                 if sub is Some(s) {
-                    self.pat(g, src, b, v, t, b.pats.get(s), fail, span)?
+                    self.pat(g, src, b, v, t, b.pats.get(s), at, fail, span)?
                 }
-                if !(t is .Unit) {
-                    self.store(id, v, span, Rule.Pattern)
-                }
+                self.bind(g, src, b, id, v, t, at, span)
                 Ok(())
             },
             .Int(w) => self.test_eq(v, self.int_lit(w, t, span)?, fail, span),
@@ -131,17 +215,22 @@ impl Lower {
             },
             .Tuple(ps) => {
                 for (i, q) in ps.enumerate() {
-                    const ft = g.ir_field_ty(t, i as! u32)
-                    const x = self.compute(Prim.Field(i as! u32), [self.fb.here(v, span)][..], span, Rule.Pattern)
-                    self.pat(g, src, b, x, ft, q, fail, span)?
+                    self.field_pat(g, src, b, v, i as! u32, g.ir_field_ty(t, i as! u32), q, at, fail, span)?
                 }
                 Ok(())
             },
             .Or(alts) => {
                 const ok = self.fb.new_block()
+                const which = if self.owned_binds(g, b, p).is_empty() { None } else { Some(self.fb.slot()) }
+                if which is Some(slot) {
+                    self.chosen.push(slot)
+                }
                 for (k, q) in alts.enumerate() {
                     const next = if k + 1 == alts.len() { fail } else { self.fb.new_block() }
-                    self.pat(g, src, b, v, t, q, next, span)?
+                    self.pat(g, src, b, v, t, q, at, next, span)?
+                    if which is Some(slot) {
+                        self.store(slot, self.lit(Lit.Int(wide(false, k as! u64), IntTy.Usize), span), span, Rule.Pattern)
+                    }
                     self.end(CoreTerm.Goto(ok), span, Rule.Pattern)
                     if k + 1 < alts.len() {
                         self.fb.start(next)
@@ -152,20 +241,53 @@ impl Lower {
             },
             .Struct(_, fs) => {
                 for f in fs {
-                    const ft = g.ir_field_ty(t, f.0)
-                    const x = self.compute(Prim.Field(f.0), [self.fb.here(v, span)][..], span, Rule.Pattern)
-                    self.pat(g, src, b, x, ft, f.1, fail, span)?
+                    self.field_pat(g, src, b, v, f.0, g.ir_field_ty(t, f.0), f.1, at, fail, span)?
                 }
                 Ok(())
             },
-            .Deref(q) if t is .Ref(r) && !g.tables.refs[r as usize].1 => self.pat(g, src, b, v, g.tables.refs[r as usize].0, b.pats.get(q), fail, span),
-            _ => Err(self.refuse(span, "a pattern of a variant or this reference")),
+            .Variant(_, vi, fs) => self.variant_pat(g, src, b, v, t, vi, fs[..], at, fail, span),
+            .Deref(q) if t is .Ref(r) && !g.tables.refs[r as usize].1 => self.deref_pat(g, src, b, v, g.tables.refs[r as usize].0, b.pats.get(q), fail, span),
+            _ => Err(self.refuse(span, "a pattern of this reference")),
         }
+    }
+
+    /// Tests what the shared reference `v` refers to, of type `t`, against
+    /// `p`: the value read through the reference, whose bindings may
+    /// borrow from what it refers to.
+    fn deref_pat(mut self, g: Globals, src: Sources, b: Body, v: u32, t: Ty, p: Pat, fail: u32, span: Span) -> Result[(), Unsupported] {
+        const held = self.fb.slot()
+        self.store(held, v, span, Rule.Pattern)
+        const here0 = self.fb.here(v, span)
+        const x = self.compute(Prim.Raw("PtrRead"), [here0][..], span, Rule.Pattern)
+        var steps = List[Step].new()
+        steps.push(Step.Deref)
+        // Bindings past a reference borrow, so `bound` does not look here.
+        const depth = self.chosen.len()
+        self.pat(g, src, b, x, t, p, Some((held, take steps)), fail, span)?
+        self.chosen.truncate(depth)
+        Ok(())
+    }
+
+    /// Tests that `v` is of variant `vi`, then its fields against their
+    /// patterns.
+    fn variant_pat(mut self, g: Globals, src: Sources, b: Body, v: u32, t: Ty, vi: u32, fs: [(u32, Pat)], at: (u32, List[Step])?, fail: u32, span: Span) -> Result[(), Unsupported] {
+        const here0 = self.fb.here(v, span)
+        const c = self.compute(Prim.IsVariant(vi), [here0][..], span, Rule.Pattern)
+        const ok = self.fb.new_block()
+        self.end(CoreTerm.Branch(c, ok, fail), span, Rule.Pattern)
+        self.fb.start(ok)
+        for f in fs {
+            const k = variant_field(vi, f.0)
+            self.field_pat(g, src, b, v, k, g.ir_field_ty(t, k), f.1, at, fail, span)?
+        }
+        Ok(())
     }
 
     fn int_lit(mut self, w: Wide, t: Ty, span: Span) -> Result[u32, Unsupported] {
         match t {
             .Int(it) => Ok(self.lit(Lit.Int(w, it), span)),
+            // A `char` is held as its scalar value.
+            .Char => Ok(self.lit(Lit.Char(w.mag as! u32), span)),
             _ => Err(self.refuse(span, "a pattern literal of this type")),
         }
     }
@@ -177,9 +299,48 @@ impl Lower {
 
     /// Continues if `prim(v, x)` holds, else goes to `fail`.
     fn test(mut self, prim: Prim, v: u32, x: u32, fail: u32, span: Span) {
-        const c = self.compute(prim, [self.fb.here(v, span), self.fb.here(x, span)][..], span, Rule.Pattern)
+        const here0 = self.fb.here(v, span)
+        const here1 = self.fb.here(x, span)
+        const c = self.compute(prim, [here0, here1][..], span, Rule.Pattern)
         const ok = self.fb.new_block()
         self.end(CoreTerm.Branch(c, ok, fail), span, Rule.Pattern)
         self.fb.start(ok)
+    }
+}
+
+/// What a match looks at: its value; for one that moves out of a value
+/// that needs destroying, where that value is (`owner`); and for a place
+/// matched without moving, the place, which its bindings may borrow from.
+struct Scrut {
+    v: u32
+    owner: (u32, List[Step])?
+    place: (u32, List[Step])?
+}
+
+/// The part of `at` one step further.
+fn sub_place(at: (u32, List[Step])?, st: Step) -> (u32, List[Step])? {
+    match at {
+        Some(x) => {
+            var path = List[Step].new()
+            for s in x.1 {
+                path.push(s)
+            }
+            path.push(st)
+            Some((x.0, take path))
+        },
+        None => None,
+    }
+}
+
+fn clone_owner(o: (u32, List[Step])?) -> (u32, List[Step])? {
+    match o {
+        Some(x) => {
+            var path = List[Step].new()
+            for st in x.1 {
+                path.push(st)
+            }
+            Some((x.0, take path))
+        },
+        None => None,
     }
 }

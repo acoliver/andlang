@@ -1,0 +1,247 @@
+// The symbolic frame of the gate 1 validator (formal/theories
+// GraphScope.v, GraphForward.v, GraphCheck.v, GraphNested.v): the levels
+// a row records, how an access resolves through them to a source, and
+// the atom, write and reservation checks over a frame's facts. Each
+// function is the Rocq function of the same name in direct style.
+import self.og_graph.{Tree, Field, Place, Mode, Access, Atom, Argument, Passing, Descriptor, Src, Chain, Level, Job}
+import self.og_facts.{clone_ty, clone_fact, clone_facts, clone_path, clone_place, value_shape, fact_shape, mark,
+    shape_eqb, ready_treeb, get_fields_ty, get, put, ready_b, clear_of, may_use, mode_eqb, path_eqb}
+
+/// The levels of a row, innermost first, with their pending jobs.
+pub type Levels = List[(Level, List[Job])]
+
+pub fn clone_src(s: Src) -> Src {
+    match s {
+        .Loc(q) => Src.Loc(clone_place(q)),
+        .Par(n, fs) => Src.Par(n, clone_path(fs)),
+    }
+}
+
+pub fn clone_chain(c: Chain) -> Chain {
+    var kids = List[usize].new()
+    for k in c.kids {
+        kids.push(k)
+    }
+    Chain { kids, root: clone_src(c.root) }
+}
+
+pub fn clone_ms(xs: [(Mode, Src)]) -> List[(Mode, Src)] {
+    var out = List[(Mode, Src)].new()
+    for x in xs {
+        out.push((x.0, clone_src(x.1)))
+    }
+    out
+}
+
+/// `Core1.loan_mode`.
+pub fn loan_mode(p: Passing) -> Mode? {
+    match p {
+        .ByBorrow => Some(Mode.Shared),
+        .ByMut => Some(Mode.Exclusive),
+        .ByTake => None,
+    }
+}
+
+/// `Core1.local_usable (callee_layout 0 d)`: a local, or a `take`
+/// parameter read.
+pub fn local_usable(d: Descriptor, change: bool, q: Place) -> bool {
+    if q.slot >= d.params.len() {
+        return true
+    }
+    d.params[q.slot].0 is .ByTake && !change
+}
+
+/// `GraphScope.live`: the child levels in `ls` from position `from` on.
+fn live(ls: [(Level, List[Job])], from: usize) -> usize {
+    var n = 0
+    for i in from..ls.len() {
+        if ls[i].0 is .LChild(_, _, _, _) {
+            n += 1
+        }
+    }
+    n
+}
+
+/// `GraphScope.sname`: a parameter, or a child level with its position.
+enum Sname {
+    SPar(usize),
+    SKid(usize, Mode, Src, Chain),
+}
+
+/// `GraphScope.slook`.
+fn slook(ls: [(Level, List[Job])], n: usize) -> Sname? {
+    var k = n
+    for i in 0..ls.len() {
+        match ls[i].0 {
+            .LOpen(_) => {},
+            .LChild(m, s, ch, _) => {
+                if k == 0 {
+                    return Some(Sname.SKid(live(ls, i + 1), m, clone_src(s), clone_chain(ch)))
+                }
+                k -= 1
+            },
+            .LHidden => {
+                if k == 0 {
+                    return None
+                }
+                k -= 1
+            },
+        }
+    }
+    Some(Sname.SPar(k))
+}
+
+/// `GraphScope.sext`.
+pub fn sext(s: Src, fs: [Field]) -> Src {
+    var path = match s {
+        .Loc(q) => clone_path(q.path),
+        .Par(_, p) => clone_path(p),
+    }
+    for f in fs {
+        path.push(f)
+    }
+    match s {
+        .Loc(q) => Src.Loc(Place { slot: q.slot, path }),
+        .Par(n, _) => Src.Par(n, path),
+    }
+}
+
+/// `GraphScope.sres`.
+fn sres(d: Descriptor, ls: [(Level, List[Job])], acc: Access) -> (Mode, Src, Chain)? {
+    match acc {
+        .Owner(q) => Some((Mode.Exclusive, Src.Loc(clone_place(q)), Chain { kids: List.new(), root: Src.Loc(clone_place(q)) })),
+        .Via(n, fs) => match slook(ls, n)? {
+            .SPar(k) => {
+                if k >= d.params.len() {
+                    return None
+                }
+                const mn = loan_mode(d.params[k].0)?
+                Some((mn, Src.Par(k, clone_path(fs)), Chain { kids: List.new(), root: Src.Par(k, clone_path(fs)) }))
+            },
+            .SKid(j, m, s, ch) => {
+                var kids = List[usize].new()
+                kids.push(j)
+                for c in ch.kids {
+                    kids.push(c)
+                }
+                Some((m, sext(s, fs[..]), Chain { kids, root: clone_src(ch.root) }))
+            },
+        },
+    }
+}
+
+/// `GraphCall.compat` of two loans on places.
+fn compat(xm: Mode, q: Place, ym: Mode, r: Place) -> bool {
+    var l = List[(Mode, Place)].new()
+    l.push((ym, clone_place(r)))
+    clear_of(xm is .Exclusive, q, l[..])
+}
+
+/// `GraphForward.compat_src`.
+pub fn compat_src(xm: Mode, xs: Src, ym: Mode, ys: Src) -> bool {
+    match xs {
+        .Loc(q) => match ys {
+            .Loc(r) => compat(xm, q, ym, r),
+            _ => true,
+        },
+        .Par(n, fs) => match ys {
+            .Par(n2, fs2) => n != n2 || compat(xm, Place { slot: 0, path: clone_path(fs) }, ym, Place { slot: 0, path: clone_path(fs2) }),
+            _ => true,
+        },
+    }
+}
+
+/// `GraphScope.kclear`: clear of every child's footprint, except the
+/// children `ks` the access goes through.
+fn kclear(ls: [(Level, List[Job])], m: Mode, s: Src, ks: [usize]) -> bool {
+    for i in 0..ls.len() {
+        if ls[i].0 is .LChild(_, _, _, fp) {
+            const k = live(ls, i + 1)
+            var own = false
+            for j in ks {
+                own = own || j == k
+            }
+            if !own {
+                for y in fp {
+                    if !compat_src(m, s, y.0, y.1) {
+                        return false
+                    }
+                }
+            }
+        }
+    }
+    true
+}
+
+/// `GraphScope.sauth`.
+pub fn sauth(d: Descriptor, ls: [(Level, List[Job])], m: Mode, acc: Access) -> (Src, Chain)? {
+    const (cap, s, ch) = sres(d, ls, acc)?
+    const owner_ok = match acc {
+        .Owner(q) => local_usable(d, m is .Exclusive, q),
+        .Via(_, _) => true,
+    }
+    if may_use(m, cap) && owner_ok && kclear(ls, m, s, ch.kids[..]) {
+        return Some((s, ch))
+    }
+    None
+}
+
+/// `GraphForward.valid`.
+pub fn valid(d: Descriptor, m: Mode, s: Src) -> bool {
+    match s {
+        .Loc(_) => true,
+        .Par(n, _) => n < d.params.len() && match loan_mode(d.params[n].0) {
+            Some(mn) => may_use(m, mn),
+            None => false,
+        },
+    }
+}
+
+/// `GraphRegion.wflb`.
+pub fn wflb(d: Descriptor, ls: [(Level, List[Job])]) -> bool {
+    for l in ls {
+        if l.0 is .LChild(m, s, ch, fp) {
+            if !valid(d, m, s) {
+                return false
+            }
+            for y in fp {
+                if !valid(d, y.0, y.1) {
+                    return false
+                }
+            }
+            const same = match s {
+                .Loc(_) => ch.root is .Loc(_),
+                .Par(n, _) => match ch.root {
+                    .Par(n2, _) => n == n2,
+                    _ => false,
+                },
+            }
+            if !same {
+                return false
+            }
+        }
+    }
+    true
+}
+
+/// `GraphForward.ready_src`.
+pub fn ready_src(d: Descriptor, g: List[Tree[bool]], s: Src, t: Tree[()]) -> bool {
+    match s {
+        .Loc(q) => ready_b(g, q, t),
+        .Par(n, fs) => n < d.params.len() && match get_fields_ty(d.params[n].1, fs[..]) {
+            Some(u) => shape_eqb(u, t),
+            None => false,
+        },
+    }
+}
+
+/// `GraphScope.src_ready`.
+pub fn src_ready(d: Descriptor, g: List[Tree[bool]], s: Src) -> bool {
+    match s {
+        .Loc(q) => match get(g, q) {
+            Some(x) => ready_treeb(x),
+            None => false,
+        },
+        .Par(n, fs) => n < d.params.len() && get_fields_ty(d.params[n].1, fs[..]) is Some(_),
+    }
+}

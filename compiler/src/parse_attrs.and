@@ -20,6 +20,7 @@ pub struct Attrs {
     pub repr_c: Span?
     pub safety_doc_only: Ident?
     pub cfg: List[CfgPred]
+    pub interrupt: Span?
     pub unchecked: Span?
     pub test: TestKind?
     pub test_span: Span?
@@ -31,7 +32,7 @@ pub struct Attrs {
 pub fn no_attrs() -> Attrs {
     Attrs {
         derives: List.new(), derive_span: None, lang: None, link: None, export: None, repr_c: None,
-        safety_doc_only: None, cfg: List.new(), unchecked: None, test: None, test_span: None,
+        safety_doc_only: None, cfg: List.new(), interrupt: None, unchecked: None, test: None, test_span: None,
         inline: None, inline_span: None, cold: None,
     }
 }
@@ -40,7 +41,7 @@ pub fn no_attrs() -> Attrs {
 pub fn plain_fn(take name: Ident, sig_span: Span) -> FnDecl {
     FnDecl {
         vis: Visibility.Private, name, generics: List.new(), unsafe_: false, pure_: false,
-        unchecked: false, test: None, inline: None, safety_doc_only: None, extern_c: false,
+        interrupt: false, unchecked: false, test: None, inline: None, safety_doc_only: None, extern_c: false,
         link: None, c_abi: false, export: None, safe: false, params: List.new(), ret: None,
         self_param: None, body: None, sig_span, outer_bounds: List.new(), contracts: List.new(),
     }
@@ -77,6 +78,7 @@ impl Parser {
                 "lang" => { attrs.lang = Some(self.lang_name(at)?) },
                 "repr" => { attrs.repr_c = Some(self.repr(at)?) },
                 "cfg" => { attrs.cfg.push(self.cfg_attr()?) },
+                "interrupt" => { attrs.interrupt = Some(whole) },
                 "unchecked" => { attrs.unchecked = Some(whole) },
                 "inline" => {
                     var s = whole
@@ -238,7 +240,7 @@ impl Parser {
     pkg fn attributed_method(mut self, vis: Visibility, in_trait: bool) -> FnDecl? {
         const at = self.tok_span()
         const attrs = self.attributes()?
-        const others = attrs.derive_span.is_some() || attrs.lang.is_some() || attrs.link.is_some()
+        const others = attrs.interrupt.is_some() || attrs.derive_span.is_some() || attrs.lang.is_some() || attrs.link.is_some()
             || attrs.export.is_some() || attrs.repr_c.is_some() || attrs.safety_doc_only.is_some()
             || attrs.test.is_some() || !attrs.cfg.is_empty()
         if others {

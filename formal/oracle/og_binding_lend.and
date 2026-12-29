@@ -1,0 +1,39 @@
+// `andlang og` lowers this into formal/theories/OgBindingLend.v: pattern and
+// `ref` bindings of owned places lent to calls, cloned and printed, while
+// their names protect the part. The candidate and Rocq's validate10
+// accept it.
+enum Kind { Name(String), Gone }
+
+struct Item { kind: Kind, n: i64 }
+
+fn width(s: String) -> i64 {
+    s.len() as! i64
+}
+
+fn label(it: Item) -> String {
+    match it.kind {
+        .Name(s) => s.clone(),
+        .Gone => "gone".to_string(),
+    }
+}
+
+fn main() {
+    var it = Item { kind: Kind.Name("ab".to_string()), n: 1 }
+    var total = 0
+    match it.kind {
+        .Name(s) => {
+            const w = width(s)
+            total += w
+            const c = s.clone()
+            println(c)
+        },
+        .Gone => {},
+    }
+    ref k = it.kind
+    if k is .Name(t) {
+        total += width(t)
+    }
+    it.n = total
+    const l = label(it)
+    println("{it.n} {l}")
+}

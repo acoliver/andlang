@@ -1,0 +1,23 @@
+// `andlang og` lowers this into formal/theories/OgForTempBad.v: the
+// temporary the loop iterates is computed by `sizes(mut all)` while
+// `first` still views `all[0]`. Every compiler rejects it (E0601), and
+// so do the candidate and Rocq's validate10.
+fn sizes(mut xs: List[String]) -> List[i64] {
+    var out = List[i64].new()
+    for s in xs {
+        out.push(s.len() as! i64)
+    }
+    xs.clear()
+    out
+}
+
+fn main() {
+    var all = List[String].new()
+    all.push("ab".to_string())
+    const first = all[0].as_str()
+    var total = 0
+    for n in sizes(mut all) {
+        total += n
+    }
+    println("{total} {first}")
+}

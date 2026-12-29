@@ -65,7 +65,7 @@ impl Globals {
             // and test harness compiled with it.
             Some(.Fn(i)) if self.fns[i as usize].decl.file == 0 || (self.fns[i as usize].decl.file >= src.users && self.fns[i as usize].decl.file < src.std_first) => i,
             _ => {
-                self.error("E0001", 0, Span { start: 0, end: 0 }, "no `main` function".to_string())
+                self.error_help("E0001", 0, Span { start: 0, end: 0 }, "no `main` function".to_string(), "add `fn main() \{ ... \}` to the file being run")
                 return None
             },
         }
@@ -77,11 +77,12 @@ impl Globals {
         if self.main_error_ty(ret) is Some(t) && !displayable(t) && f.ret is Some(r) {
             const name = self.ty_name(src, t)
             const span = src.files[d.file as usize].types.get(r).span()
-            self.error("E0703", d.file, span, "`main` returns `Result[(), {name}]`, but `{name}` cannot be displayed")
+            const help = "the error of `main` is printed as `error: \{e\}`; use a displayable type such as `str`"
+            self.error_help("E0703", d.file, span, "`main` returns `Result[(), {name}]`, but `{name}` cannot be displayed", help)
         }
         const ret_ok = ret is .Unit || ret is .Error || self.main_error_ty(ret) is Some(_)
         if !f.params.is_empty() || !ret_ok {
-            self.error("E0004", d.file, f.sig_span, "`main` must have the signature `fn main()`".to_string())
+            self.error_help("E0004", d.file, f.sig_span, "`main` must have the signature `fn main()`".to_string(), "or `fn main() -> Result[(), E]` where `E` can be displayed")
         }
         Some(i)
     }
@@ -109,6 +110,37 @@ impl Globals {
         } else {
             "template"
         }
+    }
+
+    /// What the clauses declared by function `i` belong to, as a clause
+    /// identity names it: the module, then `Trait.method` for a trait's
+    /// method, `Type.method (impl Trait)` for a method of a trait impl,
+    /// the type for an invariant, and `Type.method` or the name
+    /// otherwise. An instance of a generic function is its template, so
+    /// every instance checks the same clause.
+    pub fn clause_owner(self, src: Sources, i: usize) -> String {
+        var t = i
+        if self.fns[i].inst is Some(inst) {
+            t = inst.0 as usize
+        }
+        ref info = self.fns[t]
+        const f = fn_decl(src, info.decl, info.member)
+        const label = self.module_label(src, info.decl.file)
+        if info.trait_id is Some(tid) {
+            return "{label}:{self.trait_decl_name(src, tid)}.{f.name.name}"
+        }
+        const of = match info.owner {
+            Some(o) => self.ty_name(src, self.nominal_template(o)),
+            None => String.new(),
+        }
+        if info.invariant_of is Some(_) {
+            return "{label}:{of}"
+        }
+        const name = if of.is_empty() { f.name.name.clone() } else { "{of}.{f.name.name}" }
+        if info.implements is Some(m) && self.fns[m as usize].trait_id is Some(tid) {
+            return "{label}:{name} (impl {self.trait_decl_name(src, tid)})"
+        }
+        "{label}:{name}"
     }
 
     /// The IR name: `Type.method`, or `@symbol` for a foreign function.

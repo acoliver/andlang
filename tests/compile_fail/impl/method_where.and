@@ -1,0 +1,15 @@
+// spec: gen.decl, items.impl
+// since: v0.09
+// expect-error: E0200 at 11:26
+// expect-error: E0305 at 12:26
+// no-other-diagnostics
+// A bound on the impl parameter is unsupported; an unknown name is a different error.
+trait Marker {}
+struct Wrapper[T] { value: T }
+
+impl[T] Wrapper[T] {
+    fn check(self) where T: Marker {}
+    fn other(self) where U: Marker {}
+}
+
+fn main() {}

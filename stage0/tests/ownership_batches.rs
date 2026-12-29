@@ -1,0 +1,37 @@
+//! Lowering rules of the ownership MIR pilot (`andlang oc`) added from
+//! batch 25 on, grouped by rule in the modules below; each test names its
+//! rule and the batch that added it. The earlier batches are in
+//! `ownership_rules.rs`. In shadow: production admission is unchanged.
+
+mod fixtures;
+
+#[path = "ownership_batches/pin.rs"]
+pub mod pin;
+
+/// Name, program, language verdict with coverage, and function to inspect.
+type Row = (&'static str, &'static str, pin::Pin, &'static str);
+
+fn pins(rows: &[Row]) {
+    let mut bad = Vec::new();
+    for &(name, source, expected, func) in rows {
+        if let Err(message) = pin::evaluate(name, source, expected, Some(func)) {
+            bad.push(message);
+        }
+    }
+    assert!(bad.is_empty(), "{} of {} rows differ:\n{}", bad.len(), rows.len(), bad.join("\n"));
+}
+
+#[path = "ownership_batches/calls.rs"]
+mod calls;
+#[path = "ownership_batches/loops.rs"]
+mod loops;
+#[path = "ownership_batches/params.rs"]
+mod params;
+#[path = "ownership_batches/patterns.rs"]
+mod patterns;
+#[path = "ownership_batches/scoped.rs"]
+mod scoped;
+#[path = "ownership_batches/text.rs"]
+mod text;
+#[path = "ownership_batches/views.rs"]
+mod views;

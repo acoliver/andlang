@@ -12,11 +12,128 @@
 // the callee ends the process (D010), so there is no second edge yet.
 
 import self.ast.{Span, BinOp, UnOp}
-import self.types.{IntTy}
-import self.value.{Wide}
+import self.types.{Ty, IntTy}
+import self.value.{Wide, Value, show_value}
 import self.token.{quoted}
+import self.core_site_dump.{dump_check_sites}
+import self.ir.{FmtSpec, ContractSide, ClauseKind}
 
 /// A primitive with a fixed meaning (a closed set, not a user symbol).
+/// What a formatted value's type is, as formatting distinguishes it: an
+/// integer (signed, and its bits), a float, text, `bool` or `char`.
+pub copy enum FmtClass { Int(bool, u32), F64, F32, Text, Bool, Char }
+
+/// A function of the runtime that `std` is built on, which the
+/// interpreter runs by calling it, as the compiled program does: the
+/// interpreter is linked with the same runtime
+/// (docs/roadmap/formal-plan.md, section 2.5, a host binding). A foreign
+/// function that is not one of these is not run.
+pub copy enum HostFn {
+    StdinReadLine, StdinReadToString, StreamWrite, StreamFlush, OsErrorMessage, CstrLen,
+    ProcessId, CpuCount, TargetFact,
+    FsReadUtf8, FsWrite, FsCopy, FsOp, FsExists, FsReadBytes, FsReadDir,
+    CommandRun, CommandRunEx, CommandSpawn, CommandSpawnEx, CommandWait,
+    ArgCount, Arg, EnvVar, Utf8String, ArenaGeneration,
+}
+
+/// Every `HostFn`.
+const HOST_FNS: [HostFn; 26] = [
+    HostFn.StdinReadLine, HostFn.StdinReadToString, HostFn.StreamWrite, HostFn.StreamFlush, HostFn.OsErrorMessage,
+    HostFn.CstrLen, HostFn.ProcessId, HostFn.CpuCount, HostFn.TargetFact, HostFn.FsReadUtf8, HostFn.FsWrite,
+    HostFn.FsCopy, HostFn.FsOp, HostFn.FsExists, HostFn.FsReadBytes, HostFn.FsReadDir, HostFn.CommandRun,
+    HostFn.CommandRunEx, HostFn.CommandSpawn, HostFn.CommandSpawnEx, HostFn.CommandWait, HostFn.ArgCount,
+    HostFn.Arg, HostFn.EnvVar, HostFn.Utf8String, HostFn.ArenaGeneration,
+]
+
+impl HostFn {
+    /// The C symbol.
+    pub fn symbol(self) -> str {
+        match self {
+            .StdinReadLine => "and_rt_stdin_read_line",
+            .StdinReadToString => "and_rt_stdin_read_to_string",
+            .StreamWrite => "and_rt_stream_write",
+            .StreamFlush => "and_rt_stream_flush",
+            .OsErrorMessage => "and_rt_os_error_message",
+            .CstrLen => "and_rt_cstr_len",
+            .ArenaGeneration => "and_rt_arena_generation",
+            .ProcessId => "and_rt_process_id",
+            .CpuCount => "and_rt_cpu_count",
+            .TargetFact => "and_rt_target_fact",
+            .FsReadUtf8 => "and_rt_fs_read_utf8",
+            .FsWrite => "and_rt_fs_write",
+            .FsCopy => "and_rt_fs_copy",
+            .FsOp => "and_rt_fs_op",
+            .FsExists => "and_rt_fs_exists",
+            .FsReadBytes => "and_rt_fs_read_bytes",
+            .FsReadDir => "and_rt_fs_read_dir",
+            .CommandRun => "and_rt_command_run",
+            .CommandRunEx => "and_rt_command_run_ex",
+            .CommandSpawn => "and_rt_command_spawn",
+            .CommandSpawnEx => "and_rt_command_spawn_ex",
+            .CommandWait => "and_rt_command_wait",
+            .ArgCount => "and_rt_arg_count",
+            .Arg => "and_rt_arg",
+            .EnvVar => "and_rt_env_var",
+            .Utf8String => "and_rt_utf8_string",
+        }
+    }
+
+    /// How many arguments it takes.
+    pub fn arity(self) -> usize {
+        match self {
+            .CommandRun => 8,
+            .CommandRunEx => 12,
+            .CommandSpawn => 7,
+            .CommandSpawnEx => 11,
+            .FsOp => 5,
+            .FsWrite | .FsCopy | .FsReadBytes => 4,
+            .StreamWrite | .FsReadUtf8 | .FsExists | .FsReadDir | .EnvVar | .Utf8String => 3,
+            .StdinReadLine | .StdinReadToString | .OsErrorMessage | .TargetFact | .CommandWait | .Arg => 2,
+            .StreamFlush | .CstrLen => 1,
+            .ProcessId | .CpuCount | .ArgCount | .ArenaGeneration => 0,
+        }
+    }
+
+    /// The parameter and result types the library declares it with, as
+    /// og_trust.declared_types writes a declaration's. Empty for the two
+    /// the library no longer declares. og_trust.library_closed refuses a
+    /// compilation whose library declares one with other types.
+    pub fn signature(self) -> str {
+        match self {
+            .CstrLen => "(*u8) -> usize",
+            .Utf8String | .EnvVar => "(*u8, usize, *mut String) -> bool",
+            .OsErrorMessage | .Arg | .TargetFact => "(i32, *mut String) -> ()",
+            .StdinReadLine | .StdinReadToString => "(*mut String, *mut usize) -> i32",
+            .StreamWrite => "(i32, *u8, usize) -> i32",
+            .StreamFlush => "(i32) -> i32",
+            .ArgCount => "() -> i32",
+            .CpuCount => "() -> usize",
+            .ArenaGeneration => "() -> u64",
+            .ProcessId => "() -> u32",
+            .FsReadUtf8 | .FsReadDir => "(*u8, usize, *mut String) -> i32",
+            .FsReadBytes => "(*u8, usize, *mut *mut u8, *mut usize) -> i32",
+            .FsWrite | .FsCopy => "(*u8, usize, *u8, usize) -> i32",
+            .FsOp => "(i32, *u8, usize, *u8, usize) -> i32",
+            .FsExists => "(*u8, usize, *mut bool) -> i32",
+            .CommandWait => "(i64, *mut i32) -> i32",
+            .CommandSpawnEx => "(*u8, usize, *String, usize, *u8, usize, *mut i64, *u8, usize, *String, usize) -> i32",
+            .CommandRunEx => "(*u8, usize, *String, usize, bool, *mut String, *mut String, *mut i32, *u8, usize, *String, usize) -> i32",
+            .CommandRun | .CommandSpawn => "",
+        }
+    }
+}
+
+/// The runtime function with C symbol `symbol`, if the interpreter runs
+/// it.
+pub fn host_fn(symbol: str) -> HostFn? {
+    for h in HOST_FNS {
+        if h.symbol() == symbol {
+            return Some(h)
+        }
+    }
+    None
+}
+
 pub copy enum Prim {
     /// Write the inputs' text to standard output or standard error
     /// (after flushing standard output), `ln` with a line end.
@@ -35,11 +152,20 @@ pub copy enum Prim {
     /// (`StringFrom`, `StringPushStr`, `Len`, ...); a `String` changed in
     /// place is a `Loan` input.
     Text(ref(static) str),
+    /// An integer method (`int_methods.int_method`) of a value of the
+    /// type; also the operators of `@unchecked` code, which wrap as the
+    /// `wrapping_*` methods do.
+    IntMethod(ref(static) str, IntTy),
     /// The text of the inputs, as `Display` writes them, as a new `String`
     /// (a formatted string literal).
     Format,
     /// A tuple or array of the inputs, in order.
     Build,
+    /// An enum value of variant `.0`, its payload the inputs in field
+    /// order.
+    Variant(u32),
+    /// Whether an enum value is of variant `.0`.
+    IsVariant(u32),
     /// An array of `.0` copies of the input.
     Repeat(u64),
     /// Field `.0` of a tuple value.
@@ -47,14 +173,16 @@ pub copy enum Prim {
     /// The element of a sequence value (input 0) at a checked index
     /// (input 1).
     Element,
-    /// The number of elements of an array or slice value.
+    /// The number of elements of an array value.
     Count,
     /// The index (input 0) if it is below the length (input 1), else a
     /// panic ([expr.index]).
     Bound,
-    /// The elements `lo..hi` (inputs 1 and 2) of a sequence (input 0),
-    /// checked in the runtime's order; whether each bound was written
-    /// decides which message a bad range gives ([expr.range]).
+    /// The view of elements `lo..hi` (inputs 2 and 3) of the sequence at
+    /// a pointer (input 0) of a length (input 1): the pointer moved by
+    /// `lo`, and `hi - lo`. The bounds are checked in the runtime's
+    /// order; whether each was written decides which message a bad range
+    /// gives ([expr.range]).
     Range(bool, bool),
     /// `Range` of a `str`, whose bounds must also be character boundaries
     /// ([types.string]).
@@ -64,10 +192,59 @@ pub copy enum Prim {
     Split,
     /// The bytes of a `str`, as `u8` values.
     Bytes,
+    /// A float operation; for `f32` (`.1`) the result is rounded to
+    /// `f32` (`const_ops.float_op`).
+    FloatArith(BinOp, bool),
+    /// The negation of a float.
+    FloatNeg,
+    /// The text of a value with a format specification
+    /// (`interp_fmt.spec_text`).
+    Spec(FmtSpec, FmtClass),
+    /// The `Debug` text of a primitive value.
+    Debug(FmtClass),
+    /// Whether contracts of level `.0` are checked (2 all, 1 safety).
+    ContractsOn(i32),
+    /// The `char`s of a `str`.
+    Chars,
+    /// The byte offset of each `char` of a `str`.
+    CharStarts,
+    /// The lines of a `str`, as `and_str_next_line` finds them.
+    Lines,
     /// An integer or a boolean (0 or 1) converted to the type: by `as!`,
     /// wrapping (`true`), or by `as`, which only converts to a type
     /// holding every value.
     Convert(bool, IntTy),
+    /// The address of static `.0` of the program (`CoreProgram.statics`),
+    /// the same for the whole run ([items.static]).
+    StaticAddr(u32),
+    /// A raw memory operation of `std.ptr` or `std.mem` by its checked
+    /// name (`PtrRead`, `MemRealloc`, ...), on allocations of elements;
+    /// an allocation also takes the element's size in bytes, which only
+    /// decides when a capacity overflows ([mem.manual]).
+    Raw(ref(static) str),
+    /// A call of ISO C `abs` under the explicit 32-bit-`int` model.
+    LibcAbsI32,
+    /// A call of a function of the runtime (`HostFn`), with its arguments
+    /// as the foreign declaration has them; text passed as a pointer and
+    /// a length is the text and the length.
+    Host(HostFn),
+    /// A function value, as C holds one: core function `.0` and its
+    /// environment, the inputs (pointers to the captured slots).
+    FnValue(u32),
+    /// A conversion to the float type `.0`, or from a float to the
+    /// integer type `.0`, as the constant evaluator converts
+    /// (`const_expr.convert`): a float to an integer truncates toward
+    /// zero and saturates, NaN to 0 ([types.conv]).
+    ConvertFloat(Ty),
+    /// A float method (`interp_num.float_method`) of a receiver that is
+    /// an `f32` (`.1`) or an `f64`.
+    FloatMethod(ref(static) str, bool),
+    /// The index of the variant an enum value is of.
+    VariantIndex,
+    /// `E.from_tag(x)`: `Some` of the variant of a C-like enum whose tag
+    /// (in input 1, the tags of the variants in order) is input 0, or
+    /// `None`.
+    FromTag,
 }
 
 impl Prim {
@@ -81,8 +258,11 @@ impl Prim {
             .Compare(op) => op_name(op).to_string(),
             .Not => "not".to_string(),
             .Text(n) => "text.{n}",
+            .IntMethod(n, t) => "int.{n}.{t.name()}",
             .Format => "format".to_string(),
             .Build => "build".to_string(),
+            .Variant(v) => "variant.{v}",
+            .IsVariant(v) => "is_variant.{v}",
             .Repeat(n) => "repeat.{n}",
             .Field(i) => "field.{i}",
             .Element => "element".to_string(),
@@ -92,8 +272,29 @@ impl Prim {
             .TextRange(lo, hi) => "text_range.{lo}.{hi}",
             .Split => "split".to_string(),
             .Bytes => "bytes".to_string(),
+            .FloatArith(op, f32_) => "float_{op_name(op)}.f{if f32_ { 32 } else { 64 }}",
+            .FloatNeg => "float_neg".to_string(),
+            .Spec(s, _) => "spec.{s.kind}.{s.width.unwrap_or(0)}.{s.precision.unwrap_or(0)}",
+            .Debug(_) => "debug".to_string(),
+            .ContractsOn(level) => "contracts_on.{level}",
+            .Chars => "chars".to_string(),
+            .CharStarts => "char_starts".to_string(),
+            .Lines => "lines".to_string(),
             .Unary(op, t) => "{unop_name(op)}.{t.name()}",
             .Convert(wrapping, t) => if wrapping { "as!.{t.name()}" } else { "as.{t.name()}" },
+            .StaticAddr(k) => "static_addr.{k}",
+            .Raw(n) => "raw.{n}",
+            .LibcAbsI32 => "model.libc.abs.i32".to_string(),
+            .Host(h) => "host.{h.symbol()}",
+            .FnValue(f) => "fn_value.f{f}",
+            .ConvertFloat(t) => match t {
+                .Int(i) => "float_to.{i.name()}",
+                .Float(.F32) => "to.f32".to_string(),
+                _ => "to.f64".to_string(),
+            },
+            .FloatMethod(n, f32_) => "float_{n}.f{if f32_ { 32 } else { 64 }}",
+            .VariantIndex => "variant_index".to_string(),
+            .FromTag => "from_tag".to_string(),
         }
     }
 }
@@ -123,18 +324,28 @@ pub enum Lit {
     Str(String),
     Int(Wide, IntTy),
     Bool(bool),
+    /// A `char`, held as its scalar value, as constants hold it.
+    Char(u32),
+    /// A float; an `f32` is held as the `f64` of the same value.
+    Float(f64),
+    /// The value of a static, evaluated when the program was checked
+    /// ([items.static]). Statics are immutable, so a copy is the object.
+    Static(Value),
 }
 
 /// An operand: a value read without consuming anything, or a slot lent
-/// for the operation to change in place (`mut`).
+/// for a text primitive to change in place. A `mut` argument of a call
+/// is a value: the address of its place.
 pub copy enum Input {
     Copy(u32),
     Loan(u32),
 }
 
-/// One step of a path into a slot: a field, or an element at the index
-/// in a value already checked against the length.
-pub copy enum Step { Field(u32), Index(u32) }
+/// One step of a path into a slot: a field, an element at the index in a
+/// value already checked against the length, what the pointer held
+/// there points at (`Deref`), or that moved by an offset in elements
+/// (`Cell`, value `.0`).
+pub copy enum Step { Field(u32), Index(u32), Cell(u32), Deref }
 
 pub enum CoreOp {
     /// Defines value `.0` as literal `.1`.
@@ -151,11 +362,48 @@ pub enum CoreOp {
     Get(u32, u32, List[Step]),
     /// Sets the part of slot `.0` at a path.
     Set(u32, List[Step], Input),
+    /// Defines value `.0` as the address of the part of slot `.1` at a
+    /// path: a pointer to it, valid until the function returns.
+    AddrOf(u32, u32, List[Step]),
     /// Applies a primitive to its inputs, defining value `.0` if it has one.
     Compute(u32?, Prim, List[Input]),
     /// Calls function `.1` with its arguments in parameter order,
     /// defining value `.0` if it returns one.
     Call(u32?, u32, List[Input]),
+    /// Calls the function value `.1` with its arguments in parameter
+    /// order, defining value `.0` if it returns one; a closure is given
+    /// the value's environment first.
+    CallValue(u32?, u32, List[Input]),
+    /// Destroys the part of slot `.0` at a path with drop glue `.2`
+    /// ([own.drop]), leaving `()` there. A part that is `()` was moved
+    /// out or never set and is not destroyed: no type that needs
+    /// destroying is `()`, so `()` is where its drop flag is clear.
+    Drop(u32, List[Step], u32),
+}
+
+/// How a value of a type that needs destroying is destroyed, as its C
+/// drop function does: its `Drop` implementation (a core function), then
+/// its parts.
+pub struct Glue {
+    pub drop_fn: u32?
+    pub parts: GlueParts
+}
+
+/// The parts of a value that are destroyed, each by its glue (None for a
+/// part that needs nothing).
+pub enum GlueParts {
+    /// Nothing more to destroy (a `String`: the interpreter allocates
+    /// nothing it must count).
+    Leaf,
+    /// The fields of a struct or tuple, in order.
+    Fields(List[u32?]),
+    /// The payload fields of each variant of an enum.
+    Variants(List[List[u32?]]),
+    /// Each element of an array, in index order.
+    Elements(u32),
+    /// A box, held as its contents, destroyed by their glue if they need
+    /// it; then the box's allocation is freed.
+    Contents(u32?),
 }
 
 pub enum CoreTerm {
@@ -168,12 +416,20 @@ pub enum CoreTerm {
     Abort(List[Input]),
     /// Ends the process with the status in value `.0` ([err.exit]).
     Exit(u32),
+    /// A contract that does not hold ([contract.check]): status 101, the
+    /// kind of check, the clause (an index in `CoreProgram.clauses`) and
+    /// the function as a message names it. A precondition is reported at
+    /// the call ([contract.meaning]).
+    ContractFail(ContractSide, CoreClauseId, String),
     /// Control cannot reach here.
     Unreachable,
+    /// The function has a form the interpreter does not run yet, which
+    /// `.0` names: a call of it stops the run, with status 3.
+    Refuse(String),
 }
 
 /// The desugaring rule that produced an operation (`sem.desugar.*`).
-pub copy enum Rule { Literal, Read, Place, Aggregate, Slice, Match, Pattern, Is, ForEach, Move, Let, Assign, CompoundAssign, Ops, Logic, Convert, Intrinsic, Format, Temp, If, Loop, While, For, Call, Print, Panic, Exit, Jump }
+pub copy enum Rule { Literal, Read, Place, Aggregate, Slice, Match, Pattern, Is, ForEach, Move, Let, Assign, CompoundAssign, Ops, Logic, Convert, Intrinsic, Format, Temp, Drop, Defer, If, Loop, While, For, Call, Print, Panic, Exit, Jump }
 
 impl Rule {
     pub fn label(self) -> str {
@@ -197,6 +453,8 @@ impl Rule {
             .Logic => "sem.desugar.logic",
             .Convert => "sem.desugar.convert",
             .Temp => "sem.desugar.temp",
+            .Drop => "sem.desugar.drop",
+            .Defer => "sem.desugar.defer",
             .If => "sem.desugar.if",
             .Loop => "sem.desugar.loop",
             .While => "sem.desugar.while",
@@ -213,10 +471,31 @@ impl Rule {
 /// Where an operation comes from, and the desugaring rule that made it.
 /// `file` indexes the program's `files`; a panic at the operation reports
 /// the line and column of the span's start.
-pub struct Site {
+pub copy struct Site {
     pub file: u32
     pub span: Span
     pub rule: Rule
+    /// Naming only. None uses the CoreFn's default anchor.
+    pub anchor: u32?
+    /// A generated placement can carry a diagnostic span without having
+    /// a source position of its own (e.g. a call to check an invariant).
+    pub synthetic: bool
+}
+
+impl Site {
+    /// Interpreted in the naming anchor's file, not the diagnostic file.
+    pub fn naming_span(self) -> Span? {
+        if self.synthetic || (self.span.start == 0 && self.span.end == 0) { None } else { Some(self.span) }
+    }
+}
+
+/// Source base and owner used to name operations and terminators.
+pub struct CoreAnchor {
+    /// Index in CoreProgram.files.
+    pub file: u32
+    /// Byte offset of the declaration token (or the lifted closure token).
+    pub start: usize
+    pub owner: String
 }
 
 /// A source file of the program: the name panic locations give it, and
@@ -225,6 +504,20 @@ pub struct SourceFile {
     pub name: String
     pub text: String
 }
+
+/// A contract clause of the program: what declares it
+/// (`sigs.clause_owner`), its kind, its position among the clauses of
+/// that kind there, in source order, and its text. The first three are
+/// its identity; no position in a file is part of it.
+pub struct CoreClause {
+    pub owner: String
+    pub kind: ClauseKind
+    pub index: u32
+    pub text: String
+}
+
+/// An index in `CoreProgram.clauses`, not a checked expression or function ID.
+pub copy struct CoreClauseId { pub index: u32 }
 
 pub struct CoreBlock {
     pub ops: List[CoreOp]
@@ -236,23 +529,87 @@ pub struct CoreBlock {
 pub struct CoreFn {
     /// The function's index in the checked program.
     pub source: u32
+    /// Declaration and instance that own check sites. Unlike `name`, a
+    /// lifted function is identified by its lexical closure position.
+    pub owner: String
+    /// Default index in CoreProgram.anchors for this function's sites.
+    pub anchor: u32
     pub name: String
-    /// The first `params` slots are the parameters.
-    pub params: u32
+    /// The slots of the parameters, in order.
+    pub params: List[u32]
+    /// A closure lifted from the function `source`: its first parameter
+    /// is the environment of the function value it is called through
+    /// ([abi.closure]).
+    pub env: bool
     pub slots: u32
     /// How many values the function defines.
     pub values: u32
     pub blocks: List[CoreBlock]
     pub entry: u32
+    /// A function of the standard library: a panic in it is reported at
+    /// the call that entered the library, as the compiled program reports
+    /// it (emit_call.and `em_library_call`).
+    pub library: bool
+    /// The source clause this specialized boolean function implements.
+    pub predicate: CoreClauseId?
+    /// Complete list of supported observation sites, or None if any is
+    /// unavailable. An empty list is not an observable contract.
+    pub observed_ensures: List[CoreEnsure]?
+}
+
+/// The checked place and value type of an input to a specialized predicate.
+pub copy struct PredicateCapture {
+    pub local: u32
+    pub field: u32?
+    pub ty: Ty
+}
+
+pub struct CoreEnsure {
+    pub target: u32
+    pub clause: CoreClauseId
+    pub result: u32
+    pub captures: List[PredicateCapture]
+}
+
+impl CoreEnsure {
+    /// Index in the predicate ABI, not the parent frame.
+    pub fn result_arg(self) -> usize? {
+        for (k, c) in self.captures.enumerate() {
+            if c.local == self.result && c.field is None {
+                return Some(k)
+            }
+        }
+        None
+    }
 }
 
 pub struct CoreProgram {
     pub fns: List[CoreFn]
     pub lits: List[Lit]
-    /// The files of the sites.
+    /// The statics the program uses, each one object for the whole run,
+    /// with the value it was checked to have ([items.static]).
+    pub statics: List[Value]
+    /// The files of the sites and naming anchors.
     pub files: List[SourceFile]
+    pub anchors: List[CoreAnchor]
+    /// The drop glue of the types destroyed.
+    pub glues: List[Glue]
+    /// Whether allocations still live when `main` returns are reported,
+    /// as a debug build reports them (status 102).
+    pub count_allocs: bool
     /// The function the program starts in (`main`).
     pub entry: u32
+    /// The contracts checked: 2 all, 1 only `requires(safety)`, 0 none
+    /// (the C program's `AND_CONTRACTS`).
+    pub contracts: i32
+    /// For a `main` returning a `Result`, how its error is written:
+    /// `Err(e)` prints `error: {e}` and exits with 1.
+    pub main_error: FmtClass?
+    /// What `std.env.args()` gives the program: its name, then the
+    /// arguments after `--`.
+    pub args: List[String]
+    /// The clauses the program's contract checks refer to.
+    pub clauses: List[CoreClause]
 }
 
 /// The core program as text: deterministic, one operation per line, for
@@ -264,10 +621,29 @@ pub fn dump_core(p: CoreProgram) -> String {
             .Str(s) => out.push_str("  lit {i} str {quoted(s.as_str())}\n"),
             .Int(w, t) => out.push_str("  lit {i} int {w.to_string()} {t.name()}\n"),
             .Bool(b) => out.push_str("  lit {i} bool {b}\n"),
+            .Char(c) => out.push_str("  lit {i} char {c}\n"),
+            .Float(f) => out.push_str("  lit {i} float {f}\n"),
+            .Static(v) => out.push_str("  lit {i} static {show_value(v)}\n"),
         }
     }
+    for (i, v) in p.statics.enumerate() {
+        out.push_str("  static {i} {show_value(v)}\n")
+    }
+    for (i, c) in p.clauses.enumerate() {
+        out.push_str("  clause {i} {c.kind.name()}.{c.index} of {c.owner} {quoted(c.text.as_str())}\n")
+    }
     for (i, f) in p.fns.enumerate() {
-        out.push_str("  fn {i} {f.name} source={f.source} params={f.params} slots={f.slots} values={f.values} entry={f.entry}\n")
+        out.push_str("  owner {i} {quoted(f.owner.as_str())}\n")
+    }
+    for (i, f) in p.fns.enumerate() {
+        if f.predicate is Some(c) {
+            out.push_str("  predicate {i} clause {c.index}\n")
+        }
+    }
+    dump_check_sites(p, mut out)
+    for (i, f) in p.fns.enumerate() {
+        const env = if f.env { " env" } else { "" }
+        out.push_str("  fn {i} {f.name} source={f.source} params={dump_slots(f.params[..])}{env} slots={f.slots} values={f.values} entry={f.entry}\n")
         for (b, blk) in f.blocks.enumerate() {
             out.push_str("    block {b}\n")
             for (k, op) in blk.ops.enumerate() {
@@ -291,12 +667,26 @@ fn dump_inputs(inputs: [Input]) -> String {
     args.join(sep)
 }
 
+fn dump_slots(slots: [u32]) -> String {
+    var out = "[".to_string()
+    for (k, s) in slots.enumerate() {
+        if k > 0 {
+            out.push_str(" ")
+        }
+        out.push_str("s{s}".as_str())
+    }
+    out.push_str("]")
+    out
+}
+
 fn dump_path(path: [Step]) -> String {
     var out = String.new()
     for st in path {
         match st {
             .Field(i) => out.push_str(".{i}".as_str()),
             .Index(v) => out.push_str("[v{v}]".as_str()),
+            .Cell(v) => out.push_str("@[v{v}]".as_str()),
+            .Deref => out.push_str(".*"),
         }
     }
     out
@@ -308,6 +698,7 @@ fn dump_op(op: CoreOp) -> String {
         .Load(v, s) => "v{v} = load s{s}",
         .Move(v, s) => "v{v} = move s{s}",
         .Get(v, s, path) => "v{v} = get s{s}{dump_path(path[..])}",
+        .AddrOf(v, s, path) => "v{v} = addr s{s}{dump_path(path[..])}",
         .Set(s, path, input) => match input {
             .Copy(v) => "set s{s}{dump_path(path[..])}, v{v}",
             .Loan(x) => "set s{s}{dump_path(path[..])}, mut s{x}",
@@ -320,9 +711,14 @@ fn dump_op(op: CoreOp) -> String {
             const head = if out is Some(v) { "v{v} = " } else { "".to_string() }
             "{head}{prim.show()}({dump_inputs(inputs[..])})"
         },
+        .Drop(s, path, glue) => "drop s{s}{dump_path(path[..])} glue {glue}",
         .Call(out, f, inputs) => {
             const head = if out is Some(v) { "v{v} = " } else { "".to_string() }
             "{head}call f{f}({dump_inputs(inputs[..])})"
+        },
+        .CallValue(out, f, inputs) => {
+            const head = if out is Some(v) { "v{v} = " } else { "".to_string() }
+            "{head}call v{f}({dump_inputs(inputs[..])})"
         },
     }
 }
@@ -333,7 +729,9 @@ fn dump_term(t: CoreTerm) -> String {
         .Goto(b) => "goto {b}",
         .Branch(c, t, e) => "branch v{c} ? {t} : {e}",
         .Abort(inputs) => "abort({dump_inputs(inputs[..])})",
+        .ContractFail(_, c, f) => "contract_fail(clause {c.index}, {f})",
         .Exit(v) => "exit v{v}",
         .Unreachable => "unreachable".to_string(),
+        .Refuse(what) => "refuse({quoted(what.as_str())})",
     }
 }

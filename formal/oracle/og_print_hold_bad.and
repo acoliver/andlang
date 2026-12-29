@@ -1,0 +1,15 @@
+// `andlang og` lowers this into formal/theories/OgPrintHoldBad.v: the
+// candidate takes `name` as read when the line prints, so it holds
+// `name` while `grow(mut name)` is computed, and it and Rocq's
+// validate10 reject the `mut` lend. This is conservative: stage0 and the
+// self-hosted compiler accept it, and it prints `ab 4`, as the source
+// formats parts left to right.
+fn grow(mut s: String) -> i64 {
+    s.push_str("cd")
+    s.len() as! i64
+}
+
+fn main() {
+    var name = "ab".to_string()
+    println("{name} {grow(mut name)}")
+}

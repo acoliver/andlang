@@ -1,0 +1,43 @@
+// `andlang og` lowers this into formal/theories/OgNestedPat.v: patterns
+// with nested variants, literals and alternatives (`.Leaf(.Num(0))`,
+// `.Pair(a, .Num(1) | .Num(2))`, `Some(.Leaf(.Num(k)))`, and copies bound
+// through alternatives `.Leaf(.Num(k)) | .Pair(_, .Num(k))`). A read of
+// the whole scrutinee before every arm covers them; only the bindings,
+// each a part of the product, are made. stage0, the self-hosted
+// compiler, the candidate and Rocq's validate10 accept it.
+enum Lit { Num(i64), Text(String), Flag(bool) }
+
+enum Node { Leaf(Lit), Pair(i64, Lit), Empty }
+
+fn weight(n: Node) -> i64 {
+    match n {
+        .Leaf(.Num(0)) => 0,
+        .Leaf(.Num(k)) => k,
+        .Leaf(.Text(s)) => s.len() as! i64,
+        .Pair(a, .Flag(true)) => a,
+        .Pair(a, .Num(1) | .Num(2)) => a + 1,
+        _ => -1,
+    }
+}
+
+fn either(n: Node) -> i64 {
+    match n {
+        .Leaf(.Num(k)) | .Pair(_, .Num(k)) => k,
+        _ => 0,
+    }
+}
+
+fn first(n: Node?) -> i64 {
+    if n is Some(.Leaf(.Num(k))) {
+        return k
+    }
+    0
+}
+
+fn main() {
+    const a = Node.Leaf(Lit.Num(4))
+    const b = Node.Leaf(Lit.Text("abc".to_string()))
+    const c = Node.Pair(5, Lit.Num(2))
+    const d: Node? = Some(Node.Leaf(Lit.Num(9)))
+    println("{weight(a)} {weight(b)} {weight(c)} {first(d)} {either(c)}")
+}

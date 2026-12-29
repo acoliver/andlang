@@ -1,0 +1,44 @@
+// spec: types.slice, types.array, err.panic
+// since: v0.09
+// stdout-file: view_methods.out
+// exit: 101
+// stderr: panic: index out of bounds: the len is 5 but the index is 5\n  at view_methods.and:42:5\n
+// The built-in methods of an array and of a view: `reverse`, `swap` and
+// `fill` change the elements in place, also through a `mut` view of part
+// of an array and through a `mut` parameter; `contains` compares with
+// `==`. `swap` checks both indices, the second here.
+struct P { x: i32 }
+
+fn rev(mut xs: [i64]) {
+    xs.reverse()
+}
+
+fn main() {
+    var a = [1, 2, 3, 4, 5]
+    a.reverse()
+    println("{a[0]} {a[1]} {a[2]} {a[3]} {a[4]}")
+    a.swap(0, 4)
+    mut ref mid = a[1..4]
+    mid.reverse()
+    println("{a[0]} {a[1]} {a[2]} {a[3]} {a[4]}")
+    rev(mut a[..2])
+    println("{a[0]} {a[1]} {a.contains(3)} {a.contains(9)} {a[..0].contains(1)}")
+    var e: [i64; 0] = []
+    e.reverse()
+    e.fill(4)
+    println("{e.len()} {e.contains(4)}")
+    var s = ["b", "a", "c"]
+    s.reverse()
+    const (la, lz) = ("a", "z")
+    println("{s[0]}{s[1]}{s[2]} {s.contains(la)} {s[..].contains(lz)}")
+    var fs = [1.5, 2.5]
+    fs.fill(0.5)
+    println("{fs[0] + fs[1]} {fs.contains(0.5)} {['x', 'y'].contains('y')} {[true, true].contains(false)}")
+    var ps = [P { x: 1 }, P { x: 2 }, P { x: 3 }]
+    ps.reverse()
+    ps.swap(1, 2)
+    println("{ps[0].x} {ps[1].x} {ps[2].x}")
+    var k: usize = 5
+    a.swap(1, k)
+    println("not reached")
+}

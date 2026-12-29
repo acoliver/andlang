@@ -10,6 +10,7 @@ import self.globals.{Globals, Sources, Bound, Entry, fn_decl}
 import self.body.{Class}
 import self.const_expr.{cexpr}
 import self.check_type_exprs.{is_type_expr}
+import self.ir_types.{field_prefix}
 
 /// The receiver of a method call: a place, or a value.
 pub enum Recv {
@@ -26,6 +27,9 @@ impl Globals {
     fn call_effects(mut self, src: Sources, f: u32, span: Span) {
         ref d = fn_decl(src, self.fns[f as usize].decl, self.fns[f as usize].member)
         const name = d.name.name.clone()
+        if d.interrupt {
+            self.error("E0901", self.body.file, span, "interrupt handlers cannot be called directly".to_string())
+        }
         if d.unsafe_ || (d.extern_c && !d.safe) {
             const what = if d.extern_c { "foreign" } else { "unsafe" }
             self.require_unsafe(span, "calling the {what} function `{name}`".as_str())
@@ -58,7 +62,7 @@ impl Globals {
             Some(rv) => {
                 const pmode = self.sigs[f as usize].params[0].mode
                 var rv1 = rv
-                match self.receiver_arg(pmode, take rv1, rspan) {
+                match self.receiver_arg(src, f, pmode, take rv1, rspan) {
                     Some(a) => out.push(take a),
                     None => return self.error_expr(span),
                 }
@@ -69,21 +73,33 @@ impl Globals {
             return self.error_expr(span)
         }
         const ret = self.subst(src, self.sigs[f as usize].ret, map[..])
-        if generic {
+        const two_phase = self.two_phase(f, first)
+        // A generic call keeps its expression when it is resolved to an
+        // instance (check_calls), so it is recorded here as well.
+        const e = if generic {
             self.unify_assoc_args(src, f, tys[..])
             const k = self.body.call_tys.len() as! u32
             self.body.call_tys.push(take tys)
-            return self.add_expr(ExprKind.GenericCall(f, k, out), ret, span)
+            self.add_expr(ExprKind.GenericCall(f, k, out), ret, span)
+        } else {
+            self.add_expr(ExprKind.Call(f, out), ret, span)
         }
-        self.add_expr(ExprKind.Call(f, out), ret, span)
+        if two_phase {
+            self.body.two_phase.push(e)
+        }
+        e
     }
 
     /// The receiver as the first argument, by the mode of `self`.
-    fn receiver_arg(mut self, pmode: ParamMode, take r: Recv, rspan: Span) -> CallArg? {
+    fn receiver_arg(mut self, src: Sources, f: u32, pmode: ParamMode, take r: Recv, rspan: Span) -> CallArg? {
         var rr = r
         match take rr {
             .Place(p, _) if pmode is .Mut => Some(CallArg.Mut(p, rspan)),
             .Place(p, _) => {
+                if pmode is .Take {
+                    ref d = fn_decl(src, self.fns[f as usize].decl, self.fns[f as usize].member)
+                    self.record_receiver_move(p, rspan, d.name.name.as_str())
+                }
                 const v = self.place_expr(p, rspan)?
                 Some(if pmode is .Take { CallArg.Take(v) } else { CallArg.Borrow(v) })
             },
@@ -92,6 +108,21 @@ impl Globals {
                 None
             },
             .Value(v) => Some(if pmode is .Take { CallArg.Take(v) } else { CallArg.Borrow(v) }),
+        }
+    }
+
+    /// Whether a call of `f` with its receiver written before the method
+    /// name (`first == 1`) borrows a `mut self` receiver two-phase.
+    fn two_phase(self, f: u32, first: usize) -> bool {
+        first == 1 && self.sigs[f as usize].params[0].mode is .Mut
+    }
+
+    /// Records the checked method that consumes this exact receiver place.
+    pub fn record_receiver_move(mut self, p: Place, span: Span, method: str) {
+        const path = field_prefix(p)
+        match p.root {
+            .Local(l) => self.body.receiver_moves.push((l, path, span, method.to_string())),
+            .Static(_) => {},
         }
     }
 
@@ -111,7 +142,7 @@ impl Globals {
             const pty = self.subst(src, self.sigs[f as usize].params[first + k].ty, map)
             if args[k].label is Some(l) && l.name != self.sigs[f as usize].params[first + k].name {
                 const msg = "argument label `{l.name}` does not match the parameter `{self.sigs[f as usize].params[first + k].name}`"
-                self.error("E0430", self.body.file, l.span, take msg)
+                self.error_help("E0430", self.body.file, l.span, take msg, "labels must name the parameters in order")
                 ok = false
             }
             ref d = fn_decl(src, self.fns[f as usize].decl, self.fns[f as usize].member)
@@ -121,8 +152,7 @@ impl Globals {
                 None => { ok = false },
             }
         }
-        const two_phase = first == 1 && self.sigs[f as usize].params[0].mode is .Mut
-        ok && self.mut_args_exclusive(src, out[..], two_phase) && self.closure_args_exclusive(out[..])
+        ok && self.mut_args_exclusive(src, out[..], self.two_phase(f, first)) && self.closure_args_exclusive(out[..])
     }
 
     /// E0402 unless `f` is given its `n` arguments (stage0's `arity_ok`);
@@ -131,8 +161,12 @@ impl Globals {
         if args.len() == n {
             return true
         }
+        const before = self.problems.len()
         for a in args {
             const _ = self.expr(src, a.value)
+        }
+        if self.trap_e0204(src, n, args, before) {
+            return false
         }
         ref d = fn_decl(src, self.fns[f as usize].decl, self.fns[f as usize].member)
         const s = if n == 1 { "" } else { "s" }

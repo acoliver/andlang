@@ -1,0 +1,31 @@
+// `andlang og` lowers this into formal/theories/OgForeign.v: calls of
+// the runtime's host bindings, one with raw pointers to a parameter's
+// text and to a local (`std.ptr.addr_of_mut`). A host binding is a
+// stand-in with its signature, as a library function is, and a raw
+// pointer is a copy scalar; what is read or written through it is not
+// checked, as in the source. stage0, the self-hosted compiler, the
+// candidate and Rocq's validate10 accept it.
+extern "C" {
+    fn and_rt_process_id() -> u32
+    fn and_rt_cpu_count() -> usize
+    fn and_rt_fs_read_utf8(path: *u8, length: usize, out: *mut String) -> i32
+}
+
+fn cpus() -> usize {
+    unsafe { and_rt_cpu_count() }
+}
+
+fn read_text(path: str) -> String? {
+    var s = String.new()
+    const c = unsafe { and_rt_fs_read_utf8(path.as_ptr(), path.len(), std.ptr.addr_of_mut(mut s)) }
+    if c != 0 {
+        return None
+    }
+    Some(s)
+}
+
+fn main() {
+    const id = unsafe { and_rt_process_id() }
+    const t = read_text("/dev/null")
+    println("{cpus() > 0} {id > 0} {t.is_some()}")
+}

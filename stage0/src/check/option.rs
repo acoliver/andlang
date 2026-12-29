@@ -146,6 +146,9 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         if !self.prelude_method_ok(g, name, &tname, args, span) {
             return error_expr(loc);
         }
+        if let Some(place) = ir::place_of(&recv) {
+            self.record_receiver_move(&place, recv.loc.span, &name.name);
+        }
         let message = &args[0].value;
         if !matches!(&message.kind, A::Str(pieces) if pieces.iter().any(|p| matches!(p, StrPiece::Interp { .. })))
         {

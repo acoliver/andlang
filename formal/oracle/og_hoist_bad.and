@@ -1,0 +1,22 @@
+// `andlang og` lowers this into formal/theories/OgHoistBad.v: the value
+// lent third grows `src`, which the first argument already lends. The
+// self-hosted compiler, the candidate and Rocq's validate10 reject it;
+// stage0 accepts it (#217).
+fn grown(mut xs: List[i64]) -> List[i64] {
+    xs.push(1)
+    var r = List[i64].new()
+    r.push(xs.len() as! i64)
+    r
+}
+
+fn put(src: List[i64], mut out: List[i64], n: List[i64]) {
+    const k = src.len() as! i64
+    out.push(k + n[0])
+}
+
+fn main() {
+    var out = List[i64].new()
+    var src = List[i64].new()
+    put(src, mut out, grown(mut src))
+    println("{out[0]}")
+}
