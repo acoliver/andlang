@@ -55,7 +55,7 @@ import self.oc_live.{end_names}
 import self.oc_whole.{moved_whole}
 import self.og_box.{opaque_step}
 import self.oc_match.{shared_access, bind_ref, binds, destructures, destructure, extend}
-import self.oc_index.{is_indexed, indexed, element_read, call_element, index}
+import self.oc_index.{is_indexed, indexed, element_read, call_element, index, discard_element}
 import self.oc_closure.{define, call as call_closure, moves_frozen}
 import self.oc_bind.{scoped_scrutinee, scoped_is, binds_in, grant_hold, through_grant}
 import self.oc_named.{names_call, name_scoped, named_local, named_hold}
@@ -506,6 +506,10 @@ fn effect(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[
                 return deliver(g, src, b, mut cx, e, Dest.Discard)
             }
             const t = shape(g, src, x.ty)?
+            const aggregate = x.ty is .Struct(_) || x.ty is .Tuple(_) || x.ty is .Enum(_)
+            if aggregate && place_in(b, e) is Some(p) && discard_element(g, src, b, mut cx, p)? {
+                return Ok(())
+            }
             // Ignore discards the owned result, not the call's effects.
             // A discarded place instead reads without moving.
             if t is .Record(_, _) {

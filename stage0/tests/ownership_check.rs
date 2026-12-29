@@ -863,3 +863,6 @@ mod rule_codes;
 
 #[path = "ownership_check/local_order.rs"]
 mod local_order;
+
+#[path = "ownership_check/discard_index.rs"]
+mod discard_index;
