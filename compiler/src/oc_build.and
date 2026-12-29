@@ -510,6 +510,12 @@ fn effect(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[
             // A discarded place instead reads without moving.
             if t is .Record(_, _) {
                 match x.kind {
+                    // An explicit move gives the statement a temporary to
+                    // destroy even when nothing reads the result.
+                    .Take(_) => {
+                        const slot = temp_of(mut cx, take t, x.ty)
+                        return deliver(g, src, b, mut cx, e, Dest.Init(owner(slot)))
+                    },
                     .Call(f, _) if g.sigs[f as usize].ret == x.ty => {},
                     _ => return Err("oc: a discarded aggregate other than an owned call result".to_string()),
                 }
