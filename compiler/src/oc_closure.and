@@ -24,7 +24,8 @@
 //
 // A closure that is never called is refused, since its body would never
 // be checked, as are a closure value used other than by calling it, a
-// `return` in a body, and captures of a parameter, view or closure.
+// `return` in a body, and captures of a view or closure. A borrowed
+// integer parameter can be captured through its existing grant.
 
 import self.ir.{Expr, CallArg, Place, Root}
 import self.body.{Body}
@@ -77,7 +78,10 @@ pub fn define(g: Globals, src: Sources, b: Body, mut cx: Cx, c: u32, e: Id[Expr]
             return Err("oc: a closure capturing a view, a binding or a closure (not yet)".to_string())
         }
         const (a, _) = place_access(g, src, b, cx, Place { root: Root.Local(u), path: List.new() })?
-        if !(a is .Owner(_)) {
+        // Writers are restored from owner slots after each call. Only a
+        // shared capture can keep the parameter's grant across the call.
+        const borrowed = !exclusive && l.kind is .Param(.Borrow) && l.ty is .Int(_) && a is .Via(_, _)
+        if !(a is .Owner(_)) && !borrowed {
             return Err("oc: a closure capturing a parameter (not yet)".to_string())
         }
         const n = cx.names
