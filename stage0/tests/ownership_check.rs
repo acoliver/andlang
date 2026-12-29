@@ -846,6 +846,9 @@ fn main() {}
     );
 }
 
+#[path = "ownership_check/closure_return.rs"]
+mod closure_return;
+
 #[path = "ownership_check/jump_order.rs"]
 mod jump_order;
 
