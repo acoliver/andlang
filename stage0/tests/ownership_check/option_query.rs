@@ -21,6 +21,18 @@ fn scoped_receiver_is_called_once_and_the_boolean_has_the_right_polarity() {
         let body = graph.split_once("(fun pc => List.nth_error [").unwrap().1.split_once("] pc)").unwrap().0;
         let nodes: Vec<_> = body.trim().lines().collect();
         assert_eq!(body.matches("Core2.Call 0 ").count(), 1, "{body}");
+        assert!(nodes[9].contains("Record Syntax.carrier (@Syntax.Int Syntax.carrier (1)%Z)"));
+        assert!(nodes[9].contains("CallGraph.Hand"));
+        for (pc, edge) in [
+            (20, "Open Exit.Block 21"),
+            (22, "Open Exit.Block 23"),
+            (23, "FallTo 24"),
+            (25, "FallTo 28"),
+            (27, "FallTo 28"),
+            (29, "FallTo 30"),
+        ] {
+            assert!(nodes[pc].contains(edge), "{body}");
+        }
         assert!(nodes[19].contains("Core2.Call 0 [(Core2.Lend (Syntax.Owner (0, [])))]) (CallGraph.BindScoped (CallGraph.Store (Syntax.Owner (3, [])) 20)"),"{body}");
         assert!(
             nodes[21].contains("CopyInt (Syntax.Owner (3, [Syntax.Fst])))) (CallGraph.Test 22 26)"),

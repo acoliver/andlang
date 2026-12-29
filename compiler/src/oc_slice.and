@@ -118,12 +118,7 @@ pub fn slice_lent(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mu
         },
         other => other,
     }
-    bounds(g, src, b, mut cx, lo, hi)?
-    // The array address is formed after both bounds (scan_live_slice).
-    // Text and subsequent ranges already have a view of the storage.
-    if b.exprs.get(base).ty is .Array(_) && place_in(b, base) is Some(p) && p.root is .Local(r) && cx.aliases[r as usize] is Some(_) {
-        add(mut cx, Op.Use(r as usize))?
-    }
+    slice_bounds(g, src, b, mut cx, base, lo, hi)?
     Ok(take held)
 }
 
@@ -141,6 +136,16 @@ pub fn slice_element(g: Globals, src: Sources, b: Body, mut cx: Cx, slice: Id[Ex
     }
     index(g, src, b, mut cx, i)?
     Ok(Rv.Use(Value.Copy(a)))
+}
+
+/// Use the immediate base, not its backing place: an array still needs
+/// its parent to form the address, but a subview already has it.
+pub fn slice_bounds(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Id[Expr], lo: Id[Expr]?, hi: Id[Expr]?) -> Result[(), String] {
+    bounds(g, src, b, mut cx, lo, hi)?
+    if b.exprs.get(base).ty is .Array(_) && place_in(b, base) is Some(p) && p.root is .Local(r) && cx.aliases[r as usize] is Some(_) {
+        add(mut cx, Op.Use(r as usize))?
+    }
+    Ok(())
 }
 
 /// The caller already protects the base. Bounds have effects even when

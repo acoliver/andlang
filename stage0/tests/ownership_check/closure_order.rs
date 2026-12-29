@@ -43,6 +43,12 @@ fn main() {
     assert_eq!(code, Some(1), "{text}");
     let last = text.lines().last().unwrap_or_default();
     assert!(last.starts_with("GATE3\treject\tPC ") && last.ends_with(":7:5\tE0603"), "{text}");
+    let after = source.replace(
+        "    consume(take w.a)\n    println(\"{t[0].len()}\")",
+        "    println(\"{t[0].len()}\")\n    consume(take w.a)",
+    );
+    let (code, text) = check("slice_projected_after", &after);
+    assert_eq!(code, Some(0), "{text}");
 }
 
 #[test]

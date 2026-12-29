@@ -40,7 +40,7 @@ import self.oc_flow.{is_control, control}
 import self.oc_bind.{own_hold, unbind}
 import self.oc_match.{shared_access, bind_addr}
 import self.oc_var.{bind_leaf, touch_all}
-import self.oc_slice.{slice_inert, viewable, bounds}
+import self.oc_slice.{slice_inert, viewable, bounds, slice_bounds}
 import self.oc_bind.{grant_shape}
 import self.oc_release.{views_through}
 import self.oc_payload.{payload, touch_payload}
@@ -534,7 +534,7 @@ fn slice_name(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, base: Id[
     // `xs[..][lo..hi]` has no inner bounds. A direct place can be
     // held and watched as for `xs[lo..hi]`. A projection through a
     // binding alias may also need its parent held during the bounds.
-    if y.ty is .Slice(_) && y.kind is .Slice(inner, None, None, _) && place_in(b, inner) is Some(p) {
+    const storage = if y.ty is .Slice(_) && y.kind is .Slice(inner, None, None, _) && place_in(b, inner) is Some(p) {
         // A slice name may already have lost an intermediate `ref`.
         if !(b.exprs.get(inner).ty is .Array(_)) || !literal_indices(b, p) {
             return Err("oc: naming a subslice of other than a direct array (not yet)".to_string())
@@ -547,8 +547,8 @@ fn slice_name(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, base: Id[
                 return Err("oc: naming a subslice through this alias (not yet)".to_string())
             }
         }
-        return slice_name(g, src, b, mut cx, u, inner, lo, hi)
-    }
+        inner
+    } else { base }
     if names(b, base) is Some(_) {
         if !(y.kind is .Local(_)) {
             return Err("oc: a name for a slice of a view of this kind (not yet)".to_string())
@@ -559,7 +559,7 @@ fn slice_name(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, base: Id[
     if frozen_field(g, src, b, cx, base) {
         return frozen_slice(g, src, b, mut cx, u, base, lo, hi)
     }
-    const target = viewed(b, base)
+    const target = viewed(b, storage)
     const p = match place_in(b, target) {
         Some(p) => p,
         None => return Err("oc: a name for a slice of a computed value (not yet)".to_string()),
@@ -570,11 +570,11 @@ fn slice_name(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, base: Id[
     if o is .Place(a) {
         const before = cx.open.len()
         hold(mut cx, Mode.Shared, clone_access(a), false)?
-        bounds(g, src, b, mut cx, lo, hi)?
+        slice_bounds(g, src, b, mut cx, base, lo, hi)?
         release_to(mut cx, before)?
         add(mut cx, Op.Watch(u, clone_access(a)))?
     } else {
-        bounds(g, src, b, mut cx, lo, hi)?
+        slice_bounds(g, src, b, mut cx, base, lo, hi)?
     }
     note(mut cx, u, take o)
     Ok(())

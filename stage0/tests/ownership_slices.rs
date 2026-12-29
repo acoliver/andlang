@@ -347,6 +347,21 @@ fn main() {
     let upper = outer.replace("[reset(mut data.right)..]", "[..reset(mut data.right)]");
     let subview = bound.replace("left[", "left[..][");
     slice_decision("index_ref_subview", &subview, None);
+    // Require both halves of every slice pair from the base projection guard.
+    for depth in 1..=4 {
+        let suffix = "[..]".repeat(depth - 1);
+        let indexed = param.replace("left[..]", &format!("left[..]{suffix}"));
+        let first = bound.replace("][0]", &format!("]{suffix}[0]"));
+        for (kind, src, line, column) in [("alias", indexed, 5, 31 + suffix.len()), ("typed", first, 9, 27)] {
+            let name = format!("slice_{kind}_{depth}");
+            slice_decision(&name, &src, Some(&format!(":{line}:{column}	E0601")));
+            let legal = src
+                .replace("ref source =", "var spare = [7, 8]; ref source =")
+                .replace("const source:", "var spare = [7, 8]; const source:")
+                .replace("reset(mut data.right)", "reset(mut spare)");
+            slice_decision(&format!("{name}_spare"), &legal, None);
+        }
+    }
     for (name, source, site) in [
         ("index_ref_upper", upper.as_str(), ":9:29\tE0601"),
         ("index_alias_param", param, ":5:31\tE0601"),
@@ -425,4 +440,30 @@ fn main() {
     ] {
         slice_decision(name, &source.replace("EXPR", expr), conflict);
     }
+}
+
+#[test]
+fn first_array_bounds_need_the_parent_even_when_the_slice_is_named() {
+    let src = r#"struct Data { left: [i64; 2], right: [i64; 2] }
+fn reset(mut xs: [i64; 2]) -> usize { xs = [5, 6]; 0 }
+fn main() {
+ var d = Data { left: [1, 2], right: [3, 4] }
+ const r: ref Data = d
+ const v = r.left[reset(mut d.right)..]
+ println("{v[0]}")
+}
+"#;
+    let direct = src.replace("..]", "..][0]").replace("v[0]", "v");
+    let alias = src.replace("const r: ref Data", "ref r");
+    let upper = src.replace("reset(mut d.right)..", "..reset(mut d.right)");
+    let sub = src.replace("left[", "left[..][");
+    let spare = src.replace("const v", "var spare = [5, 6]; const v").replace("mut d.right", "mut spare");
+    slice_decision("named_subview", &sub, None);
+    slice_decision("named_spare", &spare, None);
+    for (name, expr) in
+        [("direct_bound", direct.as_str()), ("named_bound", src), ("alias_bound", alias.as_str())]
+    {
+        slice_decision(name, expr, Some(":6:19\tE0601"));
+    }
+    slice_decision("named_upper", &upper, Some(":6:21\tE0601"));
 }
