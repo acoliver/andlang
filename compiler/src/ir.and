@@ -74,9 +74,13 @@ pub struct Place {
 pub fn local_place(id: u32) -> Place { Place { root: .Local(id), path: List.new() } }
 
 /// A copy of a place (index expressions are shared).
-pub fn copy_place(p: Place) -> Place {
+pub fn copy_place(p: Place) -> Place { copy_prefix(p, p.path.len()) }
+
+/// Copy the root and the first `end` projections without evaluating indices.
+pub fn copy_prefix(p: Place, end: usize) -> Place {
     var path = List[Proj].new()
-    for pr in p.path {
+    for j in 0..end {
+        ref pr = p.path[j]
         path.push(match pr {
             .Field(i) => Proj.Field(i),
             .Index(e, s) => Proj.Index(e, s),
