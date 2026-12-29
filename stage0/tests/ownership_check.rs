@@ -972,3 +972,6 @@ mod array_constants;
 
 #[path = "ownership_check/closure_parameter.rs"]
 mod closure_parameter;
+
+#[path = "ownership_check/discard_take.rs"]
+mod discard_take;
