@@ -26,8 +26,8 @@ fn operands(op: str) -> str? {
     }
 }
 
-fn intrinsic_name(op: str) -> str {
-    match op {
+fn dos_intrinsic(op: str, take out: List[CallArg]) -> ExprKind {
+    const name = match op {
         "interrupt" => "x86.interrupt",
         "set_vector" => "x86.set_vector",
         "set_ds" => "x86.set_ds",
@@ -53,6 +53,7 @@ fn intrinsic_name(op: str) -> str {
         "resume_int22" => "x86.resume_int22",
         _ => panic("unhandled 8086 operation"),
     }
+    ExprKind.Intrinsic(name, out)
 }
 
 impl Globals {
@@ -121,8 +122,7 @@ impl Globals {
             "read_vector" => Ty.Int(IntTy.U32),
             _ => Ty.Unit,
         }
-        const name = intrinsic_name(op)
-        self.add_expr(ExprKind.Intrinsic(name, out), result, span)
+        self.add_expr(dos_intrinsic(op, take out), result, span)
     }
 
     pub fn emit_dos(mut self, src: Sources, e: Id[Expr], op: str, args: [CallArg]) -> Val {
