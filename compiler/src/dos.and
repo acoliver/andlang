@@ -26,6 +26,35 @@ fn operands(op: str) -> str? {
     }
 }
 
+fn intrinsic_name(op: str) -> str {
+    match op {
+        "interrupt" => "x86.interrupt",
+        "set_vector" => "x86.set_vector",
+        "set_ds" => "x86.set_ds",
+        "set_es" => "x86.set_es",
+        "read_vector" => "x86.read_vector",
+        "push_word" => "x86.push_word",
+        "far_jump" => "x86.far_jump",
+        "far_call" => "x86.far_call",
+        "set_ss_sp" => "x86.set_ss_sp",
+        "mem_probe" => "x86.mem_probe",
+        "far_copy_from_seg" => "x86.far_copy_from_seg",
+        "far_copy_to_seg" => "x86.far_copy_to_seg",
+        "get_ss" => "x86.get_ss",
+        "get_bp" => "x86.get_bp",
+        "get_sp" => "x86.get_sp",
+        "get_ds" => "x86.get_ds",
+        "get_es" => "x86.get_es",
+        "cli" => "x86.cli",
+        "sti" => "x86.sti",
+        "far_ret" => "x86.far_ret",
+        "pop_ax_far_ret" => "x86.pop_ax_far_ret",
+        "restore_ds_from_cs" => "x86.restore_ds_from_cs",
+        "resume_int22" => "x86.resume_int22",
+        _ => panic("unhandled 8086 operation"),
+    }
+}
+
 impl Globals {
     fn dos_error(mut self, span: Span, msg: str) -> Id[Expr] {
         self.error("E0901", self.body.file, span, msg.to_string())
@@ -92,32 +121,7 @@ impl Globals {
             "read_vector" => Ty.Int(IntTy.U32),
             _ => Ty.Unit,
         }
-        const name = match op {
-            "interrupt" => "x86.interrupt",
-            "set_vector" => "x86.set_vector",
-            "set_ds" => "x86.set_ds",
-            "set_es" => "x86.set_es",
-            "read_vector" => "x86.read_vector",
-            "push_word" => "x86.push_word",
-            "far_jump" => "x86.far_jump",
-            "far_call" => "x86.far_call",
-            "set_ss_sp" => "x86.set_ss_sp",
-            "mem_probe" => "x86.mem_probe",
-            "far_copy_from_seg" => "x86.far_copy_from_seg",
-            "far_copy_to_seg" => "x86.far_copy_to_seg",
-            "get_ss" => "x86.get_ss",
-            "get_bp" => "x86.get_bp",
-            "get_sp" => "x86.get_sp",
-            "get_ds" => "x86.get_ds",
-            "get_es" => "x86.get_es",
-            "cli" => "x86.cli",
-            "sti" => "x86.sti",
-            "far_ret" => "x86.far_ret",
-            "pop_ax_far_ret" => "x86.pop_ax_far_ret",
-            "restore_ds_from_cs" => "x86.restore_ds_from_cs",
-            "resume_int22" => "x86.resume_int22",
-            _ => panic("unhandled 8086 operation"),
-        }
+        const name = intrinsic_name(op)
         self.add_expr(ExprKind.Intrinsic(name, out), result, span)
     }
 
@@ -152,6 +156,13 @@ impl Globals {
             "far_call" | "far_jump" => self.em_line("and_x86_{op}({v[0]}, {v[1]});".as_str()),
             "far_copy_from_seg" => self.em_line("and_x86_far_copy_from_seg({v[0]}, {v[1]}, (uint8_t *){v[2]}, {v[3]});".as_str()),
             "far_copy_to_seg" => self.em_line("and_x86_far_copy_to_seg({v[0]}, {v[1]}, (const uint8_t *){v[2]}, {v[3]});".as_str()),
+            _ => self.emit_dos_control(op, v),
+        }
+        Val.Unit
+    }
+
+    fn emit_dos_control(mut self, op: str, v: List[String]) {
+        match op {
             "set_ds" | "set_es" => {
                 const tmp = self.em_temp()
                 self.em_line("uint16_t {tmp} = {v[0]};".as_str())
@@ -194,7 +205,6 @@ impl Globals {
             },
             _ => panic("unhandled 8086 operation"),
         }
-        Val.Unit
     }
 }
 

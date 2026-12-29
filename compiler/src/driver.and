@@ -131,6 +131,10 @@ pub fn parse_options(args: [String]) -> Result[Options, String] {
             o.run_args.push(a.to_string())
         }
     }
+    finish_options(take o, have_file)
+}
+
+fn finish_options(take o: Options, have_file: bool) -> Result[Options, String] {
     match usage_problem(o, have_file) {
         Some(msg) => Err(msg),
         None => Ok(o),
