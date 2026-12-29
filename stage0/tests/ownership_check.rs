@@ -969,3 +969,6 @@ mod boundary;
 
 #[path = "ownership_check/array_constants.rs"]
 mod array_constants;
+
+#[path = "ownership_check/closure_parameter.rs"]
+mod closure_parameter;
