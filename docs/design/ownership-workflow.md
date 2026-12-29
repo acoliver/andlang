@@ -94,6 +94,41 @@ copy. For a pure optimization require identical output.
   the tested SHA and record cancelled jobs separately from passing jobs.
   Recheck affected results after upstream changes.
 
+## Check a projection rule across spellings
+
+Run `cargo test --test ownership_projection -- --nocapture` with
+`ANDLANG_TEST_STAGE1` set to the absolute path of the compiler under test.
+Use the PR's `GITHUB_SHA` to reproduce the generated identifier. The test
+only asks the compiler to check or export a graph. It never executes
+generated Andlang programs.
+
+The [generator](../../stage0/tests/ownership_projection.rs) derives the
+expected result from which owner is written and when. Each fixed-array
+rank gets both direct and named references. Swap the two owners and try
+each index as the first conflicting write. The unrelated writes and
+writes after the copy must pass. A conflict needs the expected operation,
+source coordinate and rule code. The graph export must agree on the
+verdict and rejection PC. The two paths share lowering, so agreement alone
+cannot establish source correspondence.
+
+The [nested-slice](https://github.com/acoliver/andlang/pull/326) and
+[closure](https://github.com/acoliver/andlang/issues/217#issuecomment-8144043192)
+pairs start pending. Only a pair of explicit refusals with no graph may
+remain pending. Lowering either member requires both to give the expected
+results. Promote each solved pair to required coverage in the same PR.
+Budget exhaustion, crashes, front-end errors, a wrong site and an
+accepted conflict always fail. No gain cancels a regression.
+
+Linux PR CI also compiles the base revision of the generator against the
+new compiler. On first introduction it uses the new file. Review changes
+to the workflow and expectations separately from the implementation.
+
+For a new rule, give the smallest failing input and state the invariant
+for every additional projection. Identify which origin, parent grants and
+cleanup actions survive on each continuing edge, and which end on an
+exit. Cite the source-to-graph lemma or record the missing obligation.
+Report the integrated corpus delta separately from generated cases.
+
 ## Record the result
 
 A short commit or PR note is enough. Use the same target, tool versions,
