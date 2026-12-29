@@ -4,6 +4,9 @@
 //! are only checked: no case here is linked or run.
 mod fixtures;
 
+#[path = "ownership_check/returned_index.rs"]
+mod returned_index;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::OnceLock;

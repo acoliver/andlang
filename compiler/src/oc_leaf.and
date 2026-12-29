@@ -14,12 +14,12 @@ import self.og_facts.{clone_ty, clone_path, get_fields_ty}
 import self.core_place.{place_in}
 import self.borrow_shape.{copy_args}
 import self.oc_mir.{Value, Rv, Dest, Op, Callee, Arg, held_of}
-import self.oc_build.{Cx, add, stand, release_to, view_part, temp_of, owner, stmt, deliver, copied}
+import self.oc_build.{Cx, add, stand, release_to, view_part, scalar, temp_of, owner, stmt, deliver, copied}
 import self.oc_elem.{leaf_copy}
 import self.oc_view.{touch, is_name, same_place}
 import self.oc_pat.{spread_parts}
 import self.oc_args.{Consumer, arguments, through_call}
-import self.oc_index.{is_indexed, indexed_prefix}
+import self.oc_index.{is_indexed, indexed_prefix, index}
 import self.oc_match.{shared_access}
 import self.oc_taken.{taken_copy}
 
@@ -372,6 +372,45 @@ pub fn rebound(b: Body, u: u32) -> bool {
     false
 }
 
+/// A shared reference returned by a call already protects the array
+/// before the first index runs. Every further fixed-array projection
+/// stays inside that same opaque leaf (og_types.shape). Discover the
+/// whole path first so falling back never evaluates part of it twice.
+fn read_source(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(Access, Ty), String] {
+    const ty = b.exprs.get(e).ty
+    if !scalar(ty) {
+        return view_part(g, src, b, mut cx, e)
+    }
+    var root = e
+    var indices = List[Id[Expr]].new()
+    loop {
+        ref x = b.exprs.get(root)
+        if x.kind is .Index(base, i) && b.exprs.get(base).ty is .Array(_) {
+            indices.push(i)
+            root = base
+        } else {
+            break
+        }
+    }
+    ref base_expr = b.exprs.get(root)
+    if !indices.is_empty() && base_expr.kind is .Deref(y) {
+        ref call = b.exprs.get(y)
+        if call.kind is .Call(_, _) && call.ty is .Ref(r) && !g.tables.refs[r as usize].1 {
+            // Reuse the call's origin and argument holds. Only read_through
+            // releases them, after copying the selected scalar.
+            const (a, _) = view_part(g, src, b, mut cx, root)?
+            while indices.pop() is Some(i) {
+                index(g, src, b, mut cx, i)?
+                if !cx.live {
+                    return Err("oc: an index that exits a returned array read (not yet)".to_string())
+                }
+            }
+            return Ok((a, ty))
+        }
+    }
+    view_part(g, src, b, mut cx, e)
+}
+
 /// Copy a part of a returned view before releasing its loan. As for a
 /// local, a record or unit must be read whole, not as an integer leaf.
 pub fn read_through(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[Rv, String] {
@@ -379,7 +418,7 @@ pub fn read_through(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) 
         return Ok(rv)
     }
     const before = cx.open.len()
-    const (a, ty) = view_part(g, src, b, mut cx, e)?
+    const (a, ty) = read_source(g, src, b, mut cx, e)?
     if !g.ir_is_copy(src, ty) {
         if through_call(b, e) {
             return Err("oc: a move out of a view a call returned".to_string())

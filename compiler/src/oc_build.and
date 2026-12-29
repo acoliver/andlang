@@ -772,7 +772,7 @@ fn float_op(g: Globals, src: Sources, b: Body, mut cx: Cx, args: [Id[Expr]], ty:
 
 /// An integer, float, character or `bool`: a copy scalar and an integer
 /// leaf (og_types), so converting one to another reads a fresh leaf.
-fn scalar(t: Ty) -> bool { t is .Int(_) || t is .Float(_) || t is .Char || t is .Bool }
+pub fn scalar(t: Ty) -> bool { t is .Int(_) || t is .Float(_) || t is .Char || t is .Bool }
 
 /// An operator's operand: a copy is taken; any other value is only read
 /// (a comparison), so it is lent.
