@@ -28,12 +28,31 @@ import self.oc_leaf.{leafy, held_leaf}
 /// Binds `mut ref u = p`; `p` must be a part of storage the function may
 /// change (`mutable_part`).
 pub fn mut_ref(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, p: Place) -> Result[(), String] {
+    const h = exclusive(g, src, b, mut cx, u, p, b.locals[u as usize].ty)?
+    cx.aliases[u as usize] = Some((held(h, List.new()), held_leaf(cx, h)))
+    Ok(())
+}
+
+/// `b.get_mut()` is the address of `b.*`. A value of `mut ref` type
+/// uses its grant through a leading dereference, unlike a `mut ref` binding.
+pub fn box_contents(b: Body, p: Place) -> bool {
+    p.root is .Local(u) && b.locals[u as usize].ty is .Boxed(_) && p.path.len() == 1 && p.path[0] is .Deref
+}
+
+pub fn box_loan(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, p: Place) -> Result[usize, String] {
+    if box_contents(b, p) && b.locals[u as usize].ty is .Ref(r) && g.tables.refs[r as usize].1 {
+        return exclusive(g, src, b, mut cx, u, p, g.tables.refs[r as usize].0)
+    }
+    Err("oc: a mutable address other than box contents (not yet)".to_string())
+}
+
+fn exclusive(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, p: Place, expected: Ty) -> Result[usize, String] {
     if !mutable_part(b, p) {
         return Err("oc: a mutable `ref` binding (not yet)".to_string())
     }
     const whole = is_indexed(g, b, p)
     const (a, ty) = if whole { indexed(g, src, b, mut cx, p, false)? } else { place_access(g, src, b, cx, p)? }
-    if b.locals[u as usize].ty != ty || g.is_scoped_in(src, ty) {
+    if expected != ty || g.is_scoped_in(src, ty) {
         return Err("oc: a mutable `ref` binding of a view or a different type (not yet)".to_string())
     }
     const _ = shape(g, src, ty)?
@@ -45,8 +64,7 @@ pub fn mut_ref(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, p: Place) 
     }
     cx.depths[u as usize] = cx.scopes.len()
     cx.views.push((h, u))
-    cx.aliases[u as usize] = Some((held(h, List.new()), leaf))
-    Ok(())
+    Ok(h)
 }
 
 /// Whether `p` is a part of a `var`, of a parameter passed `mut` or `take`,
