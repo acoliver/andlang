@@ -963,3 +963,6 @@ mod local_order;
 
 #[path = "ownership_check/boundary.rs"]
 mod boundary;
+
+#[path = "ownership_check/closure_parameter.rs"]
+mod closure_parameter;
