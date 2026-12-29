@@ -227,11 +227,52 @@ pub fn contents(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block], t
 /// The statements of `blk` starting at `start` and its tail delivered to `dest`.
 pub fn contents_from(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block], start: usize, take dest: Dest) -> Result[(), String] {
     ref bl = b.blocks.get(blk)
+    block_value(g, src, b, mut cx, blk, start, bl.stmts.len(), bl.tail, false, take dest)
+}
+
+/// A final `return v` in the closure's own block has the same destination
+/// as a tail `v`. Keep both block exits and check defers at registration
+/// as well as on exit: the source block ends in a jump. An earlier or
+/// nested return still goes through `ret`, which refuses it.
+pub fn closure_body(g: Globals, src: Sources, b: Body, mut cx: Cx, body: Id[Expr], take dest: Dest) -> Result[(), String] {
+    ref x = b.exprs.get(body)
+    if x.kind is .Block(blk) {
+        ref bl = b.blocks.get(blk)
+        var end = bl.stmts.len()
+        var tail = bl.tail
+        if tail is None && end > 0 && bl.stmts[end - 1] is .Expr(e) {
+            end -= 1
+            tail = Some(e)
+        }
+        if tail is Some(e) && returned_value(b, e) is Some(v) {
+            const after = label(mut cx)
+            synth(mut cx, Op.Open(Region.Block))
+            open_scope(mut cx)
+            block_value(g, src, b, mut cx, blk, 0, end, v, true, take dest)?
+            close_scope(mut cx)
+            // Locals leave at the return, not the enclosing call site.
+            const was = enter(b, mut cx, e)
+            synth(mut cx, Op.Fall(after))
+            leave(mut cx, was)
+            synth(mut cx, Op.Label(after))
+            return Ok(())
+        }
+    }
+    deliver(g, src, b, mut cx, body, take dest)
+}
+
+fn returned_value(b: Body, e: Id[Expr]) -> Option[Id[Expr]?] {
+    ref x = b.exprs.get(e)
+    if x.kind is .Return(v) { Some(v) } else { None }
+}
+
+fn block_value(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block], start: usize, end: usize, tail: Id[Expr]?, returning: bool, take dest: Dest) -> Result[(), String] {
+    ref bl = b.blocks.get(blk)
     const mark = cx.defers.len()
     const wide = cx.narrowed.len()
     const site = cx.sites.now
     const reached = cx.live
-    for k in start..bl.stmts.len() {
+    for k in start..end {
         if reached && !cx.live && block_reads(g, src, b, blk, k, false) {
             break
         }
@@ -241,7 +282,7 @@ pub fn contents_from(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Bloc
             if !cx.live {
                 return Err("oc: code after a `return`, `break` or `continue` (not yet)".to_string())
             }
-            if cx.rebuilt && cx.unended.contains(blk.index()) {
+            if returning || (cx.rebuilt && cx.unended.contains(blk.index())) {
                 registered(g, src, b, mut cx, d)?
             }
             cx.defers.push((d, cx.loops.len(), cx.guarded.clone(), cx.scopes.len()))
@@ -275,7 +316,7 @@ pub fn contents_from(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Bloc
     if reached && !cx.live && block_reads(g, src, b, blk, bl.stmts.len(), false) {
         return unreached_end(mut cx, blk, mark, wide)
     }
-    finish_block(g, src, b, mut cx, blk, mark, wide, take dest)
+    finish_block(g, src, b, mut cx, blk, mark, wide, tail, take dest)
 }
 
 /// The end of a block no path reaches, nor its tail, which only reads.
@@ -291,20 +332,20 @@ fn unreached_end(mut cx: Cx, blk: Id[Block], mark: usize, wide: usize) -> Result
 
 /// A block view can end during the call. In that case its operands share
 /// the block's region and retire on the exit after the view closes.
-fn finish_block(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block], mark: usize, wide: usize, take dest: Dest) -> Result[(), String] {
+fn finish_block(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block], mark: usize, wide: usize, tail: Id[Expr]?, take dest: Dest) -> Result[(), String] {
     ref bl = b.blocks.get(blk)
     const site = cx.sites.now
-    if bl.tail is Some(t) {
+    if tail is Some(t) {
         const _ = enter(b, mut cx, t)
     }
     // The tail is not on a straight line, and defers run after it.
-    if !(cx.defers.len() == mark && bl.tail is Some(t) && quiet(b, t)) {
+    if !(cx.defers.len() == mark && tail is Some(t) && quiet(b, t)) {
         close(mut cx, wide)
     }
     var shared: (u32, usize)? = None
     if cx.defers.len() != mark {
-        deferred_tail(g, src, b, mut cx, blk, take dest, mark)?
-    } else if bl.tail is Some(t) {
+        deferred_tail(g, src, b, mut cx, blk, tail, take dest, mark)?
+    } else if tail is Some(t) {
         if !(dest is .Return) && block_view(cx) && call_site(b, t) is Some(_) {
             shared = Some((t.index() as! u32, cx.first_temp + cx.temps.len()))
         }
@@ -367,8 +408,7 @@ fn tail_eval(g: Globals, src: Sources, b: Body, mut cx: Cx, t: Id[Expr], take de
 
 /// The value of a block with defers: computed into a temporary, then the
 /// defers run, then the destination takes it.
-fn deferred_tail(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block], take dest: Dest, mark: usize) -> Result[(), String] {
-    const tail = b.blocks.get(blk).tail
+fn deferred_tail(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block], tail: Id[Expr]?, take dest: Dest, mark: usize) -> Result[(), String] {
     if dest is .Name(u) && tail is Some(t) {
         tail_eval(g, src, b, mut cx, t, take dest)?
         const goes_on = ended(mut cx, blk)?

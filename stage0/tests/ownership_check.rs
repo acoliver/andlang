@@ -943,6 +943,9 @@ mod index_jump;
 #[path = "ownership_check/box_contents.rs"]
 mod box_contents;
 
+#[path = "ownership_check/closure_return.rs"]
+mod closure_return;
+
 #[path = "ownership_check/jump_order.rs"]
 mod jump_order;
 

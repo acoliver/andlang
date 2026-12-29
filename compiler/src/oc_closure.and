@@ -24,8 +24,8 @@
 //
 // A closure that is never called is refused, since its body would never
 // be checked, as are a closure value used other than by calling it, a
-// `return` in a body, and captures of a view or closure. A borrowed
-// integer parameter can be captured through its existing grant.
+// nonterminal `return` in a body, and captures of a view or closure. A
+// borrowed integer parameter can be captured through its existing grant.
 
 import self.ir.{Expr, CallArg, Place, Root}
 import self.body.{Body}
@@ -36,10 +36,10 @@ import self.og_types.{shape}
 import self.og_facts.{clone_access}
 import self.oc_mir.{Value, Rv, Dest, Op, Region}
 import self.oc_mutview.{mut_slice}
-import self.oc_build.{Cx, Closure, deliver, temp, temp_of, owner, view_part, add, synth, place_access}
+import self.oc_build.{Cx, Closure, temp, temp_of, owner, view_part, add, synth, place_access}
 import self.oc_region.{open_scope, close_scope}
 import self.oc_match.{shared_access}
-import self.oc_flow.{label}
+import self.oc_flow.{label, closure_body}
 import self.oc_view.{is_name, check_depth, note, Origin}
 import self.oc_slice.{slice_inert}
 import self.oc_index.{is_indexed}
@@ -250,7 +250,7 @@ pub fn call(g: Globals, src: Sources, b: Body, mut cx: Cx, callee: Id[Expr], arg
     const guarded = std.mem.replace(mut cx.guarded, List.new())
     cx.bodies += 1
     const body = cx.closures[k].body
-    const r = deliver(g, src, b, mut cx, body, Dest.Init(owner(result)))
+    const r = closure_body(g, src, b, mut cx, body, Dest.Init(owner(result)))
     cx.bodies -= 1
     cx.loops = loops
     cx.defers = defers
