@@ -67,12 +67,58 @@ The [body proof](Pilot/Body.lean#L32) uses `predicate` in `finish`, then
 `bytesAtBody` and `bytesAtEnsures` (evidence 8 and 11). The example does not
 refute those statements or `bytesAtRejectsRequires` (evidence 9).
 
-A separate reader, `Pilot.Observed`, expects rejection of `false` in
-`bytes_at_false_1_alternative` and `bytes_at_prefix_false_2_alternative`
-(lines 40 and 55 of the generated file). Both short-circuit to acceptance.
-[BackfillObserved](Pilot/BackfillObserved.lean#L165) forwards those equalities.
-These observations and downstream dependencies come from source inspection;
-the edited proof run stopped at `Window`.
+## Which observations fail and recover?
+
+`Pilot.Observed` imports `Pilot.Generated` directly. It can fail even when
+`Window` never builds. Both calls below test candidate `false` with checks
+on, fuel 47 and pattern `[34, 35]`. The offsets are zero-based. The table
+shows the Boolean returned by the predicate, not the body.
+
+| Observation | Source bytes | Offset | Weak | Restored |
+|---|---|---:|---|---|
+| [`bytes_at_false_1_alternative`](../pilot/ObservedCalls.v#L225) | `[114, 35, 34, 97, 34, 35]` | 4 | `true` | `false` |
+| [`bytes_at_prefix_false_2_alternative`](../pilot/ObservedCalls.v#L315) | `[114, 35, 34, 34, 97, 34, 35]` | 5 | `true` | `false` |
+
+The weak helper accepts `false` before comparing the bytes. In both calls
+the pattern matches, so the exact helper rejects `false`. On the weak input,
+Lean rejected exactly the two original `by rfl` proofs at `Observed.lean:40:168`
+and `55:179`. No `Observed.olean` was produced. A separate probe against that
+same generated dependency proved `returned true` for both alternatives.
+The corresponding body calls (fuel 77) returned `true` and the helper accepted
+those actual returns (fuel 47).
+
+Restoring `BytesAtCore.v` restored both proofs without editing the observations.
+Both historical wrappers compiled: [offset 4](Pilot/BackfillObserved.lean#L165-L167)
+and [offset 5](Pilot/BackfillObserved.lean#L237-L239). [WeakBytesAtRecovery.lean](WeakBytesAtRecovery.lean) pairs each
+restored wrapper with a computation using the weak helper saved in
+[WeakBytesAt.lean](WeakBytesAt.lean). Both comparisons are axiom-free.
+
+### Focused failure and recovery check
+
+Use the two input hashes below. The focused run reused the weak export from
+`b0f88a89` and the tracked original. Run step 2 below in two new directories,
+first with the weak input and then with the original. Start each with no
+`.olean` files. Set `LEAN_PATH` to that tree's `lean` directory alone. Copy
+only source files. Use the same direct Lean flags and compile one module at
+a time under the single-compiler guard. Do not reuse objects between trees.
+
+1. In the weak tree compile `Pilot.Machine` and `Pilot.Generated`. For the
+   positive probe, copy lines 1–4, 38–40 and 53–55 of `Pilot/Observed.lean`
+   into a separate module. Change only the two right sides `returned false`
+   to `returned true` and close `namespace Pilot` with `end Pilot`. Compile
+   that module, then compile the unmodified `Pilot.Observed` once. Expect
+   exit 1 with just the two failures above.
+2. In the restored tree compile `Pilot.Machine`, `Pilot.Generated` and
+   `Pilot.Observed`. Continue with `Lexer` through `BackfillBytesAt` in the
+   baseline order in step 3 below, then `BackfillObserved` and `BackfillReport`.
+   Finally compile `WeakBytesAt` and `WeakBytesAtRecovery` at the module root.
+   All passed, including `Window.predicate`, `bytesAtAdequate` and report
+   evidence 8–12.
+
+The SHA-256 of `Pilot/Observed.lean` in both trees was
+`4752f57a3798e88972fa9fde8c2ba84e0baf62d0251489a01beba5d0d81d1e81`.
+Only the generated dependency changed. The weak `Pilot/Generated.lean` matched
+`weak/` below. The restored file matched `base/` byte for byte.
 
 ## Reproduce from 528c15752a8139d43b4f72a0b610c26b61340eed
 
