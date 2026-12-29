@@ -354,7 +354,7 @@ pub fn signature(g: Globals, src: Sources, i: usize) -> Result[Descriptor, Strin
 }
 
 /// Whether an origin parameter of function `i` holds the `ref` result's
-/// referent type through fields and variant payloads alone.
+/// referent type through fields, variant payloads and open boxes.
 fn origin_holds(g: Globals, i: usize, d: Descriptor) -> bool {
     const target = match g.sigs[i].ret {
         .Ref(r) => g.tables.refs[r as usize].0,
@@ -407,6 +407,10 @@ fn holds_ty(g: Globals, t: Ty, target: Ty, depth: usize) -> bool {
             false
         },
         .Ref(r) => holds_ty(g, g.tables.refs[r as usize].0, target, depth + 1),
+        .Boxed(_) => match open_box(g, t) {
+            Some(inner) => holds_ty(g, inner, target, depth + 1),
+            None => false,
+        },
         _ => false,
     }
 }

@@ -38,6 +38,7 @@ import self.oc_defer.{deferred}
 import self.oc_flow.{is_control, control}
 import self.oc_bind.{own_hold, unbind}
 import self.oc_match.{shared_access, bind_addr}
+import self.oc_mutref.{box_loan}
 import self.oc_var.{bind_leaf, touch_all}
 import self.oc_slice.{slice_inert, viewable, bounds}
 import self.oc_bind.{grant_shape}
@@ -165,7 +166,12 @@ fn watch(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, y: Id[Expr]) -
 pub fn returned(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr]) -> Result[(), String] {
     // `&p` (such as `Box.get()`, lowered to `addrof (place.*)`): alias `p`.
     ref ex = b.exprs.get(e)
-    if ex.kind is .AddrOf(p, false) {
+    if ex.kind is .AddrOf(p, mutable) {
+        if mutable {
+            const h = box_loan(g, src, b, mut cx, u as! u32, p)?
+            note(mut cx, u, Origin.Grant(h))
+            return Ok(())
+        }
         return bind_addr(g, src, b, mut cx, u as! u32, p)
     }
     // A `ref` of what cannot change needs no loan: `u` is the slot
