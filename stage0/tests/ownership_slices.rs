@@ -266,3 +266,163 @@ fn main() {
         pin(name, &source, expected);
     }
 }
+
+/// The candidate must report an ownership decision, not just a refusal
+/// or a failure of the source checker.
+fn slice_decision(name: &str, source: &str, conflict: Option<&str>) {
+    let out = pin::run("oc-check", name, source);
+    let text = String::from_utf8_lossy(&out.stdout);
+    let last = text.lines().last().unwrap_or_default();
+    let err = String::from_utf8_lossy(&out.stderr);
+    if let Some(site) = conflict {
+        assert_eq!(out.status.code(), Some(1), "{name}: {text}{err}");
+        assert!(last.starts_with("GATE3\treject\tPC ") && last.ends_with(site), "{name}: {text}");
+    } else {
+        assert_eq!(out.status.code(), Some(0), "{name}: {text}{err}");
+        assert!(last.starts_with("GATE3\taccept\t"), "{name}: {text}");
+    }
+}
+
+#[test]
+fn named_subslice_cannot_escape_a_local_reference() {
+    let block = r#"fn main() {
+    const s = [1, 2, 3, 4]
+    const tail = {
+        const r: ref [i32; 4] = s
+        r[..][1..]
+    }
+    println("{tail.len()}")
+}
+"#;
+    let returned = r#"fn test(s: [i32; 4]) -> [i32] {
+    const r: ref [i32; 4] = s
+    const tail = r[..][1..]
+    tail
+}
+fn main() {
+    const s = [1, 2, 3, 4]
+    println("{test(s).len()}")
+}
+"#;
+    let direct = returned.replace("    const r: ref [i32; 4] = s\n", "").replace("r[..]", "s[..]");
+    slice_decision("subslice_parameter", &direct, None);
+    let copy = block.replace("r[..][1..]", "const tmp = r[..][1..]\n        tmp");
+    let ret_copy = returned.replace("    tail\n", "    const tmp = tail\n    tmp\n");
+    let via = |source: &str| {
+        source.replace("r[..][1..]", "v[..][1..]").replace(" = s\n", " = s\n    const v = r[..]\n")
+    };
+    for (name, source) in [
+        ("subslice_block", block),
+        ("subslice_copy", copy.as_str()),
+        ("subslice_return", returned),
+        ("subslice_return_copy", ret_copy.as_str()),
+        ("subslice_block_via", via(block).as_str()),
+        ("subslice_return_via", via(returned).as_str()),
+    ] {
+        let out = pin::run("oc", name, source);
+        assert!(matches!(pin::verdict(name, &out), "refused" | "false"), "{name}");
+    }
+}
+
+#[test]
+fn slice_index_preserves_the_parent_loan() {
+    let typed = include_str!("../../tests/run/ref/disjoint_field_during_indexed_slice_from_reference.and");
+    let owner = typed.replace("const source: ref Data =", "ref source =");
+    slice_decision("index_alias_owner", &owner, Some(":9:31\tE0601"));
+    let bound = typed.replace("[..][reset(mut data.right)]", "[reset(mut data.right)..][0]");
+    let param = r#"struct Data { left: [i64; 2], right: [i64; 2] }
+fn reset(mut values: [i64; 2]) -> usize { values = [30, 31]; 0 }
+fn test(mut data: Data) {
+    ref source = data
+    println("{source.left[..][reset(mut data.right)]}")
+}
+fn main() {
+    var data = Data { left: [10, 11], right: [20, 21] }
+    test(mut data)
+}
+"#;
+    let nested = param.replace("left[..]", "left[..][..]");
+    let partial = param.replace("left[..]", "left[..1][..]");
+    let outer = bound.replace("][0]", "][..][0]");
+    let upper = outer.replace("[reset(mut data.right)..]", "[..reset(mut data.right)]");
+    let subview = bound.replace("left[", "left[..][");
+    slice_decision("index_ref_subview", &subview, None);
+    for (name, source, site) in [
+        ("index_ref_upper", upper.as_str(), ":9:29\tE0601"),
+        ("index_alias_param", param, ":5:31\tE0601"),
+        ("index_ref_bound", bound.as_str(), ":9:27\tE0601"),
+        ("index_alias_nested", nested.as_str(), ":5:35\tE0601"),
+        ("index_alias_partial", partial.as_str(), ":5:36\tE0601"),
+        ("index_ref_inner_bound", outer.as_str(), ":9:27\tE0601"),
+    ] {
+        slice_decision(name, source, Some(site));
+    }
+}
+
+#[test]
+fn temporary_slice_consumers() {
+    let indexed = include_str!("../../tests/run/ref/disjoint_field_during_indexed_slice_from_reference.and");
+    let sub = include_str!("../../tests/run/ref/disjoint_field_during_subview_bounds_from_reference.and");
+    let both = include_str!("../../tests/run/ref/disjoint_field_during_slice_consumers.and");
+    for (name, source, sibling, backing, site) in [
+        ("indexed", indexed, "data.right", "data.left", ":9:31\tE0601"),
+        ("sub", sub, "data.right", "data.left", ":9:33\tE0601"),
+        ("both", both, "data.other", "data.values", ":11:34\tE0601"),
+    ] {
+        slice_decision(name, source, None);
+        let bad = source.replacen(sibling, backing, 1);
+        slice_decision(&format!("{name}_conflict"), &bad, Some(site));
+    }
+    let later = sub.replace("    println", "    data.left = [44, 55]\n    println");
+    slice_decision("sub_live", &later, Some(":10:17\tE0603"));
+}
+
+/// Both bounds run under the loan, before the index. A scalar copy
+/// ends that loan before the next write, even if the copy is still live.
+#[test]
+fn scalar_index_of_temporary_slice() {
+    let source = r#"fn eat(take values: List[i64]) -> usize { 0 }
+fn grow(mut values: List[i64]) -> usize { values.push(3); 0 }
+fn main() {
+    var values = List[i64].new()
+    values.push(10)
+    const n = EXPR
+    values.push(12)
+    println("{n}")
+}
+"#;
+    for (name, expr, conflict) in [
+        ("after", "values[0..values.len()][0]", None),
+        ("shared", "values[..][values.len() - 1]", None),
+        ("lower", "values[grow(mut values)..][0]", Some(":6:22\tE0601")),
+        ("upper", "values[..grow(mut values)][0]", Some(":6:24\tE0601")),
+        ("index_grow", "values[..][grow(mut values)]", Some(":6:26\tE0601")),
+        ("index_move", "values[..][eat(take values)]", Some(":6:26\tE0603")),
+    ] {
+        slice_decision(name, &source.replace("EXPR", expr), conflict);
+    }
+}
+
+#[test]
+fn slice_bound_evaluation_order() {
+    let source = r#"fn size(xs: [i64]) -> usize { xs.len() }
+fn eat(take ys: List[i64]) -> usize { 0 }
+fn main() {
+    var xs = List[i64].new()
+    xs.push(10)
+    var ys = List[i64].new()
+    ys.push(20)
+    const n = EXPR
+}
+"#;
+    for (name, expr, conflict) in [
+        ("lower_before_upper", "xs[size(ys[..]) - 1..eat(take ys) + 1][0]", None),
+        ("upper_before_index", "xs[..size(ys[..])][eat(take ys)]", None),
+        ("lower_before_index", "xs[size(ys[..]) - 1..][eat(take ys)]", None),
+        ("lower_move_before_upper_read", "xs[eat(take ys)..size(ys[..])][0]", Some(":8:32\tE0505")),
+        ("upper_move_before_index_read", "xs[..eat(take ys)][size(ys[..]) - 1]", Some(":8:34\tE0505")),
+        ("lower_move_before_index_read", "xs[eat(take ys)..][size(ys[..]) - 1]", Some(":8:34\tE0505")),
+    ] {
+        slice_decision(name, &source.replace("EXPR", expr), conflict);
+    }
+}

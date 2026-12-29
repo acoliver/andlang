@@ -274,12 +274,12 @@ pub fn hold_operand(mut cx: Cx, mut earlier: List[Pend], take a: Access) -> Resu
 }
 
 /// Lending a narrower projection must not end the alias's watch before
-/// the consumer runs. Shared grants and still slots already protect the
-/// parent. If the projection is the whole alias, its loan suffices.
+/// the consumer runs. A binding can borrow a parameter through its grant
+/// too. A still reference instead lends only the projected storage.
 pub fn hold_parent(mut cx: Cx, mut earlier: List[Pend], p: Place, part: Access) -> Result[(), String] {
     if p.root is .Local(u) && !cx.stills[u as usize] {
         const parent = match cx.aliases[u as usize] {
-            Some(alias) if alias.0 is .Owner(_) && !access_eqb(alias.0, part) => Some(clone_access(alias.0)),
+            Some(alias) if !access_eqb(alias.0, part) => Some(clone_access(alias.0)),
             _ => None,
         }
         if take parent is Some(a) {

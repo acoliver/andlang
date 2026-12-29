@@ -16,6 +16,7 @@
 // what is reachable, while the source checks all of it.
 
 import self.oc_unwind.{opened}
+import self.oc_slice.{is_slice, slice_element}
 import self.oc_builtins.{known_builtin}
 import self.oc_mutview.{in_place}
 import self.oc_payload.{slot_scrutinee}
@@ -894,6 +895,10 @@ fn element_part(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Id[Expr], i
 
 /// A read of a place: an integer leaf is copied, a non-copy value moved.
 fn read(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[Rv, String] {
+    ref x = b.exprs.get(e)
+    if x.kind is .Index(base, i) && scalar(x.ty) && is_slice(b, base) {
+        return slice_element(g, src, b, mut cx, base, i)
+    }
     const p = match place_in(b, e) {
         Some(p) => p,
         None => match addr_place(g, src, b, e) {

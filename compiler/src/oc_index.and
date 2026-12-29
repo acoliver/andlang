@@ -7,7 +7,7 @@
 // element is reached ([expr.order]), so the MIR evaluates it there too,
 // into a temporary, and its reads and effects are checked like any other.
 
-import self.ir.{Place, Proj, Root, Expr}
+import self.ir.{Place, Proj, Expr, copy_prefix}
 import self.body.{Body}
 import self.types.{Ty}
 import self.globals.{Globals, Sources}
@@ -48,11 +48,20 @@ fn lead_steps(b: Body, p: Place) -> usize {
 /// The prefix of indexed place `p` before its first element step (without
 /// evaluating any index expression).
 pub fn indexed_prefix(g: Globals, b: Body, p: Place) -> Place {
-    var pre = Place { root: root_of(p.root), path: List.new() }
-    for j in 0..opaque_step(g, b, p, lead_steps(b, p)) {
-        pre.path.push(step_of(p.path[j]))
+    copy_prefix(p, opaque_step(g, b, p, lead_steps(b, p)))
+}
+
+/// Type of one projection inside an opaque leaf. Access and storage
+/// checks use the same steps but differ on which edges they permit.
+fn projected(g: Globals, ty: Ty, pr: Proj) -> Result[Ty, String] {
+    match pr {
+        .Index(_, _) => element(g, ty),
+        .Field(f) => {
+            var ignored = List[Field].new()
+            project(g, ty, f, mut ignored)
+        },
+        .Deref => boxed(g, ty),
     }
-    pre
 }
 
 /// The access of indexed place `p`, which is the list (array, box) its
@@ -69,29 +78,17 @@ pub fn indexed(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, shared: 
             index(g, src, b, mut cx, x)?
         }
     }
-    const pre = indexed_prefix(g, b, p)
+    const pre = copy_prefix(p, k)
     const lent_mut = whole_view(b, pre)
     var (a, ty) = if shared { shared_access(g, src, b, mut cx, pre)? } else { place_access(g, src, b, cx, pre)? }
     inner_indices(g, src, b, mut cx, p, k, a)?
     for j in k..p.path.len() {
         ref pr = p.path[j]
-        match pr {
-            .Index(_, _) => {
-                // A slice is a shared view, whatever holds it, unless it
-                // is a parameter passed `mut` (oc_mutview).
-                if !shared && (ty is .Slice(_) || ty is .Str) && !(lent_mut && j == k) {
-                    return Err("oc: a write through a slice (not yet)".to_string())
-                }
-                ty = element(g, ty)?
-            },
-            .Field(f) => {
-                var ignored = List[Field].new()
-                ty = project(g, ty, f, mut ignored)?
-            },
-            .Deref => {
-                ty = boxed(g, ty)?
-            },
+        // Only the first step can use the mutable slice parameter's grant.
+        if pr is .Index(_, _) && !shared && (ty is .Slice(_) || ty is .Str) && !(lent_mut && j == k) {
+            return Err("oc: a write through a slice (not yet)".to_string())
         }
+        ty = projected(g, ty, pr)?
     }
     Ok((a, ty))
 }
@@ -103,27 +100,15 @@ pub fn indexed(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, shared: 
 /// checkers allow a later index to replace the list, and the element is
 /// then read from storage that was freed (#217).
 fn inner_indices(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, k: usize, a: Access) -> Result[(), String] {
-    var computed = false
-    var j = k + 1
-    while j < p.path.len() {
-        if p.path[j] is .Index(x, _) {
-            if !literal(b, x) {
-                computed = true
-            }
-        }
-        j += 1
-    }
-    if !computed {
+    if literal_from(b, p, k + 1) {
         return Ok(())
     }
     const before = cx.open.len()
     hold(mut cx, Mode.Shared, clone_access(a), false)?
-    j = k + 1
-    while j < p.path.len() {
+    for j in (k + 1)..p.path.len() {
         if p.path[j] is .Index(x, _) {
             index(g, src, b, mut cx, x)?
         }
-        j += 1
     }
     // The list hold covers only the projection. An alias used to reach
     // it can borrow a larger place, still needed through the last index.
@@ -142,23 +127,14 @@ pub fn own_storage(g: Globals, b: Body, p: Place) -> Result[(bool, bool), String
     }
     var fixed = false
     for pr in p.path {
-        if ty is .Slice(_) || ty is .Str || ty is .Ref(_) {
+        if ty is .Slice(_) || ty is .Str || ty is .Ref(_) || pr is .Deref {
             return Ok((false, false))
         }
         fixed = false
-        match pr {
-            .Index(_, _) => {
-                ty = element(g, ty)?
-            },
-            .Field(f) => {
-                if ty is .Struct(s) {
-                    fixed = g.structs[s as usize].fields[f as usize].static_ref
-                }
-                var ignored = List[Field].new()
-                ty = project(g, ty, f, mut ignored)?
-            },
-            .Deref => return Ok((false, false)),
+        if pr is .Field(f) && ty is .Struct(s) {
+            fixed = g.structs[s as usize].fields[f as usize].static_ref
         }
+        ty = projected(g, ty, pr)?
     }
     Ok((true, fixed))
 }
@@ -201,12 +177,13 @@ fn literal(b: Body, x: Id[Expr]) -> bool {
 }
 
 /// Whether evaluating the indices of `p` does nothing: each is a literal.
-pub fn literal_indices(b: Body, p: Place) -> bool {
-    for pr in p.path {
-        if pr is .Index(x, _) {
-            if !literal(b, x) {
-                return false
-            }
+pub fn literal_indices(b: Body, p: Place) -> bool { literal_from(b, p, 0) }
+
+fn literal_from(b: Body, p: Place, start: usize) -> bool {
+    for j in start..p.path.len() {
+        match p.path[j] {
+            .Index(x, _) => if !literal(b, x) { return false },
+            .Field(_) | .Deref => {},
         }
     }
     true
@@ -305,19 +282,4 @@ fn store_leaf(mut cx: Cx, take a: Access, v: usize, take s: Tree[()]) -> Result[
     var args = List[Arg].new()
     args.push(Arg.Give(Value.Move(owner(v))))
     add(mut cx, Op.Assign(Dest.To(a), Rv.Call(Callee.Stand(k), args)))
-}
-
-fn root_of(r: Root) -> Root {
-    match r {
-        .Local(u) => Root.Local(u),
-        .Static(i) => Root.Static(i),
-    }
-}
-
-fn step_of(pr: Proj) -> Proj {
-    match pr {
-        .Field(f) => Proj.Field(f),
-        .Index(x, sp) => Proj.Index(x, sp),
-        .Deref => Proj.Deref,
-    }
 }

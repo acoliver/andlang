@@ -47,12 +47,13 @@ must be able to pass when the pilot validates an early return through a
 negative test. Apply the same expectations to the Rust suites and the
 pin scan.
 
-When several syntax forms need the same rule, try one shared lowering
-helper on a small family. For example, compare a computed first argument
-with the same computation after an earlier borrow. Preserve the earlier
-loan during evaluation. Check moves, conditional evaluation, early exits,
-cleanup and receiver activation before extending the helper. If a case
-cannot be represented faithfully, keep refusing it and record why.
+Share a lowering rule across syntax forms when their ownership effects
+agree. Match every projection explicitly in the rule so a new variant
+requires a decision. For example, indexing a local and indexing a returned
+reference can share type projection. The returned loan must already be
+live during the first index. Keep that difference in the caller.
+Check moves, conditional evaluation, early exits, cleanup and receiver
+activation. Refuse cases the graph cannot represent faithfully.
 
 ## Check the edit
 
@@ -140,7 +141,8 @@ same cases before adding another exception.
 
 ```text
 Base and candidate SHA, target, input set and mode
-Rule and representative caller, required verdict, observed verdict and open issues
+Shared rule and duplication removed, or the ownership difference requiring a separate path
+Representative caller, required verdict, observed verdict and open issues
 Newly validated and lost functions, new inputs, remaining failures by cause
 Local timings by phase, CI run and status, independent review findings
 Next blocker and why it comes first
