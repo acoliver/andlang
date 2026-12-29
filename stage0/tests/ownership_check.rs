@@ -975,3 +975,6 @@ mod closure_parameter;
 
 #[path = "ownership_check/discard_take.rs"]
 mod discard_take;
+
+#[path = "ownership_check/discard_index.rs"]
+mod discard_index;

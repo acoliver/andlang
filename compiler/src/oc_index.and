@@ -70,6 +70,30 @@ fn projected(g: Globals, ty: Ty, pr: Proj) -> Result[Ty, String] {
     }
 }
 
+/// A discarded aggregate in a local array or list is read, not moved.
+/// Test the path without running its indices: only `indexed` evaluates
+/// them, holding the selected storage while later indices run.
+pub fn discard_element(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) -> Result[bool, String] {
+    const u = match p.root {
+        .Local(u) => u as usize,
+        _ => return Ok(false),
+    }
+    ref l = b.locals[u]
+    const owner = l.kind is .Const || l.kind is .Var || l.kind is .Param(.Take)
+    if !owner || cx.aliases[u] is Some(_) || !is_indexed(g, b, p) {
+        return Ok(false)
+    }
+    const (own, _) = own_storage(g, b, p)?
+    if !own {
+        return Ok(false)
+    }
+    const (a, _) = indexed(g, src, b, mut cx, p, true)?
+    if cx.live {
+        read_whole(mut cx, take a)?
+    }
+    Ok(true)
+}
+
 /// The access of indexed place `p`, which is the list (array, box) its
 /// first element step is of, and the type of `p`. Evaluates each index,
 /// left to right. `shared`: `p` is only read, so a pattern binding's part
