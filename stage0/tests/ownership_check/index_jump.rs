@@ -1,0 +1,184 @@
+use super::{check, decide, drops};
+
+const BREAK: &str = include_str!("../../../tests/run/ref/defer_order_on_direct_index_break.and");
+const CONTINUE: &str = include_str!("../../../tests/run/ref/defer_order_on_direct_index_continue.and");
+
+fn accepted(name: &str, source: &str) {
+    let (status, text) = check(name, source);
+    assert_eq!(status, Some(0), "{name}: {text}");
+    assert!(text.contains("GATE3\taccept\t"), "{name}: {text}");
+}
+
+fn rejects(name: &str, source: &str, site: &str) {
+    let (status, text) = check(name, source);
+    assert_eq!(status, Some(1), "{name}: {text}");
+    let line = text.lines().last().unwrap();
+    assert!(line.starts_with("GATE3\treject\tPC ") && line.ends_with(site), "{name}: {text}");
+}
+
+#[test]
+fn a_later_index_can_leave_the_iteration() {
+    accepted("ij_break", BREAK);
+    accepted("ij_continue", CONTINUE);
+}
+
+const ORDER: &str = r#"fn first() -> usize { 1 }
+fn operand() -> usize { 7 }
+fn cleanup() { println("cleanup") }
+fn never() { println("unreachable") }
+fn after() { println("after") }
+fn main() {
+    var items: [[usize; 2]; 2] = [[10, 11], [20, 21]]
+    const result = loop {
+        defer { cleanup(); }
+        ref item = items[first()][break operand()]
+        defer { never(); }
+        break item;
+    }
+    after()
+}
+"#;
+
+#[test]
+fn first_index_then_break_operand_then_registered_cleanup() {
+    accepted("ij_order", ORDER);
+    let (status, mir) = decide("oc-mir", "ij_order", ORDER);
+    assert_eq!(status, Some(0), "{mir}");
+    // The separate registration check for cleanup ends at stop.
+    let (_, path) = mir.rsplit_once("  stop\n").unwrap();
+    let calls: Vec<_> = path.lines().filter_map(|l| l.split_once("call ").map(|(_, c)| c)).collect();
+    assert_eq!(calls, ["f0()", "f1()", "f2()", "f4()"], "{mir}");
+    assert!(!mir.contains("call f3("), "{mir}");
+    assert!(!path.contains("watch "), "{mir}");
+}
+
+#[test]
+fn selection_through_an_alias_keeps_the_enclosing_loan() {
+    let source = r#"struct T { a: [[[usize; 1]; 1]; 1], b: usize }
+fn main() {
+    var a: [[[usize; 1]; 1]; 1] = [[[1]]]
+    var t = T { a: a, b: 0 }
+    ref r = t
+    const y = loop {
+        const x = r.a[0][0][break 3usize]
+        break x;
+    }
+    println("{y}")
+}
+"#;
+    accepted("ij_alias", source);
+    let mid = source.replace("[0][0]", "[0][{ t.b = 4; 0usize }]");
+    rejects("ij_alias_mid", &mid, ":7:34\tE0603");
+    let operand = source.replace("break 3usize", "break { t.b = 4; 3usize }");
+    rejects("ij_alias_operand", &operand, ":7:43\tE0603");
+    accepted("ij_disjoint", &operand.replace("r.a[", "t.a["));
+}
+
+#[test]
+fn an_index_expression_keeps_the_selected_field_lent() {
+    let field = r#"fn zero() -> usize { 0 }
+struct T { a: [[usize; 1]; 1] }
+fn main() {
+    var a: [[usize; 1]; 1] = [[1]]
+    var t = T { a: a }
+    const y = loop {
+        const x = t.a[0][break 3usize]
+        break x;
+    }
+    println("{y}")
+}
+"#;
+    accepted("ij_field", field);
+    accepted("ij_computed_field", &field.replace("a[0]", "a[zero()]"));
+    let write = field.replace("break 3usize", "break { t.a[0][0] = 4; 3usize }");
+    rejects("ij_field_write", &write, ":7:46\tE0603");
+}
+
+#[test]
+fn a_stopping_index_in_the_operand_also_selects_storage() {
+    let moved = r#"fn main() {
+    var a: [[usize; 1]; 1] = [[1]]
+    var b = List[[usize; 1]].new()
+    b.push([1])
+    const gone = take b
+    const v = loop {
+        ref x = a[0][break b[0][break 2usize]]
+        break x;
+    }
+    println("{v}")
+}
+"#;
+    rejects("ij_nested_move", moved, ":7:28\tE0505");
+    let direct = moved.replace("a[0][break b[0][break 2usize]]", "b[0][break 2usize]");
+    rejects("ij_direct_move", &direct, ":7:13\tE0505");
+    accepted("ij_nested", &moved.replace("const gone = take b", ""));
+    accepted("ij_direct", &direct.replace("const gone = take b", ""));
+}
+
+#[test]
+fn an_exclusive_loan_conflicts_with_selection() {
+    let live = ORDER
+        .replace("ref item", "mut ref r = items[0][0]\n        defer println(\"{r}\")\n        ref item");
+    rejects("ij_exclusive", &live, ":12:13\tE0602");
+}
+
+#[test]
+fn selection_lasts_through_the_operand_but_not_iteration_cleanup() {
+    let during = ORDER.replace("break operand()", "break { items[0][1] = 4; operand() }");
+    rejects("ij_during", &during, ":10:57\tE0603");
+    let before = ORDER.replace("items[first()]", "items[{ items[0][1] = 4; first() }]");
+    accepted("ij_before", &before);
+    let after = ORDER.replace("defer { cleanup(); }", "defer { items[0][1] = 4 }");
+    accepted("ij_after", &after);
+}
+
+#[test]
+fn only_reached_indices_run() {
+    let nested = ORDER
+        .replace("[[usize; 2]; 2] = [[10, 11], [20, 21]]", "[[[usize; 2]; 2]; 1] = [[[10, 11], [20, 21]]]");
+    for (name, indices, calls) in
+        [("ij_third", "[0][first()][break operand()]", 1), ("ij_suffix", "[0][break operand()][first()]", 0)]
+    {
+        let source = nested.replace("[first()][break operand()]", indices);
+        accepted(name, &source);
+        let (status, mir) = decide("oc-mir", name, &source);
+        assert_eq!(status, Some(0), "{mir}");
+        assert_eq!(mir.matches("call f0()").count(), calls, "{mir}");
+    }
+}
+
+#[test]
+fn conditional_fallthrough_still_binds_item() {
+    let source = ORDER.replace("break operand()", "if first() == 1 { break operand() } else { 0usize }");
+    accepted("ij_fall", &source);
+    let live = source.replace("defer { never(); }", "items[0][0] = 4");
+    rejects("ij_fall_live", &live, ":11:23\tE0603");
+}
+
+#[test]
+fn a_deferred_read_keeps_the_loan_live_through_the_first_index() {
+    let live = ORDER.replace("ref item = items[first()]", "ref r = items[0][0]\n        defer println(\"{r}\")\n        ref item = items[{ items[0][0] = 42; first() }]");
+    rejects("ij_live", &live, ":12:42\tE0603");
+    accepted("ij_last", &live.replace("defer println", "println"));
+}
+
+#[test]
+fn a_continue_runs_cleanup_after_earlier_effects() {
+    let live = CONTINUE.replace("ref item = items[{ println(\"first\"); 1 }]", "const s = String.from(\"hi\")\n        defer println(s)\n        ref item = items[{ const gone = take s; 1 }]");
+    assert_ne!(live, CONTINUE);
+    rejects("ij_moved", &live, ":15:15\tE0505");
+    accepted("ij_used", &live.replace("defer println(s)", "println(s)"));
+}
+
+#[test]
+fn breaking_from_an_index_drops_the_iteration_local() {
+    let local =
+        ORDER.replace("defer { cleanup(); }", "const s = String.from(\"x\")\n        defer println(s)");
+    accepted("ij_local", &local);
+    let (status, text) = drops("ij_local", &local);
+    assert_eq!(status, Some(0), "{text}");
+    assert_eq!(
+        text,
+        "TEMPS\t0 same\t0 graph-only\t0 core-only\nDROPS\t1 same\t0 graph-only\t0 core-only\t0 skipped\n"
+    );
+}
