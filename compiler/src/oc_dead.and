@@ -8,7 +8,7 @@ import self.body.{Body}
 import self.core_place.{place_in}
 import self.finish_body.{children}
 import self.globals.{Globals, Sources}
-import self.ir.{Block, CallArg, Expr, ExprKind, Place, Stmt, copy_place}
+import self.ir.{Block, CallArg, Expr, ExprKind, Place, Proj, Stmt, copy_place}
 import self.oc_args.{Pend, box_address, evaluated, fixed_receiver, flush, inert, operand}
 import self.oc_build.{Cx, deliver, release_to}
 import self.oc_index.{before_jump, first_opaque, literal_indices}
@@ -94,7 +94,7 @@ pub fn block_reads(g: Globals, src: Sources, b: Body, blk: Id[Block], start: usi
 /// Whether evaluating `e` never finishes: its type says so, or that of
 /// an operand it always evaluates.
 pub fn stops(b: Body, e: Id[Expr]) -> bool {
-    b.exprs.get(e).ty is .Never || stopping(b, inputs(b, e)[..]) is Some(_)
+    b.exprs.get(e).ty is .Never || stopping(b, e, inputs(b, e)[..]) is Some(_)
 }
 
 /// The operands `e` always evaluates, in order, passed as its lowering
@@ -145,8 +145,37 @@ fn passed(b: Body, e: Id[Expr]) -> CallArg {
     if t is .Str || t is .Slice(_) || t is .Ref(_) { CallArg.Borrow(e) } else { CallArg.Take(e) }
 }
 
+/// A dereferenced receiver hides its indices inside the place. Check them
+/// before the final index, without evaluating any of them here.
+fn receiver_stops(b: Body, base: Id[Expr]) -> bool {
+    ref x = b.exprs.get(base)
+    if x.ty is .Array(_) && x.kind is .Deref(y) {
+        ref addr = b.exprs.get(y)
+        if addr.kind is .AddrOf(p, false) {
+            return path_stops(b, p)
+        }
+        if place_in(b, base) is Some(p) {
+            return path_stops(b, p)
+        }
+    }
+    false
+}
+
+fn path_stops(b: Body, p: Place) -> bool {
+    for step in p.path {
+        if step is .Index(i, _) && stops(b, i) {
+            return true
+        }
+    }
+    false
+}
+
 /// The first of `args` that never finishes.
-fn stopping(b: Body, args: [CallArg]) -> usize? {
+fn stopping(b: Body, e: Id[Expr], args: [CallArg]) -> usize? {
+    ref x = b.exprs.get(e)
+    if x.kind is .Index(base, _) && receiver_stops(b, base) {
+        return Some(0)
+    }
     for k in 0..args.len() {
         const never = match args[k] {
             .Borrow(e) | .Take(e) => stops(b, e),
@@ -164,7 +193,7 @@ fn stopping(b: Body, args: [CallArg]) -> usize? {
 /// does. What follows is in no path, so it may only read.
 pub fn cut_short(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[bool, String] {
     const args = inputs(b, e)
-    const n = match stopping(b, args[..]) {
+    const n = match stopping(b, e, args[..]) {
         Some(n) => n,
         None => return Ok(false),
     }
@@ -172,11 +201,11 @@ pub fn cut_short(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> 
     ref expr = b.exprs.get(e)
     if expr.kind is .Index(base, i) {
         if place_in(b, e) is Some(p) {
-            if stopped_index(g, src, b, mut cx, p, None)? {
-                return Ok(true)
-            }
-        } else if n == 1 {
-            return computed_index(g, src, b, mut cx, base, i, expr.ty)
+            return stopped_index(g, src, b, mut cx, p, None)
+        }
+        ref receiver = b.exprs.get(base)
+        if n == 1 || receiver.kind is .Deref(_) {
+            return computed_index(g, src, b, mut cx, expr, base, i)
         }
     }
     if !arms_read(g, src, b, e) {
@@ -222,11 +251,11 @@ pub fn cut_short(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> 
     Ok(true)
 }
 
-/// A computed base has already selected storage before its first index.
+/// A completed base has already selected storage before its first index.
 /// Unlike an unused call operand, its loan must survive the jump operand.
-fn computed_index(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Id[Expr], i: Id[Expr], result: Ty) -> Result[bool, String] {
+fn computed_index(g: Globals, src: Sources, b: Body, mut cx: Cx, expr: Expr, base: Id[Expr], i: Id[Expr]) -> Result[bool, String] {
     const open = cx.open.len()
-    if !g.ir_is_copy(src, result) {
+    if !g.ir_is_copy(src, expr.ty) {
         return Err("oc: a stopping index may consume a non-copy computed element (not yet)".to_string())
     }
     ref x = b.exprs.get(base)
@@ -235,19 +264,15 @@ fn computed_index(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Id[Expr],
     } else if is_slice(b, base) {
         const _ = slice_source(g, src, b, mut cx, base)?
     } else if x.ty is .Array(_) && box_address(g, b, base) is Some((addr, _)) {
-        // The address ends in the box dereference. Run its indices once
-        // and hold its selection just as for an implicit dereference.
+        // Rebuild the same projection as place_in for implicit access.
+        // The first stopping step determines the loan and the unread suffix.
         ref address = b.exprs.get(addr)
         if address.kind is .AddrOf(p, false) {
-            for step in p.path {
-                if step is .Index(j, _) && stops(b, j) {
-                    return Err("oc: a stopping index in a box receiver (not yet)".to_string())
-                }
-            }
-            before_jump(g, src, b, mut cx, p, p.path.len())?
-        } else {
-            return Err("oc: expected a shared box address".to_string())
+            var access = copy_place(p)
+            access.path.push(Proj.Index(i, expr.span))
+            return stopped_index(g, src, b, mut cx, access, None)
         }
+        return Err("oc: expected a shared box address".to_string())
     } else if !(x.ty is .Array(_)) || returned_array(g, src, b, mut cx, base)? is None {
         return Err("oc: a stopping index on this computed base (not yet)".to_string())
     }
@@ -318,9 +343,6 @@ fn stopped_index(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, bindin
             continue
         }
         const selected = first_opaque(g, b, p) < k
-        if !selected && binding is None {
-            return Ok(false)
-        }
         if prior_index && binding is Some(u) {
             ref jump = b.exprs.get(x)
             if !(b.locals[u as usize].kind is .Ref(false)) || !direct_owner(g, b, p) {
@@ -341,9 +363,7 @@ fn stopped_index(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, bindin
             before_jump(g, src, b, mut cx, p, k)?
         }
         deliver(g, src, b, mut cx, x, Dest.Discard)?
-        if selected {
-            finish_cut(mut cx, open)?
-        }
+        finish_cut(mut cx, open)?
         if end is Some(region) {
             end_stmt(mut cx, region, x.index() as! u32)?
         }

@@ -35,6 +35,42 @@ fn main() {
 }
 
 #[test]
+fn a_receiver_exit_runs_only_the_reached_indices() {
+    let src = r#"fn pick(mut i: usize) -> usize { i += 1; 0 }
+fn later() -> usize { 0 }
+fn main() {
+    var b = [[Box.new([1, 2])]]
+    var i = 0usize
+    const n = loop {
+        defer { b = [[Box.new([3, 4])]] }
+        const x = b[pick(mut i)][break { defer { i += 2 }; 5usize }].get()[later()]
+        break 6usize;
+    }
+    println("{n}")
+}
+"#;
+    let write = "b = [[Box.new([3, 4])]]";
+    for (name, text) in [("explicit", src.to_string()), ("implicit", src.replace(".get()", ""))] {
+        let label = format!("ij_receiver_{name}");
+        accepted(&label, &text);
+        let (code, mir) = decide("oc-mir", &label, &text);
+        assert_eq!(code, Some(0), "{mir}");
+        assert_eq!(mir.matches("call f0(").count(), 1, "{mir}");
+        assert!(!mir.contains("call f1("), "{mir}");
+        let (_, path) = mir.rsplit_once("  stop\n").unwrap();
+        let (mut reached, _) = path.split_once("  break ").unwrap();
+        assert_eq!(reached.matches("hold #").count(), 1, "{mir}");
+        assert_eq!(reached.matches("exit #").count(), 1, "{mir}");
+        for event in ["call f0(lend s1)", "hold #0 shared s0", "s1 = stand", "exit #0", "s0 = stand"] {
+            reached = reached.split_once(event).unwrap_or_else(|| panic!("missing {event}: {mir}")).1;
+        }
+        let conflict = text.replace("i += 2", write);
+        let column = conflict.lines().nth(7).unwrap().find("[[Box").unwrap() + 1;
+        rejects(&format!("{label}_live"), &conflict, &format!(":8:{column}\tE0603"));
+    }
+}
+
+#[test]
 fn a_box_dereference_selects_storage_before_the_first_index() {
     let src = r#"fn main() {
     var b = Box.new([1, 2])
@@ -59,14 +95,24 @@ fn a_box_dereference_selects_storage_before_the_first_index() {
         }
     }
     let clean = src.replace("{ b = Box.new([3, 4]); 5usize }", "5usize");
+    let first = clean
+        .replace("Box.new([1, 2])", "[Box.new([1, 2])]")
+        .replace("b[break", "b[break 2usize].get()[break");
+    accepted("ij_box_first_exit", &first);
+    let (code, mir) = decide("oc-mir", "ij_box_first_exit", &first);
+    assert_eq!(code, Some(0), "{mir}");
+    for unreachable in ["hold #", "exit #", "release #", "copy s0"] {
+        assert!(!mir.contains(unreachable), "{mir}");
+    }
+    assert_eq!(mir.matches("  break L").count(), 1, "{mir}");
     for (name, unsupported) in [
         ("mut", clean.replace("b[break", "b.get_mut()[break")),
         ("move", clean.replace("[1, 2]", "[String.from(\"a\")]").replace("b[break", "b.get()[break")),
         (
-            "exit",
+            "dead_write",
             clean
                 .replace("Box.new([1, 2])", "[Box.new([1, 2])]")
-                .replace("b[break", "b[break 2usize].get()[break"),
+                .replace("b[break 5usize]", "b[break 2usize].get()[break { b = [Box.new([3, 4])]; 5usize }]"),
         ),
     ] {
         let label = format!("ij_box_refuse_{name}");
