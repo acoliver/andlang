@@ -38,12 +38,11 @@ impl Globals {
         }
         const rt = self.closure_ret(src, ret, expected, span)
         self.body.ret = rt
-        const b0 = self.expr_hint(src, body, Some(rt))
         const bspan = cexpr(src, self.body.file, body).span
-        // A closure whose expected type returns `()` discards its value
-        // ([stmt.expr]); one whose result type is inferred does not.
-        const unit_expected = ret is None && expected is Some(f) && self.resolve(self.tables.fn_types[f as usize].ret) is .Unit
-        const b = if unit_expected { self.discard_value(b0, bspan) } else { b0 }
+        // Decide before checking the body: its own returns cannot supply
+        // the expected unit type that permits discarding its final value.
+        const discard = ret is None && expected is Some(_) && self.resolve(rt) is .Unit && self.discards_closure_tail(span)
+        const b = if discard { self.unit_closure_body(src, body, bspan) } else { self.expr_hint(src, body, Some(rt)) }
         const cb = self.coerce_expr(src, b, rt, bspan)
         self.body.ret = saved_ret
         self.body.loops = saved_loops
@@ -54,6 +53,20 @@ impl Globals {
         const end = self.body.locals.len() as! u32
         const ty = self.tables.function(FnTy { params: pts, ret: rt, c_abi: false })
         self.add_expr(ExprKind.Closure(ids, cb, take top.1, start, end), ty, span)
+    }
+
+    /// Templates are checked first. Substituting `()` for `T` must not
+    /// turn a genuine result constraint from `fn() -> T` into a discard.
+    fn discards_closure_tail(mut self, span: Span) -> bool {
+        if self.body.current_fn is Some(i) {
+            if self.fns[i].inst is Some(inst) {
+                return self.unit_closures.contains((inst.0 as usize, span.start, span.end))
+            }
+            if !self.fns[i].generics.is_empty() {
+                const _ = self.unit_closures.insert((i, span.start, span.end))
+            }
+        }
+        true
     }
 
     /// Parameter `k`: its mode and type, from the closure or the expected

@@ -380,20 +380,19 @@ impl Globals {
         var k = ExprKind.Unit
         self.swap_kind(e, mut k)
         const v = match k {
-            .Is(x, pat, moves) => self.em_destructure_is(src, e, x, pat, moves),
+            .Is(x, pat, true) => self.em_destructure_is(src, e, x, pat),
             _ => panic("a destructuring binding of another kind"),
         }
         self.swap_kind(e, mut k)
         v
     }
 
-    fn em_destructure_is(mut self, src: Sources, e: Id[Expr], x: Id[Expr], pat: Pat, moves: bool) -> Val {
+    fn em_destructure_is(mut self, src: Sources, e: Id[Expr], x: Id[Expr], pat: Pat) -> Val {
         const s = match self.em_scrutinee(src, x) {
             Some(s) => s,
             None => return Val.Never,
         }
-        const owned = s.place is None || moves
-        const binds = if owned { self.em_owned_binds(pat) } else { List.new() }
+        const binds = self.em_owned_binds(pat)
         const fail = self.em_label()
         self.em_line("{{")
         self.em.indent += 1
