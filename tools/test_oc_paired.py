@@ -1,0 +1,162 @@
+#!/usr/bin/env python3
+"""Focused synthetic controls for paired ownership comparisons."""
+
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+if __package__:
+    from . import oc_paired
+else:
+    import oc_paired
+
+
+MOVES = (
+    "CONTROL\tmove removed\t2 of 2 noticed\n"
+    "MOVES\t3 same\t0 flow-only\t0 graph-only\t0 skipped\n"
+)
+DROPS = (
+    "TEMPS\t2 same\t0 graph-only\t0 core-only\n"
+    "LOCALS\t1 same\t0 graph-only\t0 core-only\n"
+    "DROPS\t4 same\t0 graph-only\t0 core-only\t0 skipped\n"
+)
+
+
+def completed(stdout, rc=0, stderr=""):
+    return subprocess.CompletedProcess(["andlang"], rc, stdout, stderr)
+
+
+class PairedParserTests(unittest.TestCase):
+    def test_accepts_complete_zero_summaries_and_numeric_skipped_counts(self):
+        for mode, summary in (("moves", MOVES), ("drops", DROPS)):
+            self.assertTrue(oc_paired.validate_output(mode, summary))
+            for count in (1, 10):
+                with self.subTest(mode=mode, count=count):
+                    output = summary.replace("0 skipped", f"{count} skipped")
+                    with self.assertRaises(oc_paired.IncompleteComparison):
+                        oc_paired.validate_output(mode, output)
+            with self.assertRaises(oc_paired.IncompleteComparison):
+                oc_paired.validate_output(mode, summary + "SKIP\tmain\tno body\n")
+
+    def test_rejects_each_nonzero_difference(self):
+        for mode, summary in (("moves", MOVES), ("drops", DROPS)):
+            for line in summary.splitlines():
+                for side in ("flow-only", "graph-only", "core-only"):
+                    if side in line:
+                        changed = line.replace(f"0 {side}", f"1 {side}")
+                        with self.subTest(line=changed):
+                            with self.assertRaises(oc_paired.IncompleteComparison):
+                                oc_paired.validate_output(mode, summary.replace(line, changed))
+        with self.assertRaises(oc_paired.IncompleteComparison):
+            oc_paired.validate_output("moves", MOVES.replace("2 of 2", "1 of 2"))
+
+    def test_requires_each_summary_exactly_once_and_well_formed(self):
+        cases = (
+            ("moves", MOVES.replace("CONTROL\tmove removed\t2 of 2 noticed\n", "")),
+            ("moves", MOVES.replace("MOVES\t3 same\t0 flow-only\t0 graph-only\t0 skipped\n", "")),
+            ("moves", MOVES.replace("CONTROL\tmove removed\t2 of 2 noticed", "CONTROL\tmove removed\ttwo of 2 noticed")),
+            ("moves", MOVES.replace("MOVES\t3 same", "MOVES\tthree same")),
+            ("moves", MOVES + "CONTROL\tmove removed\t2 of 2 noticed\n"),
+            ("moves", MOVES + "MOVES\t3 same\t0 flow-only\t0 graph-only\t0 skipped\n"),
+            ("drops", DROPS.replace("TEMPS\t2 same\t0 graph-only\t0 core-only\n", "")),
+            ("drops", DROPS.replace("LOCALS\t1 same\t0 graph-only\t0 core-only\n", "")),
+            ("drops", DROPS.replace("DROPS\t4 same\t0 graph-only\t0 core-only\t0 skipped\n", "")),
+            ("drops", DROPS.replace("TEMPS\t2 same", "TEMPS\ttwo same")),
+            ("drops", DROPS.replace("LOCALS\t1 same", "LOCALS\tone same")),
+            ("drops", DROPS.replace("DROPS\t4 same", "DROPS\tfour same")),
+            ("drops", DROPS + "TEMPS\t2 same\t0 graph-only\t0 core-only\n"),
+            ("drops", DROPS + "LOCALS\t1 same\t0 graph-only\t0 core-only\n"),
+            ("drops", DROPS + "DROPS\t4 same\t0 graph-only\t0 core-only\t0 skipped\n"),
+        )
+        for mode, output in cases:
+            with self.subTest(mode=mode, output=output):
+                with self.assertRaises(oc_paired.IncompleteComparison):
+                    oc_paired.validate_output(mode, output)
+
+    def test_skipped_field_is_required_and_numeric_for_both_summaries(self):
+        cases = (
+            ("moves", MOVES.replace("\t0 skipped", "")),
+            ("moves", MOVES.replace("\t0 skipped", "\tskipped")),
+            ("drops", DROPS.replace("\t0 skipped", "")),
+            ("drops", DROPS.replace("\t0 skipped", "\tskipped")),
+        )
+        for mode, output in cases:
+            with self.subTest(mode=mode, output=output):
+                with self.assertRaises(oc_paired.IncompleteComparison):
+                    oc_paired.validate_output(mode, output)
+
+    def test_coverage_rejects_missing_unexpected_duplicate_and_nonzero_exit(self):
+        rows = [("a.and", "moves", completed(MOVES)), ("a.and", "drops", completed(DROPS))]
+        self.assertTrue(oc_paired.validate_coverage(["a.and"], rows))
+        bad = (
+            rows[:1],
+            rows + [("b.and", "moves", completed(MOVES))],
+            rows + [rows[0]],
+            [("a.and", "moves", completed(MOVES, 3, "failed")), rows[1]],
+            [rows[0], ("a.and", "drops", completed(DROPS, 1, "failed"))],
+        )
+        for entries in bad:
+            with self.subTest(entries=entries):
+                with self.assertRaises(oc_paired.IncompleteComparison):
+                    oc_paired.validate_coverage(["a.and"], entries)
+
+    def test_coverage_checks_each_mode_for_two_inputs_and_empty_expected_inputs(self):
+        rows = [
+            ("a.and", "moves", completed(MOVES)),
+            ("a.and", "drops", completed(DROPS)),
+            ("b.and", "moves", completed(MOVES)),
+            ("b.and", "drops", completed(DROPS)),
+        ]
+        self.assertTrue(oc_paired.validate_coverage(["a.and", "b.and"], rows))
+        for index in range(len(rows)):
+            with self.subTest(missing=rows[index][:2]):
+                with self.assertRaises(oc_paired.IncompleteComparison):
+                    oc_paired.validate_coverage(["a.and", "b.and"], rows[:index] + rows[index + 1:])
+            with self.subTest(duplicate=rows[index][:2]):
+                with self.assertRaises(oc_paired.IncompleteComparison):
+                    oc_paired.validate_coverage(["a.and", "b.and"], rows + [rows[index]])
+        for extra in (("a.and", "other", completed(MOVES)), ("b.and", "other", completed(DROPS)),
+                      ("c.and", "moves", completed(MOVES)), ("c.and", "drops", completed(DROPS))):
+            with self.subTest(extra=extra[:2]):
+                with self.assertRaises(oc_paired.IncompleteComparison):
+                    oc_paired.validate_coverage(["a.and", "b.and"], rows + [extra])
+        with self.assertRaises(oc_paired.IncompleteComparison):
+            oc_paired.validate_coverage([], [])
+
+    def test_main_retains_first_failure_receipts_and_does_not_retry(self):
+        with tempfile.TemporaryDirectory() as parent:
+            failed = completed("bad output", 7, "failure detail")
+            with mock.patch.dict("os.environ", {"TMPDIR": parent}), mock.patch.object(
+                tempfile, "tempdir", None
+            ), mock.patch.object(oc_paired.subprocess, "run", return_value=failed) as run:
+                self.assertEqual(oc_paired.main(["andlang", "a.and", "b.and"]), 1)
+            self.assertEqual(run.call_count, 1)
+            evidence = list(Path(parent).iterdir())
+            self.assertEqual(len(evidence), 1)
+            receipt_dir = evidence[0]
+            self.assertEqual((receipt_dir / "0001-moves.stdout").read_text(), "bad output")
+            self.assertEqual((receipt_dir / "0001-moves.stderr").read_text(), "failure detail")
+            self.assertEqual((receipt_dir / "0001-moves.rc").read_text(), "7\n")
+            self.assertEqual((receipt_dir / "0001-moves.input").read_text(), "a.and\n")
+            self.assertEqual(sorted(p.name for p in receipt_dir.iterdir()), [
+                "0001-moves.input", "0001-moves.rc", "0001-moves.stderr", "0001-moves.stdout"
+            ])
+
+    def test_main_accepts_valid_mocked_cli(self):
+        with tempfile.TemporaryDirectory() as parent:
+            with mock.patch.dict("os.environ", {"TMPDIR": parent}), mock.patch.object(
+                tempfile, "tempdir", None
+            ), mock.patch.object(
+                oc_paired.subprocess, "run", side_effect=[completed(MOVES), completed(DROPS)]
+            ) as run:
+                self.assertEqual(oc_paired.main(["andlang", "a.and"]), 0)
+            self.assertEqual(run.call_count, 2)
+            self.assertEqual([call.args[0][1] for call in run.call_args_list], ["oc-moves", "oc-drops"])
+            evidence = next(Path(parent).iterdir())
+            self.assertEqual(len(list(evidence.iterdir())), 8)
+
+
+if __name__ == "__main__":
+    unittest.main()
