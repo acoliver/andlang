@@ -376,17 +376,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
 
     /// Loop bodies have type `()`; their value is discarded each iteration.
     pub(super) fn loop_body(&mut self, body: &ast::Block) -> ir::Block {
-        let b = self.block(body);
-        let t = self.resolve(b.ty);
-        if !matches!(t, Ty::Unit | Ty::Never | Ty::Error) && !self.unify(b.ty, Ty::Unit) {
-            let span = b.tail.as_ref().map(|t| t.loc.span).unwrap_or(body.span);
-            let msg = format!("a loop body must have type `()`, but this one has type `{}`", self.show(b.ty));
-            self.push(
-                Diagnostic::error("E0401", span, msg)
-                    .with_help("end the last expression with `;`, or use `break value` in a `loop`"),
-            );
-        }
-        b
+        self.block_statement(body)
     }
 
     pub(super) fn jump_target(&mut self, label: Option<&ast::Ident>, span: Span, kw: &str) -> Option<usize> {
@@ -832,21 +822,10 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         let loc = self.loc(span);
         self.scopes.push(Vec::new());
         let c = self.cond(cond);
-        let then_b = self.block_hint(then, hint);
+        let then_b = if else_.is_none() { self.block_statement(then) } else { self.block_hint(then, hint) };
         self.pop_cond_scope();
         let hint = hint.or(Some(then_b.ty));
         let Some(else_e) = else_ else {
-            let tt = self.resolve(then_b.ty);
-            if !matches!(tt, Ty::Unit | Ty::Never | Ty::Error) && !self.unify(then_b.ty, Ty::Unit) {
-                let msg = format!(
-                    "`if` without `else` must have type `()`, but its block has type `{}`",
-                    self.show(then_b.ty)
-                );
-                self.push(
-                    Diagnostic::error("E0401", then.span, msg)
-                        .with_help("add an `else` branch, or end the block's last expression with `;`"),
-                );
-            }
             return ir::Expr { kind: ir::ExprKind::If(Box::new(c), then_b, None), ty: Ty::Unit, loc };
         };
         let else_b = match &else_e.kind {
