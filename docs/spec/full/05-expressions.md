@@ -57,8 +57,10 @@ A block whose own type is `()` discards a final value as if it ended with
 - `defer` bodies;
 - block statements;
 - the body of a function declared without `->` or with `-> ()`;
-- the body of a closure whose expected type returns `()`, which for an
-  expression body means `=> { expr; }`.
+- the body of a closure with no explicit result annotation whose expected
+  type returns `()` before the body is checked. An expression body then
+  means `=> { expr; }`. An explicit result annotation still requires the
+  body to match it.
 
 The `;` is inserted after the whole final expression, never inside the
 branches of an `if` or `match`; branches of different types are still an
@@ -227,8 +229,8 @@ outer: for row in grid {
   `break` of one `loop` gives the same type, and `break` alone gives `()`.
   A `loop` with no `break` has type `Never`. `while` and `for` have type
   `()` and their `break` takes no value (E0441).
-- A loop body has type `()`: a body ending in a value is an error (E0401);
-  end it with `;`.
+- A loop body has type `()`. It discards a final value at the end of
+  each iteration ([stmt.expr]).
 - `for i in a..b` and `for i in a..=b` over integers: both bounds are
   evaluated once, before the first iteration. The range is empty if
   `a >= b` (`a > b` for `..=`). `i` is a new `const` binding in each

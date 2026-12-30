@@ -3,9 +3,7 @@
 // statement, the body of a function returning `()`, the body of a closure
 // whose expected type returns `()`) ends with a statement, as if its final
 // expression had a `;`. The value is dropped when that statement ends, so
-// before the block's `defer`s run, as with an explicit `;`. Stage0 does
-// not have this rule: it reported E0401 for most of these blocks, and kept
-// the value of a block statement until after the block's `defer`s.
+// before the block's `defer`s run, as with an explicit `;`.
 
 import self.ast.{Block as AstBlock, Expr as AstExpr, Span}
 import self.types.{Ty}

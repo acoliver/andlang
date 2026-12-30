@@ -188,10 +188,7 @@ fn c_type(p: &Program, t: Ty) -> Option<String> {
             c_type(p, p.arrays[a as usize].0)?;
             Some(format!("{}_arr{}", prefix(p), a))
         }
-        Ty::Slice(s) => {
-            c_type(p, p.slices[s as usize])?;
-            Some(format!("{}_slice{}", prefix(p), s))
-        }
+        Ty::Slice(s) => Some(format!("{}_slice{}", prefix(p), s)),
         Ty::Boxed(b) => {
             Some(format!("{} *", c_type(p, p.boxes[b as usize]).unwrap_or_else(|| "char".into())))
         }
@@ -658,15 +655,7 @@ impl<'a> FnEmitter<'a> {
                     t = self.prog.field_ty(t, *i);
                 }
                 Proj::Index(idx, loc) => {
-                    let i = match self.expr(idx) {
-                        Val::C(c) => c,
-                        _ => return None,
-                    };
-                    let (ptr, len) = self.seq_parts(&s, t);
-                    let k = self.temp();
-                    let at = self.loc_c(loc);
-                    self.line(&format!("const size_t {} = and_index({}, {}, {});", k, i, len, at));
-                    s = format!("{}[{}]", ptr, k);
+                    s = self.indexed(&s, t, idx, loc)?;
                     t = self.prog.proj_ty(t, pr);
                 }
                 Proj::Deref => {
@@ -692,13 +681,19 @@ impl<'a> FnEmitter<'a> {
 
     /// The element pointer and length of an array or slice lvalue.
     pub(super) fn seq_parts(&self, lv: &str, t: Ty) -> (String, String) {
+        let len = match t {
+            Ty::Array(a) => format!("(size_t){}", self.prog.arrays[a as usize].1),
+            Ty::Slice(_) => format!("{}.len", lv),
+            Ty::Struct(_) => format!("{}.{}", lv, field_c_name(self.prog, t, 1)),
+            _ => unreachable!("sequence of type {:?}", t),
+        };
+        if c_type(self.prog, self.elem_ty(t)).is_none() {
+            return ("NULL".into(), len);
+        }
         match t {
-            Ty::Array(a) => (format!("{}.a", lv), format!("(size_t){}", self.prog.arrays[a as usize].1)),
-            Ty::Slice(_) => (format!("{}.ptr", lv), format!("{}.len", lv)),
-            Ty::Struct(_) => (
-                format!("{}.{}", lv, field_c_name(self.prog, t, 0)),
-                format!("{}.{}", lv, field_c_name(self.prog, t, 1)),
-            ),
+            Ty::Array(_) => (format!("{}.a", lv), len),
+            Ty::Slice(_) => (format!("{}.ptr", lv), len),
+            Ty::Struct(_) => (format!("{}.{}", lv, field_c_name(self.prog, t, 0)), len),
             other => unreachable!("sequence of type {:?}", other),
         }
     }
@@ -742,12 +737,32 @@ impl<'a> FnEmitter<'a> {
         }
         let v = match self.expr(e) {
             Val::C(c) => c,
-            _ => return None,
+            Val::Unit => return Some(self.seq_parts("", e.ty)),
+            Val::Never => return None,
         };
         let ct = c_type(self.prog, e.ty).unwrap();
         let t = self.temp();
         self.line(&format!("{} {} = {};", ct, t, v));
         Some(self.seq_parts(&t, e.ty))
+    }
+
+    /// Bounds and evaluation belong to the projection even when an element
+    /// has no C storage. Only a diverging index stops the projection chain.
+    fn indexed(&mut self, base: &str, ty: Ty, index: &Expr, loc: &crate::ir::Loc) -> Option<String> {
+        let i = match self.expr(index) {
+            Val::C(c) => c,
+            Val::Never => return None,
+            Val::Unit => unreachable!("an index must be usize"),
+        };
+        let (ptr, len) = self.seq_parts(base, ty);
+        let k = self.temp();
+        let at = self.loc_c(loc);
+        self.line(&format!("const size_t {} = and_index({}, {}, {});", k, i, len, at));
+        Some(if c_type(self.prog, self.elem_ty(ty)).is_some() {
+            format!("{}[{}]", ptr, k)
+        } else {
+            String::new()
+        })
     }
 }
 

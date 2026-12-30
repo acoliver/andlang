@@ -1,0 +1,12 @@
+// spec: expr.loop, expr.if, stmt.expr
+// since: v0.09
+// no-other-diagnostics
+// Each final `n` is discarded.
+fn main() {
+    var n = 0
+    while n < 3 {
+        n += 1
+        n
+    }
+    if n > 0 { n }
+}
