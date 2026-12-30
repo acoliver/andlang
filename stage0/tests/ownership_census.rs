@@ -14,6 +14,74 @@ fn census(name: &str, source: &str) -> Output {
     pin::run("oc-census", name, source)
 }
 
+/// A view of a list element in a record ends on each path, including
+/// between copying the last argument and activating a `mut` receiver.
+#[test]
+fn returned_element_ends_at_the_last_read_on_each_arm() {
+    let source = r#"enum Kind { Call(i64, i64, String), Other }
+struct Item { kind: Kind, n: i64 }
+struct Store { items: Arena[Item] }
+impl Store {
+    fn write(mut self, n: i64) {}
+    fn test(mut self, e: Id[Item], flag: bool) {
+        ref x = self.items.get(e)
+        BODY
+    }
+}
+fn main() {}
+"#;
+    let first = "if x.kind is .Call(_, _, _) { self.write(1) } else if !(x.kind is .Other) { self.write(2) }";
+    let nested =
+        "if x.kind is .Call(f, slot, _) { if flag { self.write(x.n) } } else { if flag { self.write(x.n) } }";
+    for (name, body, error) in [
+        ("other_arm", first, None),
+        ("copy_before_call", nested, None),
+        ("later_read", "if flag { self.write(x.n) }; println(\"{x.n}\")", Some(19)),
+        ("deferred_read", "defer { println(\"{x.n}\") }; if flag { self.write(x.n) }", Some(47)),
+    ] {
+        let text = source.replace("BODY", body);
+        let expected = i32::from(error.is_some());
+        let ordinary = pin::run("check", name, &text);
+        assert_eq!(ordinary.status.code(), Some(expected), "{ordinary:?}");
+        let out = pin::run("oc-check", name, &text);
+        assert_eq!(out.status.code(), Some(expected), "{out:?}");
+        let report = String::from_utf8_lossy(&out.stdout);
+        if let Some(col) = error {
+            assert!(report.contains("GATE3\treject\tPC "), "{out:?}");
+            assert!(report.contains(&format!(":8:{col}\tE0601")), "{out:?}");
+        } else {
+            assert!(report.contains("GATE3\taccept\t"), "{out:?}");
+        }
+    }
+}
+
+/// Reading through a projected leaf must not shrink the watched origin.
+#[test]
+fn returned_element_alias_keeps_the_whole_record_borrowed() {
+    let source = r#"enum Kind { Call(String), Other }
+struct Item { kind: Kind, n: i64 }
+struct Store { tag: i64, items: List[Item] }
+impl Store {
+    fn get(self) -> ref Item { self.items[0] }
+    fn test(mut self) {
+        ref x = self.get()
+        if x.kind is .Call(text) { self.tag = 3; println("{text}") }
+    }
+}
+fn main() {}
+"#;
+    let out = pin::run("oc-check", "element_alias", source);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let report = String::from_utf8_lossy(&out.stdout);
+    assert!(report.contains("GATE3\treject\tPC ") && report.contains("\tE0603"), "{out:?}");
+    let after = source.replace("self.tag = 3; println(\"{text}\")", "println(\"{text}\"); self.tag = 3");
+    let out = pin::run("oc-check", "element_alias_after", &after);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let rows = census("element_alias_after", &after);
+    assert!(rows.status.success(), "{rows:?}");
+    assert!(String::from_utf8_lossy(&rows.stdout).contains(":Store.get\tnormal"), "{rows:?}");
+}
+
 /// `nested` lends `a` and then lends it `mut` in a later argument.
 #[test]
 fn nested_loan_is_not_admitted() {

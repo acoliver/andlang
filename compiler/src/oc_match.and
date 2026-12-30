@@ -607,6 +607,11 @@ pub fn matched_place(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, co
             // passed `mut`, a `mut ref`) is not lent: a write through the
             // grant could change it, so its parts are named (WatchAt).
             if !shared && a is .Via(n, _) && writable(cx, n) && cx.aliases[root as usize] is Some(_) {
+                // A returned element may watch more than its read leaf.
+                // Keep that name through further tests and aliases.
+                if held_of(n) is None && collapsed(cx, p) {
+                    return Ok((a, Source.TestedLeaf(root as usize), t))
+                }
                 return Ok((a, if whole { Source.WatchedLeaf } else { Source.Watched }, t))
             }
             // A `mut ref` local's grant is exclusive: a binding through it
@@ -896,7 +901,9 @@ fn copy_part(g: Globals, src: Sources, mut cx: Cx, u: usize, take part: Access, 
 }
 
 fn alias(mut cx: Cx, u: usize, take part: Access, how: Source) -> Result[(), String] {
-    if watched(how) {
+    if how is .TestedLeaf(n) && part is .Via(_, _) {
+        add(mut cx, Op.Alias(u, n))?
+    } else if watched(how) {
         add(mut cx, Op.Watch(u, clone_access(part)))?
     }
     cx.aliases[u] = Some((part, leaf(how)))
