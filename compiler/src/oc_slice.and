@@ -142,6 +142,14 @@ fn bound_parent(b: Body, cx: Cx, base: Id[Expr]) -> Access? {
 /// A scalar read `xs[lo..hi][i]`. Keep the slice's loan through the
 /// index and copy. `finish` releases any new holds before the store.
 pub fn slice_element(g: Globals, src: Sources, b: Body, mut cx: Cx, slice: Id[Expr], i: Id[Expr]) -> Result[Rv, String] {
+    const a = slice_source(g, src, b, mut cx, slice)?
+    index(g, src, b, mut cx, i)?
+    Ok(Rv.Use(Value.Copy(a)))
+}
+
+/// Open the slice's loan before evaluating the index. A jump unwinds
+/// the same loan without reading an element.
+pub fn slice_source(g: Globals, src: Sources, b: Body, mut cx: Cx, slice: Id[Expr]) -> Result[Access, String] {
     var ps = List[(Passing, Tree[()])].new()
     var earlier = List[Pend].new()
     var loan = slice_lent(g, src, b, mut cx, slice, mut ps, mut earlier)?
@@ -151,8 +159,7 @@ pub fn slice_element(g: Globals, src: Sources, b: Body, mut cx: Cx, slice: Id[Ex
         .Ready(.Lend(a)) => a,
         _ => return Err("oc: indexing a slice without a shared loan (not yet)".to_string()),
     }
-    index(g, src, b, mut cx, i)?
-    Ok(Rv.Use(Value.Copy(a)))
+    Ok(a)
 }
 
 /// Use the immediate base, not its backing place: an array still needs

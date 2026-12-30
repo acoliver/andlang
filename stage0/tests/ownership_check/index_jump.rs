@@ -245,3 +245,56 @@ fn breaking_from_an_index_drops_the_iteration_local() {
         "TEMPS\t0 same\t0 graph-only\t0 core-only\nDROPS\t1 same\t0 graph-only\t0 core-only\t0 skipped\n"
     );
 }
+
+#[test]
+fn computed_indices_hold_storage_through_the_operand_but_not_outer_cleanup() {
+    let src = r#"struct G { a: [usize; 2], b: usize }
+fn get(a: [usize; 2]) -> ref [usize; 2] { a }
+fn main() {
+    var g = G { a: [3, 6], b: 0 }
+    ref r = g
+    var z = 0usize
+    const v = loop {
+        defer { g.a[1] = 4 }
+        const x = BASE[break { WRITE; 2usize }]
+        break x;
+    }
+    println("{v} {z}")
+}
+"#;
+    let control = src.replace("BASE", "get(r.a)").replace("WRITE", "defer { z = 5 }");
+    let (status, mir) = decide("oc-mir", "ij_computed_order", &control);
+    assert_eq!(status, Some(0), "{mir}");
+    let (_, path) = mir.rsplit_once("  stop\n").unwrap();
+    let (reached, _) = path.split_once("  break ").unwrap();
+    assert_eq!(reached.matches("call f0(").count(), 1, "{mir}");
+    assert!(!reached.contains("copy "), "{mir}");
+    let mut rest = reached;
+    for event in [
+        "hold #1 shared s0\n",
+        "view #2 = call f0(lend s0.0)",
+        "s2 = lit",
+        "exit #2",
+        "exit #1",
+        "s0.0 = move",
+    ] {
+        rest = rest.split_once(event).unwrap_or_else(|| panic!("missing {event}: {mir}")).1;
+    }
+    for (name, base) in [("field", "get(g.a)"), ("parent", "get(r.a)"), ("slice", "r.a[..]")] {
+        let source = src.replace("BASE", base);
+        for (slot, target) in [("a", "g.a[0]"), ("b", "g.b"), ("z", "z")] {
+            for deferred in [false, true] {
+                let label = format!("ij_{name}_{slot}_{deferred}");
+                let write = format!("{target} = 5");
+                let effect = if deferred { format!("defer {{ {write} }}") } else { write };
+                let text = source.replace("WRITE", &effect);
+                if slot == "z" || (slot == "b" && name == "field") {
+                    accepted(&label, &text);
+                } else {
+                    let column = text.lines().nth(8).unwrap().find("= 5").unwrap() + 3;
+                    rejects(&label, &text, &format!(":9:{column}\tE0603"));
+                }
+            }
+        }
+    }
+}

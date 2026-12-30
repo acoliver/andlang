@@ -381,6 +381,19 @@ fn read_source(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Re
     if !scalar(ty) {
         return view_part(g, src, b, mut cx, e)
     }
+    ref expr = b.exprs.get(e)
+    if expr.kind is .Index(base, i) && b.exprs.get(base).ty is .Array(_) {
+        if returned_array(g, src, b, mut cx, base)? is Some(a) {
+            reached_index(g, src, b, mut cx, i)?
+            return Ok((a, ty))
+        }
+    }
+    view_part(g, src, b, mut cx, e)
+}
+
+/// Evaluate just the base of the next index. Both a scalar read and a
+/// stopping index need the producer's loans through that index.
+pub fn returned_array(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[Access?, String] {
     var root = e
     var indices = List[Id[Expr]].new()
     loop {
@@ -393,22 +406,25 @@ fn read_source(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Re
         }
     }
     ref base_expr = b.exprs.get(root)
-    if !indices.is_empty() && base_expr.kind is .Deref(y) {
+    if base_expr.kind is .Deref(y) {
         ref call = b.exprs.get(y)
         if call.kind is .Call(_, _) && call.ty is .Ref(r) && !g.tables.refs[r as usize].1 {
-            // Reuse the call's origin and argument holds. Only read_through
-            // releases them, after copying the selected scalar.
             const (a, _) = view_part(g, src, b, mut cx, root)?
             while indices.pop() is Some(i) {
-                index(g, src, b, mut cx, i)?
-                if !cx.live {
-                    return Err("oc: an index that exits a returned array read (not yet)".to_string())
-                }
+                reached_index(g, src, b, mut cx, i)?
             }
-            return Ok((a, ty))
+            return Ok(Some(a))
         }
     }
-    view_part(g, src, b, mut cx, e)
+    Ok(None)
+}
+
+fn reached_index(g: Globals, src: Sources, b: Body, mut cx: Cx, i: Id[Expr]) -> Result[(), String] {
+    index(g, src, b, mut cx, i)?
+    if !cx.live {
+        return Err("oc: an index that exits a returned array read (not yet)".to_string())
+    }
+    Ok(())
 }
 
 /// Copy a part of a returned view before releasing its loan. As for a
