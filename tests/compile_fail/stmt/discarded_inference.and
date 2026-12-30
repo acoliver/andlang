@@ -1,0 +1,27 @@
+// spec: stmt.expr, types.infer, expr.loop, gen.compile
+// since: v0.09
+// expect-error: E0404 at 14:5
+// expect-error: E0404 at 18:9
+// expect-error: E0404 at 19:15
+// expect-error: E0404 at 20:16
+// expect-error: E0404 at 21:5
+// expect-error: E0404 at 23:15
+// expect-error: E0404 at 24:5
+// no-other-diagnostics
+// Discard supplies no type. The unknown element belongs to xs, not its calls.
+fn make[T]() -> T { loop {} }
+fn discard() {
+    make()
+}
+
+fn main() {
+    var xs = List.new()
+    if true { loop { break panic("x") } }
+    if false { make() }
+    make();
+    if false { xs.pop().expect("empty") }
+    if true { loop { break panic("x") }; }
+    hidden()
+}
+
+fn hidden[T]() {}

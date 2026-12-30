@@ -83,6 +83,7 @@ impl Globals {
         const _ = self.view_for(d.file)
         const ret = self.sigs[i].ret
         self.body = new_body(d.file, ret, owner)
+        self.body.current_fn = Some(i)
         self.push_scope()
         for k in 0..self.sigs[i].params.len() {
             const name = self.sigs[i].params[k].name.clone()
@@ -140,15 +141,15 @@ impl Globals {
     }
 
     pub fn fn_body(mut self, src: Sources, b: AstBlock, ret: Ty, name: str, ret_decl: Id[TypeExpr]?) -> Id[Block] {
-        const body = self.block_hint(src, b, Some(ret))
         // A function declared to return `()` discards a final value
         // ([stmt.expr]); a generic result that happens to be `()` does not.
         const unit_decl = match ret_decl {
             None => true,
             Some(t) => src.files[self.body.file as usize].types.get(t) is .Unit(_),
         }
-        if unit_decl && self.discard_fn_tail(src, body, b, ret_decl is None) {
-            return body
+        const body = if unit_decl { self.block_statement(src, b) } else { self.block_hint(src, b, Some(ret)) }
+        if ret_decl is None && !(self.block_ty(body) is .Never) {
+            self.warn_fn_statement_tail(src, body, b)
         }
         self.check_body_type(src, body, b.span, ret, name)
         body
@@ -227,6 +228,13 @@ impl Globals {
                 self.error_help("E0404", self.body.file, self.body.locals[k].decl, take msg, help.as_str())
             }
         }
+        self.report_uninferred(src)
+        for i in 0..self.body.pending_results.len() {
+            const (ty, span) = self.body.pending_results[i]
+            if self.is_result(ty) {
+                self.ignored_result(span)
+            }
+        }
         self.body.root = body
         self.body.unported is None
     }
@@ -293,6 +301,8 @@ impl Globals {
         ref y = self.body.exprs.get(e)
         if y.kind is .GenericCall(_, _, _) {
             self.finish_generic_call(src, e)
+        } else if !(y.kind is .Variant(..)) && !self.concrete(t) && !self.contains_error(t) {
+            self.body.pending_inference.push(e)
         }
         ref w = self.body.exprs.get(e)
         if w.kind is .Format(_) || w.kind is .Panic(_) || w.kind is .Print(_, _) {
@@ -309,6 +319,71 @@ impl Globals {
             self.finish_pats(src, e)
         }
         self.zonk_literal(e)
+    }
+
+    /// A discarded result may be the only evidence of a missing type.
+    /// Count variables already diagnosed, not just equal outer types:
+    /// a local of type `List[T]` also accounts for a call returning `T`.
+    fn report_uninferred(mut self, src: Sources) {
+        if self.body.pending_inference.is_empty() {
+            return
+        }
+        var seen = Set[u32].new()
+        for t in self.body.uninferred {
+            self.inference_vars(t, mut seen)
+        }
+        for local in self.body.locals {
+            if !self.concrete(local.ty) && !self.contains_error(local.ty) {
+                self.inference_vars(local.ty, mut seen)
+            }
+        }
+        for i in 0..self.body.pending_inference.len() {
+            const e = self.body.pending_inference[i]
+            ref x = self.body.exprs.get(e)
+            const before = seen.len()
+            if x.kind is .GenericCall(f, slot, _) {
+                for t in self.body.call_tys[slot as usize] {
+                    if !self.contains_error(t) {
+                        self.inference_vars(t, mut seen)
+                    }
+                }
+                if seen.len() != before {
+                    ref info = self.fns[f as usize]
+                    ref d = fn_decl(src, info.decl, info.member)
+                    const msg = "the type arguments of `{d.name.name}` cannot be inferred"
+                    self.error_help("E0404", self.body.file, x.span, take msg, "provide the generic type arguments explicitly")
+                }
+            } else {
+                self.inference_vars(x.ty, mut seen)
+                if seen.len() != before {
+                    const msg = "the type of this `{self.show_ty(src, x.ty)}` cannot be inferred"
+                    self.error_help("E0404", self.body.file, x.span, take msg, "add a type annotation to this expression")
+                }
+            }
+        }
+    }
+
+    /// Collects the identities of unresolved variables in a final type.
+    fn inference_vars(self, t: Ty, mut out: Set[u32]) {
+        match self.resolve(t) {
+            .Infer(v) => { const _ = out.insert(v) },
+            .Tuple(id) => {
+                for x in self.tables.tuples[id as usize] { self.inference_vars(x, mut out) }
+            },
+            .Array(a) => self.inference_vars(self.tables.arrays[a as usize].0, mut out),
+            .Slice(s) => self.inference_vars(self.tables.slices[s as usize], mut out),
+            .Boxed(b) => self.inference_vars(self.tables.boxes[b as usize], mut out),
+            .Ref(r) | .Ptr(r) => self.inference_vars(self.tables.refs[r as usize].0, mut out),
+            .Fn(f) => {
+                ref ft = self.tables.fn_types[f as usize]
+                for p in ft.params { self.inference_vars(p.ty, mut out) }
+                self.inference_vars(ft.ret, mut out)
+            },
+            .Struct(_) | .Enum(_) => {
+                for a in self.type_args(self.resolve(t)) { self.inference_vars(a, mut out) }
+            },
+            _ => {},
+        }
     }
 
     /// Literals must fit their final type, and `-` needs a signed one
