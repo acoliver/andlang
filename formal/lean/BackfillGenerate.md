@@ -24,14 +24,29 @@ as a conjunction in `Generate.auditClaims`. These pairs record manual
 translations. Replay checks the Lean proofs but does not establish equivalence
 between provers.
 
-Rocq's `words` and `in_words` accept `@words True`, so the alphabet domain
-includes the proposition `True`. Lean's `words` and `inWords`, including the
-independent statement contract, take `A : Type u`; this accepts `Prop` and
-types in `Type`, but not the proposition `True` as an argument. The existing
-example using `Type` as an alphabet element checks a higher universe, not this
-domain boundary. These translations are narrower, and full equivalence is
-blocked until Lean can represent the complete Rocq alphabet domain, including
-`True`.
+## Alphabets that contain proofs
+
+Rocq accepts `True` as the alphabet type in [`words` and `in_words`](../theories/Generate.v#L195-L206).
+For example, `@in_words True` proves that `[I; I]` belongs to
+`@words True [I] 2`. The same proof can fill both positions.
+
+Lean's [`words` and `inWords`](Pilot/Generate.lean#L345-L363) take `A : Sort u`.
+Lean lists require a type, so each letter `x : A` occupies one position as
+`PLift.up x`. The inclusion premise still quantifies over `x : A`. Every
+stored letter `y` comes from `y.down` since `PLift.up y.down = y` by
+reflexivity. This representation needs no inhabitant or equality test for `A`.
+
+The [independent contract](Pilot/GenerateStatements.lean#L43-L68) states the
+length bound and inclusion premise for every `Sort u`. It checks the repeated
+proof with `inWords True`, two identical letters in the alphabet, and an
+empty alphabet of type `False`. The `[Nat, Bool]` check covers a higher
+universe separately.
+
+Graph rows still use ordinary lists. `listWords` lifts the input letters and
+unpacks each output word. `inListWords` derives ordinary membership from
+`inWords`. The contract checks both original recursion equations for arbitrary
+lists, including the order of the results. These two Lean helpers add no
+historical declarations.
 
 ## Declaration map
 

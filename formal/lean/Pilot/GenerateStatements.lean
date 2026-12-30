@@ -27,7 +27,7 @@ private def finiteRow (g : Code) (p : Nat) (r : Nat × Env) :=
   r.1 ∈ p :: g.join.map Prod.snd ∧ finiteEnv g r.2
 private def rows (g : Code) (p : Nat) : Table :=
   (p :: g.join.map Prod.snd).bind fun q =>
-    (words ((g.join.map dst).bind fun k => (g.join.map literal).map (Prod.mk k))
+    (listWords ((g.join.map dst).bind fun k => (g.join.map literal).map (Prod.mk k))
       (g.join.map dst).length).map (Prod.mk q)
 
 example : ∀ n e k o, (k,o) ∈ forget n e ↔ (k,o) ∈ e ∧ n ≠ k := forgotten
@@ -39,9 +39,35 @@ example : ∀ g n o e, finiteEnv g e → n ∈ g.join.map dst → o ∈ g.join.m
 example : ∀ k e o, lookup k e = some o → (k,o) ∈ e := lookupMember
 example : ∀ (g : Code) a q e f, (a,q) ∈ g.join → finiteEnv g e →
     transfer e a = some f → finiteEnv g f := boundedTransfer
+
+example (A : Sort u) : List (PLift A) → Nat → List (List (PLift A)) := @words A
+
+example : ∀ (A : Sort u) (alphabet : List (PLift A)) n (xs : List (PLift A)),
+    xs.length ≤ n → (∀ x : A, PLift.up x ∈ xs → PLift.up x ∈ alphabet) →
+    xs ∈ @words A alphabet n := inWords
+
+-- One proof can occur at several positions. Neither length nor multiplicity collapses.
+example (t : True) : [PLift.up t, PLift.up t] ∈ @words True [PLift.up t] 2 :=
+  inWords True [PLift.up t] 2 [PLift.up t, PLift.up t] (Nat.le_refl 2)
+    (fun _ _ => List.Mem.head _)
+example (t : True) : @words True [PLift.up t, PLift.up t] 1 =
+    [[], [PLift.up t], [PLift.up t]] := rfl
+example : @words False [] 2 = [[]] := rfl
+
 example : ∀ (A : Type u) (alphabet : List A) n (xs : List A), xs.length ≤ n →
-    (∀ x, x ∈ xs → x ∈ alphabet) → xs ∈ words alphabet n := inWords
-example : [Nat] ∈ words [Nat, Bool] 1 := by simp [words]
+    (∀ x, x ∈ xs → x ∈ alphabet) → xs ∈ listWords alphabet n := inListWords
+
+-- Check both equations of the original ordinary-list enumeration.
+example {A : Type u} (alphabet : List A) : listWords alphabet 0 = [[]] := rfl
+example {A : Type u} (alphabet : List A) (n : Nat) :
+    listWords alphabet (n+1) =
+      [] :: alphabet.bind fun x => (listWords alphabet n).map (List.cons x) := by
+  unfold listWords
+  rw [words, List.map_cons, List.map_bind, List.bind_map]
+  simp only [List.map_map, Function.comp_def, List.map_cons, PLift.down_up, List.map_nil]
+example : [Nat] ∈ listWords [Nat, Bool] 1 := List.Mem.tail _ (List.Mem.head _)
+example : listWords [1, 2] 2 = [[], [1], [1, 1], [1, 2], [2], [2, 1], [2, 2]] := rfl
+
 example : ∀ g p r, finiteRow g p r → r ∈ rows g p := within
 example : ∀ g p r d, finiteRow g p r → step g r d → finiteRow g p d := stays
 example : ∀ fuel g p (t : Table), NoDup t → (∀ r, r ∈ t → finiteRow g p r) →

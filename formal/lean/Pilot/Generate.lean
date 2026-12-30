@@ -342,12 +342,15 @@ private theorem lengthIncl {α : Type u} (xs ys : List α) (d : NoDup xs)
     simp only [List.length_append,List.length_cons] at len ⊢
     omega
 
-def words {α : Type u} (alphabet : List α) : Nat → List (List α)
+-- Rocq admits propositions as alphabets. Lift each letter so Lean can store it in a list.
+def words {α : Sort u} (alphabet : List (PLift α)) : Nat → List (List (PLift α))
   | 0 => [[]]
   | n+1 => [] :: alphabet.bind fun x => (words alphabet n).map (List.cons x)
 
-theorem inWords (α : Type u) (alphabet : List α) (n : Nat) (xs : List α)
-    (len : xs.length ≤ n) (sub : ∀ x, x ∈ xs → x ∈ alphabet) : xs ∈ words alphabet n := by
+theorem inWords (α : Sort u) (alphabet : List (PLift α)) (n : Nat) (xs : List (PLift α))
+    (len : xs.length ≤ n)
+    (sub : ∀ x : α, PLift.up x ∈ xs → PLift.up x ∈ alphabet) :
+    xs ∈ words alphabet n := by
   induction n generalizing xs with
   | zero => cases xs <;> simp [words] at len ⊢
   | succ n ih =>
@@ -357,7 +360,23 @@ theorem inWords (α : Type u) (alphabet : List α) (n : Nat) (xs : List α)
       have tail := ih xs (Nat.le_of_succ_le_succ len) (fun y m => sub y (List.mem_cons_of_mem x m))
       rw [words]
       exact List.mem_cons_of_mem _ (List.mem_bind.mpr
-        ⟨x,sub x (by simp),List.mem_map_of_mem (List.cons x) tail⟩)
+        ⟨x,sub x.down (List.Mem.head _),List.mem_map_of_mem (List.cons x) tail⟩)
+
+-- Row environments use ordinary lists. Preserve the order and multiplicity of the words.
+def listWords {α : Type u} (alphabet : List α) (n : Nat) : List (List α) :=
+  (words (alphabet.map PLift.up) n).map (List.map PLift.down)
+
+theorem inListWords (α : Type u) (alphabet : List α) (n : Nat) (xs : List α)
+    (len : xs.length ≤ n) (sub : ∀ x, x ∈ xs → x ∈ alphabet) :
+    xs ∈ listWords alphabet n := by
+  have lifted := inWords α (alphabet.map PLift.up) n (xs.map PLift.up)
+    (by rw [List.length_map]; exact len) (by
+      intro x hx
+      obtain ⟨y, hy, eq⟩ := List.mem_map.mp hx
+      rw [← eq]
+      exact List.mem_map_of_mem PLift.up (sub y hy))
+  unfold listWords
+  exact List.mem_map.mpr ⟨_, lifted, by rw [List.map_map]; exact List.map_id xs⟩
 
 private def product {α β : Type} (xs : List α) (ys : List β) :=
   xs.bind fun x => ys.map (Prod.mk x)
@@ -369,7 +388,7 @@ private theorem inProduct {α β : Type} {xs : List α} {ys : List β} {x : α} 
 -- This superset is only used to bound exploration, never to select a successor.
 def rowUniverse (g : Code) (entry : Nat) : Table :=
   product (entry :: (edges g).map Prod.snd)
-    (words (product (names g) (origins g)) (names g).length)
+    (listWords (product (names g) (origins g)) (names g).length)
 
 def boundedRow (g : Code) (entry : Nat) (r : Nat × Env) :=
   r.1 ∈ entry :: (edges g).map Prod.snd ∧ bounded g r.2
@@ -378,7 +397,7 @@ theorem within (g : Code) (entry : Nat) (r : Nat × Env) (h : boundedRow g entry
     r ∈ rowUniverse g entry := by
   obtain ⟨p,e⟩ := r
   obtain ⟨pc,d,b⟩ := h
-  refine inProduct pc (inWords _ _ _ e ?_ ?_)
+  refine inProduct pc (inListWords _ _ _ e ?_ ?_)
   · have sub : ∀ k, k ∈ e.map Prod.fst → k ∈ names g := by
       intro k mem
       obtain ⟨⟨n,o⟩,m,rfl⟩ := List.mem_map.mp mem
