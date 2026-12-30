@@ -65,17 +65,23 @@ such as `True`. Lean needs `Sort u` for both. One difference
 remains: Rocq rejects `(carrier True : Prop)`, while in Lean
 `Core0.carrier True` is a `Prop`.
 
-`Core0.present` now quantifies over `A : Type u`, so its payload can
-live in a larger type universe. Unlike the Rocq `Type` domain, Lean's
-`Type u` does not include `Prop`: `Option A` requires `A` to be a type,
-not an arbitrary sort. Matching the Rocq behavior for propositions as
-payloads would require changing that representation, not just raising
-the universe parameter.
+[`Typing.v:81–83`](../theories/Typing.v#L81-L83) requires a witness only
+when the bit is true. Lean's `Option` needs a type. For any `A : Sort u`,
+[`Core0.presentLifted`](Pilot/BackfillUniverses.lean#L94-L104) proves
 
-`Pilot/BackfillUniverses.lean` applies each wrapper to a larger
-universe and to `True`, checks that `Tree` over the three is `Value`,
-`Ty` and `Fact`, and checks `present` with a payload in `Type u`. The
-domain of a tree's `F` is still `Type`; see [universe levels](BackfillCore1.md#universe-levels).
+```lean
+Core0.present (PLift A) b v ↔ (b = true → ∃ x : A, v = some (PLift.up x))
+```
+
+The witness still belongs to `A`. For `A = True`, `some (PLift.up True.intro)`
+satisfies a true bit. `none` fails a true bit and satisfies a false bit.
+`Core0.presentMap` proves that lifting an ordinary option preserves and
+reflects `present`. `Matches` still uses the original store and predicate.
+Neither correspondence adds a historical claim.
+
+`Pilot/BackfillUniverses.lean` also checks a higher payload universe and
+checks that `Tree` over the three wrappers gives `Value`, `Ty` and `Fact`.
+The domain of a tree's `F` is still `Type`; see [universe levels](BackfillCore1.md#universe-levels).
 
 `Memory` now allows independent payload levels for the two sides of a
 relation. `Finite` and `Bounded` likewise take independent input and output

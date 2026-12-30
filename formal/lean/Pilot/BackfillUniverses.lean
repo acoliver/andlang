@@ -5,7 +5,7 @@ import Pilot.BackfillCore1Soundness
 /- Universe contracts for the six type-generic helpers of `Core1Soundness.v`.
    Each is restated above level 0 and then applied at `Type`, so fixing a helper
    or its `Pilot.Memory` declarations at small types fails `lake build` here.
-   `example` adds no constant, so nothing here counts as another theorem. -/
+   The named correspondences below are Lean helpers, not historical claims. -/
 
 set_option autoImplicit false
 
@@ -90,6 +90,46 @@ example : Core0.bit True := false
 example : Tree Core0.carrier = Value := rfl
 example : Tree Core0.erased = Ty := rfl
 example : Tree Core0.bit = Fact := rfl
+
+/- `Typing.v:81–83` quantifies over the original payload. Only the option
+   needs a lift. Keep `Matches` on the ordinary options in the store. -/
+theorem Core0.presentLifted (A : Sort u) (b : Core0.bit A) (v : Option (PLift A)) :
+    Core0.present (PLift A) b v ↔ (b = true → ∃ x : A, v = some (PLift.up x)) := by
+  constructor
+  · intro h hb
+    obtain ⟨y, hy⟩ := h hb
+    exact ⟨y.down, hy⟩
+  · intro h hb
+    obtain ⟨x, hx⟩ := h hb
+    exact ⟨PLift.up x, hx⟩
+
+theorem Core0.presentMap (A : Type u) (b : Bool) (v : Option A) :
+    Core0.present (PLift A) b (v.map PLift.up) ↔ Core0.present A b v := by
+  cases v with
+  | none =>
+    constructor
+    · intro h hb
+      obtain ⟨_, he⟩ := h hb
+      cases he
+    · intro h hb
+      obtain ⟨_, he⟩ := h hb
+      cases he
+  | some x =>
+    exact ⟨fun _ _ => ⟨x, rfl⟩, fun _ _ => ⟨PLift.up x, rfl⟩⟩
+
+example : Core0.present (PLift True) true (some (PLift.up True.intro)) :=
+  (Core0.presentLifted True true _).mpr (fun _ => ⟨True.intro, rfl⟩)
+
+example : ¬ Core0.present (PLift True) true none := by
+  intro h
+  obtain ⟨_, he⟩ := (Core0.presentLifted True true none).mp h rfl
+  cases he
+
+example : Core0.present (PLift True) false none :=
+  (Core0.presentLifted True false none).mpr (fun h => Bool.noConfusion h)
+
+example (f : Core0.Facts) (m : Store) :
+    Core0.Matches f m ↔ MemRel (F := fun _ => Bool) Core0.present f m := Iff.rfl
 
 /- `present` also accepts a payload type above `Type`. -/
 example (X : Type u) : Core0.present (Type u) true (some X) := by
