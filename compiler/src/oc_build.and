@@ -364,6 +364,17 @@ fn expr_stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Resu
         return destructure(g, src, b, mut cx, e)
     }
     ref x = b.exprs.get(e)
+    // Flow reads a statement's place without consuming it. An explicit
+    // `take` is a separate expression, not a place. Keep copy reads as is.
+    if place_in(b, e) is Some(p) && !g.ir_is_copy(src, x.ty) {
+        const was = enter(b, mut cx, e)
+        const (a, _) = if is_indexed(g, b, p) { indexed(g, src, b, mut cx, p, true)? } else { shared_access(g, src, b, mut cx, p)? }
+        const before = cx.open.len()
+        hold(mut cx, Mode.Shared, take a, false)?
+        release_to(mut cx, before)?
+        leave(mut cx, was)
+        return Ok(())
+    }
     match x.kind {
         .Call(f, _) if g.sigs[f as usize].ret == x.ty && g.needs_drop(x.ty) => {
             const t = temp_of(mut cx, shape(g, src, x.ty)?, x.ty)
