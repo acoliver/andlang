@@ -69,16 +69,8 @@ fn projected(g: Globals, ty: Ty, pr: Proj) -> Result[Ty, String] {
 /// left to right. `shared`: `p` is only read, so a pattern binding's part
 /// may be the list.
 pub fn indexed(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, shared: bool) -> Result[(Access, Ty), String] {
-    const k = opaque_step(g, b, p, lead_steps(b, p))
-    // The first index runs before anything is selected; the element,
-    // and with it the list or the pattern binding it is reached through,
-    // is used after it.
-    if k < p.path.len() {
-        if p.path[k] is .Index(x, _) {
-            index(g, src, b, mut cx, x)?
-        }
-    }
-    const pre = copy_prefix(p, k)
+    const pre = select_prefix(g, src, b, mut cx, p)?
+    const k = pre.path.len()
     const lent_mut = whole_view(b, pre)
     var (a, ty) = if shared { shared_access(g, src, b, mut cx, pre)? } else { place_access(g, src, b, cx, pre)? }
     inner_indices(g, src, b, mut cx, p, k, a)?
@@ -93,6 +85,44 @@ pub fn indexed(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, shared: 
     Ok((a, ty))
 }
 
+/// The first index runs before selection. An opaque dereference selects
+/// without evaluating an index, so every following index needs the hold.
+fn select_prefix(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) -> Result[Place, String] {
+    const pre = indexed_prefix(g, b, p)
+    const k = pre.path.len()
+    if k < p.path.len() && p.path[k] is .Index(x, _) {
+        index(g, src, b, mut cx, x)?
+    }
+    Ok(pre)
+}
+
+/// Select as for an ordinary read, up to but not including the index at
+/// `stop`. The jump unwinds the hold. There is no last Use after it to
+/// keep a wider alias live, so hold the alias's whole place in that case.
+pub fn before_jump(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, stop: usize) -> Result[(), String] {
+    const pre = select_prefix(g, src, b, mut cx, p)?
+    const (a, _) = shared_access(g, src, b, mut cx, pre)?
+    const selected = selection(cx, p, take a)
+    hold(mut cx, Mode.Shared, take selected, false)?
+    remaining(g, src, b, mut cx, p, pre.path.len() + 1, stop)
+}
+
+fn selection(cx: Cx, p: Place, take a: Access) -> Access {
+    if p.root is .Local(u) && cx.aliases[u as usize] is Some(base) {
+        return clone_access(base.0)
+    }
+    a
+}
+
+fn remaining(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, start: usize, end: usize) -> Result[(), String] {
+    for j in start..end {
+        if p.path[j] is .Index(x, _) {
+            index(g, src, b, mut cx, x)?
+        }
+    }
+    Ok(())
+}
+
 /// The indices of `p` after its first element step `k`. That step has
 /// selected an element of the list at `a`, which a later index is then
 /// looked up in, so the list is held shared while a later index
@@ -105,11 +135,7 @@ fn inner_indices(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, k: usi
     }
     const before = cx.open.len()
     hold(mut cx, Mode.Shared, clone_access(a), false)?
-    for j in (k + 1)..p.path.len() {
-        if p.path[j] is .Index(x, _) {
-            index(g, src, b, mut cx, x)?
-        }
-    }
+    remaining(g, src, b, mut cx, p, k + 1, p.path.len())?
     // The list hold covers only the projection. An alias used to reach
     // it can borrow a larger place, still needed through the last index.
     if p.root is .Local(u) && cx.aliases[u as usize] is Some(_) {

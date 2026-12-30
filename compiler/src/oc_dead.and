@@ -11,7 +11,7 @@ import self.globals.{Globals, Sources}
 import self.ir.{Block, CallArg, Expr, ExprKind, Place, Stmt, copy_place}
 import self.oc_args.{Pend, fixed_receiver, flush, inert, operand}
 import self.oc_build.{Cx, deliver, release_to}
-import self.oc_index.{literal_indices}
+import self.oc_index.{before_jump, literal_indices}
 import self.oc_mir.{Dest, Op}
 import self.oc_stmt.{begin_stmt, end_stmt}
 import self.og_graph.{Passing, Tree}
@@ -166,6 +166,15 @@ pub fn cut_short(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> 
         Some(n) => n,
         None => return Ok(false),
     }
+    // Even a literal earlier index has selected storage. The ordinary
+    // operand list omits it, so keep that selection here too, including
+    // when this expression is itself the operand of a jump.
+    ref expr = b.exprs.get(e)
+    if expr.kind is .Index(_, _) && place_in(b, e) is Some(p) {
+        if stopped_index(g, src, b, mut cx, p, None)? {
+            return Ok(true)
+        }
+    }
     if !arms_read(g, src, b, e) {
         return Err("oc: an arm after a selector that never finishes, other than a read (not yet)".to_string())
     }
@@ -205,6 +214,11 @@ pub fn cut_short(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> 
         .Borrow(y) | .Take(y) => deliver(g, src, b, mut cx, y, Dest.Discard)?,
         _ => {},
     }
+    finish_cut(mut cx, open)?
+    Ok(true)
+}
+
+fn finish_cut(mut cx: Cx, open: usize) -> Result[(), String] {
     if cx.live {
         return Err("oc: an operand that never finishes but whose lowering does (not yet)".to_string())
     }
@@ -214,7 +228,7 @@ pub fn cut_short(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> 
         const h = cx.open.remove(cx.open.len() - 1)
         cx.ops.push(Op.Release(h))
     }
-    Ok(true)
+    Ok(())
 }
 
 /// Whether the arms of `e`, if it is an `if` or a `match`, only read.
@@ -234,22 +248,16 @@ fn arms_read(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> bool {
     }
 }
 
-/// Statement `st`, if the value it evaluates first never finishes.
+/// Statement `st`, if its value or an index of its binding never finishes.
 pub fn stops_stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, st: Stmt) -> Result[bool, String] {
     const e = match st {
         .Let(_, Some(e)) | .Expr(e) => e,
         .Assign(p, e) | .CompoundAssign(p, _, e, _) if literal_indices(b, p) => e,
-        .LetRef(_, p) => match first_index(p) {
-            Some(i) => i,
-            None => return Ok(false),
-        },
+        .LetRef(u, p) => return stopped_index(g, src, b, mut cx, p, Some(u)),
         _ => return Ok(false),
     }
     if !stops(b, e) {
         return Ok(false)
-    }
-    if st is .LetRef(_, p) && !indices_read(g, src, b, p) {
-        return Err("oc: an index after one that never finishes, other than a read (not yet)".to_string())
     }
     const end = begin_stmt(mut cx)
     deliver(g, src, b, mut cx, e, Dest.Discard)?
@@ -257,25 +265,63 @@ pub fn stops_stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, st: Stmt) -> Re
     Ok(true)
 }
 
-fn first_index(p: Place) -> Id[Expr]? {
-    for r in p.path {
-        if r is .Index(i, _) {
-            return Some(i)
+/// A binding opens a statement region. An index inside an expression is
+/// already in one, and cut_short handles its first index. For later indices
+/// both need the selected storage lent until the path unwinds.
+fn stopped_index(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, binding: u32?) -> Result[bool, String] {
+    var first = true
+    for k in 0..p.path.len() {
+        const x = match p.path[k] {
+            .Index(i, _) => i,
+            _ => continue,
         }
+        if !stops(b, x) {
+            first = false
+            continue
+        }
+        if first && binding is None {
+            return Ok(false)
+        }
+        if !first && binding is Some(u) {
+            ref jump = b.exprs.get(x)
+            if !(b.locals[u as usize].kind is .Ref(false)) || !direct_owner(g, b, p) {
+                return Ok(false)
+            }
+            if !(jump.kind is .Break(_, _) || jump.kind is .Continue(_)) {
+                return Ok(false)
+            }
+        }
+        for j in k + 1..p.path.len() {
+            if p.path[j] is .Index(i, _) && !only_reads(g, src, b, i, false, false) {
+                return Err("oc: an index after one that never finishes, other than a read (not yet)".to_string())
+            }
+        }
+        const end = if binding is Some(_) { Some(begin_stmt(mut cx)) } else { None }
+        const open = cx.open.len()
+        if !first {
+            before_jump(g, src, b, mut cx, p, k)?
+        }
+        deliver(g, src, b, mut cx, x, Dest.Discard)?
+        if !first {
+            finish_cut(mut cx, open)?
+        }
+        if end is Some(region) {
+            end_stmt(mut cx, region, x.index() as! u32)?
+        }
+        return Ok(true)
     }
-    None
+    Ok(false)
 }
 
-/// Whether the indices of `p` after the first only read.
-fn indices_read(g: Globals, src: Sources, b: Body, p: Place) -> bool {
-    var first = true
-    for r in p.path {
-        if r is .Index(i, _) {
-            if !first && !only_reads(g, src, b, i, false, false) {
-                return false
-            }
-            first = false
+fn direct_owner(g: Globals, b: Body, p: Place) -> bool {
+    for step in p.path {
+        if !(step is .Index(_, _)) {
+            return false
         }
     }
-    true
+    if p.root is .Local(u) {
+        ref l = b.locals[u as usize]
+        return !l.pattern && (l.kind is .Var || l.kind is .Const) && (l.ty is .Array(_) || g.list_elem(l.ty) is Some(_))
+    }
+    false
 }
