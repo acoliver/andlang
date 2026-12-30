@@ -52,8 +52,28 @@ fn a_box_dereference_selects_storage_before_the_first_index() {
     for (kind, source) in
         [("read", src.to_string()), ("bind", src.replace("const x", "ref x")), ("inner", deferred)]
     {
-        let column = source.lines().nth(3).unwrap().find("Box.new").unwrap() + 1;
-        rejects(&format!("ij_box_{kind}"), &source, &format!(":4:{column}\tE0603"));
+        for base in ["b", "b.get()"] {
+            let text = source.replace("b[break", &format!("{base}[break"));
+            let column = text.lines().nth(3).unwrap().find("Box.new").unwrap() + 1;
+            rejects(&format!("ij_box_{kind}_{column}"), &text, &format!(":4:{column}\tE0603"));
+        }
+    }
+    let clean = src.replace("{ b = Box.new([3, 4]); 5usize }", "5usize");
+    for (name, unsupported) in [
+        ("mut", clean.replace("b[break", "b.get_mut()[break")),
+        ("move", clean.replace("[1, 2]", "[String.from(\"a\")]").replace("b[break", "b.get()[break")),
+        (
+            "exit",
+            clean
+                .replace("Box.new([1, 2])", "[Box.new([1, 2])]")
+                .replace("b[break", "b[break 2usize].get()[break"),
+        ),
+    ] {
+        let label = format!("ij_box_refuse_{name}");
+        let (code, verdict) = check(&label, &unsupported);
+        assert_eq!(code, Some(3), "{verdict}");
+        assert!(verdict.starts_with("GATE3\trefused\t"), "{verdict}");
+        assert_eq!(decide("oc", &label, &unsupported), (Some(3), String::new()));
     }
 }
 
@@ -73,6 +93,10 @@ fn main() {
     rejects("ij_box_alias", src, ":6:37\tE0603");
     rejects("ij_box_typed", &src.replace("ref r =", "const r: ref Pair ="), ":6:37\tE0603");
     accepted("ij_box_field", &src.replace("r.a[", "p.a["));
+    let explicit = src.replace("a[break", "a.get()[break");
+    rejects("ij_get_alias", &explicit, ":6:43\tE0603");
+    rejects("ij_get_typed", &explicit.replace("ref r =", "const r: ref Pair ="), ":6:43\tE0603");
+    accepted("ij_get_field", &explicit.replace("r.a.get()", "p.a.get()"));
 }
 
 #[test]
@@ -90,8 +114,11 @@ fn main() {
 }
 "#;
     accepted("ij_box_cleanup", src);
+    let explicit = src.replace("b[break", "b.get()[break");
+    accepted("ij_get_cleanup", &explicit);
     let (status, mir) = decide("oc-mir", "ij_box_order", src);
     assert_eq!(status, Some(0), "{mir}");
+    assert_eq!(decide("oc-mir", "ij_get_order", &explicit), (status, mir.clone()));
     let (_, path) = mir.rsplit_once("  stop\n").unwrap();
     let (mut reached, _) = path.split_once("  break ").unwrap();
     assert_eq!(reached.matches("call f0(").count(), 1, "{mir}");
@@ -99,6 +126,30 @@ fn main() {
     for event in ["hold #0 shared s0", "call f0(lend s1)", "exit #0", "s0 = stand"] {
         reached = reached.split_once(event).unwrap_or_else(|| panic!("missing {event}: {mir}")).1;
     }
+}
+
+#[test]
+fn an_explicit_box_receiver_is_selected_once_before_a_stopping_index() {
+    let src = r#"fn pick(mut i: usize) -> usize { i += 1; 0 }
+fn main() {
+    var b = [Box.new([1, 2])]
+    var i = 0usize
+    const n = loop {
+        const x = b[pick(mut i)].get()[break { defer { i += 2 }; 5usize }]
+        break 6usize;
+    }
+    println("{n}")
+}
+"#;
+    accepted("ij_get_once", src);
+    let (status, mir) = decide("oc-mir", "ij_get_once", src);
+    assert_eq!(status, Some(0), "{mir}");
+    assert_eq!(mir.matches("call f0(").count(), 1, "{mir}");
+    let implicit = src.replace(".get()", "");
+    assert_eq!(decide("oc-mir", "ij_auto_once", &implicit), (status, mir));
+    let write = src.replace("defer { i += 2 }", "b[0] = Box.new([3, 4])");
+    rejects("ij_get_write", &write, ":6:55\tE0603");
+    rejects("ij_auto_write", &write.replace(".get()", ""), ":6:49\tE0603");
 }
 
 const BREAK: &str = include_str!("../../../tests/run/ref/defer_order_on_direct_index_break.and");

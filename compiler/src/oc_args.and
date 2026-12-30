@@ -585,25 +585,28 @@ fn shared_parameter(g: Globals, b: Body, cx: Cx, arg: CallArg, ty: Ty) -> usize?
 /// ref_input validates the place, evaluates its indices and keeps the
 /// enclosing leaf and any wider parent alias borrowed through the call.
 fn box_input(g: Globals, src: Sources, b: Body, arg: CallArg, formal: SigParam) -> (Id[Expr], u32)? {
-    const e = match arg {
-        .Borrow(e) => e,
-        _ => return None,
+    if arg is .Borrow(e) && formal.mode is .Borrow && b.exprs.get(e).ty == formal.ty {
+        const address = box_address(g, b, e)?
+        if !g.ir_is_copy(src, formal.ty) {
+            return Some(address)
+        }
     }
+    None
+}
+
+/// Recover the shared address without evaluating the receiver. Its place
+/// still contains the indices to run when the caller takes the loan.
+pub fn box_address(g: Globals, b: Body, e: Id[Expr]) -> (Id[Expr], u32)? {
     ref x = b.exprs.get(e)
     const base = match x.kind {
         .Deref(y) => y,
         _ => return None,
     }
     ref addr = b.exprs.get(base)
-    if addr.kind is .AddrOf(p, false) {
-        if p.path.is_empty() || !(p.path[p.path.len() - 1] is .Deref) || !inside_owner(b, p) {
-            return None
-        }
-        if addr.ty is .Ref(r) {
-            const (inner, mutable) = g.tables.refs[r as usize]
-            if !mutable && formal.mode is .Borrow && inner == x.ty && inner == formal.ty && !g.ir_is_copy(src, inner) {
-                return Some((base, r))
-            }
+    if addr.kind is .AddrOf(p, false) && addr.ty is .Ref(r) {
+        const (inner, mutable) = g.tables.refs[r as usize]
+        if !mutable && inner == x.ty && !p.path.is_empty() && p.path[p.path.len() - 1] is .Deref && inside_owner(b, p) {
+            return Some((base, r))
         }
     }
     None

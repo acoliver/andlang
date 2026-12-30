@@ -9,7 +9,7 @@ import self.core_place.{place_in}
 import self.finish_body.{children}
 import self.globals.{Globals, Sources}
 import self.ir.{Block, CallArg, Expr, ExprKind, Place, Stmt, copy_place}
-import self.oc_args.{Pend, evaluated, fixed_receiver, flush, inert, operand}
+import self.oc_args.{Pend, box_address, evaluated, fixed_receiver, flush, inert, operand}
 import self.oc_build.{Cx, deliver, release_to}
 import self.oc_index.{before_jump, first_opaque, literal_indices}
 import self.oc_leaf.{returned_array}
@@ -234,6 +234,20 @@ fn computed_index(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Id[Expr],
         const _ = evaluated(g, src, b, mut cx, base)?
     } else if is_slice(b, base) {
         const _ = slice_source(g, src, b, mut cx, base)?
+    } else if x.ty is .Array(_) && box_address(g, b, base) is Some((addr, _)) {
+        // The address ends in the box dereference. Run its indices once
+        // and hold its selection just as for an implicit dereference.
+        ref address = b.exprs.get(addr)
+        if address.kind is .AddrOf(p, false) {
+            for step in p.path {
+                if step is .Index(j, _) && stops(b, j) {
+                    return Err("oc: a stopping index in a box receiver (not yet)".to_string())
+                }
+            }
+            before_jump(g, src, b, mut cx, p, p.path.len())?
+        } else {
+            return Err("oc: expected a shared box address".to_string())
+        }
     } else if !(x.ty is .Array(_)) || returned_array(g, src, b, mut cx, base)? is None {
         return Err("oc: a stopping index on this computed base (not yet)".to_string())
     }
