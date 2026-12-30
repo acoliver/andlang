@@ -172,7 +172,16 @@ fn the_census_names_the_symbols_each_function_reaches() {
     is(&pair, "even", ["valid", "foreign", "c_one,c_two"]);
     is(&pair, "odd", ["valid", "foreign", "c_one,c_two"]);
     let instance = text(&run(&["oc-census"], "instance", "extern \"C\" { @safe fn c_one(x: i64) -> i64 }\nfn through[T](take x: T, n: i64) -> (T, i64) { (x, c_one(n)) }\nfn main() {\n    const (a, b) = through(true, 1)\n    println(\"{a} {b}\")\n}\n"));
-    is(&instance, "through", ["valid", "open", "c_one"]);
+    // Both the called instance and its definition check reach c_one.
+    is(&instance, "through", ["valid", "foreign", "c_one"]);
+    is(&instance, "main", ["valid", "foreign", "c_one"]);
+    let conditional = instance.lines().filter(|line| {
+        line.starts_with("CENSUS\tvalid\t")
+            && line.contains("\tforeign\t")
+            && line.ends_with(":through\tinstance")
+    });
+    assert_eq!(conditional.count(), 2, "{instance}");
+    assert!(instance.contains("valid under foreign premises 3"), "{instance}");
     let rejected = text(&run(&["oc-census"], "rejected", "extern \"C\" { @safe fn c_one(x: i64) -> i64 }\nfn eat(take s: String) -> i64 { s.len() as! i64 }\nfn bad() -> i64 {\n    const s = \"a\".to_string()\n    const n = c_one(eat(take s))\n    n + (s.len() as! i64)\n}\nfn main() { println(\"{bad()}\") }\n"));
     assert_eq!((row(&rejected, "bad").0.as_str(), row(&rejected, "bad").2.as_str()), ("rejected", "c_one"));
     is(&rejected, "main", ["valid", "open", "c_one"]);

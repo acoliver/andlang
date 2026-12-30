@@ -458,9 +458,16 @@ pub fn og_command(o: Options) -> i32 {
         Ok(m) => m,
         Err(status) => return status,
     }
+    const pilot = o.command == "oc" || o.command == "oc-mir" || o.command == "oc-census"
     // Only the MIR lowering tracks what is inside a box (og_box).
-    g.open_boxes = o.command == "oc" || o.command == "oc-mir" || o.command == "oc-census"
-    // `oc-census` reports what the MIR pilot makes of each function.
+    g.open_boxes = pilot
+    // The census needs the same definition checks as the whole pilot
+    // before it numbers frames and follows callers to their instances.
+    if pilot {
+        if add_string_instances(mut g, src, mut bodies) is Err(why) {
+            return not_ported(why.as_str())
+        }
+    }
     if o.command == "oc-census" {
         return match oc_census(g, src, bodies, o.function, o.blockers, o.shard) {
             Ok(_) => 0,
@@ -469,17 +476,10 @@ pub fn og_command(o: Options) -> i32 {
     }
     // `og-census` lowers every function it can, standing in for the rest.
     const census = o.command == "og-census"
-    // `oc` lowers through the ownership MIR instead (oc_emit, in shadow);
-    // `oc-mir` prints that MIR.
-    if o.command == "oc" || o.command == "oc-mir" {
-        if add_string_instances(mut g, src, mut bodies) is Err(why) {
-            return not_ported(why.as_str())
-        }
-    }
     var mir = String.new()
     var premises = List[String].new()
     var sites = no_sites()
-    var lowered = if o.command == "oc" || o.command == "oc-mir" { oc_program(g, src, bodies, main, mut mir, mut premises, mut sites) } else { lower_program(g, src, bodies, main, census) }
+    var lowered = if pilot { oc_program(g, src, bodies, main, mut mir, mut premises, mut sites) } else { lower_program(g, src, bodies, main, census) }
     if o.command == "oc-mir" {
         print(mir.as_str())
         match take lowered {

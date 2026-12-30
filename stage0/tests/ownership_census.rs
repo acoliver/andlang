@@ -15,11 +15,15 @@ fn census(name: &str, source: &str) -> Output {
 }
 
 /// `nested` lends `a` and then lends it `mut` in a later argument.
-/// Its rejection is required. Count all the functions, but derive the
-/// totals from the rows so that building more legal functions is fine.
+#[test]
+fn nested_loan_is_not_admitted() {
+    pin("nested", SOURCE, IllegalUnbuilt);
+}
+
+/// Count all the functions, but derive the totals from the rows so that
+/// building more legal functions is fine.
 #[test]
 fn each_fate_is_reported() {
-    pin("nested", SOURCE, IllegalUnbuilt);
     let out = census("fates", SOURCE);
     assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
@@ -35,14 +39,11 @@ fn each_fate_is_reported() {
     for name in ["rename", "name_len", "clean"] {
         assert_eq!(row(name, "normal")[1..4], ["valid", row(name, "normal")[2], ""], "{name}: {text}");
     }
-    let instance = row("first", "instance");
-    assert_eq!(instance[1], "valid", "{text}");
-    assert!(matches!(instance[3], "" | "open"), "{text}");
-    match row("first", "template")[1] {
-        "generic" => eprintln!("pending #233 first: required fate=valid; actual fate=generic"),
-        "valid" => (),
-        _ => panic!("first: {text}"),
-    }
+    let first_instances: Vec<_> =
+        rows.iter().filter(|r| r[4].ends_with(":first") && r[5] == "instance").collect();
+    assert_eq!(first_instances.len(), 2, "{text}");
+    assert!(first_instances.iter().all(|r| r[1] == "valid" && r[3].is_empty()), "{text}");
+    assert_eq!(row("first", "template")[1], "generic", "{text}");
     let nested = row("nested", "normal");
     assert!(nested[1] == "rejected" && nested[3].starts_with('+'), "{text}");
     for (name, reason) in [("ranged", "this kind of pattern"), ("opt", "scoped"), ("uses_opt", "scoped")] {
@@ -60,7 +61,7 @@ fn each_fate_is_reported() {
     assert!(calls[1] == "valid" && calls[3] == detail, "{text}");
     let main = row("main", "normal");
     assert!(main[1] == "valid" && main[3] == "open", "{text}");
-    assert_eq!(rows.len(), 11, "{text}");
+    assert_eq!(rows.len(), 12, "{text}");
     let count = |what: &str| rows.iter().filter(|r| r[1] == what).count();
     let closed = rows.iter().filter(|r| r[1] == "valid" && r[3].is_empty()).count();
     assert_eq!(text.lines().last().unwrap(), format!(
@@ -186,9 +187,7 @@ fn blockers_name_what_a_function_waits_on() {
     }
     let mut expected = vec!["nested"];
     expected.extend(["ranged", "opt", "uses_opt"].into_iter().filter(|n| refused(n)));
-    if unresolved("first") {
-        expected.push("first");
-    }
+    assert!(!unresolved("first"), "{text}");
     let names = |name: &str| -> Vec<&str> {
         let mut v: Vec<_> = of(name).split(',').map(|k| k.rsplit(':').next().unwrap()).collect();
         v.sort_unstable();
@@ -255,6 +254,60 @@ fn shards_merge_to_the_serial_census() {
             .expect("python3 is needed to merge census shards");
         assert!(out.status.success(), "{n} shards: {}", String::from_utf8_lossy(&out.stderr));
         assert_eq!(std::fs::read_to_string(&merged).unwrap(), serial, "{n} shards");
+    }
+}
+
+/// Keep the template separate from both the called instance and the
+/// instance at String that checks the definition. They share a name.
+#[test]
+fn generic_callers_close_over_definition_checks() {
+    let wrap = "fn make[T]() -> T { loop {} }\nfn wrap[T](x: T) -> T { make() }\nfn main() { if false { wrap(()) } }\n";
+    let compare = include_str!("../../tests/run/option/compare.and");
+    for (tag, source, names) in
+        [("wrap_make", wrap, ["wrap", "make"]), ("option_compare", compare, ["same", "smallest"])]
+    {
+        let out = census(tag, source);
+        assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+        let text = String::from_utf8_lossy(&out.stdout);
+        let rows: Vec<_> = text.lines().filter(|l| l.starts_with("CENSUS\t")).collect();
+        assert_eq!(rows.len(), 7, "{text}");
+        let count = |name: &str, kind: &str, status: &str| {
+            rows.iter()
+                .filter(|l| {
+                    l.starts_with(&format!("CENSUS\t{status}\t"))
+                        && l.split('\t').nth(3) == Some("")
+                        && l.ends_with(&format!(":{name}\t{kind}"))
+                })
+                .count()
+        };
+        assert_eq!(count("main", "normal", "valid"), 1, "{text}");
+        for name in names {
+            assert_eq!(count(name, "template", "generic"), 1, "{text}");
+            assert_eq!(count(name, "instance", "valid"), 2, "{text}");
+        }
+    }
+}
+
+/// A copy instance can pass even when a second use of T is invalid.
+/// If the bound excludes String there is no definition check at all.
+#[test]
+fn a_rejected_or_missing_definition_check_keeps_the_caller_open() {
+    let invalid = "fn dup[T](take x: T) -> (T, T) { (x, x) }\nfn main() { const p = dup(1) }\n";
+    let unavailable = "trait Shape { fn area(self) -> i64 }\nstruct Q { n: i64 }\nimpl Shape for Q { fn area(self) -> i64 { self.n } }\nfn total[T: Shape](a: T) -> i64 { a.area() }\nfn main() { const n = total(Q { n: 2 }); println(\"{n}\") }\n";
+    for (name, source, rejected) in [("dup", invalid, 1), ("total", unavailable, 0)] {
+        let out = census(name, source);
+        assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+        let text = String::from_utf8_lossy(&out.stdout);
+        let instances: Vec<_> = text.lines().filter(|l| l.ends_with(&format!(":{name}\tinstance"))).collect();
+        assert_eq!(instances.len(), 1 + rejected, "{text}");
+        assert_eq!(
+            instances.iter().filter(|l| l.starts_with("CENSUS\trejected\t")).count(),
+            rejected,
+            "{text}"
+        );
+        let open = |l: &str| l.starts_with("CENSUS\tvalid\t") && l.contains("\topen\t");
+        assert!(instances.iter().any(|l| open(l)), "{text}");
+        assert!(text.lines().any(|l| open(l) && l.ends_with(":main\tnormal")), "{text}");
     }
 }
 
