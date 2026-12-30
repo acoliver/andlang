@@ -9,7 +9,7 @@ import self.core_place.{place_in}
 import self.finish_body.{children}
 import self.globals.{Globals, Sources}
 import self.ir.{Block, CallArg, Expr, ExprKind, Place, Stmt, copy_place}
-import self.oc_args.{Pend, fixed_receiver, flush, inert, operand}
+import self.oc_args.{Pend, evaluated, fixed_receiver, flush, inert, operand}
 import self.oc_build.{Cx, deliver, release_to}
 import self.oc_index.{before_jump, literal_indices}
 import self.oc_leaf.{returned_array}
@@ -226,9 +226,13 @@ pub fn cut_short(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> 
 /// Unlike an unused call operand, its loan must survive the jump operand.
 fn computed_index(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Id[Expr], i: Id[Expr]) -> Result[bool, String] {
     const open = cx.open.len()
-    if is_slice(b, base) {
+    ref x = b.exprs.get(base)
+    if x.kind is .Array(_) {
+        // A fresh array owns its temporary. Evaluate its elements once.
+        const _ = evaluated(g, src, b, mut cx, base)?
+    } else if is_slice(b, base) {
         const _ = slice_source(g, src, b, mut cx, base)?
-    } else if !(b.exprs.get(base).ty is .Array(_)) || returned_array(g, src, b, mut cx, base)? is None {
+    } else if !(x.ty is .Array(_)) || returned_array(g, src, b, mut cx, base)? is None {
         return Err("oc: a stopping index on this computed base (not yet)".to_string())
     }
     deliver(g, src, b, mut cx, i, Dest.Discard)?
