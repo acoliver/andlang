@@ -84,12 +84,17 @@ fn leaf_test(base: Access, how: Source, p: Pat, yes: usize, no: usize, mut cx: C
     if tested(how) is Some(n) {
         add(mut cx, Op.Use(n))?
     }
-    const t = temp(mut cx, Tree.Int(()))
-    // What a scoped value's `ref` part views is read through the grant.
-    const rv = if how is .Granted(h) { through_grant(mut cx, h, Tree.Int(())) } else { Rv.Use(Value.Copy(clone_access(base))) }
-    add(mut cx, Op.Assign(Dest.Init(owner(t)), rv))?
-    synth(mut cx, Op.Branch(owner(t), yes, no))
-    Ok(())
+    // A scoped grant can lend a composite. Read its element through the grant.
+    if how is .Granted(h) {
+        const t = temp(mut cx, Tree.Int(()))
+        const rv = through_grant(mut cx, h, Tree.Int(()))
+        add(mut cx, Op.Assign(Dest.Init(owner(t)), rv))?
+        synth(mut cx, Op.Branch(owner(t), yes, no))
+        return Ok(())
+    }
+    // Branch already reads the leaf with CopyInt. Storing it first costs
+    // a row per live selector and leaves a slot initialized on just one path.
+    add(mut cx, Op.Branch(clone_access(base), yes, no))
 }
 
 /// The branch to `yes` where pattern `p` of `base` matches, else to `no`.
