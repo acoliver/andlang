@@ -68,19 +68,20 @@ pub fn oc_moves_command(o: Options) -> i32 {
         }
         const moves = graph_moves(c.lowered.program.code[..], ev.functions[k][..], c.sites[..], c.g.body.locals.len())
         tried += marks.len() + moves.len()
-        noticed += removals(marks[..], moves[..], true) + removals(moves[..], marks[..], false)
-        for m in marks {
-            if matched(m, moves[..], true) {
-                same += 1
-            } else {
+        const pairs = pairing(marks[..], moves[..], None, None)
+        const count = pair_count(pairs[..])
+        same += count
+        noticed += removal_count(marks[..], moves[..], count)
+        for j in 0..marks.len() {
+            if !paired_flow(pairs[..], j) {
                 flow_only += 1
-                difference(c.g, c.src, "flow-only", c.names[k].as_str(), m)
+                difference(c.g, c.src, "flow-only", c.names[k].as_str(), marks[j])
             }
         }
-        for m in moves {
-            if !matched(m, marks[..], false) {
+        for j in 0..moves.len() {
+            if pairs[j] is None {
                 graph_only += 1
-                difference(c.g, c.src, "graph-only", c.names[k].as_str(), m)
+                difference(c.g, c.src, "graph-only", c.names[k].as_str(), moves[j])
             }
         }
     }
@@ -206,31 +207,61 @@ fn add(take m: Moved, mut out: List[Moved]) {
     out.push(take m)
 }
 
-/// Whether `others` has the move `m`. A graph node's source is the
-/// expression that performs the move, such as the call an argument is
-/// moved into, so it contains the marked place. `flow`: `m` is a mark.
-fn matched(m: Moved, others: [Moved], flow: bool) -> bool {
-    for o in others {
-        if same_place(o, m) && (if flow { inside(m.site, o.site) } else { inside(o.site, m.site) }) {
-            return true
+/// A graph witness has at most one flow mark. Reassigning a witness along
+/// an augmenting path makes the number of pairs independent of visit order.
+fn pairing(marks: [Moved], moves: [Moved], skip_mark: usize?, skip_move: usize?) -> List[usize?] {
+    var owner = List[usize?].new()
+    for _ in moves { owner.push(None) }
+    for i in 0..marks.len() {
+        if skip_mark == Some(i) { continue }
+        var seen = List[bool].new()
+        for _ in moves { seen.push(false) }
+        const _ = augment(i, marks, moves, skip_move, mut owner, mut seen)
+    }
+    owner
+}
+
+fn augment(i: usize, marks: [Moved], moves: [Moved], skip_move: usize?, mut owner: List[usize?], mut seen: List[bool]) -> bool {
+    for j in 0..moves.len() {
+        if skip_move == Some(j) || seen[j] || !compatible(marks[i], moves[j]) { continue }
+        seen[j] = true
+        const previous = owner[j]
+        if previous is Some(k) && !augment(k, marks, moves, skip_move, mut owner, mut seen) {
+            continue
         }
+        owner[j] = Some(i)
+        return true
     }
     false
 }
 
-/// How many of `side`, each removed alone, leave one of `others` without
-/// a match. `marks`: `side` is the marks.
-fn removals(side: [Moved], others: [Moved], marks: bool) -> usize {
-    var n: usize = 0
-    for j in 0..side.len() {
-        for o in others {
-            if !matched(o, side[..j], !marks) && !matched(o, side[j + 1..], !marks) {
-                n += 1
-                break
-            }
-        }
+/// The graph site can be the whole call that consumes the marked place.
+fn compatible(mark: Moved, movement: Moved) -> bool {
+    same_place(mark, movement) && inside(mark.site, movement.site)
+}
+
+fn pair_count(owner: [usize?]) -> usize {
+    var count: usize = 0
+    for mark in owner { if mark is Some(_) { count += 1 } }
+    count
+}
+
+fn paired_flow(owner: [usize?], mark: usize) -> bool {
+    for i in owner { if i == Some(mark) { return true } }
+    false
+}
+
+/// A pre-existing mismatch cannot count as noticing a removal. Recompute
+/// the maximum without each witness and compare to the original count.
+fn removal_count(marks: [Moved], moves: [Moved], baseline: usize) -> usize {
+    var noticed: usize = 0
+    for i in 0..marks.len() {
+        if pair_count(pairing(marks, moves, Some(i), None)[..]) < baseline { noticed += 1 }
     }
-    n
+    for j in 0..moves.len() {
+        if pair_count(pairing(marks, moves, None, Some(j))[..]) < baseline { noticed += 1 }
+    }
+    noticed
 }
 
 fn inside(a: Site?, b: Site?) -> bool {
