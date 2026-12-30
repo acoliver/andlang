@@ -83,10 +83,24 @@ Neither correspondence adds a historical claim.
 checks that `Tree` over the three wrappers gives `Value`, `Ty` and `Fact`.
 The domain of a tree's `F` is still `Type`; see [universe levels](BackfillCore1.md#universe-levels).
 
-`Memory` now allows independent payload levels for the two sides of a
-relation. `Finite` and `Bounded` likewise take independent input and output
-levels. Lean lists still require `Type u`, so Rocq instances using a
-proposition as the element type are outside this comparison.
+`Memory` allows independent payload levels for the two sides of a relation.
+For finite checks and bounded search, [the lifted contracts](Pilot/BackfillBoundedSort.lean)
+use lists of `PLift X` and `PLift Y` for independent `X : Sort u` and
+`Y : Sort v`. The requirement, admission, law and observation take the
+original elements. The existing checker still runs on the supplied lists.
+
+`adequateIff` restates [finite coverage](../theories/Adequacy.v#L22-L29).
+`searchSome` recovers the input and both permitted outputs of a disagreement.
+`searchNone` and `acceptIff` distinguish [determination from acceptance](../theories/Determination.v#L26-L42).
+A single proof input with two permitted Boolean results passes the permissive
+check and fails the strict check when the observation distinguishes them.
+A single proof output passes the strict check. An empty output list fails
+because there is no permitted result.
+
+Rocq 9.3.1 retains a `law` argument between `admitted` and `rules` in
+`@Bounded.search_sound`. Neither the search nor the witness mentions that
+argument. Lean's `searchSome` omits it. The four Lean correspondences do
+not add historical claims or cover the separate diagnostic functions.
 
 The D028 examples concern explicit models. In particular, the money law
 uses mathematical naturals, the driver theorem needs the release premise,
