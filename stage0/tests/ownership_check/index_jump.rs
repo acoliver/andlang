@@ -1,5 +1,39 @@
 use super::{check, decide, drops};
 
+#[test]
+fn stopping_indices_preserve_the_element_move_restriction() {
+    let source = r#"fn get(a: [String; 1]) -> ref [String; 1] { a }
+fn main() {
+    const s = String.from("owned")
+    const items = [take s]
+    const n = loop {
+        const x = BASE[break 1usize]
+        break 2usize;
+    }
+    println("{n}")
+}
+"#;
+    accepted("ij_stop_place", &source.replace("BASE", "items"));
+    for (name, base) in [("fresh", "[take s]"), ("view", "items[..]"), ("returned", "get(items)")] {
+        let mut text = source.replace("BASE", base);
+        if name == "fresh" {
+            text = text.replace("    const items = [take s]\n", "");
+        }
+        let label = format!("ij_stop_{name}");
+        let (status, verdict) = check(&label, &text);
+        assert_eq!(status, Some(3), "{label}: {verdict}");
+        assert!(verdict.starts_with("GATE3\trefused\toc: a stopping index may consume"), "{verdict}");
+        let (status, graph) = decide("oc", &label, &text);
+        assert_eq!(status, Some(3), "{label}: {graph}");
+        assert!(graph.is_empty(), "{label}: unexpected graph: {graph}");
+        let copy = text
+            .replace("String; 1", "i64; 1")
+            .replace("String.from(\"owned\")", "3")
+            .replace("take s]", "s]");
+        accepted(&format!("{label}_copy"), &copy);
+    }
+}
+
 const BREAK: &str = include_str!("../../../tests/run/ref/defer_order_on_direct_index_break.and");
 const CONTINUE: &str = include_str!("../../../tests/run/ref/defer_order_on_direct_index_continue.and");
 
