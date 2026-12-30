@@ -73,3 +73,84 @@ fn main() {
     let mir = evidence("oc-mir", "discard_index", indexed);
     assert_eq!(mir.matches("call f0(").count(), 1, "{mir}");
 }
+
+const CHOICE: &str = r#"struct Seal { id: i64 }
+impl Drop for Seal { fn drop(mut self) { println("{self.id}") } }
+fn mint(i: i64) -> Seal { Seal { id: i } }
+fn mark(i: i64) { println("{i}") }
+fn work(flag: bool) {
+    var a = mint(1)
+    var b = mint(2)
+    if flag {
+        defer { mark(7) }
+        mint(5)
+    } else { mint(6) };
+}
+fn main() { work(true) }
+"#;
+
+#[test]
+fn discarded_choice_retires_once_at_the_statement() {
+    let implicit = CHOICE.replace("};", "}");
+    for (name, src) in [("choice_explicit", CHOICE), ("choice_implicit", implicit.as_str())] {
+        accepted(name, src);
+        let drops = evidence("oc-drops", name, src);
+        assert!(drops.contains("TEMPS\t1 same\t0 graph-only\t0 core-only"), "{drops}");
+        assert!(drops.contains("LOCALS\t1 same\t0 graph-only\t0 core-only"), "{drops}");
+        assert!(drops.contains("DROPS\t2 same\t0 graph-only\t0 core-only\t0 skipped"), "{drops}");
+        let mir = evidence("oc-mir", name, src);
+        assert_eq!(mir.matches("call f0(").count(), 4, "{mir}");
+        assert!(!mir.contains("_ = call f0("), "{mir}");
+    }
+}
+
+fn nodes(graph: &str) -> Vec<&str> {
+    let (_, code) = graph.split_once("(fun pc => List.nth_error [").unwrap();
+    code.split_once("] pc)").unwrap().0.trim().lines().collect()
+}
+
+#[test]
+fn deferred_arm_keeps_its_value_until_the_join() {
+    let src = CHOICE.replace("if flag", "defer { mark(9) }\n    if flag").replace("};", "};\n    mark(8)");
+    let graph = evidence("oc", "discard_defer_order", &src);
+    let pc = nodes(&graph);
+    // The statement owns slot 5. The first arm owns 7 during its defer.
+    for (at, expected) in [
+        (23, "Open Exit.Block 24"),
+        (25, "Declare 5 26"),
+        (29, "Test 30 46"),
+        (31, "Declare 7 32"),
+        (35, "Core2.Call 0 "),
+        (35, "Store (Syntax.Owner (7, [])) 36"),
+        (41, "Core2.Call 1 "),
+        (44, "Move (7, []))) (CallGraph.Store (Syntax.Owner (5, [])) 45"),
+        (45, "FallTo 53"),
+        (50, "Core2.Call 0 "),
+        (50, "Store (Syntax.Owner (5, [])) 51"),
+        (52, "FallTo 53"),
+        (53, "FallTo 54"), // statement closes before mark(8) and then mark(9)
+        (56, "(8)%Z"),
+        (57, "Core2.Call 1 "),
+        (62, "(9)%Z"),
+        (63, "Core2.Call 1 "),
+    ] {
+        assert!(pc[at].contains(expected), "PC {at}: {}", pc[at]);
+    }
+}
+
+#[test]
+fn returning_arm_has_no_result_to_retire() {
+    let src = CHOICE.replace("mint(5)", "return").replace("};", "};\n    mark(8)");
+    let name = "discard_return";
+    accepted(name, &src);
+    let graph = evidence("oc", name, &src);
+    let pc = nodes(&graph);
+    assert!(pc[29].contains("Test 30 50"));
+    assert!(pc[46].contains("Core2.Call 1 "));
+    assert!(pc[49].contains("CallGraph.Give"));
+    assert!(!pc[30..50].iter().any(|n| n.contains("Store (Syntax.Owner (5, []))")));
+    assert!(pc[54].contains("Store (Syntax.Owner (5, [])) 55"));
+    let drops = evidence("oc-drops", name, &src);
+    assert!(drops.contains("TEMPS\t1 same\t0 graph-only\t0 core-only"), "{drops}");
+    assert!(drops.contains("DROPS\t4 same\t0 graph-only\t0 core-only\t0 skipped"), "{drops}");
+}

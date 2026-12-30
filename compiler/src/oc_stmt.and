@@ -26,6 +26,17 @@ pub fn call_site(b: Body, e: Id[Expr]) -> CallSite? {
     }
 }
 
+/// A discarded choice owns the selected value until the whole statement
+/// ends. Flow wraps the choice in Temp but keeps its original expression id.
+pub fn choice(b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .If(_, _, _) | .Match(_, _, _) => true,
+        .Temp(inner) => choice(b, inner),
+        _ => false,
+    }
+}
+
 /// Whether statement `e` opens regions for its parts itself. A view that
 /// ends before its arms is one of the block it is in (oc_view.release_dead).
 pub fn branches(b: Body, e: Id[Expr]) -> bool {
@@ -87,6 +98,18 @@ pub fn end_stmt(mut cx: Cx, end: (usize, usize), end_expr: u32) -> Result[(), St
 /// (oc_release.operand_done) and a region around it could not be left
 /// first.
 pub enum StmtEnd { Region((usize, usize)), Retired((usize, usize), usize) }
+
+/// Branches can release a block view before entering an arm. In that
+/// case leave the region open and retire the result at the join instead.
+pub fn begin_discard(g: Globals, b: Body, mut cx: Cx, e: Id[Expr]) -> StmtEnd? {
+    if branches(b, e) && block_view(cx) {
+        if choice(b, e) && g.needs_drop(b.exprs.get(e).ty) {
+            return Some(StmtEnd.Retired(operand_start(cx), cx.open.len()))
+        }
+        return None
+    }
+    Some(begin_last(b, mut cx, e))
+}
 
 /// Begins the statement being built, whose expression is `e`.
 pub fn begin_last(b: Body, mut cx: Cx, e: Id[Expr]) -> StmtEnd {

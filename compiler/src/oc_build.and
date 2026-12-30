@@ -37,7 +37,7 @@ import self.oc_state.{reset, seal}
 import self.oc_touch.{Slots, uses, use_before, use_after, use_branch}
 import self.oc_region.{Follows, declare, open_scope}
 import self.oc_site.{Sites, enter, leave, mark, site_of}
-import self.oc_stmt.{branches, block_view, begin_last, end_last, completed}
+import self.oc_stmt.{branches, block_view, begin_last, begin_discard, end_last, completed, choice}
 import self.oc_elem.{collapsed, leaf_copy, addr_place}
 import self.oc_cond.{path_blind, variant_value, fresh}
 import self.oc_still.{still_call}
@@ -375,14 +375,15 @@ fn expr_stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Resu
         leave(mut cx, was)
         return Ok(())
     }
-    match x.kind {
-        .Call(f, _) if g.sigs[f as usize].ret == x.ty && g.needs_drop(x.ty) => {
-            const t = temp_of(mut cx, shape(g, src, x.ty)?, x.ty)
-            cx.sites.made.push((cx.i, t, site_of(b, e)))
-            completed(g, src, b, mut cx, e, t)
-        },
-        _ => effect(g, src, b, mut cx, e),
+    // The statement owns a choice's result. Each completing arm delivers
+    // to this slot after its defers, just as for a used value.
+    const call_result = x.kind is .Call(f, _) && g.sigs[f as usize].ret == x.ty
+    if g.needs_drop(x.ty) && (call_result || choice(b, e)) {
+        const t = temp_of(mut cx, shape(g, src, x.ty)?, x.ty)
+        cx.sites.made.push((cx.i, t, site_of(b, e)))
+        return completed(g, src, b, mut cx, e, t)
     }
+    effect(g, src, b, mut cx, e)
 }
 
 /// Local `u`, declared with value `init` where it has one.
@@ -461,12 +462,11 @@ pub fn stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, st: Stmt) -> Result[(
         .Expr(e) => if split_tuple(g, src, b, mut cx, e)? { Ok(()) } else if destructures(b, e) {
             // Its bindings outlive it, and are declared where it is.
             destructure(g, src, b, mut cx, e)
-        } else if branches(b, e) && block_view(cx) {
-            effect(g, src, b, mut cx, e)
-        } else {
-            const end = begin_last(b, mut cx, e)
+        } else if begin_discard(g, b, mut cx, e) is Some(end) {
             expr_stmt(g, src, b, mut cx, e)?
             end_last(g, mut cx, end, e)
+        } else {
+            effect(g, src, b, mut cx, e)
         },
         .LetRef(u, p) => bind_ref(g, src, b, mut cx, u, p),
         .Defer(_) => Err("oc: a `defer` outside a block".to_string()),

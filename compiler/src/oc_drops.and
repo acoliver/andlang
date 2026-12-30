@@ -27,7 +27,7 @@ import self.oc_core_drops.{core_states}
 import self.oc_local_drops.{Before, Retired, core_retired, goes_first, homes_of, pairs}
 import self.oc_moves.{node_moves}
 import self.oc_site.{site_at, unrun_at}
-import self.oc_stmt.{call_site}
+import self.oc_stmt.{call_site, choice}
 import self.oc_temp_drops.{core_temps, graph_temps, no_temps, tail_end}
 import self.og_evidence.{evidence_each}
 import self.og_facts.{clear_facts, clone_fact, clone_facts, clone_ty, get}
@@ -355,7 +355,11 @@ fn statement_drops(b: Body) -> List[(Span, DropKind)?] {
             match st {
                 .Let(u, Some(e)) => { out[e.index()] = call_drop(b, e, b.locals[u as usize].decl, DropKind.Initializer) },
                 .Assign(_, e) | .CompoundAssign(_, _, e, _) => { out[e.index()] = call_drop(b, e, b.exprs.get(e).span, DropKind.Assignment) },
-                .Expr(e) => { out[e.index()] = call_drop(b, e, b.exprs.get(e).span, DropKind.Statement) },
+                .Expr(e) => {
+                    ref x = b.exprs.get(e)
+                    // Flow marks the whole discarded result, not each arm.
+                    out[e.index()] = if x.kind is .Temp(_) && choice(b, e) { Some((x.span, DropKind.Statement)) } else { call_drop(b, e, x.span, DropKind.Statement) }
+                },
                 _ => {},
             }
         }
