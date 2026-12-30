@@ -20,8 +20,8 @@ fn operands(op: str) -> str? {
         "far_copy_from_seg" => Some("wwmw"),
         "far_copy_to_seg" => Some("wwpw"),
         "get_ss" | "get_bp" | "get_sp" | "get_ds" | "get_es" |
-        "cli" | "sti" | "far_ret" | "pop_ax_far_ret" |
-        "restore_ds_from_cs" | "resume_int22" => Some(""),
+            "cli" | "sti" | "far_ret" | "pop_ax_far_ret" |
+            "restore_ds_from_cs" | "resume_int22" => Some(""),
         _ => None,
     }
 }
@@ -215,15 +215,15 @@ pub fn needs_host(b: Body) -> bool {
         ref e = b.exprs.get(id)
         match e.kind {
             .Print(_, _) | .Format(_) | .Panic(_) | .Closure(_, _, _, _, _) |
-            .ContractFail(_, _, _) | .CallValue(_, _) |
-            .Exit(_) | .Float(_) | .FloatCall(_, _) | .FloatLit(_) | .ContractsOn(_) => return true,
+                .ContractFail(_, _, _) | .CallValue(_, _) |
+                .Exit(_) | .Float(_) | .FloatCall(_, _) | .FloatLit(_) | .ContractsOn(_) => return true,
             .Int(n) => {
                 if e.ty == Ty.Int(IntTy.Usize) && !n.fits(IntTy.U16) { return true }
                 if e.ty == Ty.Int(IntTy.Isize) && !n.fits(IntTy.I16) { return true }
             },
             .Intrinsic(name, _) => {
                 if name.starts_with("MemAlloc") || name == "MemRealloc" || name == "MemFree" ||
-                   name.starts_with("Box") || name.starts_with("String") { return true }
+                    name.starts_with("Box") || name.starts_with("String") { return true }
             },
             _ => {},
         }

@@ -850,8 +850,8 @@ pub fn compile_c(o: Options) -> Result[CUnit, i32] {
             if f.interrupt {
                 ref sig = g.sigs[i]
                 if i == main as usize || f.export is Some(_) || sig.params.len() != 1 ||
-                   !(sig.params[0].mode is .Borrow) || !g.frame_type(src, sig.params[0].ty, 14, true) ||
-                   sig.ret != Ty.Int(IntTy.U16) {
+                    !(sig.params[0].mode is .Borrow) || !g.frame_type(src, sig.params[0].ty, 14, true) ||
+                    sig.ret != Ty.Int(IntTy.U16) {
                     return Err(driver_error(o.format, "E0901", "invalid interrupt entry signature", o.file.as_str()))
                 }
             }
