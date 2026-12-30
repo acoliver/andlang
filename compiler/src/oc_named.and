@@ -381,7 +381,7 @@ pub fn name_scoped(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, e: Id[
     const kept = cx.open.len()
     const ty = b.exprs.get(e).ty
     const (rv, origin, ns) = scoped_call(g, src, b, mut cx, e)?
-    lends_temporary(cx, ns[..], rv)?
+    lends_temporary(g, src, cx, ns[..], rv)?
     const from = match lent_origins(g, b, cx, e, ns[..], rv) {
         Ok(l) => Some(l),
         Err(_) => None,

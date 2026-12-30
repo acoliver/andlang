@@ -140,7 +140,7 @@ pub fn taken_copy(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) ->
 /// loan, and the shape of the place it lends.
 fn open_taken(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr]) -> Result[(usize, Tree[()]), String] {
     const (rv, origin, ns) = scoped_call(g, src, b, mut cx, s)?
-    lends_temporary(cx, ns[..], rv)?
+    lends_temporary(g, src, cx, ns[..], rv)?
     const slot = temp_of(mut cx, scoped_shape(g, src, b.exprs.get(s).ty)?, b.exprs.get(s).ty)
     const h = cx.holds
     cx.holds += 1

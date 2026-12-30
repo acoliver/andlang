@@ -75,7 +75,7 @@ pub fn oc_program(g: Globals, src: Sources, bodies: List[Body?], main: u32, mut 
         code.push(Node.Eval(Expression.Call(entry, List[Argument].new()), Sink.Give))
     }
     const queries = tag_queries(g, src, bodies, trusted[..])
-    var cx = context(take index, take trusted, foreign_fns(g, src), take queries)
+    var cx = context(take index, order[..], take trusted, foreign_fns(g, src), take queries)
     var functions = List[(Descriptor, usize)].new()
     var recv = List[(usize, Access, usize)].new()
     var calls = List[usize].new()
@@ -106,9 +106,9 @@ pub fn oc_program(g: Globals, src: Sources, bodies: List[Body?], main: u32, mut 
 /// The builder's state for a program whose graph functions are `index`
 /// and whose trusted library functions are `trusted` and foreign ones
 /// `foreign` (og_trust).
-pub fn context(take index: List[usize?], take trusted: List[bool], take foreign: List[bool], take tag_queries: List[u32?]) -> Cx {
+pub fn context(take index: List[usize?], order: [usize], take trusted: List[bool], take foreign: List[bool], take tag_queries: List[u32?]) -> Cx {
     Cx {
-        i: 0, index, trusted, foreign, premises: List.new(), raw: List.new(), param_temps: List.new(), fixed_locals: List.new(), stands: List.new(), ops: List.new(),
+        i: 0, index, order: order.to_list(), trusted, foreign, premises: List.new(), raw: List.new(), param_temps: List.new(), fixed_locals: List.new(), stands: List.new(), ops: List.new(),
         temps: List.new(), first_temp: 0, holds: 0, open: List.new(), levels: List.new(), labels: 0, loops: List.new(), scopes: List.new(), departed: List.new(), live: true, targets: List.new(), origins: List.new(), depths: List.new(), aliases: List.new(), views: List.new(), closures: List.new(), names: 0, bodies: 0, frozen: List.new(), guarded: List.new(), defers: List.new(), dynamic: List.new(), lit: None, base: 1, shadows: List.new(), unions: List.new(), narrowed: List.new(), arrays: List.new(), stills: List.new(), reached: List.new(), derefs: List.new(), leafy: List.new(), writers: List.new(), binds: List.new(), named: List.new(), released: List.new(), slots: no_slots(), at: List.new(), text_temps: List.new(), copies: List.new(), staging: false, staged: List.new(), tag_queries, hoisted: false, unended: List.new(), rebuilt: false, unrun: 0, sites: no_sites(),
     }
 }

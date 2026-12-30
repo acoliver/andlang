@@ -76,6 +76,8 @@ import self.oc_scoped.{is_temp, temp_slot}
 pub struct Cx {
     pub i: usize
     pub index: List[usize?]
+    /// Inverse of `index`: the signature of a graph callee is at `order[k]`.
+    pub order: List[usize]
     pub trusted: List[bool]
     pub tag_queries: List[u32?]
     /// The functions callable under foreign premises (og_trust.foreign_fns),

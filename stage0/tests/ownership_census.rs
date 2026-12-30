@@ -14,6 +14,99 @@ fn census(name: &str, source: &str) -> Output {
     pin::run("oc-census", name, source)
 }
 
+/// The nested receiver is the origin, not the copied argument. Both
+/// outcomes of the chained test release the grant before the next write.
+#[test]
+fn scoped_test_through_a_held_receiver() {
+    let source = r#"enum Node { Expr(i64), Other }
+struct Block { stmts: List[Node] }
+struct Store { blocks: Arena[Block] }
+impl Store {
+    fn change(mut self, n: i64) {}
+    fn test(mut self, id: Id[Block], flag: bool) {
+        if flag && self.blocks.get(id).stmts.last() is Some(.Expr(n)) {
+            self.change(n)
+        } else { self.change(0) }
+    }
+}
+fn main() {}
+"#;
+    let out = pin::run("oc-check", "held_receiver", source);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let live = source
+        .replace("flag && ", "")
+        .replace("Some(.Expr(n))", "Some(x)")
+        .replace("self.change(n)", "defer { if x is .Other { println(\"other\") } }; self.change(1)");
+    let out = pin::run("oc-check", "held_receiver_live", &live);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stdout).contains("\tE0601"), "{out:?}");
+}
+
+/// A computed String key has cleanup of its own. The inner defer still
+/// needs the result, while the outer write needs its loan to have ended.
+#[test]
+fn scoped_call_keeps_its_origin_through_cleanup() {
+    let source = r#"struct S { text: String }
+impl S { fn get(self, key: String) -> str { self.text.as_str() } }
+fn wrap(t: str) -> str? { Some(t) }
+fn both(a: str, b: str) -> str { if a.len() > 3 { a } else { b } }
+fn key(mut s: S) -> String { s.text = "other".to_string(); "a".to_string() }
+fn test(mut s: S, flag: bool) {
+    BODY
+}
+fn main() {}
+"#;
+    let test = r#"wrap(s.get("key".to_string())) is Some(t)"#;
+    for (name, body) in [
+        ("held_fall", r#"if TEST { defer { println(t) } }; s.text = "end".to_string()"#),
+        ("held_return", r#"defer { s.text = "end".to_string() }; if TEST { defer { println(t) }; return }"#),
+        (
+            "held_break",
+            r#"loop { if TEST { defer { println(t) }; break }; break }; s.text = "end".to_string()"#,
+        ),
+        (
+            "held_continue",
+            r#"while flag { if TEST { defer { println(t) }; continue }; break }; s.text = "end".to_string()"#,
+        ),
+        (
+            "held_arg_exit",
+            r#"defer { s.text = "end".to_string() }; if wrap(s.get(if flag { "arg".to_string() } else { return })) is Some(t) { println(t) }"#,
+        ),
+    ] {
+        let text = source.replace("BODY", &body.replace("TEST", test));
+        for command in ["check", "oc-check"] {
+            let out = pin::run(command, name, &text);
+            assert_eq!(out.status.code(), Some(0), "{name}: {out:?}");
+        }
+    }
+    for (name, body, code, reason) in [
+        ("held_arg_write", "if wrap(s.get(key(mut s))) is Some(t) { println(t) }", 1, "\tE0601"),
+        (
+            "held_deferred_write",
+            r#"if TEST { defer { println(t) }; s.text = "bad".to_string(); return }"#,
+            1,
+            "\tE0603",
+        ),
+        (
+            "held_moved_key",
+            r#"const a = "abc".to_string(); const b = take a; if wrap(s.get(a)) is Some(t) { println(t) }"#,
+            1,
+            "\tE0505",
+        ),
+        (
+            "held_second_origin",
+            r#"if wrap(both(s.text.as_str(), "tmp".to_string().as_str())) is Some(t) { println(t) }"#,
+            3,
+            "a scoped call that borrows a temporary",
+        ),
+    ] {
+        let text = source.replace("BODY", &body.replace("TEST", test));
+        let out = pin::run("oc-check", name, &text);
+        assert_eq!(out.status.code(), Some(code), "{name}: {out:?}");
+        assert!(String::from_utf8_lossy(&out.stdout).contains(reason), "{name}: {out:?}");
+    }
+}
+
 /// A view of a list element in a record ends on each path, including
 /// between copying the last argument and activating a `mut` receiver.
 #[test]
