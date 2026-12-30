@@ -11,7 +11,7 @@ import self.globals.{Globals, Sources}
 import self.ir.{Block, CallArg, Expr, ExprKind, Place, Stmt, copy_place}
 import self.oc_args.{Pend, evaluated, fixed_receiver, flush, inert, operand}
 import self.oc_build.{Cx, deliver, release_to}
-import self.oc_index.{before_jump, literal_indices}
+import self.oc_index.{before_jump, first_opaque, literal_indices}
 import self.oc_leaf.{returned_array}
 import self.oc_mir.{Dest, Op}
 import self.oc_slice.{is_slice, slice_source}
@@ -289,24 +289,25 @@ pub fn stops_stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, st: Stmt) -> Re
     Ok(true)
 }
 
-/// A binding opens a statement region. An index inside an expression is
-/// already in one, and cut_short handles its first index. For later indices
-/// both need the selected storage lent until the path unwinds.
+/// A binding opens a statement region. An expression is already in one.
+/// An earlier index or opaque dereference selected storage that must stay
+/// lent until the jump unwinds, even if this is the first index.
 fn stopped_index(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, binding: u32?) -> Result[bool, String] {
-    var first = true
+    var prior_index = false
     for k in 0..p.path.len() {
         const x = match p.path[k] {
             .Index(i, _) => i,
             _ => continue,
         }
         if !stops(b, x) {
-            first = false
+            prior_index = true
             continue
         }
-        if first && binding is None {
+        const selected = first_opaque(g, b, p) < k
+        if !selected && binding is None {
             return Ok(false)
         }
-        if !first && binding is Some(u) {
+        if prior_index && binding is Some(u) {
             ref jump = b.exprs.get(x)
             if !(b.locals[u as usize].kind is .Ref(false)) || !direct_owner(g, b, p) {
                 return Ok(false)
@@ -322,11 +323,11 @@ fn stopped_index(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, bindin
         }
         const end = if binding is Some(_) { Some(begin_stmt(mut cx)) } else { None }
         const open = cx.open.len()
-        if !first {
+        if selected {
             before_jump(g, src, b, mut cx, p, k)?
         }
         deliver(g, src, b, mut cx, x, Dest.Discard)?
-        if !first {
+        if selected {
             finish_cut(mut cx, open)?
         }
         if end is Some(region) {

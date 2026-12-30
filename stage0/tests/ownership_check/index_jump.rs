@@ -34,6 +34,73 @@ fn main() {
     }
 }
 
+#[test]
+fn a_box_dereference_selects_storage_before_the_first_index() {
+    let src = r#"fn main() {
+    var b = Box.new([1, 2])
+    const n = loop {
+        const x = b[break { b = Box.new([3, 4]); 5usize }]
+        break 6usize;
+    }
+    println("{n}")
+}
+"#;
+    let write = "b = Box.new([3, 4])";
+    let deferred = src.replace(write, &format!("defer {{ {write} }}"));
+    let plain = src.replace("Box.new([1, 2])", "[1, 2]").replace("Box.new([3, 4])", "[3, 4]");
+    accepted("ij_plain_first", &plain);
+    for (kind, source) in
+        [("read", src.to_string()), ("bind", src.replace("const x", "ref x")), ("inner", deferred)]
+    {
+        let column = source.lines().nth(3).unwrap().find("Box.new").unwrap() + 1;
+        rejects(&format!("ij_box_{kind}"), &source, &format!(":4:{column}\tE0603"));
+    }
+}
+
+#[test]
+fn a_box_jump_keeps_the_alias_parent_but_not_a_direct_sibling() {
+    let src = r#"struct Pair { a: Box[[i64; 2]], b: i64 }
+fn main() {
+    var p = Pair { a: Box.new([1, 2]), b: 2 }
+    ref r = p
+    const n = loop {
+        const x = r.a[break { p.b = 7; 5usize }]
+        break 6usize;
+    }
+    println("{n}")
+}
+"#;
+    rejects("ij_box_alias", src, ":6:37\tE0603");
+    rejects("ij_box_typed", &src.replace("ref r =", "const r: ref Pair ="), ":6:37\tE0603");
+    accepted("ij_box_field", &src.replace("r.a[", "p.a["));
+}
+
+#[test]
+fn a_box_selection_ends_between_operand_and_iteration_cleanup() {
+    let src = r#"fn tick(mut z: usize) -> usize { z += 1; z }
+fn main() {
+    var b = Box.new([1, 2])
+    var z = 0usize
+    const n = loop {
+        defer { b = Box.new([3, 4]) }
+        const x = b[break { defer { tick(mut z); }; 5usize }]
+        break 6usize;
+    }
+    println("{n}")
+}
+"#;
+    accepted("ij_box_cleanup", src);
+    let (status, mir) = decide("oc-mir", "ij_box_order", src);
+    assert_eq!(status, Some(0), "{mir}");
+    let (_, path) = mir.rsplit_once("  stop\n").unwrap();
+    let (mut reached, _) = path.split_once("  break ").unwrap();
+    assert_eq!(reached.matches("call f0(").count(), 1, "{mir}");
+    assert_eq!(reached.matches("exit #0").count(), 1, "{mir}");
+    for event in ["hold #0 shared s0", "call f0(lend s1)", "exit #0", "s0 = stand"] {
+        reached = reached.split_once(event).unwrap_or_else(|| panic!("missing {event}: {mir}")).1;
+    }
+}
+
 const BREAK: &str = include_str!("../../../tests/run/ref/defer_order_on_direct_index_break.and");
 const CONTINUE: &str = include_str!("../../../tests/run/ref/defer_order_on_direct_index_continue.and");
 

@@ -27,7 +27,13 @@ import self.oc_store.{read_whole}
 /// Whether reaching `p` goes through an element of a list or array or the
 /// contents of a box the graph keeps as one leaf (og_box; a dereference
 /// that starts a `ref` local's place is neither).
-pub fn is_indexed(g: Globals, b: Body, p: Place) -> bool { opaque_step(g, b, p, lead_steps(b, p)) < p.path.len() }
+pub fn is_indexed(g: Globals, b: Body, p: Place) -> bool { first_opaque(g, b, p) < p.path.len() }
+
+/// The step that selects storage. A leading reference already names its
+/// referent, but dereferencing an opaque box selects the box's leaf.
+pub fn first_opaque(g: Globals, b: Body, p: Place) -> usize {
+    opaque_step(g, b, p, lead_steps(b, p))
+}
 
 /// Whether reaching `p` goes through an element or any box, open or not.
 pub fn inside_owner(b: Body, p: Place) -> bool {
@@ -48,7 +54,7 @@ fn lead_steps(b: Body, p: Place) -> usize {
 /// The prefix of indexed place `p` before its first element step (without
 /// evaluating any index expression).
 pub fn indexed_prefix(g: Globals, b: Body, p: Place) -> Place {
-    copy_prefix(p, opaque_step(g, b, p, lead_steps(b, p)))
+    copy_prefix(p, first_opaque(g, b, p))
 }
 
 /// Type of one projection inside an opaque leaf. Access and storage
