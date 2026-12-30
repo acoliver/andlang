@@ -33,7 +33,7 @@ import self.oc_args.{viewed, Pend, hold, scoped_param}
 import self.oc_static.{static_read}
 import self.oc_lent.{param_part, ended_view}
 import self.oc_named.{bound_result, named_grant, named_local}
-import self.oc_index.{is_indexed, indexed, literal_indices}
+import self.oc_index.{is_indexed, indexed, literal_indices, selection}
 import self.og_live.{stmt_uses, expr_uses}
 import self.oc_defer.{deferred}
 import self.oc_flow.{is_control, control}
@@ -569,7 +569,12 @@ fn slice_name(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, base: Id[
     outlives(cx, u, o)?
     if o is .Place(a) {
         const before = cx.open.len()
-        hold(mut cx, Mode.Shared, clone_access(a), false)?
+        const selected = if b.exprs.get(base).ty is .Array(_) {
+            selection(cx, p, clone_access(a))
+        } else {
+            clone_access(a)
+        }
+        hold(mut cx, Mode.Shared, take selected, false)?
         slice_bounds(g, src, b, mut cx, base, lo, hi)?
         release_to(mut cx, before)?
         add(mut cx, Op.Watch(u, clone_access(a)))?

@@ -23,8 +23,8 @@ import self.og_types.{shape, scoped_kind}
 import self.og_facts.{clone_access}
 import self.oc_scoped.{part_access}
 import self.oc_mir.{Op, Arg, Dest, Rv, Value, held}
-import self.oc_build.{Cx, add, deliver, owner, temp, view_part}
-import self.oc_args.{Pend, evaluated, hold_operand, hold_parent, static_text, through_call, viewed}
+import self.oc_build.{Cx, add, deliver, owner, release_to, temp, view_part}
+import self.oc_args.{Pend, evaluated, hold, hold_operand, hold_parent, static_text, through_call, viewed}
 import self.oc_view.{Origin, names, touch, lend}
 import self.oc_index.{is_indexed, literal_indices, indexed, index}
 import self.oc_match.{shared_access}
@@ -118,8 +118,25 @@ pub fn slice_lent(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mu
         },
         other => other,
     }
+    // based keeps a binding alias through the consumer. A typed reference
+    // only needs its parent while forming the first array address. An
+    // exit from a bound skips the final Use, so give it a loan to unwind.
+    const before = cx.open.len()
+    if bound_parent(b, cx, base) is Some(parent) {
+        const _ = hold(mut cx, Mode.Shared, take parent, false)?
+    }
     slice_bounds(g, src, b, mut cx, base, lo, hi)?
+    release_to(mut cx, before)?
     Ok(take held)
+}
+
+fn bound_parent(b: Body, cx: Cx, base: Id[Expr]) -> Access? {
+    if b.exprs.get(base).ty is .Array(_) && place_in(b, base) is Some(p) && p.root is .Local(u) {
+        if cx.stills[u as usize] && cx.aliases[u as usize] is Some(alias) {
+            return Some(clone_access(alias.0))
+        }
+    }
+    None
 }
 
 /// A scalar read `xs[lo..hi][i]`. Keep the slice's loan through the

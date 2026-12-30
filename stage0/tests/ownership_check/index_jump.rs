@@ -22,6 +22,69 @@ fn a_later_index_can_leave_the_iteration() {
     accepted("ij_continue", CONTINUE);
 }
 
+#[test]
+fn a_parent_grant_lives_through_conditional_index_and_bound_exits() {
+    let edge = r#"struct Grid { a: [[usize; 1]; 1], b: usize }
+fn flag() -> bool { true }
+fn main() {
+    var t = Grid { a: [[1]], b: 2 }
+    ref r = t
+    const y = loop {
+        const x = r.a[0][if flag() { break { t.b = 8; 4usize } } else { 0usize }]
+        break x;
+    }
+    t.b = 5
+    println("{y}")
+}
+"#;
+    rejects("ij_parent_conditional", edge, ":7:52\tE0603");
+    let direct =
+        edge.replace("if flag() { break { t.b = 8; 4usize } } else { 0usize }", "break { t.b = 8; 4usize }");
+    rejects("ij_parent_direct", &direct, ":7:40\tE0603");
+    accepted("ij_parent_no_write", &edge.replace("t.b = 8; ", ""));
+    accepted("ij_parent_disjoint_field", &edge.replace("r.a[", "t.a["));
+
+    let deferred = edge.replace(
+        "if flag() { break { t.b = 8; 4usize } } else { 0usize }",
+        "if flag() { break { defer { t.b = 8 }; 4usize } } else { 0usize }",
+    );
+    rejects("ij_parent_inner_defer", &deferred, ":7:60\tE0603");
+}
+
+#[test]
+fn first_array_bounds_keep_the_parent_until_the_exit_operand_finishes() {
+    let bound = r#"struct D { a: [i64; 2], b: usize }
+fn main() {
+    var t = D { a: [3, 4], b: 0 }
+    ref r = t
+    const y = loop {
+        const xs = r.a[..if t.b == 0 { break { t.b = 8; 4i64 } } else { 1usize }]
+        break xs[0];
+    }
+    println("{y}")
+}
+"#;
+    rejects("ij_parent_bound", bound, ":6:54\tE0603");
+    accepted("ij_parent_bound_no_write", &bound.replace("t.b = 8; ", ""));
+    let temporary = bound
+        .replace("4i64", "4usize")
+        .replace("else { 1usize }]", "else { 1usize }].len()")
+        .replace("break xs[0];", "break xs;");
+    rejects("ij_parent_temporary_bound", &temporary, ":6:54\tE0603");
+    accepted("ij_parent_temporary_bound_no_write", &temporary.replace("t.b = 8; ", ""));
+    let typed = bound.replace("ref r =", "const r: ref D =");
+    let length = temporary.replace("ref r =", "const r: ref D =");
+    let indexed = typed.replace("1usize }]", "1usize }][0]").replace("break xs[0];", "break xs;");
+    for (name, src) in [("named", typed), ("length", length), ("indexed", indexed)] {
+        rejects(&format!("ij_typed_{name}"), &src, ":6:54\tE0603");
+        accepted(&format!("ij_subview_{name}"), &src.replace("a[..if", "a[..][..if"));
+        accepted(&format!("ij_field_{name}"), &src.replace("r.a[", "t.a["));
+        let outer =
+            src.replace("t.b = 8; ", "").replace("const xs =", "defer { t.b = 8 }\n        const xs =");
+        accepted(&format!("ij_outer_{name}"), &outer);
+    }
+}
+
 const ORDER: &str = r#"fn first() -> usize { 1 }
 fn operand() -> usize { 7 }
 fn cleanup() { println("cleanup") }

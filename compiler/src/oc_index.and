@@ -107,7 +107,7 @@ pub fn before_jump(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, stop
     remaining(g, src, b, mut cx, p, pre.path.len() + 1, stop)
 }
 
-fn selection(cx: Cx, p: Place, take a: Access) -> Access {
+pub fn selection(cx: Cx, p: Place, take a: Access) -> Access {
     if p.root is .Local(u) && cx.aliases[u as usize] is Some(base) {
         return clone_access(base.0)
     }
@@ -134,10 +134,10 @@ fn inner_indices(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, k: usi
         return Ok(())
     }
     const before = cx.open.len()
-    hold(mut cx, Mode.Shared, clone_access(a), false)?
+    const selected = selection(cx, p, clone_access(a))
+    hold(mut cx, Mode.Shared, take selected, false)?
     remaining(g, src, b, mut cx, p, k + 1, p.path.len())?
-    // The list hold covers only the projection. An alias used to reach
-    // it can borrow a larger place, still needed through the last index.
+    // Keep an alias's grant through the final index, not just the selected list.
     if p.root is .Local(u) && cx.aliases[u as usize] is Some(_) {
         add(mut cx, Op.Use(u as usize))?
     }
