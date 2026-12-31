@@ -193,6 +193,14 @@ impl Globals {
         }
     }
 
+    /// Why such a declaration is hidden from the current view, if it is.
+    pub fn denial(self, src: Sources, owner: usize, vis: Visibility) -> str? {
+        if !self.denied(src, owner, vis) {
+            return None
+        }
+        Some(if vis is .Pkg { "not public outside its package" } else { "private to its declaring module" })
+    }
+
     /// Why named field `i` of struct `sid` is not accessible here, if it
     /// is not (stage0's `field_denial` and `visibility_denial`).
     pub fn field_denial(self, src: Sources, sid: u32, i: usize) -> str? {
@@ -202,10 +210,7 @@ impl Globals {
             .Named(fs) => fs[i].vis,
             _ => return None,
         }
-        if !self.denied(src, self.file_view(d.file), vis) {
-            return None
-        }
-        Some(if vis is .Pkg { "not public outside its package" } else { "private to its declaring module" })
+        self.denial(src, self.file_view(d.file), vis)
     }
 
     /// E0306 unless named field `i` of `sid` is accessible here (stage0's

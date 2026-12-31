@@ -1,0 +1,6 @@
+fn not_value(x: i64) -> i64 {
+    ~x
+}
+fn main() {
+    std.process.exit((not_value(1152921504606846975) / 1152921504606846976) as! i32)
+}

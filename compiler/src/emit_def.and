@@ -11,7 +11,7 @@ import self.emit_types.{param_by_pointer}
 import self.emit_fn.{Val, Frame, new_fn_state}
 import self.emit_walk.{preorder}
 import self.ir_types.{field_prefix, fields_only}
-import self.loader.{label_package}
+import self.loader.{label_package, package_path}
 
 impl Globals {
     /// Free functions are `and_<pkg>_<module>_<name>`; methods (`Type.m`)
@@ -276,7 +276,6 @@ pub fn em_file_c(src: Sources, file: u32) -> String {
 /// How a generated panic site names a file: a dependency's files under
 /// `deps/N/NAME/`, others by their path (stage0's `runtime_path`).
 pub fn runtime_path(src: Sources, file: u32) -> String {
-    ref path = src.paths[file as usize]
     if (file as usize) < src.labels.len() {
         const n = label_package(src.labels[file as usize].as_str())
         if n > 0 {
@@ -284,8 +283,9 @@ pub fn runtime_path(src: Sources, file: u32) -> String {
             for c in src.pkg_names[n as usize].chars() {
                 if c.is_ascii_alphabetic() || c.is_ascii_digit() || c == '_' { name.push(c) } else { name.push('_') }
             }
-            return "deps/{n}/{name}/{path}"
+            const rel = package_path(src.labels[file as usize].as_str())
+            return "deps/{n}/{name}/{rel}"
         }
     }
-    path.clone()
+    src.paths[file as usize].clone()
 }

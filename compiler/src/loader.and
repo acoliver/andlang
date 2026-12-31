@@ -19,7 +19,7 @@ import self.token.{Diag}
 import self.cfg.{host}
 import self.derive.{generate, Derived}
 import self.globals.{Sources}
-import self.packages.{Package, packages}
+import self.packages.{Package, packages, canonical}
 import self.diag.{Format, rendered, no_extra, fix_extra}
 import self.testgen.{Test, Problem, collect, remove_main, harness, foreign_tests, library_main}
 
@@ -202,9 +202,6 @@ fn parse_std_marker(marker: str) -> Result[bool, String] {
 /// selected std directory, v0.1 when the marker is absent.
 pub fn sources_version(file: str, debug: bool, test: bool, command: str, c_library: bool, format: Format, mappings: [(String, String)], angle: bool, mut syntax_fixes: EntrySyntaxFixes) -> Result[Sources, String] {
     if file.ends_with(".and") {
-        if !mappings.is_empty() {
-            return Err("error[E0203]: `--package-dir` requires a package directory".to_string())
-        }
         const stem = if path.file_stem(file) is Some(s) { s.to_string() } else { "main".to_string() }
         var pkgs = List[Package].new()
         pkgs.push(Package { dir: ".".to_string(), name: stem.clone(), deps: List.new(), library: false, angle })
@@ -330,15 +327,14 @@ fn is_bundled(name: str) -> bool {
 pub enum ImportError {
     /// No dependency of the importing package has the alias (E0305).
     UnknownAlias,
-    /// A form whose diagnostic is not ported: the text of the refusal.
-    NotPorted(String),
+    /// Any other refusal: its code and message, reported at the path.
+    Refused(String, String),
 }
 
 /// The label of the module an import in package `from` names: `uN:name`
 /// for a module of the package itself or of the dependency its first
 /// segment names (`lib` if it names only the package), `std:name` for a
-/// standard module (stage0's `load_import`). E0200 and E0203 are not
-/// ported.
+/// standard module (stage0's `load_import`).
 pub fn import_label(d: ImportDecl, package: bool, from: u32, aliases: [List[(String, u32)]]) -> Result[String, ImportError] {
     var name = String.new()
     for k in 1..d.path.len() {
@@ -348,17 +344,20 @@ pub fn import_label(d: ImportDecl, package: bool, from: u32, aliases: [List[(Str
         name.push_str(d.path[k].name.as_str())
     }
     if d.same_package {
+        if name.is_empty() {
+            return Err(ImportError.Refused("E0203".to_string(), "expected a module name after `self` in an import".to_string()))
+        }
         if !package {
-            return Err(ImportError.NotPorted("not yet ported: E0200 for a module import in a standalone file".to_string()))
+            return Err(ImportError.Refused("E0200".to_string(), "cannot import module `{name}`: a standalone file has no other modules; put it in a package with `andlang.toml`"))
         }
         return Ok("u{from}:{name}")
     }
+    if name.is_empty() {
+        name = "lib".to_string()
+    }
     if d.path[0].name.as_str() != "std" {
         if !package || from as usize >= aliases.len() {
-            return Err(ImportError.NotPorted("not yet ported: E0200 and E0305 for a package import".to_string()))
-        }
-        if name.is_empty() {
-            name = "lib".to_string()
+            return Err(ImportError.Refused("E0200".to_string(), "external package imports require a dependency graph".to_string()))
         }
         for a in aliases[from as usize] {
             if a.0.as_str() == d.path[0].name.as_str() {
@@ -368,7 +367,7 @@ pub fn import_label(d: ImportDecl, package: bool, from: u32, aliases: [List[(Str
         return Err(ImportError.UnknownAlias)
     }
     if !is_bundled(name.as_str()) {
-        return Err(ImportError.NotPorted("not yet ported: E0200 for a standard module that is not bundled".to_string()))
+        return Err(ImportError.Refused("E0200".to_string(), "standard module `std.{name}` is not yet bundled"))
     }
     Ok("std:{name}")
 }
@@ -388,9 +387,9 @@ fn dependency_aliases(pkgs: [Package]) -> List[List[(String, u32)]] {
 
 /// The labels of the modules `imports` name, and the errors of those that
 /// name none, rendered as diagnostics of the importing file (`shown`,
-/// `text`): E0305 at an alias that is no dependency of the package
-/// (stage0's `load_imports`).
-fn imported(format: Format, imports: [ImportDecl], shown: str, text: str, package: bool, from: u32, aliases: [List[(String, u32)]]) -> Result[(List[String], String), String] {
+/// `text`): E0305 at an alias that is no dependency of the package, any
+/// other at the import's path (stage0's `load_imports`).
+fn imported(format: Format, imports: [ImportDecl], shown: str, text: str, package: bool, from: u32, aliases: [List[(String, u32)]]) -> (List[String], String) {
     var found = List[String].new()
     var errors = String.new()
     for d in imports {
@@ -401,10 +400,13 @@ fn imported(format: Format, imports: [ImportDecl], shown: str, text: str, packag
                 const message = "no direct dependency alias `{root.name}` in this package"
                 errors.push_str(rendered(format, shown, text, "E0305", root.span.start, root.span.end, message.as_str(), None, no_extra()).as_str())
             },
-            Err(.NotPorted(what)) => return Err(what),
+            Err(.Refused(code, message)) => {
+                const end = d.path[d.path.len() - 1].span.end
+                errors.push_str(rendered(format, shown, text, code.as_str(), d.path[0].span.start, end, message.as_str(), None, no_extra()).as_str())
+            },
         }
     }
-    Ok((found, errors))
+    (found, errors)
 }
 
 /// The modules the loaded files import, and those they import, found
@@ -428,7 +430,7 @@ fn load_modules(mut m: Modules, src_dir: String?, pkgs: [Package], std_is_angle:
     var failed = false
     var k: usize = 0
     while k <= loaded.len() {
-        const (found, errors) = module_imports(m, k, loaded[..], src_dir, pkgs[..])?
+        const (found, errors) = module_imports(m, k, loaded[..], src_dir, pkgs[..])
         failed = failed || !errors.is_empty()
         diags[if k == 0 { 0 } else { slots[k - 1] }].push_str(errors.as_str())
         for label in found {
@@ -437,7 +439,7 @@ fn load_modules(mut m: Modules, src_dir: String?, pkgs: [Package], std_is_angle:
             }
             seen.push(label.clone())
             const file = module_path(label.as_str(), src_dir, pkgs)
-            const shown = display_path(label.as_str())
+            const shown = display_path(label.as_str(), pkgs)
             var read = load_file(file.as_str(), shown.as_str(), m.debug, tested(m, label.as_str()), m.format, module_angle(label.as_str(), pkgs[..], std_is_angle), mut ignored)?
             match take read {
                 .Parsed(ast, t, w) => {
@@ -466,14 +468,14 @@ fn load_modules(mut m: Modules, src_dir: String?, pkgs: [Package], std_is_angle:
 
 /// The imports of module `k` (the entry, or `loaded[k - 1]`), and their
 /// errors, rendered as diagnostics of the importing file.
-fn module_imports(m: Modules, k: usize, loaded: [(String, Ast, String, u32)], src_dir: String?, pkgs: [Package]) -> Result[(List[String], String), String] {
+fn module_imports(m: Modules, k: usize, loaded: [(String, Ast, String, u32)], src_dir: String?, pkgs: [Package]) -> (List[String], String) {
     const aliases = dependency_aliases(pkgs)
     const package = src_dir is Some(_)
     if k == 0 {
         return imported(m.format, m.files[0].imports[..], m.paths[0].as_str(), m.texts[0].as_str(), package, 0, aliases[..])
     }
     ref at = loaded[k - 1]
-    const shown = display_path(at.0.as_str())
+    const shown = display_path(at.0.as_str(), pkgs)
     imported(m.format, at.1.imports[..], shown.as_str(), at.2.as_str(), package, label_package(at.0.as_str()), aliases[..])
 }
 
@@ -509,7 +511,7 @@ fn place_modules(mut m: Modules, take loaded: List[(String, Ast, String, u32)], 
             }
         }
         const (label, ast, t, id) = rest.remove(best)
-        m.paths.push(display_path(label.as_str()))
+        m.paths.push(display_path(label.as_str(), pkgs))
         m.disk.push(module_path(label.as_str(), src_dir, pkgs))
         m.files.push(take ast)
         m.texts.push(take t)
@@ -541,9 +543,22 @@ fn module_path(label: str, src_dir: String?, pkgs: [Package]) -> String {
     }
 }
 
-/// The path stage0's diagnostics name a module's file by: `std/io.and`,
-/// or `src/a/b.and` in its package (stage0's `PackageSources`).
-fn display_path(label: str) -> String {
+/// The path diagnostics name a module's file by: a dependency's physical
+/// path, which tells its files from the root package's, or the path in
+/// its package (stage0's `schedule`).
+fn display_path(label: str, pkgs: [Package]) -> String {
+    const rel = package_path(label)
+    const n = label_package(label) as usize
+    if n == 0 {
+        return rel
+    }
+    const root = canonical(pkgs[n].dir.as_str())
+    path.join(root.as_str(), rel.as_str())
+}
+
+/// The path of a module's file in its package (`src/a/b.and`), or
+/// `std/io.and` for a standard module (stage0's `PackageSources`).
+pub fn package_path(label: str) -> String {
     const colon = if label.find(":") is Some(c) { c } else { 0 }
     var rel = String.new()
     for c in label[colon + 1..label.len()].chars() {

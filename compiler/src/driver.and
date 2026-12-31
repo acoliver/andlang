@@ -376,6 +376,9 @@ fn usage_problem(o: Options, have_file: bool) -> String? {
     if !o.package_dirs.is_empty() && c != "check" && c != "emit-c" && c != "test" {
         return Some("`--package-dir` applies only to check, emit-c and test".to_string())
     }
+    if !o.package_dirs.is_empty() && o.file.ends_with(".and") {
+        return Some("`--package-dir` requires a package directory".to_string())
+    }
     if model_usage_problem(o, c) is Some(msg) {
         return Some(msg)
     }
