@@ -26,8 +26,10 @@ pub fn known_builtin(name: str) -> bool {
         // A raw pointer is an unchecked integer leaf (og_types): taking one
         // uses its place in the mode the checker passes it (`addr_of` as
         // `mut`, like the source checker), and what it reaches is
-        // unchecked, freeing it included; writes through it stay refused.
+        // unchecked, freeing it included. Only copies are read or written
+        // through one (oc_raw).
         "AsPtr" | "PtrAddrOf" | "PtrNull" | "PtrIsNull" | "PtrAdd" | "PtrOffset" | "MemAlloc" | "MemFree" => true,
+        "PtrRead" | "PtrWrite" | "PtrCopy" | "PtrCopyNonoverlapping" | "MemRealloc" => true,
         _ => false,
     }
 }
