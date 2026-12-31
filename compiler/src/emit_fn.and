@@ -28,6 +28,8 @@ pub enum Except {
     None,
     Static(List[(List[u32], String?)]),
     Dynamic(String, List[List[(List[u32], String?)]]),
+    /// Nothing: an operand, held only until the later ones are evaluated.
+    Operand,
 }
 
 pub struct TempDrop {
