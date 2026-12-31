@@ -5,6 +5,7 @@
 
 import self.oc_pending.{check_pending}
 import self.og_evidence.{Built, entry_facts, generate, give_of}
+import self.og_rows.{clone_row}
 import self.og_graph.{Access, Atom, Boundary, Descriptor, Expression, Level, Job, Node, Passing, Program, Returns, Row, Sink, Tree, int_ty, local, no_names}
 
 /// The reserved local, another local, and the reserved local's marker.
@@ -16,6 +17,7 @@ const MARKER: usize = 2
 copy enum Step {
     Declare(usize),
     Store(usize),
+    Move(usize),
 }
 
 /// Runs every control. Whether each had the outcome it must have.
@@ -25,30 +27,48 @@ pub fn activation_controls() -> bool {
     const w = Step.Declare(OTHER)
     const mark = Step.Store(MARKER)
     const bind = Step.Store(OWNER)
-    var ok = control("marker never stored", [d, u, bind][..], "write before binding activation at PC 3")
-    ok = control("binding never reached", [d, u][..], "accepted") && ok
-    ok = control("marker stored twice", [d, u, mark, mark, bind][..], "duplicate activation at PC 4") && ok
-    ok = control("owner stored twice", [d, u, mark, bind, bind][..], "accepted") && ok
-    ok = control("owner stored before marker", [d, u, bind, mark][..], "write before binding activation at PC 3") && ok
-    ok = control("owner stored after marker", [d, u, mark, bind][..], "accepted") && ok
-    ok = control("job between the pair", [d, w, u, mark, bind][..], "broken activation pair at PC 2") && ok
-    ok = control("job beside the pair", [d, u, w, mark, bind][..], "accepted") && ok
+    var ok = control("marker never stored", [d, u, bind][..], None, "write before binding activation at PC 3")
+    ok = control("binding never reached", [d, u][..], None, "accepted") && ok
+    ok = control("marker stored twice", [d, u, mark, mark, bind][..], None, "duplicate activation at PC 4") && ok
+    ok = control("owner stored twice", [d, u, mark, bind, bind][..], None, "accepted") && ok
+    ok = control("owner stored before marker", [d, u, bind, mark][..], None, "write before binding activation at PC 3") && ok
+    ok = control("owner stored after marker", [d, u, mark, bind][..], None, "accepted") && ok
+    ok = control("job between the pair", [d, w, u, mark, bind][..], None, "broken activation pair at PC 2") && ok
+    ok = control("job beside the pair", [d, u, w, mark, bind][..], None, "accepted") && ok
+    ok = control("marker stored without a reservation", [mark][..], None, "activation outside reservation at PC 1") && ok
+    ok = control("marker stored in its reservation", [d, u, mark][..], None, "accepted") && ok
+    ok = control("marker set before owner declared", [d, u][..], Some(2), "premature activation at PC 2") && ok
+    ok = control("marker set after owner declared", [d, u][..], Some(3), "accepted") && ok
+    ok = control("marker moved", [d, u, mark, Step.Move(MARKER)][..], None, "activation mismatch from PC 4 to PC 5") && ok
+    ok = control("owner moved", [d, u, mark, bind, Step.Move(OWNER)][..], None, "accepted") && ok
     ok
 }
 
-fn control(name: str, steps: [Step], expected: str) -> bool {
-    const found = outcome(steps)
+/// `extra` adds to the table the row at that PC with the marker set, and the
+/// rows that follow it. No path from the entry leads there: the check must
+/// hold of every row, reached or not.
+fn control(name: str, steps: [Step], extra: usize?, expected: str) -> bool {
+    const found = outcome(steps, extra)
     println("ACTIVATION\t{name}\t{found}")
     found.as_str() == expected
 }
 
-fn outcome(steps: [Step]) -> String {
+fn outcome(steps: [Step], extra: usize?) -> String {
     const d = frame()
     const p = Program { functions: List.new(), code: block(steps), receive: List.new() }
     const first = Row { pc: 0, facts: entry_facts(d), levels: List[(Level, List[Job])].new(), names: no_names() }
-    const (rows, built) = generate(p, d, give_of(d), take first, 100)
+    var (rows, built) = generate(p, d, give_of(d), take first, 100)
     if !(built is .Done) {
         return "the validator does not accept the rows".to_string()
+    }
+    if extra is Some(pc) {
+        var row = clone_row(rows[pc])
+        row.facts[MARKER] = Tree.Int(true)
+        const (more, more_built) = generate(p, d, give_of(d), take row, 100)
+        if rows[pc].pc != pc || !(more_built is .Done) {
+            return "the validator does not accept the extra rows".to_string()
+        }
+        for r in more { rows.push(clone_row(r)) }
     }
     match check_pending(p, d, rows[..], [true, true][..], [(OWNER, MARKER)][..]) {
         Ok(_) => "accepted".to_string(),
@@ -73,6 +93,7 @@ fn block(steps: [Step]) -> List[Node] {
         code.push(match s {
             .Declare(slot) => Node.Declare(slot, next),
             .Store(slot) => Node.Eval(literal(), Sink.Store(Access.Owner(local(slot)), next)),
+            .Move(slot) => Node.Eval(Expression.Atom(Atom.Move(local(slot))), Sink.Ignore(next)),
         })
     }
     const end = code.len() + 1
