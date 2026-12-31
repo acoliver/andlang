@@ -674,13 +674,14 @@ def _verify_fresh_lean_references(root, records, lean):
     fresh = coverage_refs.generate(root)
     expected = copy.deepcopy(records)
     coverage_links.add_lean_references(root, fresh, expected, lean)
-    fields = ("statement_references", "body_references", "axioms")
-    by_name = {record["rocq"]: record for record in expected}
-    for record in records:
+    by_target = {r["target"]["name"]: r for r in coverage_links.lean_links(expected)}
+    for record in coverage_links.lean_links(records):
         name = record["rocq"]
         supplied = record["dependencies"]["lean"]
-        actual = by_name[name]["dependencies"]["lean"]
-        for field in fields:
+        actual = by_target[record["target"]["name"]]["dependencies"]["lean"]
+        for field in ("statement_references", "body_references", "axioms", "body_consumers"):
+            if field not in actual:
+                continue
             if supplied[field] != actual[field]:
                 raise ValueError(
                     f"Lean {field.replace('_', ' ')} differ from fresh extraction for {name}: "

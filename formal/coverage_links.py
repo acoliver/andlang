@@ -19,6 +19,7 @@ import port
 _SECTION = re.compile(r"^## Declaration map$(.*?)(?=^## |\Z)", re.M | re.S)
 _BLOCK = re.compile(r"\s*^### `([\w.]+)` \((\d+)\)\n\s*^```text\n(.*?)^```$", re.M | re.S)
 _PAIR = re.compile(r"([\w.']+(?:#\d+)?)(?: \[section=([\w.']+); byte=(\d+)\])? -> ([\w.']+)( \[emitLoans\])?")
+_CONTRACT = re.compile(r"\s+lifted: ([\w.]+) consumer: ([\w.]+)")
 _MEMBERS = re.compile(r"\s+(constructors|fields): ((?:[\w']+=[\w']+ ?)+)")
 _SOURCE = re.compile(
     r"^\| `formal/([\w/]+\.v)` \| `([0-9a-f]{40})` \| `([0-9a-f]{64})` \|$", re.M)
@@ -47,13 +48,12 @@ def _domain_limit(name):
     if name.startswith("Core0.Exit."):
         return (
             "narrower domain: Rocq accepts @region True, but Lean's Type u argument "
-            "cannot be True; full equivalence is blocked until the Lean interface "
-            "represents this Rocq domain")
+            "cannot be True; full equivalence is blocked for the direct interface. "
+            "Section Route has separate Sort u contracts using PLift")
     if name in ("Generate.words", "Generate.inWords"):
         return (
-            "narrower domain: Rocq accepts @words True, but Lean's Type u argument "
-            "cannot be True; full equivalence is blocked until the Lean interface "
-            "represents this Rocq domain")
+            "Rocq @words True corresponds to a Sort u alphabet with PLift storage; "
+            "only the Lean-only ordinary-list adapters require Type u")
     if name in _LIST_PAYLOAD_LIMITS:
         return (
             "narrower list payload domain: Lean's List requires A : Type u. Prop is "
@@ -107,6 +107,10 @@ def _block_pairs(rel, module, body, first_line):
                           "line": first_line + offset, "members": {},
                           "generated": bool(found.group(5)),
                           "section": found.group(2), "byte": int(found.group(3)) if found.group(3) else None})
+        elif pairs and (contract := _CONTRACT.fullmatch(line)):
+            if "contract" in pairs[-1]:
+                raise ValueError(f"{rel}: repeated lifted contract")
+            pairs[-1]["contract"] = contract.groups()
         elif members and pairs:
             if members.group(1) in pairs[-1]["members"]:
                 raise ValueError(f"{rel}: repeated {members.group(1)} list at {line.strip()!r}")
@@ -267,6 +271,43 @@ class _Linker:
         self.members(table, pair, source, target)
         self.records[name] = self.record(table, pair, source, target, statement)
 
+        if (source["source_path"] == "theories/Exit.v" and
+                source["section_path"] == ["Route"] and statement):
+            self.exit_contract(pair, where, self.records[name])
+        elif "contract" in pair:
+            raise ValueError(f"{where}: lifted contract outside Exit.Route")
+
+    def exit_contract(self, pair, where, record):
+        """Keep one Rocq row and the existing primary audit target."""
+        head, *tail = record["rocq"].split(".")[-1].split("_")
+        suffix = head + "".join(word.capitalize() for word in tail)
+        direct = "Core0.Exit." + suffix
+        lifted = "Core0.Exit.Lifted." + suffix
+        consumer = "Core0.Exit.Contracts." + suffix
+        if pair["lean"] != direct or pair.get("contract") != (lifted, consumer):
+            raise ValueError(f"{where}: expected {direct} with {lifted} and {consumer}")
+        for role, name, module, uses in (
+                ("lifted", lifted, "BackfillExitSort", direct),
+                ("consumer", consumer, "BackfillExitContracts", lifted)):
+            row = self.lean.get(name)
+            path = f"lean/Pilot/{module}.lean"
+            if not row or row["source_path"] != path or row["kind"] != "theorem":
+                raise ValueError(f"{where}: missing {role} theorem {name} in {path}")
+            if path in self.unreached or name not in self.roots:
+                raise ValueError(f"{where}: {name} is not a required imported replay root")
+            if name in self.targets:
+                raise ValueError(f"{where}: repeated target {name}")
+            self.targets.add(name)
+            if not any(p.startswith("variable {A : Sort u}") for p in row["premises"]):
+                raise ValueError(f"{where}: {name} requires A : Sort u")
+            fields = ("source_path", "line", "kind", "declaration_sha256")
+            record[role] = {
+                "rocq": record["rocq"], "role": role, "requires_body_reference": uses,
+                "target": {**{k: row[k] for k in fields}, "name": name,
+                           "file_sha256": _sha256(self.root / path), "replay_root": True},
+                "premises": row["premises"], "premises_sha256": row["premises_sha256"],
+            }
+
     def record(self, table, pair, source, target, statement):
         imported = target["source_path"] not in self.unreached
         root = pair["lean"] in self.roots
@@ -334,14 +375,25 @@ class _Linker:
             raise ValueError(f"{table['path']}: unpaired Rocq declaration {', '.join(missing)}")
 
 
+def lean_links(records):
+    """Visit primary targets and the additional roots without recounting Rocq rows."""
+    for record in records:
+        yield record
+        if "lifted" in record:
+            yield record["lifted"]
+            yield record["consumer"]
+
+
 def _reverse(linker, tables, scan_gaps):
     """Classify every public declaration in paired and Lean-only modules."""
     reverse = {}
-    for record in linker.records.values():
+    for record in lean_links(linker.records.values()):
         target = record["target"]
         entry = reverse.setdefault(target["name"], {
             "source_path": target["source_path"], "rocq": [], "lean_only_in": None})
         entry["rocq"].append(record["rocq"])
+        if "role" in record:
+            entry["role"] = record["role"]
     for table in tables:
         for name in table["lean_only"]:
             if name not in linker.lean:
@@ -388,14 +440,18 @@ def correspond(root, files, manifest, rows, lean, unreached, roots, scan_gaps):
 
 def add_imports(records, imports):
     """Attach import lists, with declaration references still unknown."""
-    for record in records:
-        record["dependencies"] = {
-            "rocq": {"imports": imports(record["source"]["source_path"], "rocq"),
-                     "references": None, "reference_evidence": "unknown"},
-            "lean": {"imports": imports(record["target"]["source_path"], "lean"),
-                     "statement_references": None, "body_references": None,
-                     "axioms": None, "reference_evidence": "unknown"},
-        }
+    for record in lean_links(records):
+        deps = record["dependencies"] = {}
+        if "source" in record:
+            deps["rocq"] = {"imports": imports(record["source"]["source_path"], "rocq"),
+                            "references": None, "reference_evidence": "unknown"}
+        deps["lean"] = {"imports": imports(record["target"]["source_path"], "lean"),
+                        "statement_references": None, "body_references": None,
+                        "axioms": None, "reference_evidence": "unknown"}
+        if "lifted" in record:
+            deps["rocq"]["consumers"] = None
+        if "lifted" in record or "role" in record:
+            deps["lean"]["body_consumers"] = None
 
 
 def _glob_references(path, data, dirs):
@@ -464,6 +520,7 @@ def add_rocq_references(root, globs, records, rows):
                 for _, _, _, kind, is_reference in references):
             raise ValueError(
                 f"incomplete Rocq glob: {rel} has no meaningful reference records")
+    consumers = defaultdict(set)
     for record in records:
         rel = record["source"]["source_path"]
         if rel not in found:
@@ -493,6 +550,12 @@ def add_rocq_references(root, globs, records, rows):
         record["dependencies"]["rocq"].update(
             references=sorted(references),
             reference_evidence="rocq .glob: names written in source; automation not covered")
+        for name in references:
+            consumers[name].add(record["rocq"])
+    for record in records:
+        side = record["dependencies"]["rocq"]
+        if "lifted" in record and side["references"] is not None:
+            side["consumers"] = sorted(consumers[record["rocq"]])
 
 
 def _local_references(names, constants, indexed, scanned):
@@ -522,6 +585,7 @@ def _module_path(module):
 def add_lean_references(root, evidence, records, lean):
     """Fill references and axioms from kernel terms of built modules."""
     required = {"lean/lakefile.lean", "lean/lean-toolchain"}
+    records = list(lean_links(records))
     todo = [r["target"]["source_path"] for r in records]
     while todo:
         rel = todo.pop()
@@ -545,10 +609,21 @@ def add_lean_references(root, evidence, records, lean):
         if not (root / rel).is_file() or _sha256(root / rel) != digest:
             raise ValueError(f"stale Lean references: {rel} changed")
     constants = {c["name"]: c for c in evidence["constants"]}
+    if len(constants) != len(evidence["constants"]):
+        raise ValueError("duplicate Lean reference constant")
     indexed = {r["qualified_name"] for r in lean
                if r["source_path"].startswith("lean/Pilot") and not r["private"]}
     paths = {r["source_path"] for r in lean}
     scanned = {c["module"] for c in constants.values() if _module_path(c["module"]) in paths}
+    consumers = {r["target"]["name"]: set() for r in records
+                 if "body_consumers" in r["dependencies"]["lean"]}
+    for name in indexed.intersection(constants):
+        caller = constants[name]
+        for used in consumers.keys() & set(caller["value"]):
+            if _module_path(caller["module"]) not in evidence["sources"]:
+                raise ValueError(f"missing Lean consumer source for {name}")
+            if used != name:
+                consumers[used].add(name)
     for record in records:
         target = record["target"]
         if target["source_path"] not in evidence["sources"]:
@@ -557,6 +632,14 @@ def add_lean_references(root, evidence, records, lean):
         if constant is None:
             raise ValueError(f"Lean references lack target {target['name']}")
 
+        deps = record["dependencies"]["lean"]
+        if "body_consumers" in deps:
+            if _module_path(constant["module"]) != target["source_path"]:
+                raise ValueError(f"wrong Lean module for {target['name']}")
+            deps["body_consumers"] = sorted(consumers[target["name"]])
+        required_use = record.get("requires_body_reference")
+        if required_use and required_use not in constant["value"]:
+            raise ValueError(f"{target['name']} must use {required_use} in its proof body")
         refused = sorted(set(constant["axioms"]) - APPROVED_AXIOMS)
         if refused:
             raise ValueError(f"unapproved axiom under {target['name']}: {', '.join(refused)}")
@@ -565,7 +648,7 @@ def add_lean_references(root, evidence, records, lean):
             found = _local_references(constant[kind], constants, indexed, scanned)
             return sorted(found - {target["name"]})
 
-        record["dependencies"]["lean"].update(
+        deps.update(
             statement_references=local("type"), body_references=local("value"),
             axioms=sorted(constant["axioms"]),
             reference_evidence="lean kernel terms of built modules; project names only")

@@ -42,11 +42,11 @@ proof with `inWords True`, two identical letters in the alphabet, and an
 empty alphabet of type `False`. The `[Nat, Bool]` check covers a higher
 universe separately.
 
-Graph rows still use ordinary lists. `listWords` lifts the input letters and
-unpacks each output word. `inListWords` derives ordinary membership from
-`inWords`. The contract checks both original recursion equations for arbitrary
-lists, including the order of the results. These two Lean helpers add no
-historical declarations.
+Graph rows still use ordinary lists. The Lean-only declarations
+`Generate.listWords` and `Generate.inListWords` adapt the lifted alphabet
+and its membership proof to ordinary lists. The contract checks both
+original recursion equations for arbitrary lists, including result order.
+These helpers add no historical declarations.
 
 ## Declaration map
 

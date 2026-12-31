@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import subprocess
 
+import coverage_links
 import port
 import port_coverage
 
@@ -45,7 +46,8 @@ def _dependency_sources(root, targets):
 
 def generate(root, lake="lake"):
     coverage = port_coverage.build_coverage(root)
-    paths = sorted({r["target"]["source_path"] for r in coverage["correspondence"]})
+    links = coverage_links.lean_links(coverage["correspondence"])
+    paths = sorted({r["target"]["source_path"] for r in links})
     if not paths:
         raise ValueError("no paired Lean module to read")
     modules = [p[len("lean/"):-len(".lean")].replace("/", ".") for p in paths]

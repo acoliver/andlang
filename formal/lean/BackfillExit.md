@@ -18,6 +18,7 @@ Base `651f78937756ae98d1a56e7e1a6d632ed6378909`. Lean `4.10.0`.
 | `Pilot.BackfillExit` | `theories/Exit.v` | `Pilot.Exit`, `Pilot.BackfillCore0` |
 | `Pilot.BackfillExitStatements` | `theories/Exit.v` | `Pilot.BackfillExit` |
 | `Pilot.BackfillExitSort` | `theories/Exit.v`, Section Route | `Pilot.BackfillExitStatements` |
+| `Pilot.BackfillExitContracts` | `theories/Exit.v`, Section Route | `Pilot.BackfillExitSort` |
 
 The examples use `Pilot.Ownership.loans` and the existing `Core0.unitVal` and `Core0.intVal` constructors for values of type `Pilot.Memory.Value`.
 
@@ -42,22 +43,33 @@ Core0.Exit.split_exit -> Core0.Exit.splitExit
 Core0.Exit.exits -> Core0.Exit.Exits
     constructors: AtFunction=atFn AtHandler=atHandler Past=past
 Core0.Exit.split_exact -> Core0.Exit.splitExact
+    lifted: Core0.Exit.Lifted.splitExact consumer: Core0.Exit.Contracts.splitExact
 Core0.Exit.jobs -> Core0.Exit.Jobs
 Core0.Exit.drain -> Core0.Exit.drain
 Core0.Exit.route -> Core0.Exit.route
 Core0.Exit.partition -> Core0.Exit.partition
+    lifted: Core0.Exit.Lifted.partition consumer: Core0.Exit.Contracts.partition
 Core0.Exit.drained_once -> Core0.Exit.drainedOnce
+    lifted: Core0.Exit.Lifted.drainedOnce consumer: Core0.Exit.Contracts.drainedOnce
 Core0.Exit.live_append -> Core0.Exit.liveAppend
+    lifted: Core0.Exit.Lifted.liveAppend consumer: Core0.Exit.Contracts.liveAppend
 Core0.Exit.retains -> Core0.Exit.retains
+    lifted: Core0.Exit.Lifted.retains consumer: Core0.Exit.Contracts.retains
 Core0.Exit.exit_safety -> Core0.Exit.exitSafety
+    lifted: Core0.Exit.Lifted.exitSafety consumer: Core0.Exit.Contracts.exitSafety
 Core0.Exit.nearest -> Core0.Exit.nearest
 Core0.Exit.no_iteration -> Core0.Exit.noIteration
+    lifted: Core0.Exit.Lifted.noIteration consumer: Core0.Exit.Contracts.noIteration
 Core0.Exit.destination -> Core0.Exit.destination
 Core0.Exit.routing -> Core0.Exit.routing
+    lifted: Core0.Exit.Lifted.routing consumer: Core0.Exit.Contracts.routing
 Core0.Exit.exits_exact -> Core0.Exit.exitsExact
+    lifted: Core0.Exit.Lifted.exitsExact consumer: Core0.Exit.Contracts.exitsExact
 Core0.Exit.annotate -> Core0.Exit.annotate
 Core0.Exit.annotated -> Core0.Exit.annotated
+    lifted: Core0.Exit.Lifted.annotated consumer: Core0.Exit.Contracts.annotated
 Core0.Exit.route_exact -> Core0.Exit.routeExact
+    lifted: Core0.Exit.Lifted.routeExact consumer: Core0.Exit.Contracts.routeExact
 Core0.Exit.Examples.loan -> Core0.Exit.Examples.loan
 Core0.Exit.Examples.frames -> Core0.Exit.Examples.frames
 Core0.Exit.Examples.returned -> Core0.Exit.Examples.returned
@@ -69,6 +81,11 @@ Core0.Exit.fall_iteration -> Core0.Exit.fallIteration
 ```
 
 ## Notes
+
+Lean-only declarations for storage and reduction checks:
+`Core0.Exit.Lifted.Region`, `Core0.Exit.Lifted.Stack`, `Core0.Exit.Lifted.Jobs`,
+`Core0.Exit.Lifted.proofRoutes`, `Core0.Exit.Lifted.noHandler` and
+`Core0.Exit.Lifted.ordinaryReturn`.
 
 Lean writes Rocq's `drain saved out keep` as `drain saved keep out` and `flat_map actions out` as `out.bind Region.actions`. `noIteration` expresses `Forall` by quantifying over every member of the stack. `routeExact` uses `Option.map` for the match on the destination.
 
@@ -100,7 +117,21 @@ jumps and a frame over `False`. Since proofs of a proposition are equal in
 Lean, `ordinaryReturn` uses three distinct actions from `Examples.frames`
 to check their order.
 
-The focused replay over `Pilot.Safety` checked the 17 original Exit roots,
-the 14 lifted roots and the Deferred and Destruction safety results. The
-Exit roots used only `propext` and `Quot.sound`. The declaration map still
-names the direct interface. It does not certify equivalence with Rocq.
+Each `lifted:` line extends one Rocq row. The original proof remains the
+primary target and keeps its audit claims. The [consumer](Pilot/BackfillExitContracts.lean)
+states the full result for `A : Sort u` using `Stack (PLift A)` independently
+of the lifted aliases. It must use the corresponding lifted proof, which
+must use the direct proof. Both names are required replay roots.
+
+With Rocq `.glob` evidence, `consumers` lists the mapped declarations that
+refer to each Route result in the supplied sources. `Composed.dispatch_sound`
+and `Composed.Examples.graph_checks` both use `split_exact`. The audit tuple
+is tracked separately by the existing audit records.
+
+With Lean reference evidence, `body_consumers` lists public declarations
+in the supplied modules whose proof terms use a result. For example,
+`Core0.Composed.dispatch_sound` and `Core0.Composed.Examples.graph_checks`
+use the direct `splitExact`, and `Core0.Composed.pending_actions` uses the
+direct `drainedOnce`. The reduction checks use `rfl`. They do not consume
+the lifted theorems. Without kernel evidence the map leaves these edges
+unknown. Neither form of the map certifies equivalence with Rocq.

@@ -612,6 +612,75 @@ class Paired(unittest.TestCase):
         self.assertIn("applies only to the printed map", errors.getvalue())
 
 
+class ExitContracts(unittest.TestCase):
+    def test_exit_contracts_keep_the_original_audits(self):
+        coverage = port_coverage.build_coverage(port.FORMAL)
+        routes = [r for r in coverage["correspondence"] if "lifted" in r]
+        self.assertEqual(len(routes), 11)
+        self.assertEqual(len({r["rocq"] for r in routes}), 11)
+        for row in routes:
+            self.assertEqual(row["source"]["source_path"], "theories/Exit.v")
+            self.assertEqual(row["source"]["section_path"], ["Route"])
+            previous = row["target"]["name"]
+            for role in ("lifted", "consumer"):
+                link = row[role]
+                self.assertEqual(link["requires_body_reference"], previous)
+                previous = link["target"]["name"]
+                self.assertEqual(coverage["lean_targets"][previous]["rocq"], [row["rocq"]])
+                self.assertEqual(coverage["targets"][previous]["declarations"], [row["rocq"]])
+                self.assertFalse(coverage["targets"][previous]["sources"])
+                self.assertIsNone(link["dependencies"]["lean"]["body_consumers"])
+        self.assertEqual(sum(bool(coverage["targets"][r["target"]["name"]]["sources"])
+                             for r in routes), 4)
+
+    def test_exit_rejects_missing_or_narrowed_lifted_contract(self):
+        root = port.FORMAL
+        source = "theories/Exit.v"
+        rows, _ = port_coverage.rocq_declarations((root / source).read_text(), source)
+        table = "lean/BackfillExit.md"
+        roots = port.replay_roots(root)
+        lean = []
+        for module in ("Exit", "BackfillExit", "BackfillExitSort", "BackfillExitContracts"):
+            path = f"lean/Pilot/{module}.lean"
+            lean.extend(port_coverage.lean_declarations((root / path).read_text(), path)[0])
+
+        def link(entries):
+            return coverage_links.correspond(root, [table], [source], rows, entries, [], roots, [])
+
+        name = "Core0.Exit.Lifted.exitSafety"
+        with self.assertRaisesRegex(ValueError, "missing lifted theorem " + name):
+            link([r for r in lean if r["qualified_name"] != name])
+        path = "lean/Pilot/BackfillExitSort.lean"
+        text = (root / path).read_text().replace("variable {A : Sort u}", "variable {A : Type u}")
+        narrowed, _ = port_coverage.lean_declarations(text, path)
+        with self.assertRaisesRegex(ValueError, "requires A : Sort u"):
+            link([r for r in lean if r["source_path"] != path] + narrowed)
+        records, _, _ = link(lean)
+        self.assertEqual(len(records), 34)
+
+        row = next(r for r in records if r["rocq"] == "theories/Exit.exit_safety")
+        coverage_links.add_imports([row], lambda p, lang: port_coverage._imports(root, p, lang))
+        path = row["consumer"]["target"]["source_path"]
+        paths = coverage_refs._dependency_sources(root, [path])
+        constants = []
+        for entry in coverage_links.lean_links([row]):
+            target = entry["target"]
+            module = target["source_path"][5:-5].replace("/", ".")
+            constants.append({"name": target["name"], "module": module, "type": [],
+                              "value": [], "axioms": [], "parent": None, "internal": False})
+        direct, lifted, consumer = constants
+        lifted["value"] = [direct["name"]]
+        consumer["type"] = [lifted["name"]]
+        refs = {"sources": {p: port_coverage.sha256((root / p).read_bytes()) for p in paths},
+                "constants": constants}
+        with self.assertRaisesRegex(ValueError, "must use .*Lifted.exitSafety in its proof body"):
+            coverage_links.add_lean_references(root, refs, [row], lean)
+        consumer["value"] = [lifted["name"]]
+        coverage_links.add_lean_references(root, refs, [row], lean)
+        self.assertEqual(row["lifted"]["dependencies"]["lean"]["body_consumers"],
+                         [consumer["name"]])
+
+
 class RealTables(unittest.TestCase):
     @unittest.skipUnless((port.FORMAL / "theories/GraphView.glob").is_file(),
                          "requires post-build Rocq .glob artifacts")
@@ -700,21 +769,24 @@ class RealTables(unittest.TestCase):
                 self.assertEqual("list payload domain" in limit, name in list_helpers)
         self.assertIsNone(coverage_links._domain_limit("Core0.GraphCall.callOk"))
 
-    def test_region_and_word_domain_limits_are_explicit(self):
+    def test_direct_regions_and_ordinary_word_adapters(self):
         coverage = port_coverage.build_coverage(port.FORMAL)
         pairs = {pair["target"]["name"]: pair for pair in coverage["correspondence"]}
-        for name, marker in (
-                ("Core0.Exit.Region", "@region True"),
-                ("Generate.words", "@words True"),
-                ("Generate.inWords", "@words True")):
-            with self.subTest(name=name):
-                pair = pairs[name]
-                limit, = [text for text in pair["limitations"] if "narrower domain" in text]
-                self.assertIn(marker, limit)
-                self.assertIn("narrower domain", limit)
-                self.assertIn("cannot be True", limit)
-                self.assertIn("full equivalence is blocked", limit)
+        region = pairs["Core0.Exit.Region"]
+        limit, = [text for text in region["limitations"] if "narrower domain" in text]
+        self.assertIn("@region True", limit)
+        self.assertIn("cannot be True", limit)
+        self.assertIn("full equivalence is blocked", limit)
+        for name in ("Generate.words", "Generate.inWords"):
+            limit, = [s for s in pairs[name]["limitations"] if "@words True" in s]
+            self.assertIn("Sort u", limit)
+            self.assertIn("PLift", limit)
+        for name in ("Generate.listWords", "Generate.inListWords"):
+            entry = coverage["lean_targets"][name]
+            self.assertEqual(entry["lean_only_in"], "lean/BackfillGenerate.md")
+            self.assertEqual(entry["rocq"], [])
         self.assertIsNone(coverage_links._domain_limit("Core0.Generate.bound"))
+
     @unittest.skipUnless((port.FORMAL / "theories/Generate.glob").is_file(),
                          "requires post-build Rocq .glob artifacts")
     def test_real_globs_require_declaration_references_despite_library_imports(self):
