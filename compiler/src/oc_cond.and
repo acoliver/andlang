@@ -23,6 +23,7 @@ import self.og_types.{scoped_kind, shape}
 import self.og_facts.{clone_access}
 import self.oc_mir.{Value, Rv, Dest, Op, Region}
 import self.oc_stmt.{has_branch}
+import self.oc_site.{enter, leave}
 import self.oc_args.{producer}
 import self.oc_build.{Cx, temp_of, deliver, owner, temp, unit_to, add, synth, place_access}
 import self.oc_region.{open_scope, close_scope, declare}
@@ -737,7 +738,11 @@ pub fn commit_else(g: Globals, src: Sources, b: Body, mut cx: Cx, c: Id[Expr], t
             synth(mut cx, Op.Label(miss))
             region(g, src, b, mut cx, els, Dest.Discard, hit)?
             synth(mut cx, Op.Label(hit))
-            arm_commit(g, src, b, mut cx, base, how, pat)
+            // The test moves the parts, not the statement around it.
+            const site = enter(b, mut cx, t)
+            arm_commit(g, src, b, mut cx, base, how, pat)?
+            leave(mut cx, site)
+            Ok(())
         },
         _ => Err("oc: a `const ... else` without its test".to_string()),
     }

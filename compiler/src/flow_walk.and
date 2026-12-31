@@ -186,7 +186,7 @@ impl Globals {
 
     /// Records `e` if it is already a move and this visit executes it.
     /// Whether it was one.
-    fn record_move(mut self, e: Id[Expr], s: FlowState) -> bool {
+    pub fn record_move(mut self, e: Id[Expr], s: FlowState) -> bool {
         ref x = self.body.exprs.get(self.move_mark(e))
         const moves = x.kind is .Move(_) || x.kind is .Take(_) || x.kind is .Is(_, _, true)
         if moves && s.live && self.flow.quiet == 0 && !self.flow.checking_only {

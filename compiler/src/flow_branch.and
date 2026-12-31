@@ -236,6 +236,7 @@ impl Globals {
     /// The states of an `is` test. A pattern that does not match moves and
     /// binds nothing ([own.move]).
     fn is_states(mut self, src: Sources, c: Id[Expr], s: FlowState) -> (FlowState, FlowState) {
+        const _ = self.record_move(c, s)
         var k = ExprKind.Unit
         self.swap_kind(c, mut k)
         var st = clone_state(s)

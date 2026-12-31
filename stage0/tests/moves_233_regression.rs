@@ -245,3 +245,21 @@ fn main() {{
         assert_move_counts(name, &source, one, core, 0, false);
     }
 }
+
+#[test]
+fn a_binding_else_moves_its_parts_once_on_every_side() {
+    let run = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/run");
+    for (file, moves) in [("own/let_else_unmatched.and", 7), ("drop/drop_paths.and", 2)] {
+        let path = run.join(file);
+        let out = Command::new(compiler()).args(["oc-moves", path.to_str().unwrap()]).output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(out.status.code(), Some(0), "{file}: {text}");
+        let want = format!("MOVES\t{moves} same\t0 flow-only\t0 graph-only\t0 skipped");
+        assert_eq!(text.lines().last(), Some(want.as_str()), "{file}");
+
+        let out = Command::new(compiler()).args(["oc-drops", path.to_str().unwrap()]).output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        let want = format!("COREMOVES\t{moves} same\t0 core-only\t0 graph-only\t");
+        assert!(text.lines().any(|line| line.starts_with(&want)), "{file}: {text}");
+    }
+}
