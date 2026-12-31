@@ -5,9 +5,9 @@
 // set to `()` when `Drop` reaches the slot (core_drop.and).
 //
 // States are matched by function, local and exit: the `return`, `break`
-// or `continue` that leaves the scope, or else the scope's end. A local
-// that holds nothing has nothing to destroy and is not a state, whether
-// or not a side visits it. Temporaries are matched by their exit and origin
+// or `continue` that leaves the scope, or else the scope's end. Empty states
+// are compared too, so a missing retirement is reported even when there is
+// nothing to destroy. Temporaries are matched by their exit and origin
 // (oc_temp_drops.and). Named and closure calls have separate normal
 // exits at the end of a statement or block. Unknown origins
 // are reported as gaps, not matches. The C backend's drop flags are not read.
@@ -81,6 +81,9 @@ struct Totals {
     locals: usize
     locals_graph: usize
     locals_core: usize
+    retired: usize
+    noticed: usize
+    tried: usize
 }
 
 /// Runs `andlang oc-drops FILE`. Each difference is a line `DROP`, which
@@ -107,17 +110,18 @@ pub fn oc_drops_command(o: Options) -> i32 {
         return 3
     }
     const p = lower_program(c.g, c.src, c.bodies[..], c.main, c.order[..], false, None)
-    var t = Totals { same: 0, graph_only: 0, core_only: 0, skipped: 0, temps: 0, temps_graph: 0, temps_core: 0, temp_gaps: 0, order_diffs: 0, locals: 0, locals_graph: 0, locals_core: 0 }
+    var t = Totals { same: 0, graph_only: 0, core_only: 0, skipped: 0, temps: 0, temps_graph: 0, temps_core: 0, temp_gaps: 0, order_diffs: 0, locals: 0, locals_graph: 0, locals_core: 0, retired: 0, noticed: 0, tried: 0 }
     for k in 0..c.order.len() {
         if compare(c, p, k, ev.functions[k][..], mut t) is Err(why) {
             t.skipped += 1
             println("SKIP\t{c.names[k]}\t{why}")
         }
     }
+    println("RETIRED\t{t.retired} same\t{t.noticed} of {t.tried} noticed")
     println("TEMPS\t{t.temps} same\t{t.temps_graph} graph-only\t{t.temps_core} core-only")
     println("LOCALS\t{t.locals} same\t{t.locals_graph} graph-only\t{t.locals_core} core-only")
     println("DROPS\t{t.same} same\t{t.graph_only} graph-only\t{t.core_only} core-only\t{t.skipped} skipped")
-    if t.skipped + t.graph_only + t.core_only + t.temps_graph + t.temps_core + t.temp_gaps + t.order_diffs + t.locals_graph + t.locals_core == 0 { 0 } else { 1 }
+    if t.noticed == t.tried && t.tried == 4 * t.retired && t.skipped + t.graph_only + t.core_only + t.temps_graph + t.temps_core + t.temp_gaps + t.order_diffs + t.locals_graph + t.locals_core == 0 { 0 } else { 1 }
 }
 
 /// Runs move checking on every body, whose marks the core is lowered
@@ -175,7 +179,7 @@ fn compare(c: Candidate, p: CoreProgram, k: usize, rows: [Row], mut t: Totals) -
     Ok(())
 }
 
-/// Compares what each owned local still holds at each exit.
+/// Compares owned local states, including empty states at retirement.
 fn compare_states(c: Candidate, k: usize, l: Locals, graph: List[List[Held]], core: List[List[Held]], mut t: Totals) {
     const i = c.order[k]
     for u in 0..l.tys.len() {
@@ -192,7 +196,27 @@ fn compare_states(c: Candidate, k: usize, l: Locals, graph: List[List[Held]], co
         }
         for s in graph[u] {
             if has(core[u], s) {
-                t.same += 1
+                if holds(s.facts) {
+                    t.same += 1
+                }
+                t.retired += 1
+                println("RETIRE\t{k}\t{u}\t{s.exit}\t{shown(s.facts)}")
+                t.tried += 1
+                if damage_detected(graph[u], s, true) {
+                    t.noticed += 1
+                }
+                t.tried += 1
+                if damage_detected(graph[u], s, false) {
+                    t.noticed += 1
+                }
+                t.tried += 1
+                if damage_detected(core[u], s, true) {
+                    t.noticed += 1
+                }
+                t.tried += 1
+                if damage_detected(core[u], s, false) {
+                    t.noticed += 1
+                }
             } else {
                 t.graph_only += 1
                 println("DROP\tgraph-only\t{c.names[k]}\t{name}\t{shown(s.facts)}\t{exit_name(c, l, s.exit)}")
@@ -205,6 +229,31 @@ fn compare_states(c: Candidate, k: usize, l: Locals, graph: List[List[Held]], co
             }
         }
     }
+}
+
+fn damage_detected(states: List[Held], target: Held, remove: bool) -> bool {
+    // Prefer a different reached exit of this local. With only one exit,
+    // use a different label. Relabelling preserves the number of records.
+    var other = target.exit + 1
+    for s in states {
+        if s.exit != target.exit {
+            other = s.exit
+            break
+        }
+    }
+    var damaged = List[Held].new()
+    var changed = false
+    for s in states {
+        if !changed && s.exit == target.exit && same(s.facts, target.facts) {
+            changed = true
+            if !remove {
+                damaged.push(Held { exit: other, facts: clone_fact(s.facts) })
+            }
+        } else {
+            damaged.push(Held { exit: s.exit, facts: clone_fact(s.facts) })
+        }
+    }
+    changed && !has(damaged, target)
 }
 
 /// Counts the pairs of locals both sides destroy in one order, and
@@ -519,12 +568,12 @@ fn sink_leaving(s: Sink) -> Leaving {
     }
 }
 
-/// Adds what `facts` say local `u` holds at `exit`, if it is an owned
-/// source local and holds anything. A local declared inside a jump, in its
-/// operand, is gone before the jump leaves: its own scope ends, though the
-/// graph may return straight from there.
+/// Adds the owned local's state at `exit`, including states where no
+/// leaves are held. A local declared inside a jump, in its operand, is gone
+/// before the jump leaves: its own scope ends, though the graph may return
+/// straight from there.
 pub fn note(l: Locals, u: usize, exit: usize, facts: List[Tree[bool]], mut out: List[List[Held]]) {
-    if u >= l.tys.len() || !l.owned[u] || !holds(facts[u]) {
+    if u >= l.tys.len() || !l.owned[u] {
         return
     }
     const within = exit != 0 && l.jumps[exit - 1].start <= l.decls[u].start && l.decls[u].end <= l.jumps[exit - 1].end

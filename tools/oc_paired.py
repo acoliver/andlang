@@ -27,10 +27,12 @@ SUMMARY_PATTERNS = {
     "TEMPS": re.compile(r"TEMPS\t([0-9]+) same\t([0-9]+) graph-only\t([0-9]+) core-only\Z"),
     "LOCALS": re.compile(r"LOCALS\t([0-9]+) same\t([0-9]+) graph-only\t([0-9]+) core-only\Z"),
     "DROPS": re.compile(r"DROPS\t([0-9]+) same\t([0-9]+) graph-only\t([0-9]+) core-only\t([0-9]+) skipped\Z"),
+    "RETIRED": re.compile(r"RETIRED\t([0-9]+) same\t([0-9]+) of ([0-9]+) noticed\Z"),
 }
+RETIRE_PATTERN = re.compile(r"RETIRE\t([0-9]+)\t([0-9]+)\t([0-9]+)\t([01]+)\Z")
 EXPECTED = {
     "moves": {"CONTROL", "EDGES", "MOVES"},
-    "drops": {"TEMPS", "LOCALS", "DROPS"},
+    "drops": {"TEMPS", "LOCALS", "DROPS", "RETIRED"},
 }
 DIFFERENCE_PREFIXES = ("MOVE\t", "DROP\t", "TEMP\t", "LOCAL\t", "ORDER\t", "SKIP\t")
 
@@ -40,10 +42,17 @@ def validate_output(mode, output):
     if mode not in EXPECTED:
         raise IncompleteComparison(f"unknown mode: {mode}")
     summaries = {}
+    retirements = []
     for line in output.splitlines():
         if line.startswith(DIFFERENCE_PREFIXES):
             raise IncompleteComparison(f"difference or skip record: {line}")
         label = line.split("\t", 1)[0]
+        if label == "RETIRE":
+            match = RETIRE_PATTERN.fullmatch(line)
+            if mode != "drops" or match is None:
+                raise IncompleteComparison(f"malformed or unexpected retirement record: {line}")
+            retirements.append((int(match[1]), int(match[2]), int(match[3]), match[4]))
+            continue
         if label not in EXPECTED[mode]:
             raise IncompleteComparison(f"unexpected output record: {line}")
         if label in summaries:
@@ -52,6 +61,7 @@ def validate_output(mode, output):
         if match is None:
             raise IncompleteComparison(f"malformed {label} summary: {line}")
         summaries[label] = tuple(int(value) for value in match.groups())
+
     if set(summaries) != EXPECTED[mode]:
         missing = sorted(EXPECTED[mode] - set(summaries))
         raise IncompleteComparison(f"missing summary: {', '.join(missing)}")
@@ -72,9 +82,22 @@ def validate_output(mode, output):
             _, graph_only, core_only = summaries[label]
             if graph_only or core_only:
                 raise IncompleteComparison(f"{label} summary reports differences")
-        _, graph_only, core_only, skipped = summaries["DROPS"]
+        drops_same, graph_only, core_only, skipped = summaries["DROPS"]
         if graph_only or core_only or skipped:
             raise IncompleteComparison("drops summary reports differences or skipped comparisons")
+        retired_same, noticed, tried = summaries["RETIRED"]
+        retirement_keys = set(retirements)
+        if len(retirement_keys) != len(retirements):
+            raise IncompleteComparison("duplicate retirement detail state")
+        if len(retirements) != retired_same:
+            raise IncompleteComparison("retirement detail count does not match summary")
+        if tried != 4 * retired_same:
+            raise IncompleteComparison("retirement control does not cover both sides")
+        if noticed != tried:
+            raise IncompleteComparison(f"retirement control noticed {noticed} of {tried}")
+        held = sum("1" in bits for _, _, _, bits in retirements)
+        if held != drops_same:
+            raise IncompleteComparison("held retirement count does not match DROPS.same")
     return True
 
 

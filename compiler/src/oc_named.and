@@ -134,15 +134,15 @@ fn origin_arg(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr], rv: Rv) ->
     match rv {
         .Call(.Graph(_), _) => {
             const d = signature(g, src, f)?
-            Ok(lent_part(g, b, e, d, rv))
+            Ok(lent_part(g, b, cx, e, d, rv))
         },
-        .Call(.Stand(s), _) | .Call(.Adapted(_, s), _) => Ok(lent_part(g, b, e, cx.stands[s], rv)),
+        .Call(.Stand(s), _) | .Call(.Adapted(_, s), _) => Ok(lent_part(g, b, cx, e, cx.stands[s], rv)),
         _ => Ok(None),
     }
 }
 
 /// `origin_arg` for the call `rv` of `e`, whose callee has descriptor `d`.
-fn lent_part(g: Globals, b: Body, e: Id[Expr], d: Descriptor, rv: Rv) -> (Access, List[Field]?)? {
+fn lent_part(g: Globals, b: Body, cx: Cx, e: Id[Expr], d: Descriptor, rv: Rv) -> (Access, List[Field]?)? {
     ref x = b.exprs.get(e)
     const ns = match d.returns {
         .View(.Shared, _, o) => origin_indices(d.params[..], o),
@@ -157,13 +157,13 @@ fn lent_part(g: Globals, b: Body, e: Id[Expr], d: Descriptor, rv: Rv) -> (Access
     }
     // The view keeps the whole argument borrowed ([own.ref.return]).
     if rv is .Call(_, out) && k < out.len() {
-        if out[k] is .Lend(l) {
+        if lent_place(cx, out[k]) is Some(l) {
             const path = if d.params[k].1 is .Int(_) {
                 Some(List[Field].new())
             } else if l is .Via(n, _) && held_of(n) is None && b.locals[n].kind is .Param(.Mut) {
                 element_path(g, x, d, k)
             } else { None }
-            return Some((clone_access(l), path))
+            return Some((take l, path))
         }
     }
     None

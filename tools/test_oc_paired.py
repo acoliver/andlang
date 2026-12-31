@@ -21,7 +21,12 @@ MOVES = (
 DROPS = (
     "TEMPS\t2 same\t0 graph-only\t0 core-only\n"
     "LOCALS\t1 same\t0 graph-only\t0 core-only\n"
-    "DROPS\t4 same\t0 graph-only\t0 core-only\t0 skipped\n"
+    "DROPS\t3 same\t0 graph-only\t0 core-only\t0 skipped\n"
+    "RETIRE\t0\t2\t1\t00\n"
+    "RETIRE\t0\t2\t1\t11\n"
+    "RETIRE\t1\t4\t1\t10\n"
+    "RETIRE\t1\t4\t3\t101\n"
+    "RETIRED\t4 same\t16 of 16 noticed\n"
 )
 
 
@@ -63,18 +68,53 @@ class PairedParserTests(unittest.TestCase):
             ("moves", MOVES + "MOVES\t3 same\t0 flow-only\t0 graph-only\t0 skipped\n"),
             ("drops", DROPS.replace("TEMPS\t2 same\t0 graph-only\t0 core-only\n", "")),
             ("drops", DROPS.replace("LOCALS\t1 same\t0 graph-only\t0 core-only\n", "")),
-            ("drops", DROPS.replace("DROPS\t4 same\t0 graph-only\t0 core-only\t0 skipped\n", "")),
+            ("drops", DROPS.replace("DROPS\t3 same\t0 graph-only\t0 core-only\t0 skipped\n", "")),
             ("drops", DROPS.replace("TEMPS\t2 same", "TEMPS\ttwo same")),
             ("drops", DROPS.replace("LOCALS\t1 same", "LOCALS\tone same")),
-            ("drops", DROPS.replace("DROPS\t4 same", "DROPS\tfour same")),
+            ("drops", DROPS.replace("DROPS\t3 same", "DROPS\tfour same")),
             ("drops", DROPS + "TEMPS\t2 same\t0 graph-only\t0 core-only\n"),
             ("drops", DROPS + "LOCALS\t1 same\t0 graph-only\t0 core-only\n"),
-            ("drops", DROPS + "DROPS\t4 same\t0 graph-only\t0 core-only\t0 skipped\n"),
+            ("drops", DROPS + "DROPS\t3 same\t0 graph-only\t0 core-only\t0 skipped\n"),
         )
         for mode, output in cases:
             with self.subTest(mode=mode, output=output):
                 with self.assertRaises(oc_paired.IncompleteComparison):
                     oc_paired.validate_output(mode, output)
+
+    def test_retirement_summary_accepts_empty_and_paired_facts(self):
+        empty = (
+            "TEMPS\t0 same\t0 graph-only\t0 core-only\n"
+            "LOCALS\t0 same\t0 graph-only\t0 core-only\n"
+            "DROPS\t0 same\t0 graph-only\t0 core-only\t0 skipped\n"
+            "RETIRED\t0 same\t0 of 0 noticed\n"
+        )
+        self.assertTrue(oc_paired.validate_output("drops", empty))
+        self.assertTrue(oc_paired.validate_output("drops", DROPS))
+
+    def test_retirement_summary_rejects_incomplete_or_inconsistent_facts(self):
+        cases = (
+            DROPS.replace("RETIRE\t1\t4\t3\t101\n", ""),
+            DROPS.replace("RETIRE\t1\t4\t3\t101\n", "RETIRE\t1\t4\t1\t10\n"),
+            DROPS.replace("RETIRE\t0\t2\t1\t00", "RETIRE\t0\t2\t1\t"),
+            DROPS.replace("RETIRED\t4 same\t16 of 16 noticed", "RETIRED\t3 same\t16 of 16 noticed"),
+            DROPS.replace("RETIRED\t4 same\t16 of 16 noticed", "RETIRED\t4 same\t16 of 12 noticed"),
+            DROPS.replace("RETIRED\t4 same\t16 of 16 noticed", "RETIRED\t4 same\t15 of 16 noticed"),
+            DROPS.replace("DROPS\t3 same", "DROPS\t2 same"),
+        )
+        for output in cases:
+            with self.subTest(output=output):
+                with self.assertRaises(oc_paired.IncompleteComparison):
+                    oc_paired.validate_output("drops", output)
+        missing = (
+            "TEMPS\t0 same\t0 graph-only\t0 core-only\n"
+            "LOCALS\t0 same\t0 graph-only\t0 core-only\n"
+            "DROPS\t0 same\t0 graph-only\t0 core-only\t0 skipped\n"
+        )
+        with self.assertRaises(oc_paired.IncompleteComparison):
+            oc_paired.validate_output("drops", missing)
+        wrong_sum = "RETIRED\t4 same\t16 of 15 noticed\n"
+        with self.assertRaises(oc_paired.IncompleteComparison):
+            oc_paired.validate_output("drops", DROPS.replace("RETIRED\t4 same\t16 of 16 noticed\n", wrong_sum))
 
     def test_checks_damage_coverage(self):
         for bad in ("", "EDGES\t1 of 2 noticed\n", "EDGES\t3 of 3 noticed\n",

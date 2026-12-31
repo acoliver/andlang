@@ -36,12 +36,14 @@ import self.og_graph.{Tree, Field, Access}
 import self.og_facts.{clone_access}
 import self.og_views_ok.{origin_indices}
 import self.oc_view.{untrimmed}
-import self.og_types.{signature, scoped_kind, scoped_shape}
+import self.og_types.{signature, scoped_kind, scoped_shape, shape}
 import self.og_slots.{fixed_const, scoped_slot}
 import self.og_values.{scoped_value, default_value, put}
 import self.og_scoped.{str_scoped}
 import self.oc_mir.{Value, Rv, Dest, Op, held_of}
-import self.oc_build.{Cx, add, deliver, owner}
+import self.oc_build.{Cx, add, deliver, owner, temp_of}
+import self.oc_stmt.{begin_last, end_last}
+import self.oc_region.{declare}
 import self.oc_unwind.{leaving, run_out, to_body, resume}
 import self.oc_flow.{break_values}
 import self.oc_give.{returned_place}
@@ -481,4 +483,27 @@ pub fn init_local(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id
         return const_init(g, src, b, mut cx, u, e)
     }
     deliver(g, src, b, mut cx, e, Dest.Init(owner(u)))
+}
+
+/// An exit in the initializer precedes the binding's retirement job.
+/// Declarations under a view have a separate placement rule (oc_region).
+pub fn stage_eligible(g: Globals, src: Sources, b: Body, cx: Cx, u: usize) -> bool {
+    if !cx.views.is_empty() || !g.needs_drop(b.locals[u].ty) {
+        return false
+    }
+    !scoped_local(g, src, b, cx, u) && !is_slot(cx, u as! u32) && !fixed_const(g, src, b, u) && !scoped_kind(g, src, b.locals[u].ty)
+}
+
+/// Stages an owned branch result until its statement-local loans end.
+pub fn staged_init(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr]) -> Result[(), String] {
+    const ty = b.exprs.get(e).ty
+    const t = temp_of(mut cx, shape(g, src, ty)?, ty)
+    const end = begin_last(b, mut cx, e)
+    deliver(g, src, b, mut cx, e, Dest.Init(owner(t)))?
+    end_last(g, mut cx, end, e)?
+    if cx.live {
+        declare(mut cx, u)?
+        add(mut cx, Op.Assign(Dest.Init(owner(u)), Rv.Use(Value.Move(owner(t)))))?
+    }
+    Ok(())
 }

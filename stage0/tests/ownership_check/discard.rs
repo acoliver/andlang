@@ -116,23 +116,26 @@ fn deferred_arm_keeps_its_value_until_the_join() {
     let pc = nodes(&graph);
     // The statement owns slot 5. The first arm owns 7 during its defer.
     for (at, expected) in [
-        (23, "Open Exit.Block 24"),
-        (25, "Declare 5 26"),
-        (29, "Test 30 46"),
-        (31, "Declare 7 32"),
-        (35, "Core2.Call 0 "),
-        (35, "Store (Syntax.Owner (7, [])) 36"),
-        (41, "Core2.Call 1 "),
-        (44, "Move (7, []))) (CallGraph.Store (Syntax.Owner (5, [])) 45"),
-        (45, "FallTo 53"),
-        (50, "Core2.Call 0 "),
-        (50, "Store (Syntax.Owner (5, [])) 51"),
-        (52, "FallTo 53"),
-        (53, "FallTo 54"), // statement closes before mark(8) and then mark(9)
-        (56, "(8)%Z"),
-        (57, "Core2.Call 1 "),
-        (62, "(9)%Z"),
-        (63, "Core2.Call 1 "),
+        (23, "FallTo 24"),
+        (24, "Open Exit.Block 25"),
+        (25, "Declare 6 26"),
+        (26, "Declare 5 27"),
+        (30, "Test 31 47"),
+        (32, "Declare 7 33"),
+        (36, "Core2.Call 0 "),
+        (36, "Store (Syntax.Owner (7, [])) 37"),
+        (41, "(7)%Z"),
+        (42, "Core2.Call 1 "),
+        (45, "Move (7, []))) (CallGraph.Store (Syntax.Owner (5, [])) 46"),
+        (46, "FallTo 54"),
+        (51, "Core2.Call 0 "),
+        (51, "Store (Syntax.Owner (5, [])) 52"),
+        (53, "FallTo 54"),
+        (54, "FallTo 55"), // statement closes before mark(8) and then mark(9)
+        (57, "(8)%Z"),
+        (58, "Core2.Call 1 "),
+        (63, "(9)%Z"),
+        (64, "Core2.Call 1 "),
     ] {
         assert!(pc[at].contains(expected), "PC {at}: {}", pc[at]);
     }
@@ -145,11 +148,14 @@ fn returning_arm_has_no_result_to_retire() {
     accepted(name, &src);
     let graph = evidence("oc", name, &src);
     let pc = nodes(&graph);
-    assert!(pc[29].contains("Test 30 50"));
-    assert!(pc[46].contains("Core2.Call 1 "));
-    assert!(pc[49].contains("CallGraph.Give"));
-    assert!(!pc[30..50].iter().any(|n| n.contains("Store (Syntax.Owner (5, []))")));
-    assert!(pc[54].contains("Store (Syntax.Owner (5, [])) 55"));
+    assert!(pc[30].contains("Test 31 51"));
+    assert!(pc[34].contains("Test 35 43"));
+    assert!(pc[42].contains("Perform (CallGraph.Raise) 43"));
+    assert!(pc[46].contains("(7)%Z"));
+    assert!(pc[47].contains("Core2.Call 1 "));
+    assert!(pc[50].contains("CallGraph.Give"));
+    assert!(!pc[31..51].iter().any(|n| n.contains("Store (Syntax.Owner (5, []))")));
+    assert!(pc[55].contains("Store (Syntax.Owner (5, [])) 56"));
     let drops = evidence("oc-drops", name, &src);
     assert!(drops.contains("TEMPS\t1 same\t0 graph-only\t0 core-only"), "{drops}");
     assert!(drops.contains("DROPS\t4 same\t0 graph-only\t0 core-only\t0 skipped"), "{drops}");

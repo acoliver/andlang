@@ -14,6 +14,35 @@ fn census(name: &str, source: &str) -> Output {
     pin::run("oc-census", name, source)
 }
 
+/// A computed index keeps the shared receiver held through evaluation.
+/// Its returned view then watches the receiver until its last use.
+#[test]
+fn returned_reference_from_a_held_receiver() {
+    let source = r#"struct Item { label: String }
+struct Store { items: List[Item], tag: usize }
+impl Store {
+    fn get(self, i: usize) -> ref Item { self.items[i] }
+    fn index(self) -> usize { self.tag }
+    fn test(mut self) -> usize {
+        const t = self.get(self.index())
+        const n = t.label.len()
+        self.tag = n
+        n
+    }
+}
+fn main() {}
+"#;
+    let ok = pin::run("oc-check", "held_index", source);
+    assert_eq!(ok.status.code(), Some(0), "{ok:?}");
+    let arg = source.replace("index(self) -> usize {", "index(mut self) -> usize { self.tag += 1;");
+    let live = source.replace("const n =", "self.tag = 1\n        const n =");
+    for (name, src, site) in [("held_arg", arg, ":7:28\tE0601"), ("held_live", live, ":8:20\tE0603")] {
+        let out = pin::run("oc-check", name, &src);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stdout).trim_end().ends_with(site), "{out:?}");
+    }
+}
+
 /// The nested receiver is the origin, not the copied argument. Both
 /// outcomes of the chained test release the grant before the next write.
 #[test]

@@ -111,7 +111,7 @@ fn flow_moves(g: Globals, src: Sources) -> Result[List[Moved], String] {
     for occurrence in g.flow.occurrences {
         const e = occurrence.0
         const edge = occurrence.1
-        ref x = g.body.exprs.get(e)
+        ref x = g.body.exprs.get(g.move_mark(e))
         var site = site_of(g.body, e)
         site.edge = edge
         match x.kind {

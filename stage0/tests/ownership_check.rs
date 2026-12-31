@@ -12,6 +12,7 @@ mod discard;
 #[path = "ownership_check/returned_index.rs"]
 mod returned_index;
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::OnceLock;
@@ -132,10 +133,64 @@ fn check(name: &str, source: &str) -> (Option<i32>, String) {
     decide("oc-check", name, source)
 }
 
+/// Check the retirement evidence before removing it from the historical
+/// drop output. Each same retirement has four noticed comparisons.
+fn retirement_evidence(text: &str) -> String {
+    let mut count = None;
+    let mut noticed = None;
+    let mut tried = None;
+    let mut details = 0;
+    let mut held = 0;
+    let mut remaining = Vec::new();
+    let mut detail_rows = HashSet::new();
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("RETIRE\t") {
+            let fields: Vec<_> = rest.split('\t').collect();
+            assert_eq!(fields.len(), 4, "{line}");
+            for field in &fields[..3] {
+                assert!(!field.is_empty() && field.bytes().all(|b| b.is_ascii_digit()), "{line}");
+            }
+            assert!(!fields[3].is_empty() && fields[3].bytes().all(|b| b == b'0' || b == b'1'), "{line}");
+            assert!(
+                detail_rows.insert((fields[0], fields[1], fields[2], fields[3])),
+                "duplicate RETIRE detail: {line}"
+            );
+            held += usize::from(fields[3].bytes().any(|b| b == b'1'));
+            details += 1;
+        } else if let Some(rest) = line.strip_prefix("RETIRED\t") {
+            assert!(count.is_none(), "duplicate RETIRED line: {line}");
+            let fields: Vec<_> = rest.split_whitespace().collect();
+            assert_eq!(fields.len(), 6, "{line}");
+            assert_eq!(fields[1], "same", "{line}");
+            assert_eq!(fields[3], "of", "{line}");
+            assert_eq!(fields[5], "noticed", "{line}");
+            count = Some(fields[0].parse::<usize>().unwrap());
+            noticed = Some(fields[2].parse::<usize>().unwrap());
+            tried = Some(fields[4].parse::<usize>().unwrap());
+        } else {
+            remaining.push(line);
+        }
+    }
+    let count = count.expect("missing RETIRED line");
+    let noticed = noticed.expect("missing noticed count");
+    let tried = tried.expect("missing tried count");
+    assert_eq!(details, count, "{text}");
+    assert_eq!(noticed, 4 * count, "{text}");
+    assert_eq!(tried, noticed, "{text}");
+    let drops = remaining.iter().find_map(|line| {
+        line.strip_prefix("DROPS\t")
+            .and_then(|rest| rest.split_whitespace().next())
+            .and_then(|n| n.parse::<usize>().ok())
+    });
+    assert_eq!(Some(held), drops, "{text}");
+    format!("{}\n", remaining.join("\n"))
+}
+
 /// `oc-drops` on a program whose locals both sides destroy in one order,
 /// without the `LOCALS` line that says so (local_order.rs counts them).
 fn drops(name: &str, source: &str) -> (Option<i32>, String) {
     let (code, text) = decide("oc-drops", name, source);
+    let text = retirement_evidence(&text);
     let (locals, rest): (Vec<&str>, Vec<&str>) =
         text.split_inclusive('\n').partition(|line| line.starts_with("LOCALS\t"));
     assert_eq!(locals.len(), 1, "{text}");
@@ -335,6 +390,67 @@ fn the_graph_and_the_core_destroy_the_same_values() {
         text,
         "TEMPS\t0 same\t0 graph-only\t0 core-only\nDROPS\t12 same\t0 graph-only\t0 core-only\t0 skipped\n"
     );
+}
+
+/// A list transferred into an owned record remains held in that record
+/// until both locals retire at the same scope-end exit.
+#[test]
+fn retirement_details_preserve_owned_record_holds() {
+    let source = r#"struct Owner { items: List[String] }
+fn main() {
+    var items = List[String].new()
+    items.push("item".to_string())
+    const owner = Owner { items: take items }
+}
+"#;
+    let (code, text) = decide("oc-drops", "owned-record-retirement", source);
+    assert_eq!(code, Some(0), "{text}");
+    let details: Vec<_> = text
+        .lines()
+        .filter_map(|line| {
+            let rest = line.strip_prefix("RETIRE\t")?;
+            let fields: Vec<_> = rest.split('\t').collect();
+            assert_eq!(fields.len(), 4, "{line}");
+            Some((fields[0], fields[1], fields[2], fields[3]))
+        })
+        .collect();
+    let empty =
+        details.iter().find(|(_, slot, exit, bits)| *slot == "0" && *exit == "0" && !bits.contains('1'));
+    let held =
+        details.iter().find(|(_, slot, exit, bits)| *slot == "1" && *exit == "0" && bits.contains('1'));
+    assert!(empty.is_some(), "{text}");
+    assert!(held.is_some(), "{text}");
+    assert_eq!(empty.unwrap().0, held.unwrap().0, "{text}");
+    let rest = retirement_evidence(&text);
+    assert!(rest.contains("DROPS\t1 same\t0 graph-only\t0 core-only\t0 skipped\n"), "{rest}");
+    assert!(text.contains("RETIRED\t2 same\t8 of 8 noticed"), "{text}");
+}
+
+/// A local whose initializer jumps before its commit has no retirement on
+/// that exit; a committed local moved before return retires with no held drop.
+#[test]
+fn retirement_distinguishes_an_aborted_initializer_from_a_move() {
+    let source = r#"fn probe(flag: bool) -> String {
+    const v = if flag {
+        return "early".to_string()
+    } else {
+        "normal".to_string()
+    }
+    return take v
+}
+fn main() {}
+"#;
+    let (code, text) = decide("oc-drops", "retirement-jump-before-commit", source);
+    assert_eq!(code, Some(0), "{text}");
+    let details: Vec<_> = text.lines().filter(|line| line.starts_with("RETIRE\t")).collect();
+    assert_eq!(details.len(), 1, "{text}");
+    let fields: Vec<_> = details[0].split('\t').collect();
+    assert_eq!(fields.len(), 5, "{text}");
+    assert_eq!(&fields[2..4], &["1", "2"], "v retires on the second return only: {text}");
+    assert!(fields[4].bytes().all(|bit| bit == b'0'), "{text}");
+    assert!(text.lines().any(|line| line == "RETIRED\t1 same\t4 of 4 noticed"), "{text}");
+    let rest = retirement_evidence(&text);
+    assert!(rest.contains("DROPS\t0 same\t0 graph-only\t0 core-only\t0 skipped\n"), "{rest}");
 }
 
 /// A jump in a file other than the program's is matched to its own exit:

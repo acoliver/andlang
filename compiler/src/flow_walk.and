@@ -174,9 +174,19 @@ impl Globals {
         }
     }
 
+    /// A Temp added on a previous visit owns the discarded result. The
+    /// source move is inside it but its checked expression is still e.
+    pub fn move_mark(self, e: Id[Expr]) -> Id[Expr] {
+        ref x = self.body.exprs.get(e)
+        match x.kind {
+            .Temp(inner) => inner,
+            _ => e,
+        }
+    }
+
     /// An expression, consumed (its value is used) or only read.
     pub fn flow_expr(mut self, src: Sources, e: Id[Expr], mut s: FlowState, consume: bool) {
-        ref candidate = self.body.exprs.get(e)
+        ref candidate = self.body.exprs.get(self.move_mark(e))
         const moving_is = candidate.kind is .Is(_, _, true)
         const marked_move = candidate.kind is .Move(_) || candidate.kind is .Take(_) || moving_is
         if s.live && self.flow.quiet == 0 && !self.flow.checking_only && marked_move {
