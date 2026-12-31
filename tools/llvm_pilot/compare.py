@@ -9,9 +9,10 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-PILOT = ROOT / ".andlang-tmp/llvm-pilot"
-ANDC = ROOT.parent / "gate3-cut/.andlang-tmp/andc_base"
-WORK = ROOT / ".andlang-tmp/compare"
+OUT = Path(os.environ["OUT"]).resolve()
+PILOT = OUT / "llvm-pilot"
+ANDC = OUT / "bootstrap/andlang2"
+WORK = OUT / "compare"
 TESTS = Path(__file__).resolve().parent / "tests"
 
 
@@ -48,6 +49,11 @@ def compare_one(source: Path) -> bool:
     c = run([str(c_exe)])
     interp = run([str(ANDC), "interp", "--error-format=short", str(source)])
     same = outcome(llvm) == outcome(c) == outcome(interp)
+    if stem == "overflow-add":
+        expected = b"panic: attempt to add with overflow\n  at overflow-add.and:3:23\n"
+        same = same and outcome(llvm) == (101, b"", expected)
+    elif stem == "safe-add":
+        same = same and outcome(llvm) == (42, b"", b"")
     print(f"{source.name}: {'MATCH' if same else 'MISMATCH'} llvm[{show(llvm)}] c[{show(c)}] interp[{show(interp)}]")
     return same
 
@@ -66,23 +72,25 @@ def damage_control(source: Path) -> bool:
         return False
     damaged = run([str(executable)])
     reference = run([str(ANDC), "interp", "--error-format=short", str(source)])
-    mismatch = outcome(damaged) != outcome(reference)
+    mismatch = outcome(damaged) == (0, b"", b"") and reference.returncode == 101
     print(f"{source.name}: {'DAMAGE-MISMATCH-FOUND' if mismatch else 'DAMAGE-MISMATCH-MISSING'} damaged[{show(damaged)}] interp[{show(reference)}]")
     return mismatch
 
 
 def main() -> int:
     WORK.mkdir(parents=True, exist_ok=True)
-    env = os.environ.copy()
-    env.update({"TMPDIR": str(ROOT / ".andlang-tmp"), "TMP": str(ROOT / ".andlang-tmp"), "TEMP": str(ROOT / ".andlang-tmp"), "ANDLANG_CACHE_DIR": str(ROOT / ".andlang-tmp/cache"), "LIBRARY_PATH": "/opt/homebrew/opt/llvm@21/lib"})
-    os.environ.update(env)
+    tmp = OUT / "tmp"
+    tmp.mkdir(exist_ok=True)
+    for key in ("TMPDIR", "TMP", "TEMP"):
+        os.environ[key] = str(tmp)
+    os.environ["ANDLANG_CACHE_DIR"] = str(OUT / "cache/andlang")
     built = run([str(ANDC), "build", "tools/llvm_pilot", "-o", str(PILOT)])
     if built.returncode != 0:
         print(f"pilot: BUILD-FAIL {show(built)}")
         return 1
     sources = sorted(TESTS.glob("*.and"))
-    if not sources:
-        print("compare: no test programs found")
+    if TESTS / "safe-add.and" not in sources:
+        print("compare: required safe-add.and is missing")
         return 1
     passed = True
     for source in sources:
