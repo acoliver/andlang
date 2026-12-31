@@ -54,18 +54,6 @@ fn run_standalone(f: &Fixture, command: &str, file: &str) -> std::process::Outpu
         .unwrap()
 }
 
-/// The Rust compiler only: for the standalone-import refusal, whose
-/// located E0200 the self-hosted compiler has not ported (it reports
-/// `not yet ported` instead).
-fn run_standalone_rust(f: &Fixture, command: &str, file: &str) -> std::process::Output {
-    std::process::Command::new(env!("CARGO_BIN_EXE_andlang"))
-        .args([command, "--error-format=short"])
-        .arg(f.0.join(file))
-        .env("ANDLANG_CACHE_DIR", f.0.join("cache"))
-        .output()
-        .unwrap()
-}
-
 #[test]
 fn a_standalone_file_can_import_standard_modules_but_not_its_own() {
     let f = Fixture::new();
@@ -96,7 +84,7 @@ fn main() {
     assert!(stderr.contains("at tool.and:13:"), "{stderr}");
 
     f.write("own.and", "import self.helper.{x}\nfn main() {}\n");
-    let output = run_standalone_rust(&f, "check", "own.and");
+    let output = run_standalone(&f, "check", "own.and");
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(!output.status.success());
     assert!(
