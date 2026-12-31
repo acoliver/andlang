@@ -969,3 +969,6 @@ mod closure_parameter;
 
 #[path = "ownership_check/callback.rs"]
 mod callback;
+
+#[path = "ownership_check/view_origins.rs"]
+mod view_origins;
