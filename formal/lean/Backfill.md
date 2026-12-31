@@ -99,8 +99,20 @@ because there is no permitted result.
 
 Rocq 9.3.1 retains a `law` argument between `admitted` and `rules` in
 `@Bounded.search_sound`. Neither the search nor the witness mentions that
-argument. Lean's `searchSome` omits it. The four Lean correspondences do
-not add historical claims or cover the separate diagnostic functions.
+argument. Lean's `searchSome` omits it.
+
+[The diagnostic proofs](Pilot/BackfillDiagnosticSort.lean) use the same
+lifted lists for [the three diagnostic contracts](../theories/Adequacy.v#L54-L117).
+`forbiddenIff` characterizes when a report names a particular output.
+`cleanAtIff` gives the conditions for an empty report at one input. Both
+quantify over the original sorts. `cleanIff` also requires a witness that
+some listed input is required. If no input is required, every report can
+be empty while `adequate` returns `false`.
+
+With a proof input, a rule permitting both Booleans and a law requiring
+`true`, the outputs `[false, true, false]` give two findings for `false`.
+A separate case uses a proof as the forbidden output. These correspondences
+and the search proofs add no historical claims.
 
 The D028 examples concern explicit models. In particular, the money law
 uses mathematical naturals, the driver theorem needs the release premise,

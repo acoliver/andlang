@@ -24,6 +24,7 @@ import Pilot.HandoffRuns
 import Pilot.Watch
 import Pilot.BackfillCore0
 import Pilot.BackfillAdequacy
+import Pilot.BackfillDiagnosticSort
 import Pilot.BackfillDetermination
 import Pilot.BackfillBoundedSort
 import Pilot.BackfillCore1
