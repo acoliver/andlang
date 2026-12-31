@@ -35,7 +35,7 @@ import self.og_scoped.{str_scoped}
 import self.og_types.{access, leaves, project, ref_param, shape, signature}
 import self.og_values.{literal_bits}
 import self.types.{Ty}
-import self.oc_scoped.{slot_input, temp_input, part_access}
+import self.oc_scoped.{slot_input, temp_input, part_access, computed_lent}
 
 /// An argument while later ones are evaluated: a loan or move still
 /// pending, a text literal the callee only reads (static storage, no
@@ -747,10 +747,7 @@ fn lent_text(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps:
         ps.push((Passing.ByBorrow, shape(g, src, ty)?))
         return Ok(Pend.Ready(Arg.Lend(a)))
     }
-    const t = evaluated(g, src, b, mut cx, y)?
-    const s = shape(g, src, b.exprs.get(y).ty)?
-    ps.push((Passing.ByBorrow, s))
-    Ok(Pend.Ready(Arg.Lend(owner(t))))
+    computed_lent(g, src, b, mut cx, y, mut ps)
 }
 
 /// Place `p` lent where it is, held from now until the call: an element

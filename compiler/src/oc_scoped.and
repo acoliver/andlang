@@ -31,13 +31,13 @@ import self.globals.{Globals, Sources}
 import self.og_graph.{Tree, Access, Mode, Passing}
 import self.og_rows.{access_eqb}
 import self.og_facts.{clone_access, clone_ty}
-import self.og_types.{scoped_kind, signature}
+import self.og_types.{scoped_kind, shape, signature}
 import self.og_slots.{scoped_slot, scoped_temp, slot_shape}
 import self.og_values.{default_value}
 import self.core_place.{place_in}
 import self.oc_mir.{Value, Rv, Dest, Op, Arg}
 import self.oc_build.{Cx, add, owner, deliver, place_access, temp_of}
-import self.oc_args.{Pend}
+import self.oc_args.{Pend, evaluated}
 import self.oc_index.{is_indexed, indexed, own_storage}
 import self.oc_leaf.{tuple_lets}
 import self.oc_slice.{viewable, bounds}
@@ -939,4 +939,19 @@ pub fn temp_input(g: Globals, src: Sources, b: Body, mut cx: Cx, f: usize, resul
     const slot = temp_slot(g, src, b, mut cx, e)?
     ps.push((Passing.ByBorrow, clone_ty(d.params[i].1)))
     Ok(Some(Pend.Ready(Arg.Lend(owner(slot)))))
+}
+
+/// Computed value `e` lent to a call from a temporary. What a view a branch
+/// or block computes may view is kept by the shadows of a slot, which the
+/// call uses until it returns.
+pub fn computed_lent(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps: List[(Passing, Tree[()])]) -> Result[Pend, String] {
+    ref x = b.exprs.get(e)
+    if is_control(x.kind) && text_or_slice(x.ty) {
+        const slot = temp_slot(g, src, b, mut cx, e)?
+        ps.push((Passing.ByBorrow, Tree.Int(())))
+        return Ok(Pend.Ready(Arg.Lend(owner(slot))))
+    }
+    const t = evaluated(g, src, b, mut cx, e)?
+    ps.push((Passing.ByBorrow, shape(g, src, x.ty)?))
+    Ok(Pend.Ready(Arg.Lend(owner(t))))
 }

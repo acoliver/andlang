@@ -327,3 +327,18 @@ fn arrays_of_views_are_lent_whole() {
         ("slot_array_len_rebound_good", "fn main() { var d = List[i64].new(); d.push(1); const e: [i64; 1] = [5]; var v = [d[..]; 1]; v = [e[..]; 1]; d.push(2); println(\"{v.len()}\") }\n", Legal, "main"),
     ]);
 }
+
+/// A view a branch or block computes is lent to a call from a slot of its
+/// own: the call uses every place either path may view until it returns.
+#[test]
+fn branching_views_are_lent_to_calls() {
+    pins(&[
+        ("slot_branch_arg_other_good", "fn read(v: [i64], n: i64) -> i64 { v[0] + n }\nfn grow(mut d: List[i64]) -> i64 { d.push(2); 1 }\nfn pick(v: [i64], n: i64) -> [i64] { v }\nfn main() { var a = List[i64].new(); a.push(1); var b = List[i64].new(); b.push(2); var c = List[i64].new(); c.push(3); println(\"{read(if a.len() == 1 { a[..] } else { b[..] }, grow(mut c))}\") }\n", Legal, "main"),
+        ("slot_branch_arg_after_good", "fn read(v: [i64], n: i64) -> i64 { v[0] + n }\nfn grow(mut d: List[i64]) -> i64 { d.push(2); 1 }\nfn pick(v: [i64], n: i64) -> [i64] { v }\nfn main() { var a = List[i64].new(); a.push(1); var b = List[i64].new(); b.push(2); const n = read(if a.len() == 1 { a[..] } else { b[..] }, 1); a.push(4); b.push(5); println(\"{n}\") }\n", Legal, "main"),
+        ("slot_branch_arg_first_bad", "fn read(v: [i64], n: i64) -> i64 { v[0] + n }\nfn grow(mut d: List[i64]) -> i64 { d.push(2); 1 }\nfn pick(v: [i64], n: i64) -> [i64] { v }\nfn main() { var a = List[i64].new(); a.push(1); var b = List[i64].new(); b.push(2); println(\"{read(if a.len() == 1 { a[..] } else { b[..] }, grow(mut a))}\") }\n", Illegal, "main"),
+        ("slot_branch_arg_second_bad", "fn read(v: [i64], n: i64) -> i64 { v[0] + n }\nfn grow(mut d: List[i64]) -> i64 { d.push(2); 1 }\nfn pick(v: [i64], n: i64) -> [i64] { v }\nfn main() { var a = List[i64].new(); a.push(1); var b = List[i64].new(); b.push(2); println(\"{read(if a.len() == 1 { a[..] } else { b[..] }, grow(mut b))}\") }\n", Illegal, "main"),
+        ("slot_branch_arg_exit_good", "fn read(v: [i64], n: i64) -> i64 { v[0] + n }\nfn grow(mut d: List[i64]) -> i64 { d.push(2); 1 }\nfn pick(v: [i64], n: i64) -> [i64] { v }\nfn f(stop: bool) -> i64 { var a = List[i64].new(); a.push(1); var b = List[i64].new(); b.push(2); read(if a.len() == 1 { a[..] } else { b[..] }, { if stop { a.push(3); return 7; }; 1 }) }\nfn main() { println(\"{f(true)} {f(false)}\") }\n", LegalPending, "f"),
+        ("slot_branch_arg_no_exit_bad", "fn read(v: [i64], n: i64) -> i64 { v[0] + n }\nfn grow(mut d: List[i64]) -> i64 { d.push(2); 1 }\nfn pick(v: [i64], n: i64) -> [i64] { v }\nfn f(stop: bool) -> i64 { var a = List[i64].new(); a.push(1); var b = List[i64].new(); b.push(2); read(if a.len() == 1 { a[..] } else { b[..] }, { if stop { a.push(3); }; 1 }) }\nfn main() { println(\"{f(true)} {f(false)}\") }\n", IllegalUnbuilt, "f"),
+        ("slot_branch_arg_block_local_bad", "fn read(v: [i64], n: i64) -> i64 { v[0] + n }\nfn grow(mut d: List[i64]) -> i64 { d.push(2); 1 }\nfn pick(v: [i64], n: i64) -> [i64] { v }\nfn main() { println(\"{read({ var a = List[i64].new(); a.push(1); a[..] }, 1)}\") }\n", IllegalUnbuilt, "main"),
+    ]);
+}
