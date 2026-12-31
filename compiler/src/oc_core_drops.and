@@ -9,6 +9,8 @@ import self.oc_drops.{Held, Leaving, Locals, exit_at, holds, note, same, stateme
 import self.og_facts.{clone_facts, fact_shape, get, mark, put}
 import self.og_graph.{Field, Place as GPlace, Tree}
 import self.og_types.{project}
+import self.oc_moves.{Moved}
+import self.oc_mir.{Site as MoveSite}
 
 /// The core on entry to a block: what each source local holds, and the
 /// `bool` slots past them whose value is known, so that a test of a
@@ -201,12 +203,13 @@ fn finish_jump(l: Locals, home: u32, end: Site, mut s: State, mut visits: List[L
 }
 
 /// What each local holds where `f` destroys it, over every path of `f`.
-pub fn core_states(g: Globals, p: CoreProgram, f: CoreFn, l: Locals, mut out: List[List[Held]], mut visits: List[List[(u32, usize)]]) -> Result[(), String] {
+pub fn core_states(g: Globals, p: CoreProgram, f: CoreFn, l: Locals, mut out: List[List[Held]], mut visits: List[List[(u32, usize)]], mut moves: List[Moved]) -> Result[(), String] {
     const home = p.anchors[f.anchor as usize].file
     const read = read_later(f)
     const kept = destroyed_slots(f, l)
     const vs = values_of(f)
     var states = List[State].new()
+    var seen_moves = List[(usize, usize)].new()
     states.push(entry_state(f, l))
     var at: usize = 0
     while at < states.len() {
@@ -219,7 +222,8 @@ pub fn core_states(g: Globals, p: CoreProgram, f: CoreFn, l: Locals, mut out: Li
         // Preserve the order within one visit. A later path through this
         // block observes another cleanup, not more drops in this one.
         var gone = List[(u32, usize)].new()
-        const bools = run_block(g, p, blk, l, home, kept[..], vs, mut s, mut out, mut gone)?
+        const block = s.block
+        const bools = run_block(g, p, blk, l, home, kept[..], vs, mut s, mut out, mut gone, mut moves, mut seen_moves, block)?
         if !gone.is_empty() {
             visits.push(take gone)
         }
@@ -644,7 +648,7 @@ fn run_drop(g: Globals, p: CoreProgram, blk: CoreBlock, j: usize, l: Locals, hom
 
 /// Runs the operations of `blk` on `s`. The `bool` values it defines that
 /// are known.
-fn run_block(g: Globals, p: CoreProgram, blk: CoreBlock, l: Locals, home: u32, kept: [bool], vs: Values, mut s: State, mut out: List[List[Held]], mut gone: List[(u32, usize)]) -> Result[List[(u32, bool)], String] {
+fn run_block(g: Globals, p: CoreProgram, blk: CoreBlock, l: Locals, home: u32, kept: [bool], vs: Values, mut s: State, mut out: List[List[Held]], mut gone: List[(u32, usize)], mut moves: List[Moved], mut seen_moves: List[(usize, usize)], block: usize) -> Result[List[(u32, bool)], String] {
     const n = l.tys.len()
     var units = List[u32].new()
     var bools = List[(u32, bool)].new()
@@ -666,11 +670,15 @@ fn run_block(g: Globals, p: CoreProgram, blk: CoreBlock, l: Locals, home: u32, k
                 }
             },
             .Move(_, slot) => {
+                collect_core_move(g, l, blk.sites[j], slot, [][..], block, j, mut moves, mut seen_moves)?
                 change_temp(kept, mut s, slot, [][..], false)?
                 change(g, l, mut s, slot, [][..], false)?
             },
             .Store(slot, x) => {
                 const v = input_value(x)
+                if blk.sites[j].rule is .Move && units[..].contains(v) {
+                    collect_core_move(g, l, blk.sites[j], slot, [][..], block, j, mut moves, mut seen_moves)?
+                }
                 if slot as usize >= n {
                     s.known[slot as usize] = known_value(bools[..], v)
                 }
@@ -684,6 +692,9 @@ fn run_block(g: Globals, p: CoreProgram, blk: CoreBlock, l: Locals, home: u32, k
             },
             .Set(slot, path, x) => {
                 const held = !units[..].contains(input_value(x))
+                if !held && blk.sites[j].rule is .Move {
+                    collect_core_move(g, l, blk.sites[j], slot, path[..], block, j, mut moves, mut seen_moves)?
+                }
                 change_temp(kept, mut s, slot, path[..], held)?
                 change(g, l, mut s, slot, path[..], held)?
             },
@@ -692,6 +703,34 @@ fn run_block(g: Globals, p: CoreProgram, blk: CoreBlock, l: Locals, home: u32, k
         }
     }
     Ok(bools)
+}
+
+/// Records reached Core operations that clear source locals, using the
+/// checked origin and edge carried by each operation's Core site.
+fn collect_core_move(g: Globals, l: Locals, at: Site, slot: u32, steps: [Step], block: usize, op: usize, mut out: List[Moved], mut seen: List[(usize, usize)]) -> Result[(), String] {
+    for old in seen {
+        if old.0 == block && old.1 == op { return Ok(()) }
+    }
+    seen.push((block, op))
+    const id = slot as usize
+    if id >= l.tys.len() { return Ok(()) }
+    const Some(expr) = at.expr else {
+        return Err("a Core move has no checked expression".to_string())
+    }
+    var ty = l.tys[id]
+    var path = List[Field].new()
+    for step in steps {
+        match step {
+            .Field(field) => {
+                if g.list_elem(ty) is Some(_) { break }
+                ty = project(g, ty, field, mut path)?
+            },
+            _ => return Err("a Core move has an unsupported projection".to_string()),
+        }
+    }
+    const site = MoveSite { file: l.file, span: at.span, edge: at.edge, expr: Some(expr) }
+    out.push(Moved { slot: id, path, site: Some(site), expr: Some(expr), edge: Some(at.edge) })
+    Ok(())
 }
 
 /// Whether the `Drop` at `j` is of the old value of an assignment, whose

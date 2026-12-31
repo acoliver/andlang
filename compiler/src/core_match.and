@@ -17,7 +17,7 @@ import self.globals.{Globals, Sources}
 import self.core.{CoreOp, CoreTerm, Rule, Lit, Prim, Input, Step}
 import self.core_lower.{Lower, Out, Unsupported}
 import self.core_place.{place_in, Located}
-import self.value.{Wide, wide}
+import self.value.{Value, Wide, wide}
 import self.ir_types.{variant_field}
 
 impl Lower {
@@ -121,8 +121,11 @@ impl Lower {
         self.store(result, self.lit(Lit.Bool(true), span), span, Rule.Is)
         self.end(CoreTerm.Goto(end), span, Rule.Is)
         self.fb.start(fail)
+        // The pattern did not commit. Its binding starts empty on this
+        // path, without transferring a value out of the binding.
         for x in binds {
-            self.mark_moved(x.0, List.new(), span)
+            const unit = self.lit(Lit.Static(Value.Unit), span)
+            self.emit(CoreOp.Store(x.0, Input.Copy(unit)), span, Rule.Is)
         }
         self.store(result, self.lit(Lit.Bool(false), span), span, Rule.Is)
         self.end(CoreTerm.Goto(end), span, Rule.Is)

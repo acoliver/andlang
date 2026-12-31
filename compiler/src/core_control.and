@@ -25,7 +25,7 @@ impl Lower {
             .Break(id, v) => self.break_expr(g, src, b, span, id, v),
             .Continue(id) => {
                 const t = self.target(id, span)?
-                if self.cleanup(g, src, b, t.frames, span)? {
+                if self.jump_cleanup(g, src, b, t.frames, span)? {
                     self.end(CoreTerm.Goto(t.cont), span, Rule.Jump)
                 }
                 Ok(Out.Never)
@@ -458,6 +458,15 @@ impl Lower {
         self.emit(CoreOp.Store(it, Input.Copy(next)), span, Rule.For)
     }
 
+    /// Called after the jump operand, while the jump is the current
+    /// expression. Lower.expr restores the enclosing origin on return.
+    fn jump_cleanup(mut self, g: Globals, src: Sources, b: Body, from: usize, span: Span) -> Result[bool, Unsupported] {
+        if self.fb.origin.edge == 0 && self.fb.origin.expr is Some(e) {
+            self.fb.origin.edge = 1 + 2 * (e as usize)
+        }
+        self.cleanup(g, src, b, from, span)
+    }
+
     /// `break`, with its value first if it has one (`sem.desugar.jump`).
     pub fn break_expr(mut self, g: Globals, src: Sources, b: Body, span: Span, id: u32, v: Id[Expr]?) -> Result[Out, Unsupported] {
         const t = self.target(id, span)?
@@ -472,7 +481,7 @@ impl Lower {
                 .Never => return Ok(Out.Never),
             }
         }
-        if self.cleanup(g, src, b, t.frames, span)? {
+        if self.jump_cleanup(g, src, b, t.frames, span)? {
             self.end(CoreTerm.Goto(t.brk), span, Rule.Jump)
         }
         Ok(Out.Never)
@@ -488,7 +497,7 @@ impl Lower {
                 .Never => return Ok(Out.Never),
             }
         }
-        if !self.cleanup(g, src, b, 0, span)? {
+        if !self.jump_cleanup(g, src, b, 0, span)? {
             return Ok(Out.Never)
         }
         const here = if r is Some(x) { Some(self.fb.here(x, span)) } else { None }

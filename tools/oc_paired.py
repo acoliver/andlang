@@ -27,12 +27,17 @@ SUMMARY_PATTERNS = {
     "TEMPS": re.compile(r"TEMPS\t([0-9]+) same\t([0-9]+) graph-only\t([0-9]+) core-only\Z"),
     "LOCALS": re.compile(r"LOCALS\t([0-9]+) same\t([0-9]+) graph-only\t([0-9]+) core-only\Z"),
     "DROPS": re.compile(r"DROPS\t([0-9]+) same\t([0-9]+) graph-only\t([0-9]+) core-only\t([0-9]+) skipped\Z"),
+    "COREMOVES": re.compile(r"COREMOVES\t([0-9]+) same\t([0-9]+) core-only\t([0-9]+) graph-only\t([0-9]+) of ([0-9]+) removed\t([0-9]+) of ([0-9]+) relabelled\Z"),
     "RETIRED": re.compile(r"RETIRED\t([0-9]+) same\t([0-9]+) of ([0-9]+) noticed\Z"),
 }
 RETIRE_PATTERN = re.compile(r"RETIRE\t([0-9]+)\t([0-9]+)\t([0-9]+)\t([01]+)\Z")
+COREEDGE_PATTERN = re.compile(
+    r"COREEDGE\t([0-9]+)\t([0-9]+)\t(root|[01]+)\t([0-9]+)\t"
+    r"([0-9]+)\t([0-9]+)\t([0-9]+)\t([0-9]+)\t([0-9]+)\t([0-9]+)\Z"
+)
 EXPECTED = {
     "moves": {"CONTROL", "EDGES", "MOVES"},
-    "drops": {"TEMPS", "LOCALS", "DROPS", "RETIRED"},
+    "drops": {"TEMPS", "LOCALS", "DROPS", "COREMOVES", "RETIRED"},
 }
 DIFFERENCE_PREFIXES = ("MOVE\t", "DROP\t", "TEMP\t", "LOCAL\t", "ORDER\t", "SKIP\t")
 
@@ -43,10 +48,17 @@ def validate_output(mode, output):
         raise IncompleteComparison(f"unknown mode: {mode}")
     summaries = {}
     retirements = []
+    core_edges = []
     for line in output.splitlines():
         if line.startswith(DIFFERENCE_PREFIXES):
             raise IncompleteComparison(f"difference or skip record: {line}")
         label = line.split("\t", 1)[0]
+        if label == "COREEDGE":
+            match = COREEDGE_PATTERN.fullmatch(line)
+            if mode != "drops" or match is None:
+                raise IncompleteComparison(f"malformed or unexpected core edge record: {line}")
+            core_edges.append(tuple(int(value) if index != 2 else value for index, value in enumerate(match.groups())))
+            continue
         if label == "RETIRE":
             match = RETIRE_PATTERN.fullmatch(line)
             if mode != "drops" or match is None:
@@ -85,6 +97,41 @@ def validate_output(mode, output):
         drops_same, graph_only, core_only, skipped = summaries["DROPS"]
         if graph_only or core_only or skipped:
             raise IncompleteComparison("drops summary reports differences or skipped comparisons")
+        core_same, core_only, graph_only, noticed, tried, edge_noticed, edge_tried = summaries["COREMOVES"]
+        if core_only or graph_only:
+            raise IncompleteComparison("core moves summary reports differences")
+        if tried != 2 * core_same:
+            raise IncompleteComparison("core move removal control does not cover both producers")
+        if noticed != tried:
+            raise IncompleteComparison(f"core move removal control noticed {noticed} of {tried}")
+        if edge_noticed != edge_tried or edge_tried % 2 or edge_tried > core_same * (core_same - 1):
+            raise IncompleteComparison("core move relabel control incomplete")
+        if len(core_edges) != edge_tried:
+            raise IncompleteComparison("core edge detail count does not match relabelled summary")
+        frame_befores = {}
+        groups = {}
+        directed_keys = set()
+        for frame, slot, path, expr, missing, excess, before, after, core_edges_only, graph_edges_only in core_edges:
+            if missing == 0 or excess == 0 or missing == excess:
+                raise IncompleteComparison("core edge detail must name distinct nonzero edges")
+            if before < 2 or before > core_same or after + 1 != before:
+                raise IncompleteComparison("core edge detail has invalid edge counts")
+            if core_edges_only != 1 or graph_edges_only != 1:
+                raise IncompleteComparison("core edge detail reports unexpected side-only counts")
+            if frame in frame_befores and frame_befores[frame] != before:
+                raise IncompleteComparison("core edge details disagree on frame edge count")
+            frame_befores[frame] = before
+            group_key = (frame, slot, path, expr)
+            directed_key = (*group_key, missing, excess)
+            if directed_key in directed_keys:
+                raise IncompleteComparison("duplicate directed core edge detail")
+            directed_keys.add(directed_key)
+            groups.setdefault(group_key, set()).add((missing, excess))
+        for group_key, pairs in groups.items():
+            edges = {edge for pair in pairs for edge in pair}
+            expected_pairs = {(missing, excess) for missing in edges for excess in edges if missing != excess}
+            if pairs != expected_pairs:
+                raise IncompleteComparison(f"incomplete directed core edge pairs for {group_key}")
         retired_same, noticed, tried = summaries["RETIRED"]
         retirement_keys = set(retirements)
         if len(retirement_keys) != len(retirements):
@@ -110,6 +157,7 @@ def validate_coverage(expected_inputs, entries):
         raise IncompleteComparison("duplicate expected input")
     expected = {(str(path), mode) for path in expected_inputs for mode in ("moves", "drops")}
     seen = set()
+    same_counts = {}
     for input_path, mode, result in entries:
         key = (str(input_path), mode)
         if key not in expected:
@@ -129,10 +177,16 @@ def validate_coverage(expected_inputs, entries):
             validate_output(mode, output)
         except IncompleteComparison as error:
             raise IncompleteComparison(f"{input_path} {mode}: {error}") from error
+        label = "MOVES" if mode == "moves" else "COREMOVES"
+        summary_line = next(line for line in output.splitlines() if line.startswith(label + "\t"))
+        same_counts.setdefault(str(input_path), {})[mode] = int(SUMMARY_PATTERNS[label].fullmatch(summary_line)[1])
     missing = expected - seen
     if missing:
         rendered = ", ".join(f"{path} {mode}" for path, mode in sorted(missing))
         raise IncompleteComparison(f"missing results: {rendered}")
+    for input_path, counts in same_counts.items():
+        if counts["moves"] != counts["drops"]:
+            raise IncompleteComparison(f"{input_path}: MOVES.same does not match COREMOVES.same")
     return True
 
 

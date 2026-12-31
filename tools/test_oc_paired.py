@@ -14,14 +14,21 @@ else:
 
 
 MOVES = (
-    "CONTROL\tmove removed\t6 of 6 noticed\n"
-    "EDGES\t2 of 2 noticed\n"
-    "MOVES\t3 same\t0 flow-only\t0 graph-only\t0 skipped\n"
+    "CONTROL\tmove removed\t8 of 8 noticed\n"
+    "EDGES\t6 of 6 noticed\n"
+    "MOVES\t4 same\t0 flow-only\t0 graph-only\t0 skipped\n"
 )
 DROPS = (
     "TEMPS\t2 same\t0 graph-only\t0 core-only\n"
     "LOCALS\t1 same\t0 graph-only\t0 core-only\n"
     "DROPS\t3 same\t0 graph-only\t0 core-only\t0 skipped\n"
+    "COREMOVES\t4 same\t0 core-only\t0 graph-only\t8 of 8 removed\t6 of 6 relabelled\n"
+    "COREEDGE\t7\t0\troot\t1\t1\t2\t4\t3\t1\t1\n"
+    "COREEDGE\t7\t0\troot\t1\t1\t3\t4\t3\t1\t1\n"
+    "COREEDGE\t7\t0\troot\t1\t2\t1\t4\t3\t1\t1\n"
+    "COREEDGE\t7\t0\troot\t1\t2\t3\t4\t3\t1\t1\n"
+    "COREEDGE\t7\t0\troot\t1\t3\t1\t4\t3\t1\t1\n"
+    "COREEDGE\t7\t0\troot\t1\t3\t2\t4\t3\t1\t1\n"
     "RETIRE\t0\t2\t1\t00\n"
     "RETIRE\t0\t2\t1\t11\n"
     "RETIRE\t1\t4\t1\t10\n"
@@ -56,20 +63,28 @@ class PairedParserTests(unittest.TestCase):
                             with self.assertRaises(oc_paired.IncompleteComparison):
                                 oc_paired.validate_output(mode, summary.replace(line, changed))
         with self.assertRaises(oc_paired.IncompleteComparison):
-            oc_paired.validate_output("moves", MOVES.replace("6 of 6", "1 of 2"))
+            oc_paired.validate_output("moves", MOVES.replace("8 of 8", "7 of 8"))
 
     def test_requires_each_summary_exactly_once_and_well_formed(self):
         cases = (
-            ("moves", MOVES.replace("CONTROL\tmove removed\t6 of 6 noticed\n", "")),
-            ("moves", MOVES.replace("MOVES\t3 same\t0 flow-only\t0 graph-only\t0 skipped\n", "")),
-            ("moves", MOVES.replace("CONTROL\tmove removed\t6 of 6 noticed", "CONTROL\tmove removed\ttwo of 2 noticed")),
-            ("moves", MOVES.replace("MOVES\t3 same", "MOVES\tthree same")),
+            ("moves", MOVES.replace("CONTROL\tmove removed\t8 of 8 noticed\n", "")),
+            ("moves", MOVES.replace("MOVES\t4 same\t0 flow-only\t0 graph-only\t0 skipped\n", "")),
+            ("moves", MOVES.replace("CONTROL\tmove removed\t8 of 8 noticed", "CONTROL\tmove removed\ttwo of 2 noticed")),
+            ("moves", MOVES.replace("MOVES\t4 same", "MOVES\tthree same")),
             ("moves", MOVES + "CONTROL\tmove removed\t6 of 6 noticed\n"),
-            ("moves", MOVES + "MOVES\t3 same\t0 flow-only\t0 graph-only\t0 skipped\n"),
+            ("moves", MOVES + "MOVES\t4 same\t0 flow-only\t0 graph-only\t0 skipped\n"),
             ("drops", DROPS.replace("TEMPS\t2 same\t0 graph-only\t0 core-only\n", "")),
             ("drops", DROPS.replace("LOCALS\t1 same\t0 graph-only\t0 core-only\n", "")),
             ("drops", DROPS.replace("DROPS\t3 same\t0 graph-only\t0 core-only\t0 skipped\n", "")),
+            ("drops", DROPS.replace("COREMOVES\t4 same\t0 core-only\t0 graph-only\t8 of 8 removed\t6 of 6 relabelled\n", "")),
+
+            ("drops", DROPS + "COREMOVES\t4 same\t0 core-only\t0 graph-only\t8 of 8 removed\t6 of 6 relabelled\n"),
+            ("drops", DROPS.replace("6 of 6 relabelled", "5 of 6 relabelled")),
             ("drops", DROPS.replace("TEMPS\t2 same", "TEMPS\ttwo same")),
+            ("drops", DROPS.replace("COREMOVES\t4 same\t0 core-only\t0 graph-only\t8 of 8 removed\t6 of 6 relabelled", "COREMOVES\t4 same\t0 core-only\t0 graph-only\t7 of 8 removed\t6 of 6 relabelled")),
+            ("drops", DROPS.replace("COREMOVES\t4 same\t0 core-only\t0 graph-only\t8 of 8 removed\t6 of 6 relabelled", "COREMOVES\t4 same\t0 core-only\t0 graph-only\t8 of 7 removed\t6 of 6 relabelled")),
+            ("drops", DROPS.replace("COREMOVES\t4 same\t0 core-only\t0 graph-only\t8 of 8 removed\t6 of 6 relabelled", "COREMOVES\t4 same\t0 core-only\t0 graph-only\t8 of 8 removed\t5 of 5 relabelled")),
+            ("drops", DROPS.replace("COREMOVES\t4 same\t0 core-only\t0 graph-only\t8 of 8 removed\t6 of 6 relabelled", "COREMOVES\t4 same\t0 core-only\t0 graph-only\t8 of 8 removed\t14 of 14 relabelled")),
             ("drops", DROPS.replace("LOCALS\t1 same", "LOCALS\tone same")),
             ("drops", DROPS.replace("DROPS\t3 same", "DROPS\tfour same")),
             ("drops", DROPS + "TEMPS\t2 same\t0 graph-only\t0 core-only\n"),
@@ -80,12 +95,30 @@ class PairedParserTests(unittest.TestCase):
             with self.subTest(mode=mode, output=output):
                 with self.assertRaises(oc_paired.IncompleteComparison):
                     oc_paired.validate_output(mode, output)
+    def test_core_edge_details_require_complete_valid_directed_substitutions(self):
+        self.assertEqual(sum(line.startswith("COREEDGE\t") for line in DROPS.splitlines()), 6)
+        cases = (
+            DROPS.replace("COREEDGE\t7\t0\troot\t1\t1\t2\t4\t3\t1\t1\n", ""),
+            DROPS + "COREEDGE\t7\t0\troot\t1\t1\t2\t4\t3\t1\t1\n",
+            DROPS.replace("COREEDGE\t7\t0\troot\t1\t1\t2\t4\t3\t1\t1", "COREEDGE\t7\t0\troot\t1\t0\t2\t4\t3\t1\t1"),
+            DROPS.replace("COREEDGE\t7\t0\troot\t1\t1\t2\t4\t3\t1\t1", "COREEDGE\t7\t0\troot\t1\t2\t2\t4\t3\t1\t1"),
+            DROPS.replace("COREEDGE\t7\t0\troot\t1\t1\t2\t4\t3\t1\t1", "COREEDGE\t7\t0\troot\t1\t1\t2\t5\t4\t1\t1"),
+            DROPS.replace("COREEDGE\t7\t0\troot\t1\t1\t2\t4\t3\t1\t1", "COREEDGE\t7\t0\troot\t1\t1\t2\t4\t2\t1\t1"),
+            DROPS.replace("COREEDGE\t7\t0\troot\t1\t1\t2\t4\t3\t1\t1", "COREEDGE\t7\t0\troot\t1\t1\t2\t4\t3\t2\t1"),
+            DROPS.replace("COREEDGE\t7\t0\troot\t1\t1\t2\t4\t3\t1\t1", "COREEDGE\t7\t0\troot\t1\t1\t3\t4\t3\t1\t1"),
+        )
+        for output in cases:
+            with self.subTest(output=output):
+                with self.assertRaises(oc_paired.IncompleteComparison):
+                    oc_paired.validate_output("drops", output)
+
 
     def test_retirement_summary_accepts_empty_and_paired_facts(self):
         empty = (
             "TEMPS\t0 same\t0 graph-only\t0 core-only\n"
             "LOCALS\t0 same\t0 graph-only\t0 core-only\n"
             "DROPS\t0 same\t0 graph-only\t0 core-only\t0 skipped\n"
+            "COREMOVES\t0 same\t0 core-only\t0 graph-only\t0 of 0 removed\t0 of 0 relabelled\n"
             "RETIRED\t0 same\t0 of 0 noticed\n"
         )
         self.assertTrue(oc_paired.validate_output("drops", empty))
@@ -118,11 +151,11 @@ class PairedParserTests(unittest.TestCase):
 
     def test_checks_damage_coverage(self):
         for bad in ("", "EDGES\t1 of 2 noticed\n", "EDGES\t3 of 3 noticed\n",
-                    "EDGES\t8 of 8 noticed\n", "EDGES\t2 of 2 noticed\n" * 2):
+                    "EDGES\t10 of 10 noticed\n", "EDGES\t2 of 2 noticed\n" * 2):
             with self.assertRaises(oc_paired.IncompleteComparison):
-                oc_paired.validate_output("moves", MOVES.replace("EDGES\t2 of 2 noticed\n", bad))
+                oc_paired.validate_output("moves", MOVES.replace("EDGES\t6 of 6 noticed\n", bad))
         with self.assertRaises(oc_paired.IncompleteComparison):
-            oc_paired.validate_output("moves", MOVES.replace("6 of 6", "4 of 4"))
+            oc_paired.validate_output("moves", MOVES.replace("EDGES\t6 of 6 noticed", "EDGES\t5 of 6 noticed"))
 
     def test_skipped_field_is_required_and_numeric_for_both_summaries(self):
         cases = (
@@ -139,6 +172,10 @@ class PairedParserTests(unittest.TestCase):
     def test_coverage_rejects_missing_unexpected_duplicate_and_nonzero_exit(self):
         rows = [("a.and", "moves", completed(MOVES)), ("a.and", "drops", completed(DROPS))]
         self.assertTrue(oc_paired.validate_coverage(["a.and"], rows))
+        self.assertTrue(oc_paired.validate_coverage(["a.and"], list(reversed(rows))))
+        mismatched_drops = DROPS.replace("COREMOVES\t4 same", "COREMOVES\t5 same").replace("8 of 8 removed", "10 of 10 removed")
+        with self.assertRaises(oc_paired.IncompleteComparison):
+            oc_paired.validate_coverage(["a.and"], [rows[0], ("a.and", "drops", completed(mismatched_drops))])
         bad = (
             rows[:1],
             rows + [("b.and", "moves", completed(MOVES))],

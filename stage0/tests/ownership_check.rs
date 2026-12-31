@@ -143,6 +143,7 @@ fn retirement_evidence(text: &str) -> String {
     let mut held = 0;
     let mut remaining = Vec::new();
     let mut detail_rows = HashSet::new();
+    let mut core = 0;
     for line in text.lines() {
         if let Some(rest) = line.strip_prefix("RETIRE\t") {
             let fields: Vec<_> = rest.split('\t').collect();
@@ -157,6 +158,11 @@ fn retirement_evidence(text: &str) -> String {
             );
             held += usize::from(fields[3].bytes().any(|b| b == b'1'));
             details += 1;
+        } else if line.starts_with("COREEDGE\t") {
+            assert!(line.ends_with("\t1\t1"), "{text}");
+        } else if line.starts_with("COREMOVES\t") {
+            core += 1;
+            assert!(line.contains("\t0 core-only\t0 graph-only\t"), "{text}");
         } else if let Some(rest) = line.strip_prefix("RETIRED\t") {
             assert!(count.is_none(), "duplicate RETIRED line: {line}");
             let fields: Vec<_> = rest.split_whitespace().collect();
@@ -171,6 +177,7 @@ fn retirement_evidence(text: &str) -> String {
             remaining.push(line);
         }
     }
+    assert_eq!(core, 1, "{text}");
     let count = count.expect("missing RETIRED line");
     let noticed = noticed.expect("missing noticed count");
     let tried = tried.expect("missing tried count");

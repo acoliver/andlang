@@ -10,13 +10,57 @@ fn compiler() -> &'static Path {
     EXE.get_or_init(|| fixtures::build_stage1("andlang-moves-233"))
 }
 
-fn assert_move_counts(name: &str, source: &str, expected: &str) {
+fn assert_coreedges(text: &str, jumps: usize, projected: bool) {
+    use std::collections::HashSet;
+    let mut operations = HashSet::new();
+    let mut pairs = HashSet::new();
+    let mut edges = HashSet::new();
+    for line in text.lines().filter(|line| line.starts_with("COREEDGE\t")) {
+        let fields: Vec<_> = line.split('\t').collect();
+        assert_eq!(fields.len(), 11, "{line}");
+        operations.insert((fields[1], fields[2], fields[3], fields[4]));
+        assert_eq!(fields[3], if projected { "0" } else { "root" }, "{line}");
+        let missing = fields[5].parse::<usize>().unwrap();
+        let excess = fields[6].parse::<usize>().unwrap();
+        assert!(missing != excess && missing != 0 && excess != 0, "{line}");
+        assert!(pairs.insert((missing, excess)), "duplicate substitution: {line}");
+        edges.extend([missing, excess]);
+        assert_eq!(&fields[7..], ["4", "3", "1", "1"], "{line}");
+    }
+    assert_eq!(operations.len(), 1, "{text}");
+    assert_eq!(edges.len(), 3, "{text}");
+    assert_eq!(edges.iter().filter(|&&edge| edge % 2 == 1).count(), jumps, "{text}");
+    assert_eq!(pairs.len(), 6, "{text}");
+}
+
+fn assert_move_counts(
+    name: &str,
+    source: &str,
+    expected: &str,
+    expected_coremoves: &str,
+    jumps: usize,
+    projected: bool,
+) {
     let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("moves-233-{name}.and"));
     std::fs::write(&file, source).unwrap();
     let out = Command::new(compiler()).args(["oc-moves", file.to_str().unwrap()]).output().unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{text}{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(text, expected);
+
+    let out = Command::new(compiler()).args(["oc-drops", file.to_str().unwrap()]).output().unwrap();
+    let drops_text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{drops_text}{}", String::from_utf8_lossy(&out.stderr));
+    let drops: Vec<_> = drops_text.lines().filter(|line| line.starts_with("DROPS\t")).collect();
+    assert_eq!(drops.len(), 1, "{drops_text}");
+    assert!(drops[0].ends_with("\t0 graph-only\t0 core-only\t0 skipped"), "{drops_text}");
+    let coremoves: Vec<_> = drops_text.lines().filter(|line| line.starts_with("COREMOVES\t")).collect();
+    assert_eq!(coremoves, [expected_coremoves]);
+    if jumps == 0 {
+        assert!(!drops_text.lines().any(|line| line.starts_with("COREEDGE\t")), "{drops_text}");
+    } else {
+        assert_coreedges(&drops_text, jumps, projected);
+    }
 }
 
 #[test]
@@ -31,6 +75,9 @@ fn main() {
 }
 "#,
         "CONTROL\tmove removed\t4 of 4 noticed\nEDGES\t0 of 0 noticed\nMOVES\t2 same\t0 flow-only\t0 graph-only\t0 skipped\n",
+        "COREMOVES\t2 same\t0 core-only\t0 graph-only\t4 of 4 removed\t0 of 0 relabelled",
+        0,
+        false,
     );
 }
 
@@ -52,6 +99,37 @@ fn test(a: bool, b: bool) {
 fn main() {}
 "#,
         "CONTROL\tmove removed\t8 of 8 noticed\nEDGES\t6 of 6 noticed\nMOVES\t4 same\t0 flow-only\t0 graph-only\t0 skipped\n",
+        "COREMOVES\t4 same\t0 core-only\t0 graph-only\t8 of 8 removed\t6 of 6 relabelled",
+        2,
+        false,
+    );
+}
+
+#[test]
+fn projected_deferred_move_after_nested_break_matches_three_exits() {
+    assert_move_counts(
+        "projected-three-exits",
+        r#"struct Pair { first: String, second: String }
+fn consume(take value: String) {}
+fn test(a: bool, b: bool) {
+    const before = "before".to_string()
+    consume(take before)
+    loop {
+        const last = Pair { first: "first".to_string(), second: "second".to_string() }
+        defer {
+            while a { break }
+            consume(take last.first)
+        }
+        if a { break }
+        if b { break }
+    }
+}
+fn main() {}
+"#,
+        "CONTROL\tmove removed\t8 of 8 noticed\nEDGES\t6 of 6 noticed\nMOVES\t4 same\t0 flow-only\t0 graph-only\t0 skipped\n",
+        "COREMOVES\t4 same\t0 core-only\t0 graph-only\t8 of 8 removed\t6 of 6 relabelled",
+        2,
+        true,
     );
 }
 
@@ -74,5 +152,8 @@ fn test(a: bool, b: bool) {
 fn main() {}
 "#,
         "CONTROL\tmove removed\t8 of 8 noticed\nEDGES\t6 of 6 noticed\nMOVES\t4 same\t0 flow-only\t0 graph-only\t0 skipped\n",
+        "COREMOVES\t4 same\t0 core-only\t0 graph-only\t8 of 8 removed\t6 of 6 relabelled",
+        3,
+        false,
     );
 }

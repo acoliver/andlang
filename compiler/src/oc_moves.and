@@ -12,7 +12,7 @@ import self.driver.{Options}
 import self.globals.{Globals, Sources}
 import self.ir.{Place, Proj}
 import self.ir_types.{field_prefix}
-import self.oc_check.{BUDGET, accepted, candidate, request}
+import self.oc_check.{BUDGET, Candidate, accepted, candidate, request}
 import self.oc_mir.{Site}
 import self.oc_site.{site_at, site_of, unrun_at}
 import self.og_evidence.{evidence_each}
@@ -21,12 +21,12 @@ import self.og_types.{project}
 
 /// A move of a part of local `slot`. A node without a source matches no
 /// mark.
-struct Moved {
-    slot: usize
-    path: List[Field]
-    site: Site?
-    expr: u32?
-    edge: usize?
+pub struct Moved {
+    pub slot: usize
+    pub path: List[Field]
+    pub site: Site?
+    pub expr: u32?
+    pub edge: usize?
 }
 
 /// Runs `andlang oc-moves FILE`. Each difference is a line `MOVE`, which
@@ -301,13 +301,82 @@ fn relabel(items: [Moved], at: usize) -> List[Moved]? {
         }
     }
     const Some(next) = other else { return None }
+    Some(on_edge(items, at, next))
+}
+
+fn on_edge(items: [Moved], at: usize, next: usize) -> List[Moved] {
     var out = List[Moved].new()
     for i in 0..items.len() {
         var path = List[Field].new()
         for f in items[i].path { path.push(f) }
         out.push(Moved { slot: items[i].slot, path, site: items[i].site, expr: items[i].expr, edge: if i == at { Some(next) } else { items[i].edge } })
     }
-    Some(out)
+    out
+}
+
+pub struct CoreMoves {
+    pub same: usize
+    pub core_only: usize
+    pub graph_only: usize
+    pub removed: usize
+    pub tried: usize
+    pub relabelled: usize
+    pub edges: usize
+}
+
+pub fn no_core_moves() -> CoreMoves {
+    CoreMoves { same: 0, core_only: 0, graph_only: 0, removed: 0, tried: 0, relabelled: 0, edges: 0 }
+}
+
+/// Damage each directed pair of reached Core edges without changing the
+/// number of moves. Require the original edge to go missing and the other
+/// to have one excess operation.
+pub fn compare_core_moves(c: Candidate, k: usize, rows: [Row], locals: usize, core: [Moved], mut t: CoreMoves) {
+    const graph = graph_moves(c.lowered.program.code[..], rows, c.sites[..], c.operands[..], c.unrun[..], locals)
+    const pairs = pairing(core, graph[..], None, None)
+    const n = pair_count(pairs[..])
+    t.same += n
+    t.core_only += core.len() - n
+    t.graph_only += graph.len() - n
+    t.tried += core.len() + graph.len()
+    t.removed += removal_count(core, graph[..], n)
+    for i in 0..core.len() {
+        if !paired_flow(pairs[..], i) {
+            println("MOVE\tcore-only\t{c.names[k]}\t{core[i].slot}")
+        }
+        for j in 0..core.len() {
+            if core[i].expr != core[j].expr || core[i].edge == core[j].edge || !same_place(core[i], core[j]) { continue }
+            const Some(next) = core[j].edge else { continue }
+            t.edges += 1
+            const damaged = on_edge(core, i, next)
+            const after = pairing(damaged[..], graph[..], None, None)
+            if one_displaced(k, core[i], core[j], damaged[..], graph[..], after[..], n) {
+                t.relabelled += 1
+            }
+        }
+    }
+    for j in 0..pairs.len() {
+        if pairs[j] is None { println("MOVE\tgraph-only\t{c.names[k]}\t{graph[j].slot}") }
+    }
+}
+
+fn one_displaced(k: usize, old: Moved, new: Moved, core: [Moved], graph: [Moved], pairs: [usize?], n: usize) -> bool {
+    const after = pair_count(pairs)
+    if core.len() != n || graph.len() != n || after + 1 != n { return false }
+    const Some(expr) = old.expr else { return false }
+    const Some(missing) = old.edge else { return false }
+    const Some(excess) = new.edge else { return false }
+    for j in 0..pairs.len() {
+        if pairs[j] is None && !compatible(old, graph[j]) { return false }
+    }
+    for i in 0..core.len() {
+        if !paired_flow(pairs, i) && !compatible(core[i], new) { return false }
+    }
+    var path = String.new()
+    if old.path.is_empty() { path.push_str("root") }
+    for f in old.path { path.push_str(if f is .Fst { "0" } else { "1" }) }
+    println("COREEDGE	{k}	{old.slot}	{path}	{expr}	{missing}	{excess}	{n}	{after}	{core.len() - after}	{graph.len() - after}")
+    true
 }
 
 fn augment(i: usize, marks: [Moved], moves: [Moved], skip_move: usize?, mut owner: List[usize?], mut seen: List[bool]) -> bool {

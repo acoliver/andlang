@@ -482,6 +482,10 @@ pub copy struct Site {
     pub synthetic: bool
     /// Checked statement, block tail or condition completing normally here.
     pub end_expr: u32?
+    /// Independently identified checked expression that produced this site.
+    pub expr: u32?
+    /// Cleanup edge: 0 ordinary, odd jump expression, even checked block.
+    pub edge: usize
 }
 
 impl Site {
