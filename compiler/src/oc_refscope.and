@@ -1,0 +1,447 @@
+// Views read through a `ref` local, which may not outlive that local
+// ([own.ref.where], [own.ref.return]).
+//
+// The MIR resolves `const r: ref T = place` to the place, so a view read
+// through `r` is a loan of the place and nothing says where `r` ends. The
+// language says a borrow of what `r` refers to is also a borrow of `r`:
+// it may not be stored in a binding of an outer block or returned. This
+// pass finds, for each local, the `ref` locals its value may borrow from,
+// and refuses a function where one of those ends first.
+//
+// `ref q = place` names the place and is no origin of its own. A copy of
+// a view borrows from what the view does, not from the local copied.
+// Origins are kept without regard to the order of statements: a local's
+// are the union over everything assigned to it, to a fixpoint.
+
+import self.types.{Ty}
+import self.body.{Body}
+import self.ir.{Expr, Block, Stmt, Place, Pat, CallArg}
+import self.globals.{Globals, Sources}
+import self.core_place.{place_in}
+import self.emit_walk.{pre_expr}
+import self.finish_body.{children, place_kids}
+
+struct Scopes {
+    /// Whether a local is a `ref` value held in a binding.
+    tracked: List[bool]
+    /// The tracked locals each local's value may borrow from.
+    origins: List[List[u32]]
+    /// The block nesting each local is declared at; a parameter's is 0.
+    depth: List[u32]
+    /// Whether a local names a place rather than holding a value.
+    alias: List[bool]
+    /// The first own local and the result type of each closure entered.
+    closures: List[(u32, Ty)]
+    changed: bool
+    escaped: bool
+}
+
+/// Refuses function `i` if a view read through a `ref` local outlives the
+/// local. An instance is judged by its definition as written, whose type
+/// parameters are not views whatever the instance puts for them.
+pub fn ref_scopes(g: Globals, src: Sources, bodies: List[Body?], i: usize) -> Result[(), String] {
+    const of = match g.fns[i].inst {
+        Some(inst) => inst.0 as usize,
+        None => i,
+    }
+    match bodies[of] {
+        Some(b) => body_scopes(g, src, b),
+        None => Err("oc: an instance of a definition without a body".to_string()),
+    }
+}
+
+fn body_scopes(g: Globals, src: Sources, b: Body) -> Result[(), String] {
+    const Some(root) = b.root else { return Ok(()) }
+    var s = Scopes { tracked: List.new(), origins: List.new(), depth: List.new(), alias: List.new(), closures: List.new(), changed: true, escaped: false }
+    var any = false
+    for l in b.locals {
+        const held = l.ty is .Ref(_) && (l.kind is .Const || l.kind is .Var)
+        any = any || held
+        s.tracked.push(held)
+        s.origins.push(List.new())
+        s.depth.push(0)
+        s.alias.push(false)
+    }
+    if !any {
+        return Ok(())
+    }
+    // What an earlier round found escaping still escapes: origins and
+    // depths are only added to.
+    while s.changed {
+        s.changed = false
+        in_block(g, src, b, mut s, root, 1)
+        if b.blocks.get(root).tail is Some(t) {
+            returned(g, src, b, mut s, t)
+        }
+    }
+    if s.escaped {
+        return Err("oc: a view read through a `ref` local that ends before the view does".to_string())
+    }
+    Ok(())
+}
+
+fn in_block(g: Globals, src: Sources, b: Body, mut s: Scopes, blk: Id[Block], depth: u32) {
+    ref x = b.blocks.get(blk)
+    for st in x.stmts {
+        in_stmt(g, src, b, mut s, st, depth)
+    }
+    if x.tail is Some(t) {
+        in_expr(g, src, b, mut s, t, depth)
+    }
+}
+
+fn in_stmt(g: Globals, src: Sources, b: Body, mut s: Scopes, st: Stmt, depth: u32) {
+    var kids = List[Id[Expr]].new()
+    match st {
+        .Let(id, init) => {
+            s.depth[id as usize] = depth
+            if init is Some(e) {
+                kids.push(e)
+                const o = value_of(g, src, b, s, e)
+                stored(mut s, o[..], id)
+                add_all(mut s, id, o[..])
+            }
+        },
+        .LetRef(id, p) => {
+            s.depth[id as usize] = depth
+            s.alias[id as usize] = true
+            place_kids(p, mut kids)
+            var o = List[u32].new()
+            lent(g, src, b, s, p, mut o)
+            add_all(mut s, id, o[..])
+        },
+        .Assign(p, e) | .CompoundAssign(p, _, e, _) => {
+            kids.push(e)
+            place_kids(p, mut kids)
+            if p.root is .Local(id) {
+                const o = value_of(g, src, b, s, e)
+                stored(mut s, o[..], id)
+                // Through a `mut ref` the place it names holds the view.
+                if !s.alias[id as usize] {
+                    add_all(mut s, id, o[..])
+                }
+            }
+        },
+        .Expr(e) => kids.push(e),
+        .Defer(d) => in_block(g, src, b, mut s, d, depth + 1),
+    }
+    for k in kids {
+        in_expr(g, src, b, mut s, k, depth)
+    }
+}
+
+fn in_expr(g: Globals, src: Sources, b: Body, mut s: Scopes, e: Id[Expr], depth: u32) {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Is(v, pat, moves) => bound(g, src, b, mut s, v, pat, moves, depth),
+        .Match(v, arms, moves) => for a in arms {
+            bound(g, src, b, mut s, v, a.pat, moves, depth + 1)
+        },
+        .For(_, elem, _, _, _, _) => {
+            s.depth[elem as usize] = depth + 1
+        },
+        .ForEach(_, index, elem, it, _) => {
+            if index is Some(k) {
+                s.depth[k as usize] = depth + 1
+            }
+            s.depth[elem as usize] = depth + 1
+            var o = List[u32].new()
+            match it {
+                .Elems(p, _, _) => {
+                    s.alias[elem as usize] = true
+                    lent(g, src, b, s, p, mut o)
+                    read(g, src, b, s, p, mut o)
+                },
+                .Lines(t) | .Split(t, _) => value(g, src, b, s, t, mut o),
+                _ => {},
+            }
+            add_all(mut s, elem, o[..])
+        },
+        .Closure(params, body, _, first, _) => {
+            for p in params {
+                s.depth[p as usize] = depth + 1
+            }
+            const ret = match x.ty {
+                .Fn(f) => g.tables.fn_types[f as usize].ret,
+                _ => Ty.Unit,
+            }
+            s.closures.push((first, ret))
+            in_expr(g, src, b, mut s, body, depth + 1)
+            returned(g, src, b, mut s, body)
+            const _ = s.closures.pop()
+            return
+        },
+        .Return(Some(v)) => returned(g, src, b, mut s, v),
+        _ => {},
+    }
+    var kids = List[Id[Expr]].new()
+    var blocks = List[Id[Block]].new()
+    children(x.kind, mut kids, mut blocks)
+    for k in kids {
+        in_expr(g, src, b, mut s, k, depth)
+    }
+    for k in blocks {
+        in_block(g, src, b, mut s, k, depth + 1)
+    }
+}
+
+/// `v` is the result of the function, or of the closure being walked: it
+/// may not borrow from a local of its own.
+fn returned(g: Globals, src: Sources, b: Body, mut s: Scopes, v: Id[Expr]) {
+    var (first, ret): (u32, Ty) = (0, b.ret)
+    if !s.closures.is_empty() {
+        const last = s.closures[s.closures.len() - 1]
+        first = last.0
+        ret = last.1
+    }
+    if !g.bw_scoped(src, ret) {
+        return
+    }
+    for l in value_of(g, src, b, s, v) {
+        if l >= first {
+            s.escaped = true
+        }
+    }
+}
+
+/// A value with origins `o` is stored in local `to`.
+fn stored(mut s: Scopes, o: [u32], to: u32) {
+    for l in o {
+        if s.depth[l as usize] > s.depth[to as usize] {
+            s.escaped = true
+        }
+    }
+}
+
+/// The names `pat` binds in the value of `v`: a view among them borrows
+/// from what `v` does, and one that borrows a part of a place names it.
+fn bound(g: Globals, src: Sources, b: Body, mut s: Scopes, v: Id[Expr], pat: Pat, moves: bool, depth: u32) {
+    var o = value_of(g, src, b, s, v)
+    var in_place = false
+    if !moves {
+        if place_in(b, v) is Some(p) {
+            in_place = true
+            lent(g, src, b, s, p, mut o)
+        }
+    }
+    var names = List[(u32, bool, bool)].new()
+    names_in(g, b, pat, false, false, mut names)
+    for (id, through, fixed) in names {
+        const i = id as usize
+        s.depth[i] = depth
+        if fixed {
+            continue
+        }
+        const ty = b.locals[i].ty
+        if (in_place || through) && !g.ir_is_copy(src, ty) {
+            s.alias[i] = true
+        }
+        if s.alias[i] || g.bw_scoped(src, ty) {
+            add_all(mut s, id, o[..])
+        }
+    }
+}
+
+/// The names a pattern binds, with whether each is reached through a
+/// borrow and whether it is a whole `ref(static) str` field (`fixed`).
+fn names_in(g: Globals, b: Body, pat: Pat, through: bool, fixed: bool, mut out: List[(u32, bool, bool)]) {
+    match pat {
+        .Bind(id, sub) => {
+            out.push((id, through, fixed && sub is None))
+            if sub is Some(p) {
+                names_in(g, b, b.pats.get(p), through, false, mut out)
+            }
+        },
+        .Tuple(ps) => for p in ps {
+            names_in(g, b, p, through, false, mut out)
+        },
+        .Or(ps) => for p in ps {
+            names_in(g, b, p, through, fixed, mut out)
+        },
+        .Struct(k, fs) => for f in fs {
+            names_in(g, b, f.1, through, g.structs[k as usize].fields[f.0 as usize].static_ref, mut out)
+        },
+        .Variant(k, v, fs) => for f in fs {
+            names_in(g, b, f.1, through, g.enums[k as usize].variants[v as usize].fields[f.0 as usize].static_ref, mut out)
+        },
+        .Deref(p) => names_in(g, b, b.pats.get(p), true, false, mut out),
+        _ => {},
+    }
+}
+
+/// What a borrow of place `p` borrows from.
+fn lent(g: Globals, src: Sources, b: Body, s: Scopes, p: Place, mut o: List[u32]) {
+    if p.root is .Local(id) {
+        const i = id as usize
+        if s.tracked[i] && !s.alias[i] {
+            add(mut o, id)
+        }
+        if s.alias[i] || g.bw_scoped(src, b.locals[i].ty) {
+            merge(mut o, s.origins[i][..])
+        }
+    }
+}
+
+/// What the view read from place `p` borrows from.
+fn read(g: Globals, src: Sources, b: Body, s: Scopes, p: Place, mut o: List[u32]) {
+    if p.root is .Local(id) {
+        var t = b.locals[id as usize].ty
+        const view = g.bw_scoped(src, t)
+        for pr in p.path {
+            if pr is .Field(i) && static_field(g, t, i) {
+                return
+            }
+            t = g.proj_ty(t, pr)
+        }
+        if view {
+            merge(mut o, s.origins[id as usize][..])
+        } else {
+            lent(g, src, b, s, p, mut o)
+        }
+    }
+}
+
+/// Whether field `i` of a `t` is a `ref(static) str`.
+fn static_field(g: Globals, t: Ty, i: u32) -> bool {
+    match t {
+        .Struct(k) => g.structs[k as usize].fields[i as usize].static_ref,
+        _ => false,
+    }
+}
+
+fn value_of(g: Globals, src: Sources, b: Body, s: Scopes, e: Id[Expr]) -> List[u32] {
+    var o = List[u32].new()
+    value(g, src, b, s, e, mut o)
+    o
+}
+
+/// What the value of `e` borrows from: nothing, unless its type holds a
+/// view.
+fn value(g: Globals, src: Sources, b: Body, s: Scopes, e: Id[Expr], mut o: List[u32]) {
+    ref x = b.exprs.get(e)
+    if !g.bw_scoped(src, x.ty) {
+        return
+    }
+    if place_in(b, e) is Some(p) {
+        read(g, src, b, s, p, mut o)
+        return
+    }
+    match x.kind {
+        .Move(p) | .Take(p) => read(g, src, b, s, p, mut o),
+        .AddrOf(p, _) => lent(g, src, b, s, p, mut o),
+        .Temp(y) | .Deref(y) | .Index(y, _) => value(g, src, b, s, y, mut o),
+        .Field(y, i) => if !static_field(g, b.exprs.get(y).ty, i) {
+            value(g, src, b, s, y, mut o)
+        },
+        .Slice(y, _, _, _) => borrow(g, src, b, s, y, mut o),
+        .Closure(_, _, caps, _, _) => for c in caps {
+            if s.tracked[c.0 as usize] {
+                add(mut o, c.0)
+            }
+        },
+        .CallValue(f, args) => {
+            value(g, src, b, s, f, mut o)
+            arguments(g, src, b, s, args[..], mut o)
+        },
+        .Intrinsic(_, args) => arguments(g, src, b, s, args[..], mut o),
+        .Call(f, args) | .GenericCall(f, _, args) => {
+            // A method's result borrows from `self` only.
+            ref ps = g.sigs[f as usize].params
+            const first = (!ps.is_empty() && ps[0].name.as_str() == "self") || g.borrows_first(f as usize)
+            arguments(g, src, b, s, if first && !args.is_empty() { args[..1] } else { args[..] }, mut o)
+        },
+        _ => parts(g, src, b, s, e, mut o),
+    }
+}
+
+/// `value` of an aggregate or a choice: that of every part.
+fn parts(g: Globals, src: Sources, b: Body, s: Scopes, e: Id[Expr], mut o: List[u32]) {
+    ref x = b.exprs.get(e)
+    var from = List[Id[Expr]].new()
+    match x.kind {
+        .Struct(_, fs) | .Variant(_, _, fs) => for f in fs {
+            from.push(f.1)
+        },
+        .Tuple(xs) | .Array(xs) => for y in xs {
+            from.push(y)
+        },
+        // An empty array holds none of its element's borrows.
+        .Repeat(y, n) => if n != 0 { from.push(y) },
+        .If(_, yes, no) => {
+            tail_of(b, yes, mut from)
+            if no is Some(k) {
+                tail_of(b, k, mut from)
+            }
+        },
+        .Block(k) => tail_of(b, k, mut from),
+        .Match(_, arms, _) => for a in arms {
+            from.push(a.body)
+        },
+        .Loop(id, _) => {
+            var inside = List[Id[Expr]].new()
+            pre_expr(b, e, mut inside)
+            for y in inside {
+                ref z = b.exprs.get(y)
+                if z.kind is .Break(to, Some(v)) && to == id {
+                    from.push(v)
+                }
+            }
+        },
+        _ => {},
+    }
+    for y in from {
+        value(g, src, b, s, y, mut o)
+    }
+}
+
+fn tail_of(b: Body, k: Id[Block], mut from: List[Id[Expr]]) {
+    if b.blocks.get(k).tail is Some(t) {
+        from.push(t)
+    }
+}
+
+fn arguments(g: Globals, src: Sources, b: Body, s: Scopes, args: [CallArg], mut o: List[u32]) {
+    for a in args {
+        match a {
+            .Borrow(v) => borrow(g, src, b, s, v, mut o),
+            .Take(v) => value(g, src, b, s, v, mut o),
+            .Mut(p, _) | .MutView(_, p, _) => lent(g, src, b, s, p, mut o),
+        }
+    }
+}
+
+/// What a borrow of the value of `e` borrows from. A computed value that
+/// is no view is a temporary, which the MIR follows itself.
+fn borrow(g: Globals, src: Sources, b: Body, s: Scopes, e: Id[Expr], mut o: List[u32]) {
+    ref x = b.exprs.get(e)
+    if g.bw_scoped(src, x.ty) {
+        value(g, src, b, s, e, mut o)
+    } else if g.can_lend(x.ty) {
+        if place_in(b, e) is Some(p) {
+            lent(g, src, b, s, p, mut o)
+        } else if x.kind is .Temp(y) {
+            borrow(g, src, b, s, y, mut o)
+        }
+    }
+}
+
+fn add_all(mut s: Scopes, id: u32, from: [u32]) {
+    for l in from {
+        if !s.origins[id as usize].contains(l) {
+            s.origins[id as usize].push(l)
+            s.changed = true
+        }
+    }
+}
+
+fn merge(mut o: List[u32], from: [u32]) {
+    for l in from {
+        add(mut o, l)
+    }
+}
+
+fn add(mut o: List[u32], l: u32) {
+    if !o.contains(l) {
+        o.push(l)
+    }
+}
