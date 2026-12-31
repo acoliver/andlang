@@ -15,7 +15,7 @@ import self.oc_index.{before_jump, first_opaque, literal_indices}
 import self.oc_leaf.{returned_array}
 import self.oc_mir.{Dest, Op}
 import self.oc_slice.{is_slice, slice_source}
-import self.oc_stmt.{begin_stmt, end_stmt}
+import self.oc_stmt.{begin_stmt, end_stmt, begin_last, end_last}
 import self.og_graph.{Passing, Tree}
 import self.types.{Ty}
 
@@ -322,9 +322,10 @@ pub fn stops_stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, st: Stmt) -> Re
     if !stops(b, e) {
         return Ok(false)
     }
-    const end = begin_stmt(mut cx)
+    // `return f(mut self, c)` may end the view `c` before the call.
+    const end = begin_last(b, mut cx, e)
     deliver(g, src, b, mut cx, e, Dest.Discard)?
-    end_stmt(mut cx, end, e.index() as! u32)?
+    end_last(g, mut cx, end, e)?
     Ok(true)
 }
 
