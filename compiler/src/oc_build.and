@@ -66,7 +66,7 @@ import self.oc_mutref.{mut_place, through}
 import self.oc_each.{name_texts}
 import self.oc_assign.{assign, compound}
 import self.oc_dead.{cut_short, stops_stmt}
-import self.oc_texts.{TextVar, array_method, empty_repeat, declare_texts, new_texts, declare_list, bind_element, text_element, text_len}
+import self.oc_texts.{TextVar, array_method, empty_array, declare_texts, new_texts, declare_list, bind_element, text_element, text_len}
 import self.oc_call.{call}
 import self.oc_taken.{open_view, taken_scoped}
 import self.oc_args.{Consumer, arguments, through_call, sliced_call, scalar_literal, owned_part}
@@ -537,11 +537,8 @@ fn deliver_at(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take d
     if is_control(x.kind) {
         return control(g, src, b, mut cx, e, take dest)
     }
-    if x.kind is .Repeat(y, 0) && empty_texts(g, x.ty) {
-        return empty_repeat(g, src, b, mut cx, y, take dest)
-    }
-    if x.kind is .Array(es) && es.is_empty() && empty_texts(g, x.ty) {
-        return add(mut cx, Op.Assign(take dest, Rv.Use(Value.Lit(Tree.Int(0)))))
+    if empty_texts(g, x.ty) && (x.kind is .Repeat(_, 0) || x.kind is .Array(_)) {
+        return empty_array(g, src, b, mut cx, e, take dest)
     }
     // A discarded value's views hold until its last part is built.
     if dest is .Discard && is_temp(g, src, b, e) && !static_value(g, src, b, e) {
@@ -569,8 +566,7 @@ fn deliver_at(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take d
         // (oc_statval), where it is built part by part.
         const lit = if shape(g, src, x.ty) is Err(_) && (kept || static_value(g, src, b, e)) { None } else { literal_bits(g, src, b, e)? }
         if lit is Some(v) {
-            add(mut cx, Op.Assign(take dest, Rv.Use(Value.Lit(clone_value(v)))))?
-            return Ok(())
+            return add(mut cx, Op.Assign(take dest, Rv.Use(Value.Lit(clone_value(v)))))
         }
         return build_struct(g, src, b, mut cx, e, take dest)
     }
@@ -578,8 +574,7 @@ fn deliver_at(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take d
     var rv = value(g, src, b, mut cx, e)?
     if x.kind is .Call(_, args) && lent_variable(b, args[..]) {
         finish(g, src, mut cx, x.ty, Dest.Discard, take rv, before)?
-        watch_again(b, mut cx, args[..])?
-        return unit_to(mut cx, take dest)
+        return watch_again(b, mut cx, args[..], take dest)
     }
     // A call that never returns has no value to put anywhere.
     if x.ty is .Never {

@@ -13,10 +13,10 @@ import self.og_graph.{Tree, Mode, Passing, Access}
 import self.og_facts.{clone_access}
 import self.oc_index.{is_indexed, indexed}
 import self.oc_slice.{bounds, literal, slice_access}
-import self.oc_build.{Cx, place_access, release_to, add}
+import self.oc_build.{Cx, place_access, release_to, add, unit_to}
 import self.oc_args.{Consumer, Pend, hold, literal_arg}
 import self.core_place.{place_in}
-import self.oc_mir.{held, Op}
+import self.oc_mir.{held, Op, Dest}
 import self.oc_view.{Origin, grant_name, granted}
 
 /// Whether local `u` is a slice parameter passed `mut`.
@@ -119,18 +119,19 @@ pub fn lent_variable(b: Body, args: [CallArg]) -> bool {
 /// The touch in slice_access ends the old watch before the exclusive
 /// loan. After the call the name watches the same array again. Other
 /// names retain their own watches throughout, including copies of it.
-pub fn watch_again(b: Body, mut cx: Cx, args: [CallArg]) -> Result[(), String] {
+/// Such a call returns nothing.
+pub fn watch_again(b: Body, mut cx: Cx, args: [CallArg], take dest: Dest) -> Result[(), String] {
     for a in args {
         if variable(b, a) is Some(u) {
             const k = u as usize
-            if cx.origins[k][0] is .Place(acc) {
-                add(mut cx, Op.Watch(k, clone_access(acc)))?
-            } else {
-                return Err("oc: a mutable slice variable without an owned array".to_string())
+            const lent = match cx.origins[k][0] {
+                .Place(acc) => clone_access(acc),
+                _ => return Err("oc: a mutable slice variable without an owned array".to_string()),
             }
+            add(mut cx, Op.Watch(k, take lent))?
         }
     }
-    Ok(())
+    unit_to(mut cx, take dest)
 }
 
 /// A computed index or bound can lend the very variable being read.

@@ -41,10 +41,19 @@ pub struct TextVar {
     pub storage: usize?
 }
 
+/// `[]` or `[e; 0]` as an array of texts.
+pub fn empty_array(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take dest: Dest) -> Result[(), String] {
+    ref x = b.exprs.get(e)
+    if x.kind is .Repeat(y, _) {
+        return empty_repeat(g, src, b, mut cx, y, take dest)
+    }
+    add(mut cx, Op.Assign(take dest, Rv.Use(Value.Lit(Tree.Int(0)))))
+}
+
 /// `[e; 0]` evaluates `e` once. Keep its view through the defers of
 /// the operand, just as for a stored element. The empty leaf itself
 /// carries no view, so this touch is the name's last use.
-pub fn empty_repeat(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take dest: Dest) -> Result[(), String] {
+fn empty_repeat(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take dest: Dest) -> Result[(), String] {
     const n = cx.names
     cx.names += 1
     const outer = cx.repeat_view
