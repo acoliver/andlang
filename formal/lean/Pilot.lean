@@ -29,6 +29,7 @@ import Pilot.BackfillBoundedSort
 import Pilot.BackfillCore1
 import Pilot.BackfillCore1Typing
 import Pilot.BackfillCore1Soundness
+import Pilot.BackfillCore1Sort
 import Pilot.BackfillCore1Examples
 import Pilot.BackfillCore2
 import Pilot.BackfillCore2Typing

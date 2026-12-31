@@ -85,14 +85,27 @@ constants kept their names, kinds, types, definition bodies and recursor rules
 comparison is not a repeatable check in this tree. `Store`, `Ty`, `Value`,
 `Fact` and all their users stay at level 0.
 
+### Proposition payloads in related_app
+
+Rocq accepts `True` on either side of [related_app](../theories/Core1Soundness.v#L6-L8).
+Lean's `List` needs a `Type`, so [the append proofs](Pilot/BackfillCore1Sort.lean)
+lift the list elements and keep `R : A → B → Prop` on the original sorts.
+`pairedIff` proves that the two `Forall2` rules on those elements give exactly
+`All₂ (fun x y => R (down x) (down y))`. `relatedAppLifted` uses that equivalence
+on both premises and the conclusion of `relatedApp`, preserving `P ++ F`
+and `Q ++ M`. These helpers add no historical claims.
+
+`relatedAppLeft` and `relatedAppRight` leave the ordinary list unchanged.
+Both provers checked equality on `True` proofs, `True` paired with a Boolean
+equal to `true`, and `3` paired with a `True` proof. The Boolean relation
+rejects `false`.
+
 ### What still differs from the source
 
-- Propositions. Rocq cumulativity accepts `related_app True True eq`,
-  `replace_local_shift True`, `replace_local_same True` and the three tree
-  lemmas at `F := fun _ => True`. Lean `Type u` excludes `Prop`, so none of the
-  six Lean helpers has these instances. The list helpers, `nthShift` and `NoDup`
-  cannot take them while they use `List`, which takes `Type u`. A `Tree` over
-  `F : Type → Sort u` was not attempted.
+- Lean still requires a representation for proofs in lists. Rocq also accepts
+  `True` for `nth_error_shift`, `replace_local_shift` and `replace_local_same`,
+  and `fun _ => True` for all three tree lemmas. The append proof does not
+  cover those instances or `NoDup`.
 - The domain of `F`. The source's `tree.u0` may sit above `Set`. Lean keeps
   `F : Type → _` and rejects `Tree (fun (_ : Type 1) => Nat)`. A tree stores
   only `F Int` and `F Unit`, and any two types in `Type u` are `F Int` and
