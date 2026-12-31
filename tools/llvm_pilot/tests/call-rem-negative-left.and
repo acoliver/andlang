@@ -1,0 +1,6 @@
+fn remainder(left: i64, right: i64) -> i64 {
+    left % right
+}
+fn main() {
+    std.process.exit(remainder(-7, 3) as! i32)
+}

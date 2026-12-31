@@ -33,6 +33,7 @@ extern "C" {
     fn LLVMBuildSub(builder: *mut u8, left: *mut u8, right: *mut u8, name: *u8) -> *mut u8
     fn LLVMBuildMul(builder: *mut u8, left: *mut u8, right: *mut u8, name: *u8) -> *mut u8
     fn LLVMBuildSDiv(builder: *mut u8, left: *mut u8, right: *mut u8, name: *u8) -> *mut u8
+    fn LLVMBuildSRem(builder: *mut u8, left: *mut u8, right: *mut u8, name: *u8) -> *mut u8
     fn LLVMBuildXor(builder: *mut u8, left: *mut u8, right: *mut u8, name: *u8) -> *mut u8
     fn LLVMBuildAnd(builder: *mut u8, left: *mut u8, right: *mut u8, name: *u8) -> *mut u8
     fn LLVMBuildGlobalStringPtr(builder: *mut u8, value: *u8, name: *u8) -> *mut u8
@@ -154,17 +155,32 @@ fn checked_mul(context: *mut u8, module: *mut u8, builder: *mut u8, i64_ty: *mut
     narrow
 }
 
-fn checked_div(context: *mut u8, module: *mut u8, builder: *mut u8, i64_ty: *mut u8, left: *mut u8, right: *mut u8, site: Site, p: CoreProgram) -> *mut u8 {
+fn checked_div_rem(remainder: bool, context: *mut u8, module: *mut u8, builder: *mut u8, i64_ty: *mut u8, left: *mut u8, right: *mut u8, site: Site, p: CoreProgram) -> *mut u8 {
     const zero = unsafe { LLVMConstInt(i64_ty, 0, false) }
     const divisor_zero = unsafe { LLVMBuildICmp(builder, 32, right, zero, c"divisor.zero".as_ptr()) }
-    panic_if(context, module, builder, i64_ty, divisor_zero, "attempt to divide by zero", site, p)
+    const zero_message = if remainder { "attempt to calculate the remainder with a divisor of zero" } else { "attempt to divide by zero" }
+    panic_if(context, module, builder, i64_ty, divisor_zero, zero_message, site, p)
     const minimum = unsafe { LLVMConstInt(i64_ty, 1u64 << 63, false) }
     const negative_one = unsafe { LLVMConstInt(i64_ty, 18446744073709551615u64, false) }
     const left_minimum = unsafe { LLVMBuildICmp(builder, 32, left, minimum, c"dividend.minimum".as_ptr()) }
     const right_negative_one = unsafe { LLVMBuildICmp(builder, 32, right, negative_one, c"divisor.negative.one".as_ptr()) }
     const overflow = unsafe { LLVMBuildAnd(builder, left_minimum, right_negative_one, c"division.overflow".as_ptr()) }
-    panic_if(context, module, builder, i64_ty, overflow, "attempt to divide with overflow", site, p)
-    unsafe { LLVMBuildSDiv(builder, left, right, c"quotient".as_ptr()) }
+    const overflow_message = if remainder { "attempt to calculate the remainder with overflow" } else { "attempt to divide with overflow" }
+    panic_if(context, module, builder, i64_ty, overflow, overflow_message, site, p)
+    if remainder {
+        unsafe { LLVMBuildSRem(builder, left, right, c"remainder".as_ptr()) }
+    } else {
+        unsafe { LLVMBuildSDiv(builder, left, right, c"quotient".as_ptr()) }
+    }
+}
+
+fn lower_div_rem(remainder: bool, id: u32, inputs: [Input], mut values: List[usize], context: *mut u8, module: *mut u8, builder: *mut u8, i64_ty: *mut u8, site: Site, p: CoreProgram) -> bool {
+    if inputs.len() != 2 { return refuse("Compute", "division and remainder expect two inputs") }
+    match (inputs[0], inputs[1]) {
+        (.Copy(a), .Copy(b)) => { values[id as usize] = ptr_num(checked_div_rem(remainder, context, module, builder, i64_ty, num_ptr(values[a as usize]), num_ptr(values[b as usize]), site, p)) },
+        _ => return refuse("Compute", "Loan input"),
+    }
+    true
 }
 
 fn lower_mul(id: u32, inputs: [Input], mut values: List[usize], context: *mut u8, module: *mut u8, builder: *mut u8, i64_ty: *mut u8, site: Site, p: CoreProgram) -> bool {
@@ -288,11 +304,11 @@ fn lower_function(p: CoreProgram, index: usize, decls: [Decl], context: *mut u8,
                         _ => return refuse("Compute", "Loan input"),
                     }
                 },
-                .Compute(Some(id), .Arith(.Div, .I64), inputs) if inputs.len() == 2 => {
-                    match (inputs[0], inputs[1]) {
-                        (.Copy(a), .Copy(b)) => { values[id as usize] = ptr_num(checked_div(context, module, builder, i64_ty, num_ptr(values[a as usize]), num_ptr(values[b as usize]), block.sites[op_index], p)) },
-                        _ => return refuse("Compute", "Loan input"),
-                    }
+                .Compute(Some(id), .Arith(.Div, .I64), inputs) => {
+                    if !lower_div_rem(false, id, inputs[..], mut values, context, module, builder, i64_ty, block.sites[op_index], p) { return false }
+                },
+                .Compute(Some(id), .Arith(.Rem, .I64), inputs) => {
+                    if !lower_div_rem(true, id, inputs[..], mut values, context, module, builder, i64_ty, block.sites[op_index], p) { return false }
                 },
                 .Compute(Some(id), .Arith(.Mul, .I64), inputs) => {
                     if !lower_mul(id, inputs[..], mut values, context, module, builder, i64_ty, block.sites[op_index], p) { return false }

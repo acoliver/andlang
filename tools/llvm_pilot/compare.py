@@ -31,6 +31,10 @@ EXPECTED = {
     "call-div-negative": (254, b"", b""),
     "call-div-zero": (101, b"", b"panic: attempt to divide by zero\n  at call-div-zero.and:2:5\n"),
     "call-div-overflow": (101, b"", b"panic: attempt to divide with overflow\n  at call-div-overflow.and:2:5\n"),
+    "call-rem-negative-left": (255, b"", b""),
+    "call-rem-negative-right": (1, b"", b""),
+    "call-rem-zero": (101, b"", b"panic: attempt to calculate the remainder with a divisor of zero\n  at call-rem-zero.and:2:5\n"),
+    "call-rem-overflow": (101, b"", b"panic: attempt to calculate the remainder with overflow\n  at call-rem-overflow.and:2:5\n"),
     "overflow-add": (101, b"", b"panic: attempt to add with overflow\n  at overflow-add.and:3:23\n"),
 }
 
@@ -94,7 +98,7 @@ def damage_control(source: Path) -> bool:
 
 
 def refused_callee() -> bool:
-    source = TESTS / "refuse/callee-rem.and"
+    source = TESTS / "refuse/callee-xor.and"
     with tempfile.TemporaryDirectory(dir=WORK) as directory:
         obj = Path(directory) / "callee.o"
         result = run([str(PILOT), str(source), str(obj)])
