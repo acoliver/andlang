@@ -85,7 +85,9 @@ theorem types. A separately elaborated weak-as-strong misuse must fail
 by type mismatch. [Independent replay](lean/transfer/ApplicationDebitReplay.lean)
 loads the compiled candidate into a fresh Std environment and checks
 all seven required roots and transitive assumptions; no new local
-axioms, unsafe/partial declarations or skipped roots are permitted.
+axioms, source-level unsafe/partial declarations or skipped roots are
+permitted. As in the existing replay checker, generated unsafe runtime
+artifacts are not part of the logical environment.
 
 The [delta driver](lean/transfer/application_debit_delta.py) pins all
 four upstream proof/audit and .and source files, requires exactly the
@@ -102,6 +104,13 @@ Rocq 9.3.1 and real runs; the introducing paragraph in
 kernel-checked. Keep that distinction visible; independently check
 the standalone file rather than crediting the documentation.
 
+The first focused Actions run (53036549336 at a521ee8c) passed the
+standalone Rocq kernel/assumption job. Lean 4.10.0 elaborated the model
+and frozen statement checks, but independent replay stopped on a
+compiler-generated unsafe runtime artifact (correct._cstage1). The
+checker now follows the existing Replay.lean artifact exclusion and
+the driver rejects source-level escape hatches before compilation;
+retest pending. Interpreter job still running at the observation.
 Local Git transport still fails certificate verification and the
 pinned compiler/provers are unavailable. A separate research-only,
 read-only-permissions GitHub Actions workflow requests all three

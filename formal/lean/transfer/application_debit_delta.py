@@ -80,6 +80,9 @@ def lean_check(tmp):
     version = require(run(["lean", "--version"], tmp)).decode()
     if not version.startswith("Lean (version 4.10.0,"):
         raise ValueError(f"pinned Lean 4.10.0 required, actual: {version}")
+    model = (HERE / "ApplicationDebit.lean").read_text()
+    if re.search(r"\b(?:axiom|unsafe|partial|sorry|admit)\b", model):
+        raise ValueError("unexpected source-level proof escape or unsafe/partial declaration")
     for name in ("ApplicationDebit.lean", "ApplicationDebitReplay.lean"):
         shutil.copyfile(HERE / name, tmp / name)
     (tmp / "Statements.lean").write_text(STATEMENTS)

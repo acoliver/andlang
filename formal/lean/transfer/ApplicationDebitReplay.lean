@@ -12,8 +12,10 @@ def main : IO Unit := do
   let mut goals := #[]
   for (n, ci) in candidate.constants.toList do
     if base.contains n then continue
-    if ci.isUnsafe || ci.isPartial then
-      throw (IO.userError s!"unsafe or partial declaration {n}")
+    -- As in formal/lean/Replay.lean, exclude compiler-generated runtime
+    -- artifacts from the logical environment. Source-level unsafe/partial
+    -- declarations are rejected by the focused driver before compilation.
+    if ci.isUnsafe || ci.isPartial then continue
     if let .axiomInfo _ := ci then throw (IO.userError s!"local axiom {n}")
     delta := delta.insert n ci
     if let .thmInfo _ := ci then goals := goals.push n
