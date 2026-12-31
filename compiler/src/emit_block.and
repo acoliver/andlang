@@ -157,10 +157,13 @@ impl Globals {
             .Unit => String.new(),
             .Never => return Val.Never,
         }
+        const held = self.em_operands()
+        self.em_hold(v.as_str(), self.ty_of(e))
         const (place, ty) = match self.em_lvalue(src, copy_place(p)) {
             Some(x) => x,
             None => return Val.Never,
         }
+        self.em_release(held)
         if self.c_type(src, ty) is None {
             return Val.Unit
         }

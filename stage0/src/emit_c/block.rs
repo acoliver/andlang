@@ -145,7 +145,10 @@ impl<'a> FnEmitter<'a> {
     /// (under the drop flag of an owned local), then stored.
     fn assign_stmt(&mut self, p: &Place, e: &Expr) -> Val {
         let v = v!(self.expr(e));
+        let held = self.operands();
+        self.hold(&v, e.ty);
         let (place, ty) = lv!(self.lvalue(p));
+        self.release(held);
         if c_type(self.prog, ty).is_none() {
             return Val::Unit;
         }
