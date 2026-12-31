@@ -107,7 +107,9 @@ fn other_foreign_calls_stay_refused() {
         ("r_take_scalar", "a call of a function outside the graph", "extern \"C\" { @safe fn c_eat(take n: i32) -> i32 }\nfn main() { println(\"{c_eat(1)}\") }\n"),
         ("r_never", "a call of a function outside the graph", "extern \"C\" { @safe fn c_stop(n: i32) -> Never }\nfn main() {\n    println(\"x\")\n    c_stop(1)\n}\n"),
         ("r_extern_body_unused", "a call of a function outside the graph", "extern \"C\" { @safe fn c_same(x: i32) -> i32 }\nextern \"C\" fn spare() -> i32 { 42 }\nfn main() { println(\"{c_same(1)}\") }\n"),
-        ("cfn", "a value of type `extern \"C\" fn(i32) -> i32`", "extern \"C\" {\n    fn hook(cb: extern \"C\" fn(i32) -> i32)\n    fn get_cb() -> extern \"C\" fn(i32) -> i32\n}\nfn main() { unsafe { hook(get_cb()) } }\n"),
+        ("cfn", "a call whose result borrows", "extern \"C\" {\n    fn hook(cb: extern \"C\" fn(i32) -> i32)\n    fn get_cb() -> extern \"C\" fn(i32) -> i32\n}\nfn main() { unsafe { hook(get_cb()) } }\n"),
+        ("cfn_param", "a call of a function outside the graph", "extern \"C\" { @safe fn hook(cb: extern \"C\" fn(i32) -> i32) }\nfn give(cb: extern \"C\" fn(i32) -> i32) { hook(cb) }\nfn main() { println(\"x\") }\n"),
+        ("cfn_body", "a call of a function outside the graph", "extern \"C\" { @safe fn hook(cb: extern \"C\" fn(i32) -> i32) }\nextern \"C\" fn twice(x: i32) -> i32 { x * 2 }\nfn main() { hook(twice) }\n"),
         ("w_wrong_types", "with other types than the library's", "extern \"C\" { fn and_rt_cstr_len(x: i32) -> i32 }\nfn main() {\n    const x = unsafe { and_rt_cstr_len(3) }\n    println(\"{x}\")\n}\n"),
     ];
     for (name, why, source) in programs {

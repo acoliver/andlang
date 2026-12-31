@@ -322,6 +322,7 @@ pub fn stops_stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, st: Stmt) -> Re
     if !stops(b, e) {
         return Ok(false)
     }
+    // `return f(mut self, c)` may end the view `c` before the call.
     const end = begin_last(b, mut cx, e)
     deliver(g, src, b, mut cx, e, Dest.Discard)?
     end_last(g, mut cx, end, e)?
