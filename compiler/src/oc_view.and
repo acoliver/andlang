@@ -24,6 +24,7 @@ import self.og_facts.{clone_access, clone_path, path_eqb}
 import self.og_types.{signature}
 import self.og_views_ok.{origin_indices}
 import self.core_place.{place_in}
+import self.oc_select.{several_places, lend_selected}
 import self.oc_mir.{Rv, Dest, Op, Arg, Callee, held_of, held}
 import self.oc_build.{Cx, add, place_access, stand, owner, release_to}
 import self.oc_mutview.{mut_slice, protect_variable}
@@ -931,6 +932,9 @@ pub fn lend(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, mut ps: List[
     if payload(cx, u) is Some(a) {
         ps.push((Passing.ByBorrow, Tree.Int(())))
         return Ok(Pend.Lend(a, Mode.Shared))
+    }
+    if several_places(cx, u as usize) {
+        return lend_selected(b, mut cx, u, mut ps)
     }
     const chosen = single_origin(cx.origins[u as usize][..])?
     match chosen {

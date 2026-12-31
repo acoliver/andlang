@@ -23,6 +23,9 @@ import self.oc_args.{hold, evaluated}
 import self.oc_match.{shared_access}
 import self.oc_leaf.{leafy}
 import self.oc_store.{read_whole}
+import self.oc_static.{text_slot}
+import self.oc_select.{several_places}
+import self.oc_view.{is_name, touch}
 
 /// Whether reaching `p` goes through an element of a list or array or the
 /// contents of a box the graph keeps as one leaf (og_box; a dereference
@@ -253,11 +256,40 @@ fn literal_from(b: Body, p: Place, start: usize) -> bool {
 /// The value of copy element place `p`: a scalar is copied from the list
 /// leaf; an aggregate is made by a stand-in that reads the list.
 pub fn element_read(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) -> Result[Rv, String] {
+    if selected_element(g, src, b, mut cx, p)? is Some(rv) {
+        return Ok(rv)
+    }
     const (a, ty) = indexed(g, src, b, mut cx, p, true)?
     if !g.ir_is_copy(src, ty) {
         return Err("oc: a move out of a list element".to_string())
     }
     read_element(g, src, mut cx, take a, ty)
+}
+
+/// `u[i]`, a copy element of a slice name that views one of several
+/// places. The touch reads whichever it watches on this path, and nothing
+/// runs between it and the copy, whose value the graph does not track.
+fn selected_element(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) -> Result[Rv?, String] {
+    const u = match p.root {
+        .Local(u) => u,
+        .Static(_) => return Ok(None),
+    }
+    if !is_name(b, u) || p.path.len() != 1 || !several_places(cx, u as usize) {
+        return Ok(None)
+    }
+    const ty = match b.locals[u as usize].ty {
+        .Slice(_) => projected(g, b.locals[u as usize].ty, p.path[0])?,
+        _ => return Ok(None),
+    }
+    if !g.ir_is_copy(src, ty) {
+        return Ok(None)
+    }
+    if p.path[0] is .Index(x, _) {
+        index(g, src, b, mut cx, x)?
+    }
+    touch(b, mut cx, u)?
+    const t = text_slot(mut cx)
+    Ok(Some(read_element(g, src, mut cx, owner(t), ty)?))
 }
 
 /// Read a copy element from a temporary: a list or owned array a call

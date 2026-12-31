@@ -9,6 +9,7 @@ import self.body.{Body}
 import self.core_place.{place_in}
 import self.globals.{Globals, SigParam, Sources, fn_decl}
 import self.ir.{CallArg, Expr, Place}
+import self.oc_select.{result_apart}
 import self.oc_bind.{grant_hold, grant_shape}
 import self.oc_build.{Cx, add, deliver, owner, place_access, temp_at, temp_of, view_part}
 import self.oc_mutview.{mut_view}
@@ -77,6 +78,7 @@ pub fn arguments(g: Globals, src: Sources, b: Body, mut cx: Cx, args: List[CallA
     // An in-place built-in locates its receiver before its other
     // arguments run, so the receiver is reserved while they do.
     const deferred = method && !(consumer is .InPlace) && fixed_receiver(args[..])
+    const selected = cx.selected.len()
     var pend = List[Pend].new()
     var ps = List[(Passing, Tree[()])].new()
     for i in 0..args.len() {
@@ -119,6 +121,7 @@ pub fn arguments(g: Globals, src: Sources, b: Body, mut cx: Cx, args: List[CallA
         }
         pend.push(take p)
     }
+    result_apart(g, src, cx, consumer, selected)?
     const out = finish_args(mut cx, mut pend)?
     Ok((out, ps))
 }
