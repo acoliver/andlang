@@ -41,6 +41,28 @@ fn main() { const n = probe() }
     check("moving", &source.replace("CALL", "maybe(make())").replace("VALUE", "a.len()"), 1, 1);
 }
 
+/// A failed test leaves the bindings of a place's parts empty, and the
+/// jump in `else` retires them as it does for a value of its own.
+#[test]
+fn const_else_of_a_place_retires_its_empty_bindings() {
+    let source = r#"struct N { id: i32 }
+impl Drop for N { fn drop(mut self) { println("drop {self.id}") } }
+fn f(take o: N?) {
+    const Some(v) = o else { return }
+    println("took {v.id}")
+}
+fn main() { f(Some(N { id: 1 })); f(None) }
+"#;
+    check("place-else", source, 0, 3);
+    for file in ["tests/run/drop/drop_paths.and", "tests/run/own/let_else_unmatched.and"] {
+        let out = super::run(super::compiler(), &["oc-drops", file]);
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(out.status.code(), Some(0), "{file}: {text}");
+        let drops = text.lines().find(|l| l.starts_with("DROPS\t")).unwrap_or_default();
+        assert!(drops.ends_with("\t0 graph-only\t0 core-only\t0 skipped"), "{file}: {drops}");
+    }
+}
+
 #[test]
 fn variant_without_payload_leaves_just_the_arguments() {
     let source = r#"fn make() -> String { "a".to_string() }

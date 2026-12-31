@@ -165,17 +165,19 @@ pub fn fresh(g: Globals, src: Sources, b: Body, cx: Cx, s: Id[Expr], p: Pat) -> 
     if reads_view(b, cx, s) {
         return false
     }
+    owned_binds(g, src, b, p) is Some(_) && viewless(g, src, b.exprs.get(s).ty)
+}
+
+/// The locals `p` binds, if each can have storage of its own before the
+/// test runs: no `ref`, and no view in its type.
+fn owned_binds(g: Globals, src: Sources, b: Body, p: Pat) -> List[u32]? {
     var us = List[u32].new()
-    if !bound_locals(p, mut us) {
-        return false
-    }
+    if !bound_locals(p, mut us) { return None }
     for u in us {
         ref l = b.locals[u as usize]
-        if !(l.kind is .Const || l.kind is .Var) || !viewless(g, src, l.ty) {
-            return false
-        }
+        if !(l.kind is .Const || l.kind is .Var) || !viewless(g, src, l.ty) { return None }
     }
-    viewless(g, src, b.exprs.get(s).ty)
+    Some(us)
 }
 
 /// `s is p` of a `fresh` value, on to `yes` with the bindings made, or to
@@ -734,13 +736,23 @@ pub fn commit_else(g: Globals, src: Sources, b: Body, mut cx: Cx, c: Id[Expr], t
                 return Ok(())
             }
             const (base, how) = split_scrutinee(g, src, b, mut cx, s, moves, pat)?
+            // Parts moved out of a place are declared before the test, as
+            // those of a fresh value are: a jump in `els` retires them empty.
+            var early = false
+            if how is .Owned && owned_binds(g, src, b, pat) is Some(us) {
+                declare_parts(mut cx, us[..])?
+                early = true
+            }
             arm_test(g, src, b, clone_access(base), how, pat, hit, miss, mut cx)?
             synth(mut cx, Op.Label(miss))
             region(g, src, b, mut cx, els, Dest.Discard, hit)?
             synth(mut cx, Op.Label(hit))
             // The test moves the parts, not the statement around it.
             const site = enter(b, mut cx, t)
-            arm_commit(g, src, b, mut cx, base, how, pat)?
+            cx.hoisted = early
+            const made = arm_commit(g, src, b, mut cx, base, how, pat)
+            cx.hoisted = false
+            made?
             leave(mut cx, site)
             Ok(())
         },
