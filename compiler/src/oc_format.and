@@ -24,6 +24,7 @@ import self.oc_texts.{text_element, read_text}
 import self.oc_release.{operand_done}
 import self.oc_view.{names, touch}
 import self.oc_scoped.{part_names}
+import self.oc_static.{static_read}
 
 /// End only this format's holds. It may itself be an operand of another
 /// format or a call whose earlier arguments are still borrowed.
@@ -196,6 +197,9 @@ fn text_part(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut tou
         for n in kept {
             touched.push(n)
         }
+        return Ok(())
+    }
+    if static_read(g, src, b, mut cx, e)? {
         return Ok(())
     }
     ref x = b.exprs.get(e)

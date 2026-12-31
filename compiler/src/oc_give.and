@@ -6,10 +6,10 @@
 import self.ir.{Expr, Place}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
-import self.og_graph.{Access, Field}
+import self.og_graph.{Access, Field, Tree}
 import self.og_facts.{clone_path}
 import self.core_place.{place_in}
-import self.oc_mir.{Op, held_of}
+import self.oc_mir.{Op, Dest, Rv, Value, held_of}
 import self.oc_build.{Cx, add, stand, place_access}
 import self.oc_call.{view_call}
 import self.oc_leaf.{forwarded}
@@ -17,7 +17,8 @@ import self.oc_lent.{param_part, ended_view}
 import self.oc_index.{is_indexed, indexed}
 import self.oc_match.{shared_access}
 import self.oc_slice.{viewable, bounds}
-import self.og_types.{signature}
+import self.og_types.{signature, returns_static}
+import self.oc_static.{static_read, only_text}
 import self.og_views_ok.{first_selector}
 import self.oc_hand.{handing, hand}
 import self.oc_view.{Origin, of_place, is_name, touch, all_beside, shared_grant, copy_origin, untrimmed}
@@ -30,7 +31,28 @@ pub fn give_view(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> 
     if handing(g, cx, b.exprs.get(e).ty) {
         return hand(g, src, b, mut cx, e)
     }
+    if returns_static(g, src, cx.i) {
+        return give_static(g, src, b, mut cx, untrimmed(b, e))
+    }
     give_text(g, src, b, mut cx, untrimmed(b, e))
+}
+
+/// `e` returned by a function whose result no parameter can hold. Its
+/// callers take the result for static text, so nothing else is accepted.
+fn give_static(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(), String] {
+    ref x = b.exprs.get(e)
+    if !(x.kind is .Str(_) || only_text(b, cx, e) || static_read(g, src, b, mut cx, e)?) {
+        return Err("oc: a view returned of other than a parameter or static text (not yet)".to_string())
+    }
+    if !cx.live {
+        return Ok(())
+    }
+    var out = leaving(cx)
+    run_out(g, src, b, mut cx, mut out, 0)?
+    to_body(mut cx, mut out)?
+    add(mut cx, Op.Assign(Dest.Return, Rv.Use(Value.Lit(Tree.Int(0)))))?
+    resume(mut cx, take out)
+    Ok(())
 }
 
 /// `&p` returned. A pattern alias or an element is the part (leaf) it
