@@ -20,16 +20,16 @@ import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Tree, Access, Mode, Passing, Descriptor, Returns, Field}
 import self.og_rows.{access_eqb}
-import self.og_facts.{clone_access}
+import self.og_facts.{clone_access, clone_path, path_eqb}
 import self.core_place.{place_in}
-import self.oc_mir.{Rv, Dest, Op, Arg, Callee, held_of}
+import self.oc_mir.{Rv, Dest, Op, Arg, Callee, held_of, held}
 import self.oc_build.{Cx, add, place_access, stand, owner, release_to}
 import self.oc_mutview.{mut_slice}
 import self.oc_call.{view_call}
 import self.oc_closure.{bind_slice}
 import self.oc_leaf.{leaf_view}
 import self.oc_still.{still_call}
-import self.oc_args.{viewed, Pend, hold, scoped_param}
+import self.oc_args.{viewed, Pend, hold, hold_operand, scoped_param}
 import self.oc_static.{static_read}
 import self.oc_lent.{param_part, ended_view}
 import self.oc_named.{bound_result, named_grant, named_local}
@@ -55,6 +55,9 @@ pub enum Origin {
     Element,
     Param(Access),
     Place(Access),
+    /// A returned element or a view through it. Its name watches the
+    /// whole argument; the relative path selects the leaf for reads.
+    Derived(Access, List[Field]),
     /// The view a call returned, held as loan `h` (`Dest.View`).
     Grant(usize),
 }
@@ -144,11 +147,32 @@ fn bind_text(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr
     }
 }
 
-/// Name `u` views place `y`: an owned place is watched, and a part of a
-/// parameter lent shared needs no watch.
+/// A returned element's one origin and read path. A test may instead
+/// have a synthetic watch name, with no local or recorded origin.
+pub fn derived(cx: Cx, u: usize) -> (Access, List[Field])? {
+    if u < cx.origins.len() && cx.origins[u].len() == 1 && cx.origins[u][0] is .Derived(a, fs) {
+        return Some((clone_access(a), clone_path(fs)))
+    }
+    None
+}
+
+/// A pattern alias of a returned element already watches the entire
+/// argument. Inherit that watch rather than starting one on its leaf.
 fn watch(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, y: Id[Expr]) -> Result[(), String] {
     if exclusive_param(g, b, y) || through_view(g, b, cx, y) {
         return reborrowed(g, src, b, mut cx, u, y)
+    }
+    if b.locals[u].ty is .Str && place_in(b, y) is Some(p) && p.root is .Local(r) && !is_indexed(g, b, p) {
+        const w = r as usize
+        if cx.aliases[w] is Some((_, true)) && derived(cx, w) is Some((parent, fs)) {
+            const (a, t) = shared_access(g, src, b, mut cx, p)?
+            if !viewable(g, src, a, t)? {
+                return Err("oc: a view through a non-text element".to_string())
+            }
+            add(mut cx, Op.Alias(u, w))?
+            note(mut cx, u, Origin.Derived(parent, fs))
+            return Ok(())
+        }
     }
     const o = of_place(g, src, b, mut cx, y)?
     outlives(cx, u, o)?
@@ -732,6 +756,7 @@ pub fn copy_origin(o: Origin) -> Origin {
         .Element => Origin.Element,
         .Param(a) => Origin.Param(clone_access(a)),
         .Place(a) => Origin.Place(clone_access(a)),
+        .Derived(a, fs) => Origin.Derived(clone_access(a), clone_path(fs)),
         .Grant(h) => Origin.Grant(h),
     }
 }
@@ -777,6 +802,7 @@ fn same(a: Origin, b: Origin) -> bool {
         .Element => b is .Element,
         .Param(x) => b is .Param(y) && access_eqb(x, y),
         .Place(x) => b is .Place(y) && access_eqb(x, y),
+        .Derived(a, fs) => b is .Derived(x, ys) && access_eqb(a, x) && path_eqb(fs, ys),
         .Grant(h) => b is .Grant(k) && h == k,
     }
 }
@@ -786,7 +812,7 @@ fn same(a: Origin, b: Origin) -> bool {
 /// touch reads something on every path.
 fn watches(cx: Cx, u: usize) -> bool {
     for o in cx.origins[u] {
-        if o is .Place(_) {
+        if o is .Place(_) || o is .Derived(_, _) {
             return true
         }
     }
@@ -829,7 +855,7 @@ pub fn touch(b: Body, mut cx: Cx, u: u32) -> Result[(), String] {
 /// Name `u` lent to a call's `str` parameter: touched now, and its one
 /// origin lent at the call or held until it (oc_build.flush). Nothing
 /// runs between the two that could change what it views.
-pub fn lend(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, mut ps: List[(Passing, Tree[()])]) -> Result[Pend, String] {
+pub fn lend(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, mut ps: List[(Passing, Tree[()])], mut earlier: List[Pend]) -> Result[Pend, String] {
     if mut_slice(b, u) {
         ps.push((Passing.ByBorrow, Tree.Int(())))
         return Ok(Pend.Lend(Access.Via(u as usize, List.new()), Mode.Shared))
@@ -849,6 +875,10 @@ pub fn lend(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, mut ps: List[
             ps.push((Passing.ByBorrow, Tree.Int(())))
             Ok(Pend.Lend(clone_access(a), Mode.Shared))
         },
+        Some(.Derived(parent, fs)) => {
+            ps.push((Passing.ByBorrow, Tree.Int(())))
+            lend_derived(mut cx, mut earlier, parent, fs)
+        },
         Some(.Grant(h)) => {
             // A scoped binding's grant lends its whole first origin,
             // which only a parameter of that shape could take.
@@ -860,6 +890,14 @@ pub fn lend(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, mut ps: List[
         },
         Some(_) => Ok(Pend.Static),
     }
+}
+
+/// For both an inline projection and a named view, keep the whole
+/// argument held through later operands and the call. The callee reads
+/// only the projected leaf through that grant.
+pub fn lend_derived(mut cx: Cx, mut earlier: List[Pend], parent: Access, fs: List[Field]) -> Result[Pend, String] {
+    const h = hold_operand(mut cx, mut earlier, clone_access(parent))?
+    Ok(Pend.Ready(Arg.Lend(held(h, clone_path(fs)))))
 }
 
 /// The one non-static origin in `os`, `None` if all are static/element,

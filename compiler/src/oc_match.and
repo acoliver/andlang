@@ -41,7 +41,7 @@ import self.oc_cond.{pattern_binds, either, chained, keeps, let_else, commit_els
 import self.oc_format.{literal_arms, pure_guards, text, match_text}
 import self.oc_pat.{test, commit, refutable, tested, tested_at, copy_slot, plain_copies, stage, unstage, spread_parts, spread}
 import self.oc_release.{operand_start, operand_slots, end_args, if_scoped_ref, single_alias_bind, if_mut_param_alias, registers_defer}
-import self.oc_view.{close_views, Origin, is_name, granted, names, statement_of, release_unused, arm_view, uses_name, shared_grant, note, copy_origin}
+import self.oc_view.{close_views, Origin, is_name, granted, names, statement_of, release_unused, arm_view, uses_name, shared_grant, note, copy_origin, derived}
 import self.oc_leaf.{leafy, writable}
 import self.oc_slice.{slice_access}
 import self.oc_static.{static_access}
@@ -903,6 +903,9 @@ fn copy_part(g: Globals, src: Sources, mut cx: Cx, u: usize, take part: Access, 
 fn alias(mut cx: Cx, u: usize, take part: Access, how: Source) -> Result[(), String] {
     if how is .TestedLeaf(n) && part is .Via(_, _) {
         add(mut cx, Op.Alias(u, n))?
+        if derived(cx, n) is Some((parent, fs)) {
+            note(mut cx, u, Origin.Derived(parent, fs))
+        }
     } else if watched(how) {
         add(mut cx, Op.Watch(u, clone_access(part)))?
     }

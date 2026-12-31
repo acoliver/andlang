@@ -472,6 +472,96 @@ fn a_rejected_or_missing_definition_check_keeps_the_caller_open() {
     }
 }
 
+/// The borrowed argument is the whole Store. Only its tokens field
+/// supplies the leaf used to read the text.
+fn receiver_case(name: &str, body: &str, error: Option<&str>) {
+    let source = r#"enum Kind { Word(String), Other }
+struct Token { k: Kind }
+struct Store { tokens: List[Token], tag: usize }
+fn bump(mut n: usize) -> usize { n += 1; n }
+fn read(text: str, n: usize) -> usize { text.len() + n }
+fn count(a: usize, b: usize) -> usize { a + b }
+impl Store {
+    fn get(self) -> ref Token { self.tokens[0] }
+    fn test(mut self, flag: bool) -> usize {
+        const t = self.get()
+        if t.k is .Word(s) {
+            const d = s.as_str()
+            BODY
+        }
+        0
+    }
+}
+fn main() {}
+"#
+    .replace("BODY", body);
+    let out = pin::run("oc-check", name, &source);
+    assert_eq!(out.status.code(), Some(i32::from(error.is_some())), "{name}: {out:?}");
+    let report = String::from_utf8_lossy(&out.stdout);
+    if let Some(code) = error {
+        assert!(
+            report.contains("GATE3\treject\tPC ") && report.contains(&format!("\t{code}")),
+            "{name}: {out:?}"
+        );
+    } else {
+        assert!(report.contains("GATE3\taccept\t"), "{name}: {out:?}");
+    }
+}
+
+#[test]
+fn returned_receiver_pattern_leaf_liveness() {
+    for (name, body, error) in [
+        ("last_read", "const n = d.len(); self.tag = n; return n", None),
+        (
+            "owned_arm",
+            "const owned = s.clone(); if flag { self.tag = 1; return owned.len() }; return d.len()",
+            None,
+        ),
+        ("receiver_later_read", "self.tag = 1; return d.len()", Some("E0603")),
+        ("copied_view", "const other = d; self.tag = 1; return other.len()", Some("E0603")),
+        ("two_views", "const e = d; return read(e, d.len())", None),
+        ("scalar_first", "return count(d.len(), bump(mut self.tag))", None),
+        ("borrow_first", "return read(d, bump(mut self.tag))", Some("E0601")),
+        ("inline_first", "return read(s.as_str(), bump(mut self.tag))", Some("E0601")),
+        ("argument_exit", "return read(d, if flag { 2 } else { return 1 })", None),
+        ("bytes_backedge", "for b in d.bytes() { self.tag = b as usize }", Some("E0603")),
+        ("chars_backedge", "for c in d.chars() { self.tokens.clear() }", Some("E0601")),
+        ("chars_break", "for c in d.chars() { self.tag = 1; break }", None),
+        ("after_bytes", r#"for b in d.bytes() { println("{b}") }; self.tag = 2"#, None),
+        (
+            "moved_key",
+            "const key = s.clone(); const saved = take key; return read(d, key.len())",
+            Some("E0505"),
+        ),
+    ] {
+        receiver_case(name, body, error);
+    }
+}
+
+/// Register the read last so it runs before the write on every exit.
+/// A backedge also has to account for the next iteration.
+#[test]
+fn returned_receiver_pattern_leaf_defers() {
+    for (name, edge) in
+        [("fall", ""), ("return", "; return 1"), ("break", "; break"), ("continue", "; continue")]
+    {
+        let block = if matches!(name, "break" | "continue") {
+            format!("while flag {{ BODY{edge} }}")
+        } else {
+            format!("BODY{edge}")
+        };
+        let conflict = block.replace("BODY", "defer { println(d) }; self.tag = 2");
+        receiver_case(&format!("view_live_{name}"), &conflict, Some("E0603"));
+        let ordered = block.replace("BODY", "defer { self.tag = 2 }; defer { println(d) }");
+        if name == "continue" {
+            // Another iteration may read the same outer view again.
+            receiver_case("view_next_iteration", &ordered, Some("E0603"));
+        } else {
+            receiver_case(&format!("view_done_{name}"), &ordered, None);
+        }
+    }
+}
+
 const SOURCE: &str = "struct Named { name: String, id: i64 }\n\nfn rename(mut a: Named) -> usize {\n    a.name = \"longer\".to_string()\n    1\n}\n\nfn name_len(a: Named, n: usize) -> usize {\n    a.name.len() + n\n}\n\nfn clean(mut a: Named) -> usize {\n    const k = rename(mut a)\n    name_len(a, k)\n}\n\nfn nested(mut a: Named) -> usize {\n    name_len(a, rename(mut a))\n}\n\nfn ranged(n: i64) -> i64 {\n    match n {\n        k @ 1..=3 => k,\n        _ => 0,\n    }\n}\n\nfn calls_refused(n: i64) -> i64 {\n    ranged(n) + 1\n}\n\nfn first[T](take x: T) -> T {\n    x\n}\n\nfn opt(xs: List[String]) -> Option[str] {\n    if xs.is_empty() { None } else { Some(xs[0].as_str()) }\n}\n\nfn uses_opt(xs: List[String]) -> usize {\n    const o = opt(xs)\n    if o is Some(s) {\n        return s.len()\n    }\n    0\n}\n\nfn main() {\n    var a = Named { name: \"n\".to_string(), id: 1 }\n    const k = clean(mut a) + nested(mut a)\n    const j = calls_refused(first(2))\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    println(\"{k} {j} {uses_opt(xs)}\")\n}\n";
 
 /// A fixed scoped local is set without emitting its call

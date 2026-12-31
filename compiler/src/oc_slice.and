@@ -24,7 +24,7 @@ import self.og_facts.{clone_access}
 import self.oc_scoped.{part_access}
 import self.oc_mir.{Op, Arg, Dest, Rv, Value, held}
 import self.oc_build.{Cx, add, deliver, owner, release_to, temp, view_part}
-import self.oc_args.{Pend, evaluated, hold, hold_operand, hold_parent, static_text, through_call, viewed}
+import self.oc_args.{Pend, evaluated, hold, hold_operand, lend_part, static_text, through_call, viewed}
 import self.oc_view.{Origin, names, touch, lend}
 import self.oc_index.{is_indexed, literal_indices, indexed, index}
 import self.oc_match.{shared_access}
@@ -191,7 +191,7 @@ fn bound(g: Globals, src: Sources, b: Body, mut cx: Cx, limit: Id[Expr]?) -> Res
 /// place lends the leaf it is or is an element of.
 fn based(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Id[Expr], mut ps: List[(Passing, Tree[()])], mut earlier: List[Pend]) -> Result[Pend, String] {
     if names(b, base) is Some(u) {
-        return lend(g, src, b, mut cx, u, mut ps)
+        return lend(g, src, b, mut cx, u, mut ps, mut earlier)
     }
     if part_access(g, src, b, mut cx, base)? is Some(a) {
         ps.push((Passing.ByBorrow, Tree.Int(())))
@@ -226,9 +226,8 @@ fn based(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Id[Expr], mut ps: 
     if !viewable(g, src, a, t)? {
         return Err("oc: a slice of this kind of value (not yet)".to_string())
     }
-    hold_parent(mut cx, mut earlier, p, a)?
     ps.push((Passing.ByBorrow, Tree.Int(())))
-    Ok(Pend.Lend(a, Mode.Shared))
+    lend_part(mut cx, mut earlier, p, take a)
 }
 
 /// A fresh owner, evaluated once before the bounds. Never manufacture

@@ -71,7 +71,11 @@ pub fn bound_result(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: 
         return Ok(None)
     }
     cx.depths[u] = cx.scopes.len()
-    cx.aliases[u] = Some((extend(a, path.unwrap()), true))
+    const leaf = path.unwrap()
+    if a is .Via(_, _) {
+        note(mut cx, u, Origin.Derived(clone_access(a), clone_path(leaf)))
+    }
+    cx.aliases[u] = Some((extend(a, leaf), true))
     cx.derefs[u] = true
     Ok(None)
 }

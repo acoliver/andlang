@@ -28,12 +28,12 @@ import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op, Region, held, held_of, Sit
 import self.oc_build.{Cx, Loop, temp, temp_of, owner, stand, place_access, add, synth, deliver}
 import self.oc_region.{open_scope, close_scope}
 import self.oc_flow.{label, contents, full_expression, is_control}
-import self.oc_match.{matched_place, watched}
+import self.oc_match.{matched_place, watched, extend}
 import self.oc_slice.{leaf_shape, bounds}
 import self.oc_index.{is_indexed, indexed}
 import self.oc_args.{viewed, arguments, static_text, Consumer}
 import self.oc_texts.{text_var}
-import self.oc_view.{names, touch, fixed, element_name, param_name, grant_name, granted, bind_view, end_view, shared_grant}
+import self.oc_view.{names, touch, fixed, element_name, param_name, grant_name, granted, bind_view, end_view, shared_grant, derived}
 import self.oc_elem.{collapsed}
 import self.oc_leaf.{leafy}
 import self.oc_bind.{grant_shape}
@@ -44,7 +44,8 @@ import self.oc_statval.{static_value}
 pub fn each(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v: u32, it: IterSrc, body: Id[Block]) -> Result[(), String] {
     match it {
         .Chars(e) | .Bytes(e) | .CharIndices(e) => {
-            const a = iteration_text(g, src, b, mut cx, e)?
+            var kept = List[usize].new()
+            const a = scalar_source(g, src, b, mut cx, e, mut kept)?
             // Both an ordinal and a byte offset are independent copies.
             if idx is Some(i) {
                 ref index = b.locals[i as usize]
@@ -59,7 +60,7 @@ pub fn each(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v
             if !valid || !(item.kind is .Const) {
                 return Err("oc: a text iterator without a scalar binding".to_string())
             }
-            iterate(g, src, b, mut cx, id, idx, v, take a, Tree.Int(()), Binding.Scalar, List[usize].new()[..], body)
+            iterate(g, src, b, mut cx, id, idx, v, take a, Tree.Int(()), Binding.Scalar, kept[..], body)
         },
         .Elems(p, false, _) => {
             if texts(g, b, p) {
@@ -267,6 +268,19 @@ enum Binding {
     Copy,
     /// A protocol loop's item that binds no name (`for (_, _) in arena`).
     Skip,
+}
+
+/// A scalar iterator reads the leaf, but every trip to the head uses
+/// the whole watch. A path leaving the loop need not keep it live.
+fn scalar_source(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut kept: List[usize]) -> Result[Access, String] {
+    if names(b, e) is Some(u) && fixed(b, u) {
+        const k = u as usize
+        if derived(cx, k) is Some((a, fs)) {
+            kept.push(k)
+            return Ok(extend(a, fs))
+        }
+    }
+    iteration_text(g, src, b, mut cx, e)
 }
 
 /// Evaluate the source once, outside the loop. Only a shared parameter

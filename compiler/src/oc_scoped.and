@@ -566,7 +566,7 @@ fn name_part(b: Body, mut cx: Cx, w: u32, mut parts: List[Part]) -> Result[(), S
     for o in cx.origins[k] {
         match o {
             .Text | .Element | .Param(_) => {},
-            .Place(a) => places.push(clone_access(a)),
+            .Place(a) | .Derived(a, _) => places.push(clone_access(a)),
             .Grant(_) => return Err("oc: a scoped tuple of a call's result still held (not yet)".to_string()),
         }
     }
