@@ -6,6 +6,73 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
+### Isolated LLVM checked-integer pilot and module diagnostics (2026-12-31)
+
+Upstream `08a5a03b8f1c92431e892e7ede276b03236639cb` from
+`aea77792cc0b7db7d82ed2b7eb0af3bd449ffab9` (23 commits, 65 changed paths,
+PRs #347 and #350). Merge [9dcd69fb1](https://github.com/acoliver/andlang/commit/9dcd69fb1b690b736fc8d9ed9132888547a1048f)
+preserves both histories and every new upstream blob; independently
+reconstructed all three root trees and obtained the same clean Git merge
+tree. No new Rocq theorem source is introduced by this interval.
+
+The opt-in LLVM pilot declares functions before lowering, maps Core blocks
+and argument slots, rejects recursion and unsupported Core forms, and
+guards checked signed i64 arithmetic before emitting the relevant operation
+(or, for add/subtract, checks the wrapped result's sign). It must preserve
+call argument order, return/unit semantics, source site and panic status,
+division/remainder exceptional paths, arithmetic right shift, signed count
+interpretation, conversions and object path termination. **The LLVM
+lowering/ABI/runtime relation is not proved.** In particular the guarded
+operations must dominate all uses, the i128 multiply must preserve the
+full mathematical product, and the bitwise sign test must match the
+mathematical sign predicate. Division/remainder truncation and exceptional
+cases, arbitrary control-flow, recursion/refusals, all non-i64 arithmetic,
+and ownership/drop/foreign/runtime behavior remain outside the new model.
+Do not infer general backend equivalence.
+
+[LLVMPilot.lean](lean/transfer/LLVMPilot.lean) is a new **candidate
+integer guard model**, not a translation of generated Core or LLVM IR.
+It states eight lemmas for the one-correction signed add/sub range and
+sign guards, signed narrowing range and fixed point, mathematical
+wide-product roundtrip and signed shift-count guard. Exact statement
+checks, an inverted-guard negative control and independent Lean kernel
+replay are required. Actual elaboration/replay is pending. No new
+assumptions, holes or solver proof credit are intended.
+
+[Focused replay](lean/transfer/llvm_pilot_delta.py) verifies the exact
+65 upstream Git blob identities and the 38-execution/8-refusal fixture
+census. Both static checks and Python syntax validation passed locally.
+The reference mode exports actual checked Core (records export hashes
+separately), compares all 38 interpreter and C-native executions to the
+upstream exact status/stdout/stderr table, and observes Core exports
+for the eight separate refusal fixtures without executing recursive
+controls. The LLVM mode requires LLVM 21.1.8 and runs the upstream
+three-backend harness: 38 exact matches, eight exact no-object refusals,
+five exact object output-name lengths and one omitted-add-check negative
+control. It cannot substitute interpreter results for LLVM results.
+New runtime and generated Core observations are pending actual CI.
+No solver witness is claimed.
+
+The #350 module/package changes add located E0200/E0203/E0305/E0306,
+preserve argument errors after a private method denial, distinguish
+dependency physical diagnostics from stable runtime/facts paths, reject
+unshadowed module-qualified types and invalid mapped dependency entry
+files, and remove Rust-only test pins. The focused module_parity,
+package and package_deps suites must run against the verified self-hosted
+compiler. The module-resolution/visibility/type/path correspondence
+obligations remain open; accepting a previously pending derive case
+does not prove correspondence. Existing release gates are unchanged.
+
+[Research-only CI](../.github/workflows/conversion-llvm-pilot.yml)
+requests the pinned Lean replay, real interpreter/native and LLVM
+comparisons, the scoped inventory since the previous main, focused
+module tests, and retries only the previously outstanding new ownership
+deltas. Exact previous cleanup diagnostic correction is restricted to
+the two introduced illegal source rows (E0505 at 2:75 and E0506 at 1:74);
+do not count the corrected expectation until retested. Historical #268
+is not included. Pending graph and source-to-Core correspondence work
+is not a proved result.
+
 ### Held operands, temporary destruction and unmatched-pattern paths (2026-12-31)
 
 Upstream advanced again during the application debit transfer, to
@@ -50,8 +117,12 @@ kernel route. A missing/refused/disagreeing graph is pending.
 on the new cleanup delta using the same fixed-point compiler. It does
 not count a compiler verdict as proof. Source fixture hashes (11),
 exact extraction of the 13 Rust rows, and the 10 upstream pending
-labels were verified locally. No compiler, generated graph, or kernel
-result was obtained. Run the focused probe with the pinned tools
+labels were verified locally. Subsequently the fixed-point compiler
+passed all 15 interpreter/native executions and six exact E0532 positions
+[Actions evidence](https://github.com/acoliver/andlang/actions/runs/53037248896/job/164227825854).
+Both illegal rows rejected, but the first raised E0505 instead of the
+probe's E0506 expectation; the exact diagnostic correction is pending
+retest. No graph kernel replay was requested in that runtime-only job. Run the focused probe with the pinned tools
 and fresh compiler:
 `python3 -B formal/lean/transfer/operand_cleanup_delta.py /absolute/andlang3 --output /tmp/operand-cleanup.json`.
 Also run `python3 -B formal/port.py --since c6b36c62eea620bc17302548e86486ed19d28b19 --pending`,
@@ -111,7 +182,11 @@ and frozen statement checks, but independent replay stopped on a
 compiler-generated unsafe runtime artifact (correct._cstage1). The
 checker now follows the existing Replay.lean artifact exclusion and
 the driver rejects source-level escape hatches before compilation;
-retest pending. The interpreter job subsequently passed, with real
+the corrected checker independently replayed all thirteen logical
+declarations and seven theorem constants on Lean 4.10.0, with transitive
+assumptions propext and Quot.sound, and the statement/negative checks
+passed [Actions evidence](https://github.com/acoliver/andlang/actions/runs/53037248896/job/164227825412).
+The interpreter job subsequently passed, with real
 interpreter and native results 68 and 70 respectively at a521ee8c
 [Actions evidence](https://github.com/acoliver/andlang/actions/runs/53036549336/job/164225496072). These are executions of both exact sources,
 not model-to-Core correspondence.

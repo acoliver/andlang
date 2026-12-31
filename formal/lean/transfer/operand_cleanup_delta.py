@@ -152,8 +152,14 @@ def main():
             path = tmp/(name+".and")
             path.write_text(source)
             output = CASES[name][2]
+            # Fresh fixed-point source diagnostics distinguish a whole
+            # moved value from a partially moved one. Preserve exact sites.
+            exact = {"b24_f_let_else_take_in_test": [(2,75,"E0505")],
+                     "b24_f_let_else_reads_after_match": [(1,74,"E0506")]}.get(name)
+            if output is None and exact is None:
+                raise ValueError(f"unclassified source rejection: {name}")
             exercise(name,path,"false" if output is None else "true",
-                     None if output is None else (output+"\n").encode())
+                     None if output is None else (output+"\n").encode(),exact)
     if not args.runtime_only:
         if not (shutil.which("lean") and shutil.which("rocq")):
             errors.append("pinned Lean and Rocq required")

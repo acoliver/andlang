@@ -1,0 +1,109 @@
+name: Conversion LLVM and module delta (research only)
+on:
+  push:
+    branches:
+      - research/lean-z3-conversion
+    paths:
+      - formal/lean/transfer/LLVMPilot*.lean
+      - formal/lean/transfer/llvm_pilot_delta.py
+      - .github/workflows/conversion-llvm-pilot.yml
+permissions:
+  contents: read
+jobs:
+  lean:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Use pinned Lean 4.10.0
+        run: |
+          curl --fail --location --retry 3 https://github.com/leanprover/lean4/releases/download/v4.10.0/lean-4.10.0-linux.tar.zst -o "$RUNNER_TEMP/lean.tar.zst"
+          tar --zstd -xf "$RUNNER_TEMP/lean.tar.zst" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/lean-4.10.0-linux/bin" >> "$GITHUB_PATH"
+      - name: Check new arithmetic model and independent kernel replay
+        run: python3 -B formal/lean/transfer/llvm_pilot_delta.py --lean
+      - name: New upstream inventory (pending remains pending)
+        run: python3 -B formal/port.py --since aea77792cc0b7db7d82ed2b7eb0af3bd449ffab9 --pending
+  reference:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Bootstrap exact compiler fixed point
+        run: |
+          work=$(mktemp -d "$RUNNER_TEMP/llvm-bootstrap.XXXXXXXX")
+          ./tools/bootstrap "$work" --verify
+          {
+            echo "ANDC=$work/andlang3"
+            echo "ANDLANG_TEST_COMPILER=$work/andlang3"
+            echo "ANDLANG_TEST_STAGE1=$work/andlang3"
+          } >> "$GITHUB_ENV"
+      - name: Export Core and replay reference execution cases
+        run: python3 -B formal/lean/transfer/llvm_pilot_delta.py --compiler "$ANDC"
+      - name: Retry corrected previous cleanup diagnostics
+        if: always() && env.ANDC != ''
+        run: python3 -B formal/lean/transfer/operand_cleanup_delta.py "$ANDC" --runtime-only
+      - name: Focused package and module parity tests
+        if: always() && env.ANDC != ''
+        run: cargo test --test module_parity --test package --test package_deps
+  llvm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Require LLVM 21.1.8
+        run: |
+          if ! command -v llvm-config-21 && { ! command -v llvm-config || [ "$(llvm-config --version)" != 21.1.8 ]; }; then
+            sudo apt-get update
+            sudo apt-get install -y llvm-21-dev
+          fi
+          cfg=""
+          for candidate in llvm-config-21 llvm-config; do
+            if command -v "$candidate" && [ "$("$candidate" --version)" = 21.1.8 ]; then
+              cfg=$(command -v "$candidate")
+              break
+            fi
+          done
+          test -n "$cfg" || { echo "Pinned LLVM 21.1.8 unavailable"; exit 1; }
+          echo "LLVM_CONFIG=$cfg" >> "$GITHUB_ENV"
+      - name: Bootstrap exact compiler fixed point
+        run: |
+          work=$(mktemp -d "$RUNNER_TEMP/llvm-bootstrap.XXXXXXXX")
+          ./tools/bootstrap "$work" --verify
+          echo "ANDC=$work/andlang3" >> "$GITHUB_ENV"
+      - name: Run upstream three-backend parity and negative controls
+        run: python3 -B formal/lean/transfer/llvm_pilot_delta.py --compiler "$ANDC" --llvm-config "$LLVM_CONFIG"
+  ownership-retry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Use pinned Lean 4.10.0
+        run: |
+          curl --fail --location --retry 3 https://github.com/leanprover/lean4/releases/download/v4.10.0/lean-4.10.0-linux.tar.zst -o "$RUNNER_TEMP/lean.tar.zst"
+          tar --zstd -xf "$RUNNER_TEMP/lean.tar.zst" -C "$RUNNER_TEMP"
+      - name: Retry only previously outstanding new-delta graph replays
+        run: |
+          chmod -R a+rwX formal
+          docker run --rm -v "$PWD:/work" -v "$RUNNER_TEMP/lean-4.10.0-linux:/lean:ro" -w /work rocq/rocq-prover:9.3 bash -lc '
+            set -eu
+            eval $(opam env)
+            export PATH="/lean/bin:$PATH"
+            command -v python3
+            command -v cc
+            work=$(mktemp -d)
+            ./tools/bootstrap "$work" --verify
+            make -C formal check
+            status=0
+            python3 -B formal/lean/transfer/operand_cleanup_delta.py "$work/andlang3" || status=1
+            python3 -B formal/lean/transfer/live_pattern_move_delta.py "$work/andlang3" || status=1
+            exit "$status"
+          '
