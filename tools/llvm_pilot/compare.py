@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = Path(os.environ["OUT"]).resolve()
@@ -14,6 +15,14 @@ PILOT = OUT / "llvm-pilot"
 ANDC = OUT / "bootstrap/andlang2"
 WORK = OUT / "compare"
 TESTS = Path(__file__).resolve().parent / "tests"
+EXPECTED = {
+    "safe-add": (42, b"", b""),
+    "call-order": (23, b"", b""),
+    "call-return": (12, b"", b""),
+    "call-unit": (0, b"", b""),
+    "call-overflow": (101, b"", b"panic: attempt to add with overflow\n  at call-overflow.and:2:5\n"),
+    "overflow-add": (101, b"", b"panic: attempt to add with overflow\n  at overflow-add.and:3:23\n"),
+}
 
 
 def run(argv: list[str]) -> subprocess.CompletedProcess[bytes]:
@@ -49,11 +58,8 @@ def compare_one(source: Path) -> bool:
     c = run([str(c_exe)])
     interp = run([str(ANDC), "interp", "--error-format=short", str(source)])
     same = outcome(llvm) == outcome(c) == outcome(interp)
-    if stem == "overflow-add":
-        expected = b"panic: attempt to add with overflow\n  at overflow-add.and:3:23\n"
-        same = same and outcome(llvm) == (101, b"", expected)
-    elif stem == "safe-add":
-        same = same and outcome(llvm) == (42, b"", b"")
+    if stem in EXPECTED:
+        same = same and outcome(llvm) == EXPECTED[stem]
     print(f"{source.name}: {'MATCH' if same else 'MISMATCH'} llvm[{show(llvm)}] c[{show(c)}] interp[{show(interp)}]")
     return same
 
@@ -77,6 +83,17 @@ def damage_control(source: Path) -> bool:
     return mismatch
 
 
+def refused_callee() -> bool:
+    source = TESTS / "refuse/callee-sub.and"
+    with tempfile.TemporaryDirectory(dir=WORK) as directory:
+        obj = Path(directory) / "callee.o"
+        result = run([str(PILOT), str(source), str(obj)])
+        expected = (4, b"", b"llvm-pilot: unsupported Core operation Compute\n")
+        refused = outcome(result) == expected and not obj.exists()
+        print(f"{source.name}: {'REFUSED' if refused else 'REFUSAL-FAIL'} {show(result)}")
+        return refused
+
+
 def main() -> int:
     WORK.mkdir(parents=True, exist_ok=True)
     tmp = OUT / "tmp"
@@ -89,18 +106,15 @@ def main() -> int:
         print(f"pilot: BUILD-FAIL {show(built)}")
         return 1
     sources = sorted(TESTS.glob("*.and"))
-    if TESTS / "safe-add.and" not in sources:
-        print("compare: required safe-add.and is missing")
+    missing = EXPECTED.keys() - {source.stem for source in sources}
+    if missing:
+        print(f"compare: missing required fixtures: {sorted(missing)}")
         return 1
     passed = True
     for source in sources:
         passed = compare_one(source) and passed
-    overflow = next((p for p in sources if p.stem == "overflow-add"), None)
-    if overflow is None:
-        print("damage control: required overflow-add.and is missing")
-        passed = False
-    else:
-        passed = damage_control(overflow) and passed
+    passed = damage_control(TESTS / "overflow-add.and") and passed
+    passed = refused_callee() and passed
     return 0 if passed else 1
 
 

@@ -2,9 +2,11 @@
 
 ## Results at this revision
 
-The opt-in pilot emits a native object for the entry function of a checked `CoreProgram`. It lowers `Goto`, `Branch`, integer `Const`/`Load`/`Store`, checked i64 `Add`, wrapping i64-to-i32 conversion, and `Exit`. It uses the addition's Core site to format the file, line and column, writes the panic to standard error and exits with status 101. This covers the local 64-bit Unix target. It does not implement panic containment.
+The opt-in pilot declares the functions of a checked `CoreProgram` before lowering their bodies. Direct calls pass copied integers in parameter order. Each callee stores them in the slots named by Core and returns either an integer or unit. A host `main` returns 0 when the Core entry returns normally.
 
-Not lowered: all Core operations other than those listed above, including `Move`, `Get`, `Set`, `AddrOf`, calls and function values; all terminators other than `Goto`, `Branch`, and `Exit`; non-integer literals; non-i64 arithmetic; and all functions except the entry function. Slot storage is still i64. Conditions are treated as nonzero i64. Comparisons, subtraction, multiplication, loops as tested programs, direct calls, parameters/results, recursion, bool typing, and typed slots/values are not implemented. Unsupported operations print their Core form name and refuse lowering. LLVM API failures in target selection, verification, or object emission still return failure without the LLVM message.
+The pilot also lowers `Goto`, `Branch`, integer `Const`/`Load`/`Store`, checked i64 `Add`, wrapping conversion to i32 and `Exit`. It uses the addition's Core site to format the file, line and column, writes the panic to standard error and exits with status 101.
+
+The internal calling convention uses i64 slots. Indirect calls, closures, library functions, aggregate and ownership operations, non-integer literals and other arithmetic remain unsupported. The pilot refuses unsupported operations before object emission. Recursion and loops are untested. LLVM API failures in target selection, verification or object emission still return failure without the LLVM message.
 
 ## Comparison harness
 
@@ -17,7 +19,9 @@ panic: attempt to add with overflow
   at overflow-add.and:3:23
 ```
 
-The harness also requires the damaged `--omit-add-check` executable to return 0 without output. That control passed. These two programs do not establish general backend parity.
+The nested calls returned 12, the argument-order fixture returned 23 and the unit call returned 0. Overflow in the callee reported `call-overflow.and:2:5` with status 101 on all three paths.
+
+The harness also requires the damaged `--omit-add-check` executable to return 0 without output and an unsupported subtraction in a callee to refuse with status 4 without producing an object. These fixtures do not establish general backend parity.
 
 ## D022 blockers
 
