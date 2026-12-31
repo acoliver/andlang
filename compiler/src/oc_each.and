@@ -620,7 +620,7 @@ pub fn owned_elements(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, it
     }
     const (holder, src_sh) = held_source(g, src, b, mut cx, p, e)?
     // The holder stands for the loop's hidden iterator (oc_drops).
-    cx.sites.made.push((cx.i, holder, Site { file: b.file, span: b.locals[iter as usize].decl }))
+    cx.sites.made.push((cx.i, holder, Site { file: b.file, span: b.locals[iter as usize].decl, edge: 0, expr: None }))
     const item_sh = shape(g, src, b.locals[u].ty)?
     var ps0 = List[(Passing, Tree[()])].new()
     ps0.push((Passing.ByBorrow, clone_ty(src_sh)))

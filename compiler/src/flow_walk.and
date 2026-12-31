@@ -48,10 +48,16 @@ impl Globals {
             k -= 1
             const d = registered[k].0
             if s.live {
+                const edge = self.flow.edge
+                if edge == 0 { self.flow.edge = 2 + 2 * b.index() }
                 self.flow_block(src, d, mut s, false)
+                self.flow.edge = edge
             } else {
                 var at = clone_state(registered[k].1)
+                const checking_only = self.flow.checking_only
+                self.flow.checking_only = true
                 self.flow_block(src, d, mut at, false)
+                self.flow.checking_only = checking_only
             }
         }
     }
@@ -59,7 +65,7 @@ impl Globals {
     /// Checks the deferred blocks registered since `from` against the state
     /// at an early exit (`return`, `break`, `continue`), and returns the
     /// state they leave, which is the one the jump's target sees.
-    pub fn flow_run_defers(mut self, src: Sources, from: usize, s: FlowState) -> FlowState {
+    pub fn flow_run_defers(mut self, src: Sources, from: usize, jump: Id[Expr], s: FlowState) -> FlowState {
         var st = clone_state(s)
         if !s.live {
             return st
@@ -67,7 +73,9 @@ impl Globals {
         // `flow_block` checks a deferred block against the guard it is
         // written in; the guard a jump leaves does not restrict it.
         const guard = self.flow.guard
+        const edge = self.flow.edge
         self.flow.guard = None
+        if edge == 0 { self.flow.edge = 1 + 2 * jump.index() }
         var i = self.flow.defers.len()
         while i > from {
             i -= 1
@@ -75,6 +83,7 @@ impl Globals {
             self.flow_block(src, d, mut st, false)
         }
         self.flow.guard = guard
+        self.flow.edge = edge
         st
     }
 
@@ -167,12 +176,21 @@ impl Globals {
 
     /// An expression, consumed (its value is used) or only read.
     pub fn flow_expr(mut self, src: Sources, e: Id[Expr], mut s: FlowState, consume: bool) {
+        ref candidate = self.body.exprs.get(e)
+        const moving_is = candidate.kind is .Is(_, _, true)
+        const marked_move = candidate.kind is .Move(_) || candidate.kind is .Take(_) || moving_is
+        if s.live && self.flow.quiet == 0 && !self.flow.checking_only && marked_move {
+            self.flow.occurrences.push((e, self.flow.edge))
+        }
         var p = self.place_of(e)
         if p is Some(place) {
             self.flow_expr_indices(src, e, mut s)
             const span = self.body.exprs.get(e).span
             if self.flow_use(src, place, span, consume, false, mut s) {
                 self.body.exprs.get_mut(e).kind = ExprKind.Move(copy_place(place))
+                if s.live && !marked_move && self.flow.quiet == 0 && !self.flow.checking_only {
+                    self.flow.occurrences.push((e, self.flow.edge))
+                }
             }
             return
         }
@@ -214,7 +232,7 @@ impl Globals {
             .Array(_) | .Repeat(_, _) | .Slice(_, _, _, _) | .Struct(_, _) | .Tuple(_) | .Unary(_, _) | .Convert(_, _) | .Binary(_, _, _) | .Variant(_, _, _) | .Tag(_, _) | .FromTag(_, _) => self.value_flow(src, k, mut s),
             .Take(_) | .Move(_) | .AddrOf(_, _) | .Temp(_) | .PtrCast(_) | .SizeOf(_, _) | .Field(_, _) | .Index(_, _) | .Deref(_) => self.place_flow(src, k, ty, span, mut s, consume),
             .If(_, _, _) | .Block(_) | .Is(_, _, _) | .Match(_, _, _) => self.branch_flow(src, k, mut s),
-            .Return(_) | .Break(_, _) | .Continue(_) => self.jump_flow(src, k, mut s),
+            .Return(_) | .Break(_, _) | .Continue(_) => self.jump_flow(src, e, k, mut s),
             .ForEach(_, _, _, _, _) | .Loop(_, _) | .While(_, _, _) | .For(_, _, _, _, _, _) => self.loop_flow(src, k, span, mut s),
             _ => {},
         }

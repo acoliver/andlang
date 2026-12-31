@@ -137,7 +137,7 @@ fn finish_args(mut cx: Cx, mut pend: List[Pend]) -> Result[List[Arg], String] {
         var item = pend.remove(0)
         match take item {
             .Lend(a, _) => out.push(Arg.Lend(a)),
-            .Move(a, _, _, _) => out.push(Arg.Give(Value.Move(a))),
+            .Move(a, _, _, from) => out.push(Arg.Give(Value.From(a, from))),
             .Static => {},
             .Ready(arg) => out.push(take arg),
             .Reserved(a, h) => {
@@ -191,7 +191,7 @@ pub fn flush(mut cx: Cx, mut pend: List[Pend], method: bool, deferred: bool, rea
             .Move(a, sh, ty, from) => {
                 const t = temp_of(mut cx, take sh, ty)
                 cx.sites.made.push((cx.i, t, from))
-                add(mut cx, Op.Assign(Dest.Init(owner(t)), Rv.Use(Value.Move(a))))?
+                add(mut cx, Op.Assign(Dest.Init(owner(t)), Rv.Use(Value.From(a, from))))?
                 Pend.Ready(Arg.Give(Value.Move(owner(t))))
             },
             other => other,

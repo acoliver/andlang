@@ -9,13 +9,12 @@
 
 import self.diag.{line_col}
 import self.driver.{Options}
-import self.emit_walk.{preorder}
 import self.globals.{Globals, Sources}
 import self.ir.{Place, Proj}
 import self.ir_types.{field_prefix}
 import self.oc_check.{BUDGET, accepted, candidate, request}
 import self.oc_mir.{Site}
-import self.oc_site.{site_at, site_of}
+import self.oc_site.{site_at, site_of, unrun_at}
 import self.og_evidence.{evidence_each}
 import self.og_graph.{Argument, Atom, Expression, Field, Node, Place as GPlace, Row}
 import self.og_types.{project}
@@ -26,6 +25,8 @@ struct Moved {
     slot: usize
     path: List[Field]
     site: Site?
+    expr: u32?
+    edge: usize?
 }
 
 /// Runs `andlang oc-moves FILE`. Each difference is a line `MOVE`, which
@@ -51,10 +52,15 @@ pub fn oc_moves_command(o: Options) -> i32 {
     var graph_only: usize = 0
     var tried: usize = 0
     var noticed: usize = 0
+    var skipped: usize = 0
+    var edge_tried: usize = 0
+    var edge_noticed: usize = 0
     for k in 0..c.order.len() {
         const i = c.order[k]
         var b = c.bodies[i].take_out()
         if b is None {
+            skipped += 1
+            println("SKIP\tmove body missing\t{c.names[k]}")
             continue
         }
         c.g.body = b.unwrap()
@@ -66,44 +72,55 @@ pub fn oc_moves_command(o: Options) -> i32 {
                 return 3
             },
         }
-        const moves = graph_moves(c.lowered.program.code[..], ev.functions[k][..], c.sites[..], c.g.body.locals.len())
+        const moves = graph_moves(c.lowered.program.code[..], ev.functions[k][..], c.sites[..], c.operands[..], c.unrun[..], c.g.body.locals.len())
         tried += marks.len() + moves.len()
         const pairs = pairing(marks[..], moves[..], None, None)
         const count = pair_count(pairs[..])
+        const (et, en) = edge_controls(marks[..], moves[..])
+        edge_tried += et
+        edge_noticed += en
         same += count
         noticed += removal_count(marks[..], moves[..], count)
-        for j in 0..marks.len() {
-            if !paired_flow(pairs[..], j) {
-                flow_only += 1
-                difference(c.g, c.src, "flow-only", c.names[k].as_str(), marks[j])
-            }
-        }
-        for j in 0..moves.len() {
-            if pairs[j] is None {
-                graph_only += 1
-                difference(c.g, c.src, "graph-only", c.names[k].as_str(), moves[j])
-            }
-        }
+        flow_only += marks.len() - count
+        graph_only += moves.len() - count
+        unmatched(c.g, c.src, c.names[k].as_str(), marks[..], moves[..], pairs[..])
     }
     println("CONTROL\tmove removed\t{noticed} of {tried} noticed")
-    println("MOVES\t{same} same\t{flow_only} flow-only\t{graph_only} graph-only")
-    if flow_only + graph_only == 0 && noticed == tried { 0 } else { 1 }
+    println("EDGES\t{edge_noticed} of {edge_tried} noticed")
+    println("MOVES\t{same} same\t{flow_only} flow-only\t{graph_only} graph-only\t{skipped} skipped")
+    if skipped == 0 && flow_only + graph_only == 0 && noticed == tried && edge_noticed == edge_tried { 0 } else { 1 }
+}
+
+fn unmatched(g: Globals, src: Sources, name: str, marks: [Moved], moves: [Moved], pairs: [usize?]) {
+    for j in 0..marks.len() {
+        if !paired_flow(pairs, j) {
+            difference(g, src, "flow-only", name, marks[j])
+        }
+    }
+    for j in 0..moves.len() {
+        if pairs[j] is None {
+            difference(g, src, "graph-only", name, moves[j])
+        }
+    }
 }
 
 /// The moves move checking left in the current body: `Move` and `Take`
 /// nodes, and the parts a moving pattern binds.
 fn flow_moves(g: Globals, src: Sources) -> Result[List[Moved], String] {
     var out = List[Moved].new()
-    for e in preorder(g.body) {
+    for occurrence in g.flow.occurrences {
+        const e = occurrence.0
+        const edge = occurrence.1
         ref x = g.body.exprs.get(e)
-        const site = site_of(g.body, e)
+        var site = site_of(g.body, e)
+        site.edge = edge
         match x.kind {
-            .Move(p) | .Take(p) => add_place(g, p, [][..], site, mut out)?,
+            .Move(p) | .Take(p) => add_place(g, p, [][..], site, site.expr, Some(edge), mut out)?,
             .Is(s, pat, true) => {
                 if g.place_of(s) is Some(p) {
                     for b in g.pat_binds(pat) {
                         if !g.ir_is_copy(src, g.body.locals[b.0 as usize].ty) {
-                            add_place(g, p, b.1[..], site, mut out)?
+                            add_place(g, p, b.1[..], site, site.expr, Some(edge), mut out)?
                         }
                     }
                 }
@@ -116,7 +133,7 @@ fn flow_moves(g: Globals, src: Sources) -> Result[List[Moved], String] {
 
 /// The move of part `extra` of `p`. The path stops at a list, box or
 /// array, which the graph keeps as one leaf (og_types.stored_access).
-fn add_place(g: Globals, p: Place, extra: [u32], site: Site, mut out: List[Moved]) -> Result[(), String] {
+fn add_place(g: Globals, p: Place, extra: [u32], site: Site, expr: u32?, edge: usize?, mut out: List[Moved]) -> Result[(), String] {
     const id = match p.root {
         .Local(l) => l as usize,
         .Static(_) => return Ok(()),
@@ -135,27 +152,55 @@ fn add_place(g: Globals, p: Place, extra: [u32], site: Site, mut out: List[Moved
         }
         ty = project(g, ty, f, mut path)?
     }
-    add(Moved { slot: id, path, site: Some(site) }, mut out)
+    add(Moved { slot: id, path, site: Some(site), expr, edge }, mut out)
     Ok(())
 }
 
 /// The moves of source locals in the nodes `rows` reach. A closure or a
 /// `defer` body is built once for each place it runs, so one source move
 /// may be several nodes.
-fn graph_moves(code: [Node], rows: [Row], sites: [(usize, Site?)], locals: usize) -> List[Moved] {
+fn graph_moves(code: [Node], rows: [Row], sites: [(usize, Site?)], operands: [(usize, usize, Site)], unrun: [(usize, usize)], locals: usize) -> List[Moved] {
     var out = List[Moved].new()
+    var seen = List[usize].new()
     for r in rows {
-        for p in node_moves(code[r.pc]) {
+        if unrun_at(unrun, r.pc) || seen_pc(seen[..], r.pc) { continue }
+        seen.push(r.pc)
+        const at = site_at(sites, r.pc)
+        const places = node_moves(code[r.pc])
+        for index in 0..places.len() {
+            ref p = places[index]
             if p.slot < locals {
                 var path = List[Field].new()
                 for f in p.path {
                     path.push(f)
                 }
-                add(Moved { slot: p.slot, path, site: site_at(sites, r.pc) }, mut out)
+                const site = operand_site(operands, r.pc, index, at)
+                out.push(Moved { slot: p.slot, path, site, expr: if site is Some(s) { s.expr } else { None }, edge: if at is Some(s) { Some(s.edge) } else { None } })
             }
         }
     }
     out
+}
+
+/// A call can move several distinct checked operands at the same PC.
+/// The executing edge belongs to the operation, not to its argument site.
+fn operand_site(operands: [(usize, usize, Site)], pc: usize, index: usize, at: Site?) -> Site? {
+    var lo: usize = 0
+    var hi = operands.len()
+    while lo < hi {
+        const mid = lo + (hi - lo) / 2
+        const (p, i, _) = operands[mid]
+        if p < pc || (p == pc && i < index) { lo = mid + 1 } else { hi = mid }
+    }
+    if lo < operands.len() && operands[lo].0 == pc && operands[lo].1 == index {
+        return Some(operands[lo].2)
+    }
+    at
+}
+
+fn seen_pc(seen: [usize], pc: usize) -> bool {
+    for old in seen { if old == pc { return true } }
+    false
 }
 
 /// The places node `n` moves out of.
@@ -200,7 +245,7 @@ fn copied(p: GPlace) -> GPlace {
 
 fn add(take m: Moved, mut out: List[Moved]) {
     for o in out {
-        if same_place(o, m) && inside(o.site, m.site) && inside(m.site, o.site) {
+        if same_place(o, m) && o.expr == m.expr && o.edge == m.edge && inside(o.site, m.site) && inside(m.site, o.site) {
             return
         }
     }
@@ -221,6 +266,50 @@ fn pairing(marks: [Moved], moves: [Moved], skip_mark: usize?, skip_move: usize?)
     owner
 }
 
+/// Relabel actual source and graph occurrences to another edge for the same
+/// operation; each substitution must reduce the maximum pairing.
+fn edge_controls(marks: [Moved], moves: [Moved]) -> (usize, usize) {
+    var tried: usize = 0
+    var noticed: usize = 0
+    const baseline = pair_count(pairing(marks, moves, None, None)[..])
+    for i in 0..marks.len() {
+        if marks[i].edge is None { continue }
+        const altered = relabel(marks, i)
+        if altered is Some(changed) {
+            tried += 1
+            if pair_count(pairing(changed[..], moves, None, None)[..]) < baseline { noticed += 1 }
+        }
+    }
+    for i in 0..moves.len() {
+        if moves[i].edge is None { continue }
+        const altered = relabel(moves, i)
+        if altered is Some(changed) {
+            tried += 1
+            if pair_count(pairing(marks, changed[..], None, None)[..]) < baseline { noticed += 1 }
+        }
+    }
+    (tried, noticed)
+}
+
+fn relabel(items: [Moved], at: usize) -> List[Moved]? {
+    const Some(edge) = items[at].edge else { return None }
+    var other: usize? = None
+    for i in 0..items.len() {
+        if i != at && items[i].expr == items[at].expr && items[i].edge is Some(next) && next != edge {
+            other = Some(next)
+            break
+        }
+    }
+    const Some(next) = other else { return None }
+    var out = List[Moved].new()
+    for i in 0..items.len() {
+        var path = List[Field].new()
+        for f in items[i].path { path.push(f) }
+        out.push(Moved { slot: items[i].slot, path, site: items[i].site, expr: items[i].expr, edge: if i == at { Some(next) } else { items[i].edge } })
+    }
+    Some(out)
+}
+
 fn augment(i: usize, marks: [Moved], moves: [Moved], skip_move: usize?, mut owner: List[usize?], mut seen: List[bool]) -> bool {
     for j in 0..moves.len() {
         if skip_move == Some(j) || seen[j] || !compatible(marks[i], moves[j]) { continue }
@@ -235,9 +324,12 @@ fn augment(i: usize, marks: [Moved], moves: [Moved], skip_move: usize?, mut owne
     false
 }
 
-/// The graph site can be the whole call that consumes the marked place.
+/// Each operand must match its checked expression and executing edge.
 fn compatible(mark: Moved, movement: Moved) -> bool {
-    same_place(mark, movement) && inside(mark.site, movement.site)
+    if !same_place(mark, movement) { return false }
+    if mark.expr is None || mark.expr != movement.expr { return false }
+    if mark.edge is None || mark.edge != movement.edge { return false }
+    inside(mark.site, movement.site)
 }
 
 fn pair_count(owner: [usize?]) -> usize {

@@ -7,7 +7,7 @@
 // temporary whose type needs dropping becomes `Temp`.
 
 import self.ast.{Span}
-import self.ir.{Place, Root, Block, copy_place}
+import self.ir.{Expr, Place, Root, Block, copy_place}
 import self.globals.{Globals, Sources}
 import self.ir_types.{field_prefix, fields_only, copy_root}
 import self.diag.{line_col, Extra, no_extra, related_extra}
@@ -59,6 +59,11 @@ pub struct FlowCtx {
     /// The innermost `match` guard being analyzed. It moves only what it
     /// declares ([own.move]).
     pub guard: Span?
+    /// Reached source expressions and their executing control-flow edge.
+    pub occurrences: List[(Id[Expr], usize)]
+    pub edge: usize
+    /// Suppresses occurrences while analyzing unreachable deferred code.
+    pub checking_only: bool
 }
 
 pub fn new_flow_ctx() -> FlowCtx {
@@ -74,6 +79,9 @@ pub fn new_flow_ctx() -> FlowCtx {
         captured: List.new(),
         frozen: List.new(),
         guard: None,
+        occurrences: List.new(),
+        edge: 0,
+        checking_only: false,
     }
 }
 

@@ -154,10 +154,10 @@ pub fn moves_frozen(frozen: [bool], op: Op) -> bool {
 }
 
 fn moved_root(frozen: [bool], v: Value) -> bool {
-    if v is .Move(.Owner(p)) {
-        return p.slot < frozen.len() && frozen[p.slot]
+    match v {
+        .Move(.Owner(p)) | .From(.Owner(p), _) => p.slot < frozen.len() && frozen[p.slot],
+        _ => false,
     }
-    false
 }
 
 /// Whether closure local `c` is called somewhere in the body.

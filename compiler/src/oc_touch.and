@@ -131,7 +131,7 @@ fn assigned(cx: Cx, d: Dest, rv: Rv, mut u: Uses) -> Result[(), String] {
 
 fn value(cx: Cx, v: Value, mut u: Uses) {
     match v {
-        .Copy(a) | .Move(a) => note(mut u.before, slot_of(cx, a)),
+        .Copy(a) | .Move(a) | .From(a, _) => note(mut u.before, slot_of(cx, a)),
         .Lit(_) => {},
     }
 }

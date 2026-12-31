@@ -17,9 +17,13 @@ import self.types.{Ty}
 pub struct Sites {
     pub now: Site?
     pub marked: Site?
+    /// The cleanup edge whose operations are being built, or zero in ordinary code.
+    pub edge: usize
     pub placed: List[(usize, Site?)]
     /// The source type of each temporary that has one, by function and slot.
     pub temps: List[(usize, usize, Ty)]
+    /// Checked move origins, by assigning PC and ordinal among move operands.
+    pub operands: List[(usize, usize, Site)]
     /// The expression a temporary was made for, by function and slot, where
     /// that is not what is stored in it whole.
     pub made: List[(usize, usize, Site)]
@@ -33,7 +37,7 @@ pub struct Sites {
     pub aside: List[(usize, usize)]
 }
 
-pub fn no_sites() -> Sites { Sites { now: None, marked: None, placed: List.new(), temps: List.new(), made: List.new(), tags: List.new(), end_exprs: List.new(), unrun: List.new(), aside: List.new() } }
+pub fn no_sites() -> Sites { Sites { now: None, marked: None, edge: 0, placed: List.new(), temps: List.new(), operands: List.new(), made: List.new(), tags: List.new(), end_exprs: List.new(), unrun: List.new(), aside: List.new() } }
 
 /// Expression `e` is lowered from here on. The site it replaces, for
 /// `leave`. A clause's expression is in the file the clause is written
@@ -49,7 +53,7 @@ pub fn site_of(b: Body, e: Id[Expr]) -> Site {
         Some(c) => c.file,
         None => b.file,
     }
-    Site { file, span: b.exprs.get(e).span }
+    Site { file, span: b.exprs.get(e).span, edge: 0, expr: Some(e.index() as! u32) }
 }
 
 /// Statement `st` is lowered from here on. What it does itself, such as
@@ -60,7 +64,7 @@ pub fn enter_stmt(b: Body, mut cx: Cx, st: Stmt) {
             const _ = enter(b, mut cx, e)
         },
         .Let(u, None) | .LetRef(u, _) => {
-            cx.sites.now = Some(Site { file: b.file, span: b.locals[u as usize].decl })
+            cx.sites.now = Some(Site { file: b.file, span: b.locals[u as usize].decl, edge: 0, expr: None })
         },
         .Defer(_) => {},
     }
@@ -79,7 +83,9 @@ pub fn mark(mut cx: Cx, next: Op) {
     if next is .Leave(_) && n > 0 && cx.ops[n - 1] is .Leave(_) {
         return
     }
-    if cx.sites.now is Some(s) {
+    if cx.sites.now is Some(source) {
+        var s = source
+        s.edge = cx.sites.edge
         if cx.sites.marked is Some(m) && same(m, s) {
             return
         }
@@ -92,6 +98,22 @@ pub fn mark(mut cx: Cx, next: Op) {
 /// or which variant the node at `pc` tests for.
 pub fn place(mut sites: Sites, op: Op, pc: usize) {
     match op {
+        .Assign(_, .Use(.From(_, from))) => sites.operands.push((pc, 0, from)),
+        .Assign(_, .Call(_, args)) => {
+            var ordinal: usize = 0
+            for arg in args {
+                if arg is .Give(v) {
+                    match v {
+                        .Move(_) => { ordinal += 1 },
+                        .From(_, from) => {
+                            sites.operands.push((pc, ordinal, from))
+                            ordinal += 1
+                        },
+                        _ => {},
+                    }
+                }
+            }
+        },
         .At(s) => sites.placed.push((pc, Some(s))),
         .Tests(v) => sites.tags.push((pc, v)),
         .EndExpr(u, first) => sites.end_exprs.push((pc, u, first)),
@@ -140,5 +162,5 @@ pub fn depth_at(counts: [(usize, usize)], pc: usize) -> usize {
 }
 
 fn same(a: Site, b: Site) -> bool {
-    a.file == b.file && a.span.start == b.span.start && a.span.end == b.span.end
+    a.file == b.file && a.span.start == b.span.start && a.span.end == b.span.end && a.edge == b.edge && a.expr == b.expr
 }

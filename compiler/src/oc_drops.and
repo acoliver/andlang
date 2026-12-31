@@ -87,7 +87,7 @@ struct Totals {
 /// side has the state, the function, the local, the state (a digit for
 /// each leaf of its shape, 1 where it holds a value) and the exit. A
 /// function or local that cannot be compared is a line `SKIP`. The last
-/// line is the counts. Status 0 if no state differs, 1 if one does, 3 if
+/// line is the counts. Status 0 for complete agreement, 1 for a difference or skip, 3 if
 /// the program is not accepted.
 pub fn oc_drops_command(o: Options) -> i32 {
     const made = match candidate(o) {
@@ -117,7 +117,7 @@ pub fn oc_drops_command(o: Options) -> i32 {
     println("TEMPS\t{t.temps} same\t{t.temps_graph} graph-only\t{t.temps_core} core-only")
     println("LOCALS\t{t.locals} same\t{t.locals_graph} graph-only\t{t.locals_core} core-only")
     println("DROPS\t{t.same} same\t{t.graph_only} graph-only\t{t.core_only} core-only\t{t.skipped} skipped")
-    if t.graph_only + t.core_only + t.temps_graph + t.temps_core + t.temp_gaps + t.order_diffs + t.locals_graph + t.locals_core == 0 { 0 } else { 1 }
+    if t.skipped + t.graph_only + t.core_only + t.temps_graph + t.temps_core + t.temp_gaps + t.order_diffs + t.locals_graph + t.locals_core == 0 { 0 } else { 1 }
 }
 
 /// Runs move checking on every body, whose marks the core is lowered

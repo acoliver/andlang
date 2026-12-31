@@ -366,7 +366,7 @@ fn deferred_tail(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block], 
     if dest is .Name(u) && tail is Some(t) {
         tail_eval(g, src, b, mut cx, t, take dest)?
         const goes_on = ended(mut cx, blk)?
-        run_end(g, src, b, mut cx, mark)?
+        run_end(g, src, b, mut cx, mark, blk)?
         cx.defers.truncate(mark)
         if !goes_on {
             return Ok(())
@@ -387,12 +387,12 @@ fn deferred_tail(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block], 
             if dest is .Discard || b.exprs.get(t).ty is .Never {
                 tail_eval(g, src, b, mut cx, t, Dest.Discard)?
                 const _ = ended(mut cx, blk)?
-                run_end(g, src, b, mut cx, mark)?
+                run_end(g, src, b, mut cx, mark, blk)?
             } else {
                 const v = temp_of(mut cx, shape(g, src, b.exprs.get(t).ty)?, b.exprs.get(t).ty)
                 tail_eval(g, src, b, mut cx, t, Dest.Init(owner(v)))?
                 const _ = ended(mut cx, blk)?
-                run_end(g, src, b, mut cx, mark)?
+                run_end(g, src, b, mut cx, mark, blk)?
                 if cx.live {
                     // The value is out of the block's views, and is not
                     // returned from under one that is a scoped binding.
@@ -403,7 +403,7 @@ fn deferred_tail(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block], 
         },
         None => {
             const _ = ended(mut cx, blk)?
-            run_end(g, src, b, mut cx, mark)?
+            run_end(g, src, b, mut cx, mark, blk)?
             if cx.live {
                 close_views(mut cx)
             }

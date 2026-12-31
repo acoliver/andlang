@@ -150,8 +150,19 @@ pub fn run_out(g: Globals, src: Sources, b: Body, mut cx: Cx, mut e: Edge, from:
         down_to(mut cx, mut e, level)?
         const set = mentions(b, cx, from, k)
         idle(mut cx, mut e, set[..])?
+        const edge = if cx.sites.edge != 0 {
+            cx.sites.edge
+        } else {
+            match cx.sites.now {
+                Some(site) => match site.expr {
+                    Some(expr) => 1 + 2 * (expr as usize),
+                    None => return Err("oc: cleanup edge has no checked exit expression".to_string()),
+                },
+                None => return Err("oc: cleanup edge has no source site".to_string()),
+            }
+        }
         aside(mut cx, true)
-        one(g, src, b, mut cx, k)?
+        one(g, src, b, mut cx, k, edge)?
         aside(mut cx, false)
     }
     Ok(())
@@ -164,10 +175,14 @@ pub fn aside(mut cx: Cx, begins: bool) {
 }
 
 /// Defer `k`, where the next operation is reachable.
-fn one(g: Globals, src: Sources, b: Body, mut cx: Cx, k: usize) -> Result[(), String] {
+fn one(g: Globals, src: Sources, b: Body, mut cx: Cx, k: usize, edge: usize) -> Result[(), String] {
+    const previous = cx.sites.edge
+    cx.sites.edge = edge
     const d = cx.defers[k].0
     const guarded = cx.defers[k].2.clone()
-    cleanup(g, src, b, mut cx, d, take guarded)?
+    const result = cleanup(g, src, b, mut cx, d, take guarded)
+    cx.sites.edge = previous
+    result?
     if !cx.live {
         return Err("oc: a `defer` that does not finish (not yet)".to_string())
     }
@@ -176,7 +191,7 @@ fn one(g: Globals, src: Sources, b: Body, mut cx: Cx, k: usize) -> Result[(), St
 
 /// Runs the defers registered since `mark` at the end of their block,
 /// whose value has been computed. Its views end as on an edge, for good.
-pub fn run_end(g: Globals, src: Sources, b: Body, mut cx: Cx, mark: usize) -> Result[(), String] {
+pub fn run_end(g: Globals, src: Sources, b: Body, mut cx: Cx, mark: usize, block: Id[Block]) -> Result[(), String] {
     var k = cx.defers.len()
     while k > mark && cx.live {
         k -= 1
@@ -188,7 +203,12 @@ pub fn run_end(g: Globals, src: Sources, b: Body, mut cx: Cx, mark: usize) -> Re
             }
             release_one_view(mut cx, h)
         }
-        one(g, src, b, mut cx, k)?
+        const edge = if cx.sites.edge != 0 {
+            cx.sites.edge
+        } else {
+            2 + 2 * block.index()
+        }
+        one(g, src, b, mut cx, k, edge)?
     }
     Ok(())
 }

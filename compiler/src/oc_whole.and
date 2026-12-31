@@ -61,10 +61,11 @@ fn parts_moved(op: Op) -> List[Place] {
 }
 
 fn part_moved(v: Value, mut out: List[Place]) {
-    if v is .Move(.Owner(p)) {
-        if !p.path.is_empty() {
+    match v {
+        .Move(.Owner(p)) | .From(.Owner(p), _) => if !p.path.is_empty() {
             out.push(clone_place(p))
-        }
+        },
+        _ => {},
     }
 }
 

@@ -20,6 +20,8 @@ import self.og_graph.{Tree, Access, Mode, Field}
 pub copy struct Site {
     pub file: u32
     pub span: Span
+    pub edge: usize
+    pub expr: u32?
 }
 
 /// A value an operation consumes: a literal, a copy of an integer leaf,
@@ -28,6 +30,7 @@ pub enum Value {
     Lit(Tree[i64]),
     Copy(Access),
     Move(Access),
+    From(Access, Site),
 }
 
 /// What an argument passes: a loan made at the call (`Lend`), a loan held

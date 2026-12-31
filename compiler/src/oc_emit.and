@@ -666,7 +666,7 @@ fn atom(v: Value, open: [usize]) -> Result[Atom, String] {
     match v {
         .Lit(t) => Ok(Atom.Lit(clone_value(t))),
         .Copy(a) => Ok(Atom.CopyInt(shifted(a, open)?)),
-        .Move(a) => match a {
+        .Move(a) | .From(a, _) => match a {
             .Owner(p) => Ok(Atom.Move(clone_place(p))),
             .Via(_, _) => Err("oc: a move through a grant".to_string()),
         },
@@ -679,7 +679,7 @@ fn argument(a: Arg, open: [usize]) -> Result[Argument, String] {
         .Held(h) => Ok(Argument.Lend(shifted(held(h, List.new()), open)?)),
         .Give(v) => match v {
             .Lit(t) => Ok(Argument.TakeLiteral(clone_value(t))),
-            .Move(x) => match x {
+            .Move(x) | .From(x, _) => match x {
                 .Owner(p) => Ok(Argument.TakeMove(clone_place(p))),
                 .Via(_, _) => Err("oc: a move through a grant".to_string()),
             },
@@ -818,7 +818,7 @@ fn value_text(v: Value) -> String {
             const t = access_text(a)
             "copy {t}".to_string()
         },
-        .Move(a) => {
+        .Move(a) | .From(a, _) => {
             const t = access_text(a)
             "move {t}".to_string()
         },

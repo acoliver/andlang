@@ -260,7 +260,7 @@ fn main() {
 fn the_graph_moves_what_move_checking_marks() {
     let (code, text) = decide("oc-moves", "moves", MOVES);
     assert_eq!(code, Some(0), "{text}");
-    let want = "CONTROL\tmove removed\t16 of 16 noticed\nMOVES\t8 same\t0 flow-only\t0 graph-only\n";
+    let want = "CONTROL\tmove removed\t16 of 16 noticed\nEDGES\t0 of 0 noticed\nMOVES\t8 same\t0 flow-only\t0 graph-only\t0 skipped\n";
     assert_eq!(text, want);
 }
 
