@@ -442,7 +442,6 @@ fn clone_bools(xs: List[bool]) -> List[bool] {
     out
 }
 
-
 fn clone_path(a: List[u32]) -> List[u32] {
     var out = List[u32].new()
     for x in a {
