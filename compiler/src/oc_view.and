@@ -902,7 +902,7 @@ pub fn lend_derived(mut cx: Cx, mut earlier: List[Pend], parent: Access, fs: Lis
 
 /// The one non-static origin in `os`, `None` if all are static/element,
 /// or an error if more than one real origin is present.
-fn single_origin(os: [Origin]) -> Result[Origin?, String] {
+pub fn single_origin(os: [Origin]) -> Result[Origin?, String] {
     var found: Origin? = None
     for o in os {
         if !(o is .Text || o is .Element) {

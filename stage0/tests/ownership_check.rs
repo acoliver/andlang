@@ -966,3 +966,6 @@ mod boundary;
 
 #[path = "ownership_check/closure_parameter.rs"]
 mod closure_parameter;
+
+#[path = "ownership_check/callback.rs"]
+mod callback;

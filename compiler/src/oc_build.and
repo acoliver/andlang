@@ -699,6 +699,14 @@ pub fn temp_at(mut cx: Cx, take t: Tree[()], n: usize) -> usize {
     slot
 }
 
+fn operand_args(g: Globals, src: Sources, b: Body, es: [Id[Expr]]) -> List[CallArg] {
+    var args = List[CallArg].new()
+    for e in es {
+        args.push(operand_arg(g, src, b, e))
+    }
+    args
+}
+
 /// What `e` computes. Calls leave their holds open for `finish`.
 fn value(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[Rv, String] {
     ref x = b.exprs.get(e)
@@ -715,11 +723,7 @@ fn value(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[R
         .Deref(y) if b.exprs.get(y).ty is .Ptr(_) && (scalar(x.ty) || x.ty is .Ptr(_)) => builtin(g, src, b, mut cx, "", taken([y][..]), x.ty),
         // One value, evaluated once whatever the count, and copied.
         .Repeat(y, _) | .FromTag(_, y) => builtin(g, src, b, mut cx, "", taken([y][..]), x.ty),
-        .Tag(y, _) => {
-            var wrapped = List[CallArg].new()
-            wrapped.push(operand_arg(g, src, b, y))
-            builtin(g, src, b, mut cx, "", wrapped, x.ty)
-        },
+        .Tag(y, _) => builtin(g, src, b, mut cx, "", operand_args(g, src, b, [y][..]), x.ty),
         // Not a literal: the graph must not decide a branch by it.
         .SizeOf(_, _) => builtin(g, src, b, mut cx, "", List.new(), x.ty),
         .Local(_) | .Static(_) | .Field(_, _) | .Index(_, _) | .Deref(_) => read(g, src, b, mut cx, e),
@@ -741,10 +745,7 @@ fn value(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[R
             if x.ty is .Bool && text(b.exprs.get(l).ty) && text(b.exprs.get(r).ty) {
                 return compare_text(g, src, b, mut cx, l, r)
             }
-            var wrapped = List[CallArg].new()
-            wrapped.push(operand_arg(g, src, b, l))
-            wrapped.push(operand_arg(g, src, b, r))
-            builtin(g, src, b, mut cx, "", wrapped, x.ty)
+            builtin(g, src, b, mut cx, "", operand_args(g, src, b, [l, r][..]), x.ty)
         },
         .Unary(.Deref, _) => Err("oc: a dereference (not yet)".to_string()),
         .Unary(_, y) | .Convert(_, y) => {
