@@ -1,0 +1,4 @@
+fn main() {
+    const x: i32 = 5
+    std.process.exit(x & 4i32)
+}

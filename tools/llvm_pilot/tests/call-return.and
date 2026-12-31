@@ -1,0 +1,11 @@
+fn twice(value: i64) -> i64 {
+    value + value
+}
+
+fn nested(value: i64) -> i64 {
+    twice(twice(value))
+}
+
+fn main() {
+    std.process.exit(nested(3) as! i32)
+}

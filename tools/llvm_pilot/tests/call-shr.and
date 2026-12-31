@@ -1,0 +1,8 @@
+fn shift(value: i64, count: i64) -> i64 {
+    value >> count
+}
+fn main() {
+    const value: i64 = 0 - 9
+    const count: i64 = 63
+    std.process.exit((shift(value, count)) as! i32)
+}

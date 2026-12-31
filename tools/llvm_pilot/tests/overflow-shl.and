@@ -1,0 +1,4 @@
+fn main() {
+    const count: i64 = 64
+    std.process.exit((1i64 << count) as! i32)
+}

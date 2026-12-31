@@ -1,0 +1,4 @@
+fn main() {
+    const product: i64 = (0 - 7) * 6
+    std.process.exit(product as! i32)
+}

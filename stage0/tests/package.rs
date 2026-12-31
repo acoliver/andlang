@@ -689,25 +689,7 @@ fn cli_run(fixture: &Fixture) -> std::process::Output {
 }
 
 fn cli_command(fixture: &Fixture, command: &str) -> std::process::Output {
-    // The shared test compiler. The self-hosted compiler refuses
-    // several cases the Rust compiler reports (it is not yet ported
-    // to those diagnostics), so a case that needs the located
-    // diagnostic uses `cli_command_rust` instead.
     fixtures::compiler::selected_at(&fixture.0)
-        .arg(command)
-        .arg(fixture.0.join("app"))
-        .arg("--error-format=short")
-        .env("ANDLANG_CACHE_DIR", fixture.0.join("cache"))
-        .output()
-        .unwrap()
-}
-
-/// The Rust compiler only: for cases that assert stage0's exact
-/// diagnostic for a form the self-hosted compiler has not ported
-/// (module aliases, `@derive` outside the entry module, method
-/// visibility, dependency paths). These stay pinned to Rust.
-fn cli_command_rust(fixture: &Fixture, command: &str) -> std::process::Output {
-    std::process::Command::new(env!("CARGO_BIN_EXE_andlang"))
         .arg(command)
         .arg(fixture.0.join("app"))
         .arg("--error-format=short")
@@ -790,10 +772,6 @@ fn cli_path_import_aliases_are_local_to_the_declaring_manifest() {
     assert!(String::from_utf8_lossy(&result.stderr).contains("src/main.and:1:20: error[E0305]"));
 }
 
-// Rust only: the self-hosted compiler reports dependency diagnostics
-// with a package-relative path, not the physical path, and its panic
-// frames differ, so the path-preservation assertions are stage0
-// behaviour.
 #[test]
 fn cli_preserves_dependency_paths_in_diagnostics_and_panics() {
     let f = Fixture::new();
@@ -802,19 +780,19 @@ fn cli_preserves_dependency_paths_in_diagnostics_and_panics() {
     f.write("app/src/main.and", "import helper.nested.math.{fail}\nfn main() { fail(); }\n");
     let module = "helper/src/nested/math.and";
     f.write(module, "// original line 1\npub fn fail() { missing(); }\n");
-    let result = cli_command_rust(&f, "run");
+    let result = cli_command(&f, "run");
     let stderr = String::from_utf8(result.stderr).unwrap();
     assert!(!result.status.success(), "{stderr}");
     let physical = f.0.join(module).canonicalize().unwrap();
     assert!(stderr.contains(&format!("{}:2:17: error[E0305]", physical.display())), "{stderr}");
     f.write(module, "// original line 1\npub fn fail() { panic(\"dependency panic\"); }\n");
-    let result = cli_command_rust(&f, "run");
+    let result = cli_command(&f, "run");
     let stderr = String::from_utf8(result.stderr).unwrap();
     assert!(!result.status.success(), "{stderr}");
     assert!(stderr.contains(&format!("/{module}:2:")), "{stderr}");
     assert!(stderr.contains("dependency panic"), "{stderr}");
 
-    let result = cli_command_rust(&f, "emit-c");
+    let result = cli_command(&f, "emit-c");
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
     let c = String::from_utf8(result.stdout).unwrap();
     assert!(c.contains(&format!("/{module}")));
