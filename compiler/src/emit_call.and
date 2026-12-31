@@ -23,7 +23,8 @@ pub copy enum FmtMode {
 
 impl Globals {
     /// Adds argument `a`, for a parameter passed as `mode` with type `pty`,
-    /// to `out`; Never if evaluating it diverges.
+    /// to `out`; Never if evaluating it diverges. The caller releases the
+    /// values this holds for the callee.
     pub fn em_call_arg(mut self, src: Sources, a: CallArg, mode: ParamMode, pty: Ty, ret_ref: bool, mut out: List[String]) -> Val {
         match a {
             .Borrow(v) if param_by_pointer(LocalKind.Param(mode), pty, ret_ref) => {
@@ -37,7 +38,12 @@ impl Globals {
             },
             .Borrow(v) | .Take(v) => {
                 match self.em_expr(src, v) {
-                    .C(c) => out.push(take c),
+                    .C(c) => {
+                        if a is .Take(_) {
+                            self.em_hold(c.as_str(), self.ty_of(v))
+                        }
+                        out.push(take c)
+                    },
                     _ => if self.ty_of(v) == Ty.Never { return Val.Never },
                 }
             },
@@ -124,12 +130,14 @@ impl Globals {
     fn em_fn_call(mut self, src: Sources, ty: Ty, span: Span, t: usize, args: [CallArg]) -> Val {
         var cargs = List[String].new()
         const ret_ref = self.holds_ref(self.sigs[t].ret)
+        const held = self.em_operands()
         for (k, a) in args.enumerate() {
             const pty = self.sigs[t].params[k].ty
             if self.em_call_arg(src, a, ParamMode.Borrow, pty, ret_ref, mut cargs) is .Never {
                 return Val.Never
             }
         }
+        self.em_release(held)
         const sep = ", "
         const call = "{self.mangle(src, t)}({cargs.join(sep)})"
         const callee_std = self.module_label(src, self.fns[t].decl.file).as_str().starts_with("std:")
