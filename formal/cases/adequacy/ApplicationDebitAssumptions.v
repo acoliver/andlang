@@ -1,0 +1,6 @@
+Require Import ApplicationDebit.
+
+Print Assumptions ApplicationDebit.correct_meets_strong.
+Print Assumptions ApplicationDebit.wrong_meets_weak.
+Print Assumptions ApplicationDebit.wrong_counterexample_not_strong.
+Print Assumptions ApplicationDebit.correct_example.
