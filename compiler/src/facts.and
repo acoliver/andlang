@@ -1,6 +1,7 @@
 // Checked facts for tooling: source declarations and the checked types of
 // retained function bodies, after the same ownership pipeline as `check`.
 
+import self.timings.{new_timings}
 import self.ast.{Span, StructKind, VariantDecl, GenericParam, FnDecl}
 import self.body.{Body, new_body}
 import self.check_main.{program_sources, owned, warned_unported}
@@ -32,7 +33,8 @@ pub fn facts_command(o: Options) -> i32 {
         },
         None => None,
     }
-    const src = match program_sources(o) {
+    var untimed = new_timings(false)
+    const src = match program_sources(o, mut untimed) {
         Ok(s) => s,
         Err(status) => return status,
     }
@@ -51,7 +53,7 @@ pub fn facts_command(o: Options) -> i32 {
     }
     var g = new_globals(src)
     var bodies = List[Body?].new()
-    match owned(mut g, src, mut bodies) {
+    match owned(mut g, src, mut bodies, mut untimed) {
         Ok(_) => {},
         Err(status) => return status,
     }
