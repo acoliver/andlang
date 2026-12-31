@@ -46,7 +46,8 @@ fixture, and the thirteen introduced/reclassified embedded source
 cases. It records actual graph census/exports and requires replay of
 unconditional agreeing graphs using the existing extraction/Lean
 kernel route. A missing/refused/disagreeing graph is pending.
-`--runtime-only` explicitly excludes graph verification. It does
+`--runtime-only` explicitly excludes graph verification. The focused research-only CI also requests the runtime-only mode
+on the new cleanup delta using the same fixed-point compiler. It does
 not count a compiler verdict as proof. Source fixture hashes (11),
 exact extraction of the 13 Rust rows, and the 10 upstream pending
 labels were verified locally. No compiler, generated graph, or kernel
@@ -110,7 +111,10 @@ and frozen statement checks, but independent replay stopped on a
 compiler-generated unsafe runtime artifact (correct._cstage1). The
 checker now follows the existing Replay.lean artifact exclusion and
 the driver rejects source-level escape hatches before compilation;
-retest pending. Interpreter job still running at the observation.
+retest pending. The interpreter job subsequently passed, with real
+interpreter and native results 68 and 70 respectively at a521ee8c
+[Actions evidence](https://github.com/acoliver/andlang/actions/runs/53036549336/job/164225496072). These are executions of both exact sources,
+not model-to-Core correspondence.
 Local Git transport still fails certificate verification and the
 pinned compiler/provers are unavailable. A separate research-only,
 read-only-permissions GitHub Actions workflow requests all three

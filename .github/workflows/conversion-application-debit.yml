@@ -1,4 +1,4 @@
-name: Conversion application debit (research only)
+name: Conversion focused deltas (research only)
 on:
   push:
     branches:
@@ -8,6 +8,7 @@ on:
       - formal/cases/adequacy/application_debit*.and
       - formal/lean/transfer/ApplicationDebit*.lean
       - formal/lean/transfer/application_debit_delta.py
+      - formal/lean/transfer/operand_cleanup_delta.py
       - .github/workflows/conversion-application-debit.yml
 
 permissions:
@@ -67,3 +68,5 @@ jobs:
           echo "ANDC=$work/andlang3" >> "$GITHUB_ENV"
       - name: Replay the strong and weak source cases
         run: python3 -B formal/lean/transfer/application_debit_delta.py --compiler "$ANDC"
+      - name: Replay the new cleanup and branch-pattern source cases
+        run: python3 -B formal/lean/transfer/operand_cleanup_delta.py "$ANDC" --runtime-only
