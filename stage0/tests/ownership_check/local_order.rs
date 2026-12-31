@@ -65,6 +65,7 @@ pub(super) fn retirement_evidence(text: &str) -> String {
     let mut core = 0;
     let mut cleanup = None;
     let mut balance = None;
+    super::boundary::check_boundaries(text);
     for line in text.lines() {
         if let Some(rest) = line.strip_prefix("RETIRE\t") {
             let fields = retirement_fields(rest);
@@ -84,7 +85,7 @@ pub(super) fn retirement_evidence(text: &str) -> String {
         } else if let Some(rest) = line.strip_prefix("BALANCE\t") {
             assert!(balance.is_none(), "duplicate BALANCE line: {line}");
             balance = Some(balance_counts(rest));
-        } else {
+        } else if !line.starts_with("HELD\t") && !line.starts_with("BOUNDARIES\t") {
             remaining.push(line);
         }
     }

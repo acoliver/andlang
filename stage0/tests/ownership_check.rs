@@ -957,3 +957,6 @@ mod rule_codes;
 
 #[path = "ownership_check/local_order.rs"]
 mod local_order;
+
+#[path = "ownership_check/boundary.rs"]
+mod boundary;

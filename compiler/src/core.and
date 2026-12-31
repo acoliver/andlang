@@ -245,6 +245,10 @@ pub copy enum Prim {
     /// (in input 1, the tags of the variants in order) is input 0, or
     /// `None`.
     FromTag,
+    /// Check-only annotation naming the checked callee ID; never executable.
+    ForeignBoundary(u32),
+    /// Check-only annotation for a text receiver, carried as one input; never executable.
+    TextBytes,
 }
 
 impl Prim {
@@ -295,6 +299,8 @@ impl Prim {
             .FloatMethod(n, f32_) => "float_{n}.f{if f32_ { 32 } else { 64 }}",
             .VariantIndex => "variant_index".to_string(),
             .FromTag => "from_tag".to_string(),
+            .ForeignBoundary(callee) => "foreign_boundary.f{callee}",
+            .TextBytes => "text_bytes".to_string(),
         }
     }
 }

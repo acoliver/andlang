@@ -436,6 +436,8 @@ fn lent(input: Input) -> usize {
 
 fn compute(p: ref CoreProgram, prim: ref Prim, inputs: [Input], vals: [Value], frame: usize, spot: Spot, mut heap: Heap) -> Value {
     match prim {
+        .ForeignBoundary(callee) => panic("the interpreter evaluated check-only foreign boundary for function {callee}"),
+        .TextBytes => panic("the interpreter evaluated a check-only text bytes annotation"),
         .Print => print(text(inputs, vals).as_str()),
         .Println => println(text(inputs, vals).as_str()),
         // `eprint` flushes standard output first, as the program's does.

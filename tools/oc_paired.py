@@ -28,20 +28,22 @@ SUMMARY_PATTERNS = {
     "LOCALS": re.compile(r"LOCALS\t([0-9]+) same\t([0-9]+) graph-only\t([0-9]+) core-only\Z"),
     "DROPS": re.compile(r"DROPS\t([0-9]+) same\t([0-9]+) graph-only\t([0-9]+) core-only\t([0-9]+) skipped\Z"),
     "COREMOVES": re.compile(r"COREMOVES\t([0-9]+) same\t([0-9]+) core-only\t([0-9]+) graph-only\t([0-9]+) of ([0-9]+) removed\t([0-9]+) of ([0-9]+) relabelled\Z"),
+    "BOUNDARIES": re.compile(r"BOUNDARIES\t([0-9]+) same\t([0-9]+) graph-only\t([0-9]+) core-only\Z"),
     "RETIRED": re.compile(r"RETIRED\t([0-9]+) same\t([0-9]+) of ([0-9]+) noticed\Z"),
     "CLEANUP": re.compile(r"CLEANUP\t([0-9]+) graph\t([0-9]+) core\t([0-9]+) of ([0-9]+) noticed\Z"),
     "BALANCE": re.compile(r"BALANCE\t([0-9]+) graph\t([0-9]+) core\t([0-9]+) joint\t([0-9]+) of ([0-9]+) noticed\Z"),
 }
 RETIRE_PATTERN = re.compile(r"RETIRE\t([0-9]+)\t([0-9]+)\t([0-9]+)\t([01]+)\Z")
+HELD_PATTERN = re.compile(r"HELD\t([0-9]+)\t([0-9]+)\t([0-9]+)\t(-|[0-9]+:[01]+(?: [0-9]+:[01]+)*)\Z")
 COREEDGE_PATTERN = re.compile(
     r"COREEDGE\t([0-9]+)\t([0-9]+)\t(root|[01]+)\t([0-9]+)\t"
     r"([0-9]+)\t([0-9]+)\t([0-9]+)\t([0-9]+)\t([0-9]+)\t([0-9]+)\Z"
 )
 EXPECTED = {
     "moves": {"CONTROL", "EDGES", "MOVES"},
-    "drops": {"TEMPS", "LOCALS", "DROPS", "COREMOVES", "RETIRED", "CLEANUP", "BALANCE"},
+    "drops": {"TEMPS", "LOCALS", "DROPS", "COREMOVES", "BOUNDARIES", "RETIRED", "CLEANUP", "BALANCE"},
 }
-DIFFERENCE_PREFIXES = ("MOVE\t", "DROP\t", "TEMP\t", "LOCAL\t", "ORDER\t", "SKIP\t")
+DIFFERENCE_PREFIXES = ("MOVE\t", "DROP\t", "TEMP\t", "LOCAL\t", "ORDER\t", "SKIP\t", "BOUND\t")
 
 
 def validate_output(mode, output):
@@ -51,6 +53,7 @@ def validate_output(mode, output):
     summaries = {}
     retirements = []
     core_edges = []
+    held = []
     for line in output.splitlines():
         if line.startswith(DIFFERENCE_PREFIXES):
             raise IncompleteComparison(f"difference or skip record: {line}")
@@ -66,6 +69,12 @@ def validate_output(mode, output):
             if mode != "drops" or match is None:
                 raise IncompleteComparison(f"malformed or unexpected retirement record: {line}")
             retirements.append((int(match[1]), int(match[2]), int(match[3]), match[4]))
+            continue
+        if label == "HELD":
+            match = HELD_PATTERN.fullmatch(line)
+            if mode != "drops" or match is None:
+                raise IncompleteComparison(f"malformed or unexpected boundary record: {line}")
+            held.append(line)
             continue
         if label not in EXPECTED[mode]:
             raise IncompleteComparison(f"unexpected output record: {line}")
@@ -94,10 +103,12 @@ def validate_output(mode, output):
         if flow_only or graph_only or skipped:
             raise IncompleteComparison("moves summary reports differences or skipped comparisons")
     else:
-        for label in ("TEMPS", "LOCALS"):
+        for label in ("TEMPS", "LOCALS", "BOUNDARIES"):
             _, graph_only, core_only = summaries[label]
             if graph_only or core_only:
                 raise IncompleteComparison(f"{label} summary reports differences")
+        if len(set(held)) != len(held) or len(held) != summaries["BOUNDARIES"][0]:
+            raise IncompleteComparison("boundary records do not match their summary")
         drops_same, graph_only, core_only, skipped = summaries["DROPS"]
         if graph_only or core_only or skipped:
             raise IncompleteComparison("drops summary reports differences or skipped comparisons")

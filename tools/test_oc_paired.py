@@ -33,6 +33,9 @@ DROPS = (
     "RETIRE\t0\t2\t1\t11\n"
     "RETIRE\t1\t4\t1\t10\n"
     "RETIRE\t1\t4\t3\t101\n"
+    "HELD\t1\t5\t0\t1:1 3:01\n"
+    "HELD\t2\t8\t3\t-\n"
+    "BOUNDARIES\t2 same\t0 graph-only\t0 core-only\n"
     "RETIRED\t4 same\t16 of 16 noticed\n"
     "CLEANUP\t5 graph\t4 core\t27 of 27 noticed\n"
     "BALANCE\t1 graph\t1 core\t1 joint\t6 of 6 noticed\n"
@@ -121,12 +124,28 @@ class PairedParserTests(unittest.TestCase):
             "LOCALS\t0 same\t0 graph-only\t0 core-only\n"
             "DROPS\t0 same\t0 graph-only\t0 core-only\t0 skipped\n"
             "COREMOVES\t0 same\t0 core-only\t0 graph-only\t0 of 0 removed\t0 of 0 relabelled\n"
+            "BOUNDARIES\t0 same\t0 graph-only\t0 core-only\n"
             "RETIRED\t0 same\t0 of 0 noticed\n"
             "CLEANUP\t0 graph\t0 core\t0 of 0 noticed\n"
             "BALANCE\t0 graph\t0 core\t0 joint\t0 of 0 noticed\n"
         )
         self.assertTrue(oc_paired.validate_output("drops", empty))
         self.assertTrue(oc_paired.validate_output("drops", DROPS))
+
+    def test_boundary_records_must_be_whole_distinct_and_counted(self):
+        summary = "BOUNDARIES\t2 same\t0 graph-only\t0 core-only\n"
+        record = "HELD\t1\t5\t0\t1:1 3:01\n"
+        for damaged in (
+            DROPS.replace(summary, ""),
+            DROPS.replace(summary, summary.replace("0 graph-only", "1 graph-only")),
+            DROPS.replace(summary, summary.replace("2 same", "3 same")),
+            DROPS.replace(record, ""),
+            DROPS.replace(record, "HELD\t2\t8\t3\t-\n"),
+            DROPS.replace(record, "HELD\t1\t5\t0\t\n"),
+            DROPS + "BOUND\tgraph-only\tu0:a:f\t5\t0\t1:1\n",
+        ):
+            with self.assertRaises(oc_paired.IncompleteComparison):
+                oc_paired.validate_output("drops", damaged)
 
     def test_balance_summary_is_mandatory_and_controls_joint_empty_states(self):
         valid = DROPS

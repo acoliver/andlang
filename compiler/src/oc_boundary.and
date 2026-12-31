@@ -1,0 +1,132 @@
+// For `andlang oc-drops`: what each owned source local holds where a
+// foreign function is called or a pointer to the bytes of text is taken.
+// Neither the graph nor the core follows a raw pointer, so a local
+// destroyed too early for one shows only here: its retirement still
+// matches at the scope's end if both sides record the same exit.
+//
+// This says nothing of what the foreign function does with a pointer.
+// That stays a premise (docs/roadmap/formal-plan.md, foreign functions).
+
+import self.body.{Body}
+import self.core.{Prim, Site}
+import self.ir.{Expr}
+import self.oc_check.{Candidate}
+import self.oc_drops.{Locals}
+import self.oc_site.{site_at, unrun_at}
+import self.og_graph.{Expression, Node, Row, Tree}
+import self.og_trust.{foreign}
+
+/// The state at one boundary: its checked expression, the cleanup edge it
+/// runs on, and the parts each owned local holds.
+pub struct Reached {
+    pub expr: u32
+    pub edge: usize
+    pub held: String
+}
+
+pub struct Boundaries {
+    pub same: usize
+    pub graph_only: usize
+    pub core_only: usize
+}
+
+pub fn no_boundaries() -> Boundaries { Boundaries { same: 0, graph_only: 0, core_only: 0 } }
+
+/// Whether the core operation `prim` is a boundary.
+pub fn crosses(prim: Prim) -> bool {
+    prim is .ForeignBoundary(_) || prim is .Host(_) || prim is .LibcAbsI32 || prim is .TextBytes
+}
+
+/// Whether checked expression `e` is one.
+fn boundary_expr(c: Candidate, b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Call(f, _) => foreign(c.g, c.src, f as usize),
+        .Intrinsic(name, args) => name == "AsPtr" && args.len() == 1 && args[0] is .Borrow(t) && (b.exprs.get(t).ty is .Str || b.exprs.get(t).ty is .String),
+        _ => false,
+    }
+}
+
+fn add_bits(t: Tree[bool], mut out: String) {
+    match t {
+        .Int(x) => out.push_str(if x { "1" } else { "0" }),
+        .Unit(_) => {},
+        .Record(l, r) => {
+            add_bits(l.get(), mut out)
+            add_bits(r.get(), mut out)
+        },
+    }
+}
+
+/// The parts held by each owned local, a consumed iterator's in its holder.
+fn held_text(l: Locals, facts: List[Tree[bool]], graph: bool) -> String {
+    var out = String.new()
+    for u in 0..l.tys.len() {
+        if !l.owned[u] { continue }
+        var slot = u
+        if graph {
+            for (holder, local) in l.holders {
+                if local == u { slot = holder }
+            }
+        }
+        if !out.is_empty() { out.push_str(" ") }
+        out.push_str("{u}:".as_str())
+        add_bits(facts[slot], mut out)
+    }
+    if out.is_empty() { "-".to_string() } else { out }
+}
+
+fn add_reached(take r: Reached, mut out: List[Reached]) {
+    if !has_reached(out[..], r) { out.push(take r) }
+}
+
+fn has_reached(items: [Reached], r: Reached) -> bool {
+    for x in items {
+        if x.expr == r.expr && x.edge == r.edge && x.held == r.held { return true }
+    }
+    false
+}
+
+/// Notes the state before a boundary operation of the core.
+pub fn core_boundary(l: Locals, at: Site, facts: List[Tree[bool]], mut out: List[Reached]) -> Result[(), String] {
+    const Some(expr) = at.expr else {
+        return Err("a boundary without a checked expression".to_string())
+    }
+    add_reached(Reached { expr, edge: at.edge, held: held_text(l, facts, false) }, mut out)
+    Ok(())
+}
+
+fn graph_boundaries(c: Candidate, b: Body, rows: [Row], l: Locals) -> List[Reached] {
+    var wanted = List[bool].new()
+    for (e, _) in b.exprs { wanted.push(boundary_expr(c, b, e)) }
+    var out = List[Reached].new()
+    for r in rows {
+        if !(c.lowered.program.code[r.pc] is .Eval(.Call(_, _), _)) || unrun_at(c.unrun[..], r.pc) { continue }
+        const Some(at) = site_at(c.sites[..], r.pc) else { continue }
+        const Some(expr) = at.expr else { continue }
+        if !wanted[expr as usize] { continue }
+        add_reached(Reached { expr, edge: at.edge, held: held_text(l, r.facts, true) }, mut out)
+    }
+    out
+}
+
+/// Compares the states of function `k`, reporting each as `HELD` and each
+/// that one side lacks as `BOUND`.
+pub fn compare_boundaries(c: Candidate, k: usize, b: Body, rows: [Row], l: Locals, core: [Reached], mut t: Boundaries) {
+    const graph = graph_boundaries(c, b, rows, l)
+    for r in graph {
+        if has_reached(core, r) {
+            t.same += 1
+            println("HELD\t{k}\t{r.expr}\t{r.edge}\t{r.held}")
+        } else {
+            t.graph_only += 1
+            println("BOUND\tgraph-only\t{c.names[k]}\t{r.expr}\t{r.edge}\t{r.held}")
+        }
+    }
+    for r in core {
+        if !has_reached(graph[..], r) {
+            t.core_only += 1
+            println("BOUND\tcore-only\t{c.names[k]}\t{r.expr}\t{r.edge}\t{r.held}")
+        }
+    }
+}

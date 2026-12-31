@@ -16,12 +16,13 @@
 import self.ast.{Span}
 import self.body.{Body, new_body}
 import self.core.{CoreProgram}
-import self.core_lower.{lower_program}
+import self.core_lower.{lower_annotations}
 import self.diag.{line_col}
 import self.driver.{Options}
 import self.emit_walk.{preorder}
 import self.globals.{Globals}
 import self.ir.{Expr}
+import self.oc_boundary.{Boundaries, Reached, compare_boundaries, no_boundaries}
 import self.oc_check.{BUDGET, Candidate, accepted, candidate, request}
 import self.oc_core_drops.{core_states}
 import self.oc_local_drops.{Before, Retired, core_retired, goes_first, homes_of, pairs}
@@ -52,7 +53,7 @@ pub struct Locals {
     pub decls: List[Span]
     /// The hidden iterators of loops that take their source.
     pub iters: List[u32]
-    holders: List[(usize, usize)]
+    pub holders: List[(usize, usize)]
     activations: List[(usize, usize)]
     /// The match arm values and final expressions of blocks, whose own
     /// temporaries end with them ([own.drop]).
@@ -184,6 +185,7 @@ struct Totals {
     graph_checks: CleanupChecks
     core_checks: CleanupChecks
     moves: CoreMoves
+    bounds: Boundaries
     same: usize
     graph_only: usize
     core_only: usize
@@ -224,8 +226,8 @@ pub fn oc_drops_command(o: Options) -> i32 {
         eprintln("oc-drops needs a program that move checking accepts")
         return 3
     }
-    const p = lower_program(c.g, c.src, c.bodies[..], c.main, c.order[..], false, None)
-    var t = Totals { joint: 0, omitted: 0, graph_checks: no_checks(), core_checks: no_checks(), moves: no_core_moves(), same: 0, graph_only: 0, core_only: 0, skipped: 0, temps: 0, temps_graph: 0, temps_core: 0, temp_gaps: 0, order_diffs: 0, locals: 0, locals_graph: 0, locals_core: 0, retired: 0, noticed: 0, tried: 0 }
+    const p = lower_annotations(c.g, c.src, c.bodies[..], c.main, c.order[..])
+    var t = Totals { joint: 0, omitted: 0, graph_checks: no_checks(), core_checks: no_checks(), moves: no_core_moves(), bounds: no_boundaries(), same: 0, graph_only: 0, core_only: 0, skipped: 0, temps: 0, temps_graph: 0, temps_core: 0, temp_gaps: 0, order_diffs: 0, locals: 0, locals_graph: 0, locals_core: 0, retired: 0, noticed: 0, tried: 0 }
     for k in 0..c.order.len() {
         if compare(c, p, k, ev.functions[k][..], mut t) is Err(why) {
             t.skipped += 1
@@ -244,10 +246,12 @@ pub fn oc_drops_command(o: Options) -> i32 {
     println("BALANCE\t{g} graph\t{h} core\t{t.joint} joint\t{detected} of {controls} noticed")
     ref m = t.moves
     println("COREMOVES\t{m.same} same\t{m.core_only} core-only\t{m.graph_only} graph-only\t{m.removed} of {m.tried} removed\t{m.relabelled} of {m.edges} relabelled")
+    println("BOUNDARIES\t{t.bounds.same} same\t{t.bounds.graph_only} graph-only\t{t.bounds.core_only} core-only")
     println("RETIRED\t{t.retired} same\t{t.noticed} of {t.tried} noticed")
     println("TEMPS\t{t.temps} same\t{t.temps_graph} graph-only\t{t.temps_core} core-only")
     println("LOCALS\t{t.locals} same\t{t.locals_graph} graph-only\t{t.locals_core} core-only")
     println("DROPS\t{t.same} same\t{t.graph_only} graph-only\t{t.core_only} core-only\t{t.skipped} skipped")
+    if t.bounds.graph_only + t.bounds.core_only != 0 { return 1 }
     if detected != controls || t.joint + t.same != t.retired { return 1 }
     if noticed != tried || graph < t.retired || core < t.retired { return 1 }
     if m.core_only + m.graph_only != 0 || m.removed != m.tried || m.relabelled != m.edges { return 1 }
@@ -315,11 +319,12 @@ fn compare_reached(c: Candidate, p: CoreProgram, k: usize, rows: [Row], l: Local
     var dropped = no_temps()
     var core_left = List[Retired].new()
     var moves = List[Moved].new()
+    var bounds = List[Reached].new()
     for f in p.fns {
         if f.source as usize == i && f.predicate is None {
             found = true
             var mine = List[List[(u32, usize)]].new()
-            core_states(c.g, p, f, l, mut core, mut mine, mut moves, mut t.core_checks)?
+            core_states(c.g, p, f, l, mut core, mut mine, mut moves, mut bounds, mut t.core_checks)?
             core_temps(c, f, l, mine, mut dropped)
             core_retired(l, d.params.len(), mine, mut core_left)
         }
@@ -334,6 +339,7 @@ fn compare_reached(c: Candidate, p: CoreProgram, k: usize, rows: [Row], l: Local
     compare_orders(name, "graph-only", made.orders, dropped.orders, mut t)
     compare_orders(name, "core-only", dropped.orders, made.orders, mut t)
     if c.bodies[i] is Some(b) {
+        compare_boundaries(c, k, b, rows, l, bounds[..], mut t.bounds)
         const homes = homes_of(b)
         compare_locals(c, k, l, pairs(l, homes, graph_left), pairs(l, homes, core_left), mut t)
     }

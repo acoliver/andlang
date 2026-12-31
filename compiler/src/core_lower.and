@@ -58,6 +58,7 @@ pub enum Pending {
 
 pub struct Lower {
     pub observing: bool
+    pub annotations: bool
     /// The checked declaration covered by the optional `libc.abs.i32` premise.
     pub libc_abs: usize?
     /// The functions lowered or waiting, in core order.
@@ -108,7 +109,15 @@ pub struct Lower {
 /// checked body (in function order), and of `roots`, whether or not `main`
 /// reaches them.
 pub fn lower_program(g: Globals, src: Sources, bodies: [Body?], main: u32, roots: [usize], observing: bool, libc_abs: usize?) -> CoreProgram {
-    var cx = Lower { observing, libc_abs, pending: List.new(), lits: List.new(), statics: List.new(), static_vals: List.new(), file_ids: List.new(), files: List.new(), anchors: List.new(), clause_anchors: Map.new(), expr_origins: List.new(), fn_anchor: 0, cur_fn: main as usize, fb: new_builder(0), loops: List.new(), frames: List.new(), glues: List.new(), glue_tys: List.new(), aliases: List.new(), chosen: List.new(), clauses: List.new(), predicate_conditions: Map.new(), predicate_targets: Map.new(), predicate_helper: None }
+    lower_shared(g, src, bodies, main, roots, observing, libc_abs, false)
+}
+
+pub fn lower_annotations(g: Globals, src: Sources, bodies: [Body?], main: u32, roots: [usize]) -> CoreProgram {
+    lower_shared(g, src, bodies, main, roots, false, None, true)
+}
+
+fn lower_shared(g: Globals, src: Sources, bodies: [Body?], main: u32, roots: [usize], observing: bool, libc_abs: usize?, annotations: bool) -> CoreProgram {
+    var cx = Lower { observing, annotations, libc_abs, pending: List.new(), lits: List.new(), statics: List.new(), static_vals: List.new(), file_ids: List.new(), files: List.new(), anchors: List.new(), clause_anchors: Map.new(), expr_origins: List.new(), fn_anchor: 0, cur_fn: main as usize, fb: new_builder(0), loops: List.new(), frames: List.new(), glues: List.new(), glue_tys: List.new(), aliases: List.new(), chosen: List.new(), clauses: List.new(), predicate_conditions: Map.new(), predicate_targets: Map.new(), predicate_helper: None }
     cx.pending.push(Pending.Fn(main as usize))
     for i in roots {
         const _ = cx.callee(i)
