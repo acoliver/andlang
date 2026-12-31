@@ -24,6 +24,7 @@ import self.oc_args.{hold}
 import self.oc_index.{is_indexed, indexed}
 import self.oc_elem.{collapsed}
 import self.oc_leaf.{leafy, held_leaf}
+import self.oc_view.{Origin, note}
 
 /// Binds `mut ref u = p`; `p` must be a part of storage the function may
 /// change (`mutable_part`).
@@ -31,19 +32,6 @@ pub fn mut_ref(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, p: Place) 
     const h = exclusive(g, src, b, mut cx, u, p, b.locals[u as usize].ty)?
     cx.aliases[u as usize] = Some((held(h, List.new()), held_leaf(cx, h)))
     Ok(())
-}
-
-/// `b.get_mut()` is the address of `b.*`. A value of `mut ref` type
-/// uses its grant through a leading dereference, unlike a `mut ref` binding.
-pub fn box_contents(b: Body, p: Place) -> bool {
-    p.root is .Local(u) && b.locals[u as usize].ty is .Boxed(_) && p.path.len() == 1 && p.path[0] is .Deref
-}
-
-pub fn box_loan(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, p: Place) -> Result[usize, String] {
-    if box_contents(b, p) && b.locals[u as usize].ty is .Ref(r) && g.tables.refs[r as usize].1 {
-        return exclusive(g, src, b, mut cx, u, p, g.tables.refs[r as usize].0)
-    }
-    Err("oc: a mutable address other than box contents (not yet)".to_string())
 }
 
 fn exclusive(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, p: Place, expected: Ty) -> Result[usize, String] {
@@ -65,6 +53,21 @@ fn exclusive(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, p: Place, ex
     cx.depths[u as usize] = cx.scopes.len()
     cx.views.push((h, u))
     Ok(h)
+}
+
+/// Binds `const u: mut ref T = p`: the loan `mut ref u = p` opens, which
+/// `u` reaches by dereferencing it, as it does a view a call returned
+/// (`through`).
+pub fn mut_addr(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, p: Place) -> Result[(), String] {
+    if cx.depths[u as usize] != cx.scopes.len() {
+        return Err("oc: a `mut ref` local bound in an inner region (not yet)".to_string())
+    }
+    const Ty.Ref(r) = b.locals[u as usize].ty else {
+        return Err("oc: a `mut ref` local of a different type (not yet)".to_string())
+    }
+    const h = exclusive(g, src, b, mut cx, u, p, g.tables.refs[r as usize].0)?
+    note(mut cx, u as usize, Origin.Grant(h))
+    Ok(())
 }
 
 /// Whether `p` is a part of a `var`, of a parameter passed `mut` or `take`,

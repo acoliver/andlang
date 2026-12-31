@@ -359,9 +359,32 @@ pub fn signature(g: Globals, src: Sources, i: usize) -> Result[Descriptor, Strin
     }
     const method = !sig.params.is_empty() && sig.params[0].name.as_str() == "self"
     var d = Descriptor { params, returns: mir_result(g, src, sig.ret, method)?, locals: List.new() }
+    exclusive_origins(g, i, mut d)
     leaf_result(g, i, mut d)
     scoped_origins(g, src, sig.ret, d)?
     Ok(d)
+}
+
+/// A `mut ref` result of a function that is not a method comes from a
+/// parameter passed `mut`: no other lends what an exclusive view needs.
+/// The callee's ReturnView is checked against these origins.
+fn exclusive_origins(g: Globals, i: usize, mut d: Descriptor) {
+    if !(d.returns is .View(.Exclusive, _, .Default(false))) {
+        return
+    }
+    var from = List[usize].new()
+    for k in 0..g.sigs[i].params.len() {
+        if g.sigs[i].params[k].mode is .Mut {
+            from.push(k)
+        }
+    }
+    if from.is_empty() {
+        return
+    }
+    var old = std.mem.replace(mut d.returns, Returns.Owned(Tree.Unit(())))
+    if take old is .View(m, t, _) {
+        d.returns = Returns.View(m, t, Origins.Named(take from))
+    }
 }
 
 /// Whether an origin parameter of function `i` holds the `ref` result's
@@ -573,6 +596,7 @@ pub fn described(g: Globals, src: Sources, i: usize, b: Body, mir: bool) -> Resu
     const returns = if mir { mir_result(g, src, sig.ret, method)? } else { result(g, src, sig.ret, method)? }
     var d = Descriptor { params, returns, locals }
     if mir {
+        exclusive_origins(g, i, mut d)
         leaf_result(g, i, mut d)
         scoped_origins(g, src, sig.ret, d)?
     }
