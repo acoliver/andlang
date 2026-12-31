@@ -24,6 +24,7 @@ import self.oc_site.{no_sites, place, Sites}
 import self.oc_hand.{scoped_calls, tag_queries}
 import self.oc_build.{Cx, build_fn}
 import self.oc_state.{reset}
+import self.oc_refscope.{ref_scopes}
 import self.oc_live.{flow_ok}
 
 /// The graph index of each function that has a graph, and those
@@ -83,7 +84,7 @@ pub fn oc_program(g: Globals, src: Sources, bodies: List[Body?], main: u32, mut 
     for i in order {
         if bodies[i] is Some(b) {
             cx.i = i
-            var d = function(g, src, b, mut cx, base, mut code, mut recv, mut dump, mut calls)
+            var d = function(g, src, bodies, b, mut cx, base, mut code, mut recv, mut dump, mut calls)
             match take d {
                 Ok(pair) => functions.push(take pair),
                 Err(why) => return Err("{why} (in function {i})"),
@@ -349,13 +350,14 @@ pub fn receive_table(n: usize, take recv: List[(usize, Access, usize)]) -> List[
 /// Function `cx.i`: its MIR emitted at the end of `code`, with its
 /// descriptor (the temporaries after its locals) and entry PC. `calls`
 /// becomes the graph functions it calls.
-pub fn function(g: Globals, src: Sources, b: Body, mut cx: Cx, base: usize, mut code: List[Node], mut recv: List[(usize, Access, usize)], mut dump: String, mut calls: List[usize]) -> Result[(Descriptor, usize), String] {
+pub fn function(g: Globals, src: Sources, bodies: List[Body?], b: Body, mut cx: Cx, base: usize, mut code: List[Node], mut recv: List[(usize, Access, usize)], mut dump: String, mut calls: List[usize]) -> Result[(Descriptor, usize), String] {
     if uses_raw(g, b) {
         cx.raw.push(cx.i)
     }
     // The preflight reads only state set for this function: what a
     // previous function left would make its verdict depend on order.
     reset(g, src, b, mut cx)?
+    ref_scopes(g, src, bodies, cx.i)?
     scoped_calls(g, src, b, cx)?
     var d = described(g, src, cx.i, b, true)?
     // As its callers require (oc_build.view_call).

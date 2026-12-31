@@ -485,7 +485,7 @@ fn built(g: Globals, src: Sources, bodies: List[Body?], take index: List[usize?]
             const kept = recv.len()
             var text = String.new()
             cx.i = i
-            var d = function(g, src, b, mut cx, base, mut code, mut recv, mut text, mut calls)
+            var d = function(g, src, bodies, b, mut cx, base, mut code, mut recv, mut text, mut calls)
             match take d {
                 Ok(pair) => {
                     functions.push(take pair)
