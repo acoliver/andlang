@@ -32,6 +32,7 @@ extern "C" {
     fn LLVMBuildAdd(builder: *mut u8, left: *mut u8, right: *mut u8, name: *u8) -> *mut u8
     fn LLVMBuildSub(builder: *mut u8, left: *mut u8, right: *mut u8, name: *u8) -> *mut u8
     fn LLVMBuildMul(builder: *mut u8, left: *mut u8, right: *mut u8, name: *u8) -> *mut u8
+    fn LLVMBuildSDiv(builder: *mut u8, left: *mut u8, right: *mut u8, name: *u8) -> *mut u8
     fn LLVMBuildXor(builder: *mut u8, left: *mut u8, right: *mut u8, name: *u8) -> *mut u8
     fn LLVMBuildAnd(builder: *mut u8, left: *mut u8, right: *mut u8, name: *u8) -> *mut u8
     fn LLVMBuildGlobalStringPtr(builder: *mut u8, value: *u8, name: *u8) -> *mut u8
@@ -82,7 +83,7 @@ fn core_term_name(term: CoreTerm) -> str {
     }
 }
 
-fn panic_if_overflow(context: *mut u8, module: *mut u8, builder: *mut u8, i64_ty: *mut u8, condition: *mut u8, operation: str, site: Site, p: CoreProgram) {
+fn panic_if(context: *mut u8, module: *mut u8, builder: *mut u8, i64_ty: *mut u8, condition: *mut u8, failure: str, site: Site, p: CoreProgram) {
     const block = unsafe { LLVMGetInsertBlock(builder) }
     const parent = unsafe { LLVMGetBasicBlockParent(block) }
     const trap = unsafe { LLVMAppendBasicBlockInContext(context, parent, c"overflow".as_ptr()) }
@@ -92,7 +93,7 @@ fn panic_if_overflow(context: *mut u8, module: *mut u8, builder: *mut u8, i64_ty
     const void_ty = unsafe { LLVMVoidTypeInContext(context) }
     const (line, col) = line_col(p.files[site.file as usize].text.as_str(), site.span.start)
     const file = p.files[site.file as usize].name.as_str()
-    var diagnostic = "panic: attempt to {operation} with overflow\n  at {file}:{line}:{col}\n"
+    var diagnostic = "panic: {failure}\n  at {file}:{line}:{col}\n"
     const length = diagnostic.len() as u64
     diagnostic.push('\0')
     const message = unsafe { LLVMBuildGlobalStringPtr(builder, diagnostic.as_ptr(), c"panic.message".as_ptr()) }
@@ -106,6 +107,10 @@ fn panic_if_overflow(context: *mut u8, module: *mut u8, builder: *mut u8, i64_ty
     const i32_ty = unsafe { LLVMInt32TypeInContext(context) }
     emit_exit(module, builder, void_ty, i32_ty, unsafe { LLVMConstInt(i32_ty, 101, false) })
     unsafe { LLVMPositionBuilderAtEnd(builder, cont) }
+}
+
+fn panic_if_overflow(context: *mut u8, module: *mut u8, builder: *mut u8, i64_ty: *mut u8, condition: *mut u8, operation: str, site: Site, p: CoreProgram) {
+    panic_if(context, module, builder, i64_ty, condition, "attempt to {operation} with overflow", site, p)
 }
 
 fn emit_exit(module: *mut u8, builder: *mut u8, void_ty: *mut u8, i32_ty: *mut u8, status: *mut u8) {
@@ -147,6 +152,19 @@ fn checked_mul(context: *mut u8, module: *mut u8, builder: *mut u8, i64_ty: *mut
     const overflow = unsafe { LLVMBuildICmp(builder, 33, product, restored, c"multiply.overflow".as_ptr()) }
     panic_if_overflow(context, module, builder, i64_ty, overflow, "multiply", site, p)
     narrow
+}
+
+fn checked_div(context: *mut u8, module: *mut u8, builder: *mut u8, i64_ty: *mut u8, left: *mut u8, right: *mut u8, site: Site, p: CoreProgram) -> *mut u8 {
+    const zero = unsafe { LLVMConstInt(i64_ty, 0, false) }
+    const divisor_zero = unsafe { LLVMBuildICmp(builder, 32, right, zero, c"divisor.zero".as_ptr()) }
+    panic_if(context, module, builder, i64_ty, divisor_zero, "attempt to divide by zero", site, p)
+    const minimum = unsafe { LLVMConstInt(i64_ty, 1u64 << 63, false) }
+    const negative_one = unsafe { LLVMConstInt(i64_ty, 18446744073709551615u64, false) }
+    const left_minimum = unsafe { LLVMBuildICmp(builder, 32, left, minimum, c"dividend.minimum".as_ptr()) }
+    const right_negative_one = unsafe { LLVMBuildICmp(builder, 32, right, negative_one, c"divisor.negative.one".as_ptr()) }
+    const overflow = unsafe { LLVMBuildAnd(builder, left_minimum, right_negative_one, c"division.overflow".as_ptr()) }
+    panic_if(context, module, builder, i64_ty, overflow, "attempt to divide with overflow", site, p)
+    unsafe { LLVMBuildSDiv(builder, left, right, c"quotient".as_ptr()) }
 }
 
 fn lower_mul(id: u32, inputs: [Input], mut values: List[usize], context: *mut u8, module: *mut u8, builder: *mut u8, i64_ty: *mut u8, site: Site, p: CoreProgram) -> bool {
@@ -226,6 +244,16 @@ fn direct_call(builder: *mut u8, callee: Decl, inputs: [Input], out: u32?, mut v
     true
 }
 
+fn allocate_slots(builder: *mut u8, function: *mut u8, i64_ty: *mut u8, count: u32, params: [u32]) -> List[usize] {
+    var slots = List[usize].with_capacity(count as usize)
+    for _ in 0..count { slots.push(ptr_num(unsafe { LLVMBuildAlloca(builder, i64_ty, c"slot".as_ptr()) })) }
+    for (i, slot) in params.enumerate() {
+        const arg = unsafe { LLVMGetParam(function, i as! u32) }
+        unsafe { LLVMBuildStore(builder, arg, num_ptr(slots[slot as usize])) }
+    }
+    slots
+}
+
 fn lower_function(p: CoreProgram, index: usize, decls: [Decl], context: *mut u8, module: *mut u8, builder: *mut u8, i64_ty: *mut u8, i32_ty: *mut u8, omit_add_check: bool) -> bool {
     ref f = p.fns[index]
     const function = num_ptr(decls[index].function)
@@ -235,12 +263,7 @@ fn lower_function(p: CoreProgram, index: usize, decls: [Decl], context: *mut u8,
         blocks.push(ptr_num(block))
     }
     unsafe { LLVMPositionBuilderAtEnd(builder, num_ptr(blocks[f.entry as usize])) }
-    var slots = List[usize].with_capacity(f.slots as usize)
-    for _ in 0..f.slots { slots.push(ptr_num(unsafe { LLVMBuildAlloca(builder, i64_ty, c"slot".as_ptr()) })) }
-    for (i, slot) in f.params.enumerate() {
-        const arg = unsafe { LLVMGetParam(function, i as! u32) }
-        unsafe { LLVMBuildStore(builder, arg, num_ptr(slots[slot as usize])) }
-    }
+    const slots = allocate_slots(builder, function, i64_ty, f.slots, f.params[..])
     var values = List[usize].with_capacity(f.values as usize)
     for _ in 0..f.values { values.push(0) }
     for (block_index, block) in f.blocks.enumerate() {
@@ -248,7 +271,7 @@ fn lower_function(p: CoreProgram, index: usize, decls: [Decl], context: *mut u8,
         for (op_index, op) in block.ops.enumerate() {
             match op {
                 .Const(id, l) => match p.lits[l as usize] {
-                    .Int(w, _) => { values[id as usize] = ptr_num(unsafe { LLVMConstInt(i64_ty, if w.neg { 0 - w.mag } else { w.mag }, true) }) },
+                    .Int(w, _) => { values[id as usize] = ptr_num(unsafe { LLVMConstInt(i64_ty, if w.neg { ~w.mag + 1u64 } else { w.mag }, false) }) },
                     _ => return refuse("Const", "only integer literals are lowered"),
                 },
                 .Load(id, s) => { values[id as usize] = ptr_num(unsafe { LLVMBuildLoad2(builder, i64_ty, num_ptr(slots[s as usize]), c"load".as_ptr()) }) },
@@ -262,6 +285,12 @@ fn lower_function(p: CoreProgram, index: usize, decls: [Decl], context: *mut u8,
                 .Compute(Some(id), .Arith(.Sub, .I64), inputs) if inputs.len() == 2 => {
                     match (inputs[0], inputs[1]) {
                         (.Copy(a), .Copy(b)) => { values[id as usize] = ptr_num(checked_arith(context, module, builder, i64_ty, num_ptr(values[a as usize]), num_ptr(values[b as usize]), true, false, block.sites[op_index], p)) },
+                        _ => return refuse("Compute", "Loan input"),
+                    }
+                },
+                .Compute(Some(id), .Arith(.Div, .I64), inputs) if inputs.len() == 2 => {
+                    match (inputs[0], inputs[1]) {
+                        (.Copy(a), .Copy(b)) => { values[id as usize] = ptr_num(checked_div(context, module, builder, i64_ty, num_ptr(values[a as usize]), num_ptr(values[b as usize]), block.sites[op_index], p)) },
                         _ => return refuse("Compute", "Loan input"),
                     }
                 },
