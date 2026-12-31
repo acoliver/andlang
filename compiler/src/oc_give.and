@@ -88,15 +88,15 @@ fn give_text(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Resu
     // `&p` (the tail `s.head` of a function returning `ref Item`): a part
     // of a parameter, whose descriptor the validator checks it against.
     if x.kind is .AddrOf(p, mutable) {
+        if mutable && !box_contents(b, p) {
+            return give_mut(g, src, b, mut cx, p)
+        }
         // ReturnView checks the grant's mode. The watch used during
         // cleanup below is shared, so cannot protect an exclusive return.
-        if mutable && !(box_contents(b, p) && cx.defers.is_empty()) {
-            return Err("oc: a mutable address returned outside a plain box loan (not yet)".to_string())
+        if mutable && !cx.defers.is_empty() {
+            return Err("oc: mutable box contents returned past a `defer` (not yet)".to_string())
         }
         return give_ref(g, src, b, mut cx, p)
-    }
-    if x.kind is .AddrOf(p, true) {
-        return give_mut(g, src, b, mut cx, p)
     }
     if forwarded(g, src, b, mut cx, e)? is Some((n, fs)) {
         return return_view(g, src, b, mut cx, n, clone_path(fs))
