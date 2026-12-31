@@ -22,6 +22,7 @@ impl Globals {
         const l = match p.root {
             .Local(l) => l,
             .Static(i) => {
+                if self.mutable_static(src, i) && self.body.unsafe_depth > 0 { return Some((p, t)) }
                 const name = static_name(src, self.statics[i as usize])
                 self.error_help(code, file, span, "cannot {verb} the static `{name}`; statics are immutable", "keep the state in a `var` and pass it as `mut`")
                 return None

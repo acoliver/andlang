@@ -27,6 +27,9 @@ impl Globals {
     fn call_effects(mut self, src: Sources, f: u32, span: Span) {
         ref d = fn_decl(src, self.fns[f as usize].decl, self.fns[f as usize].member)
         const name = d.name.name.clone()
+        if d.interrupt {
+            self.error("E0901", self.body.file, span, "interrupt handlers cannot be called directly".to_string())
+        }
         if d.unsafe_ || (d.extern_c && !d.safe) {
             const what = if d.extern_c { "foreign" } else { "unsafe" }
             self.require_unsafe(span, "calling the {what} function `{name}`".as_str())

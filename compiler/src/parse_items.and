@@ -299,6 +299,10 @@ impl Parser {
 
     /// The item with its attributes applied.
     fn apply_attrs(mut self, take kind: ItemKind, mut a: Attrs) -> ItemKind? {
+        if a.interrupt is Some(at) && !(kind is .Fn(_)) {
+            self.error("E0203", at, "@interrupt requires a free function")
+            return None
+        }
         self.misplaced_attrs(kind, a)?
         const c_abi = kind is .Fn(f) && f.c_abi
         const unsafe_ = kind is .Fn(f) && f.unsafe_
@@ -306,6 +310,7 @@ impl Parser {
         const applied = match take k {
             .Fn(f) => {
                 var f = f
+                f.interrupt = a.interrupt.is_some()
                 f.test = a.test
                 f.unchecked = f.unchecked || a.unchecked.is_some()
                 if a.inline is Some(hint) {
@@ -870,16 +875,15 @@ impl Parser {
     /// `static NAME: T = expr` ([items.static]).
     fn static_decl(mut self) -> StaticDecl? {
         self.skip() // static
-        if self.at_kw(Kw.Mut) {
-            return self.unsupported("`static mut` (it needs `unsafe`) is")
-        }
+        const mutable = self.at_kw(Kw.Mut)
+        if mutable { self.skip() }
         const name = self.ident("a static name")?
         self.expect_punct(":")?
         const ty = self.type_expr()?
         self.expect_punct("=")?
         const value = self.expr_no_assign()?
         self.end_of_statement()?
-        Some(StaticDecl { name, ty, value })
+        Some(StaticDecl { mutable, name, ty, value })
     }
 
     /// `type Name[T] = Type` ([items.alias]).

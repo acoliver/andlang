@@ -67,6 +67,9 @@ jobs:
             echo "ANDLANG_TEST_STAGE1=$work/andlang3"
             echo "ANDLANG_TEST_COMPILER=$work/andlang3"
           } >> "$GITHUB_ENV"
+      - name: Freestanding diagnostics, checked arithmetic and host link (stage3)
+        if: runner.os == 'Linux'
+        run: ANDLANG="$ANDLANG_TEST_STAGE1" sh tools/dos/check.sh
       - name: Generated package mappings (stage3)
         run: sh tests/package-dir.sh "$ANDLANG_TEST_STAGE1"
       - name: Hello world (stage3)

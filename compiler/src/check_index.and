@@ -123,6 +123,7 @@ impl Globals {
                         // stage0's `name_place`.
                         match self.lookup(id.name.as_str()) {
                             Some(.Static(i)) => {
+                                if self.mutable_static(src, i) { self.require_unsafe(x.span, "accessing a mutable static") }
                                 const ty = if self.eval_static(src, i as usize) is Some((t, _)) { t } else { Ty.Error }
                                 return Some((Place { root: .Static(i), path: List.new() }, ty))
                             },

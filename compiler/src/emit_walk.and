@@ -147,14 +147,18 @@ impl Globals {
                 work.push(i as! u32)
             }
         }
-        for s in self.structs {
-            if s.drop_fn is Some(f) {
-                work.push(f)
+        // Hosted code roots every destructor. A kernel can't run drop
+        // glue and rejects it before returning a translation unit.
+        if !src.kernel {
+            for s in self.structs {
+                if s.drop_fn is Some(f) {
+                    work.push(f)
+                }
             }
-        }
-        for e in self.enums {
-            if e.drop_fn is Some(f) {
-                work.push(f)
+            for e in self.enums {
+                if e.drop_fn is Some(f) {
+                    work.push(f)
+                }
             }
         }
         while work.pop() is Some(i) {

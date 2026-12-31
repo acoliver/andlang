@@ -22,6 +22,7 @@ import self.parse_stmt
 import self.parse_types
 import self.parse_expr
 import self.ast_dump
+import self.dos
 import self.check_discard
 import self.fmt
 import self.fmt_print
@@ -252,7 +253,7 @@ import self.oc_fixlocal
 import self.oc_lent
 import self.oc_mutref
 
-const USAGE: str = "usage: andlang lex|parse [--language-version=v0.1|v0.2] FILE... | andlang fmt [--check] [--language-version=v0.1|v0.2] FILE... | andlang fmt --to-angle FILE | andlang fmt --to-angle PACKAGE RELATIVE_SOURCE | andlang fmt --to-angle --batch PACKAGE RELATIVE_SOURCE... | andlang run|build|interp|emit-c|core|ir|flow|og|decls|types [OPTIONS] [--language-version=v0.1|v0.2] FILE [-- ARGS] | andlang test [--interp] [--release] [--contracts=none|safety|all] [--language-version=v0.1|v0.2] FILE [-- FILTER] | andlang facts [--release] [--test] [--error-format=short|json|human] [--at BYTE [--source LABEL]] FILE | andlang build --lib[=static|shared] FILE -o LIBRARY | andlang emit-c --units [--test] FILE -o DIR | andlang oc-census [--function NAME[,NAME...]] [--blockers] FILE"
+const USAGE: str = "usage: andlang lex|parse [--language-version=v0.1|v0.2] FILE... | andlang fmt [--check] [--language-version=v0.1|v0.2] FILE... | andlang fmt --to-angle FILE | andlang fmt --to-angle PACKAGE RELATIVE_SOURCE | andlang fmt --to-angle --batch PACKAGE RELATIVE_SOURCE... | andlang run|build|interp|emit-c|core|ir|flow|og|decls|types [OPTIONS] [--language-version=v0.1|v0.2] FILE [-- ARGS] | andlang test [--interp] [--release] [--contracts=none|safety|all] [--language-version=v0.1|v0.2] FILE [-- FILTER] | andlang facts [--release] [--test] [--error-format=short|json|human] [--at BYTE [--source LABEL]] FILE | andlang build --lib[=static|shared] FILE -o LIBRARY | andlang emit-c --kernel FILE -o FILE | andlang emit-c --units [--test] FILE -o DIR | andlang oc-census [--function NAME[,NAME...]] [--blockers] FILE"
 
 /// The text of `path` as the driver lexes it: without a byte order mark
 /// ([lex.source]).

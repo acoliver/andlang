@@ -9,10 +9,11 @@
 // Programs that need them exit with status 3 and a `not yet ported`
 // message, so a comparison can tell them apart from real differences.
 
+import self.dos.{needs_host}
 import self.testgen.{run_tests}
 import self.globals.{Globals, Sources, Problem, new_globals, fn_decl}
 import self.body.{Body, new_body}
-import self.types.{Ty}
+import self.types.{Ty, IntTy}
 import self.ast.{Span}
 import self.loader.{sources_version, syntax_edits}
 import self.diag.{Format, rendered, driver_text, clone_extra, clone_note}
@@ -81,6 +82,14 @@ pub fn program_sources(o: Options) -> Result[Sources, i32] {
         Ok(s) => {
             var s = s
             s.library = o.lib is Some(_)
+            s.kernel = o.kernel
+            for file in s.files {
+                for item in file.items {
+                    if !o.kernel && ((item.kind is .Static(st) && st.mutable) || (item.kind is .Fn(f) && f.interrupt)) {
+                        return Err(driver_error(o.format, "E0200", "static mut and @interrupt require the experimental --kernel profile", o.file.as_str()))
+                    }
+                }
+            }
             Ok(s)
         },
         Err(msg) => {
@@ -824,6 +833,33 @@ pub fn compile_c(o: Options) -> Result[CUnit, i32] {
     var bodies = List[Body?].new()
     const main = owned(mut g, src, mut bodies)?
     const live = g.live_fns(src, bodies[..], main)
+    if src.kernel {
+        if g.sigs[main as usize].ret != Ty.Unit {
+            return Err(driver_error(o.format, "E0200", "kernel main must return unit", o.file.as_str()))
+        }
+        if runtime_header("andlang_kernel.h") is None {
+            return Err(driver_error(o.format, "E0003", "missing andlang_kernel.h in runtime directory", o.file.as_str()))
+        }
+        for a in g.tables.arrays {
+            if a.1 > 65535 {
+                return Err(driver_error(o.format, "E0200", "kernel array exceeds a 16-bit element count", o.file.as_str()))
+            }
+        }
+        for i in 0..live.len() {
+            ref f = fn_decl(src, g.fns[i].decl, g.fns[i].member)
+            if f.interrupt {
+                ref sig = g.sigs[i]
+                if i == main as usize || f.export is Some(_) || sig.params.len() != 1 ||
+                    !(sig.params[0].mode is .Borrow) || !g.frame_type(src, sig.params[0].ty, 14, true) ||
+                    sig.ret != Ty.Int(IntTy.U16) {
+                    return Err(driver_error(o.format, "E0901", "invalid interrupt entry signature", o.file.as_str()))
+                }
+            }
+            if live[i] && (g.fn_kind(src, i) == "extern" || (bodies[i] is Some(b) && needs_host(b))) {
+                return Err(driver_error(o.format, "E0200", "unsupported operation or 16-bit constant in kernel function {g.fn_ir_name(src, i)}".as_str(), o.file.as_str()))
+            }
+        }
+    }
     one_unit(mut g, src, mut bodies, live[..], main)
 }
 
@@ -871,6 +907,7 @@ pub fn warned_unported(g: Globals, src: Sources) -> bool {
 fn one_unit(mut g: Globals, src: Sources, mut bodies: List[Body?], live: [bool], main: u32) -> Result[CUnit, i32] {
     var head = "static const char AND_FILE[] = {c_string(src.file_name.as_str())};\n"
     head.push_str("static AND_UNUSED and_location and_caller;\n")
+    if src.kernel { head = String.new() }
     g.em.strings = g.emit_strings(bodies[..], live, mut head)
     head.push_str("\n")
     g.emit_types(src, mut head)
@@ -891,6 +928,9 @@ fn one_unit(mut g: Globals, src: Sources, mut bodies: List[Body?], live: [bool],
     const glue_defs = g.em_glue_defs(src)
     if warned_unported(g, src) {
         return Err(3)
+    }
+    if src.kernel && (g.em.unicode || !g.em.glue.is_empty() || !g.em.thunks.is_empty() || !g.link_library_list(src).is_empty()) {
+        return Err(driver_error(src.format, "E0200", "kernel profile excludes hosted libraries, Unicode, drop glue and closures", src.file_name.as_str()))
     }
     Ok(CUnit { c: c_unit(g, src, head, protos, glue_defs, defs, main as usize), libraries: g.link_library_list(src) })
 }
@@ -925,7 +965,12 @@ fn c_unit(g: Globals, src: Sources, head: String, protos: String, glue_defs: Str
         // The runtime keeps its state private to the library.
         out.push_str("#define AND_LIBRARY\n")
     }
-    out.push_str(runtime_header("andlang_rt.h").unwrap().as_str())
+    if src.kernel {
+        out = "/* Andlang freestanding C for OpenWatcom 16. */\n".to_string()
+        out.push_str(runtime_header("andlang_kernel.h").unwrap().as_str())
+    } else {
+        out.push_str(runtime_header("andlang_rt.h").unwrap().as_str())
+    }
     if g.em.unicode {
         out.push_str(runtime_header("andlang_unicode.h").unwrap().as_str())
     }
@@ -938,7 +983,9 @@ fn c_unit(g: Globals, src: Sources, head: String, protos: String, glue_defs: Str
     out.push_str(glue_defs.as_str())
     out.push_str(g.em.lifted_defs.as_str())
     out.push_str(defs.as_str())
-    if !src.library {
+    if src.kernel {
+        out.push_str("int main(void) {{ {g.mangle(src, main)}(); return 0; }}\n")
+    } else if !src.library {
         out.push_str(g.em_c_main(src, main).as_str())
     }
     out

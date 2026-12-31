@@ -45,6 +45,8 @@ pub struct Options {
     /// `emit-c --units`: write the C as a build compiles it, as units in
     /// the `-o` directory, for another build driver.
     pub units: bool
+    /// Experimental single-unit freestanding C for the 16-bit Watcom toolchain.
+    pub kernel: bool
     /// `emit-c --test`, `check --test`, `interp --test`: the program as `andlang test`
     /// builds it, with `@test` functions and `cfg(test)` items and a `main`
     /// that lists and runs them.
@@ -74,7 +76,7 @@ const COMMANDS: [str; 17] = ["run", "build", "check", "emit-c", "test", "ir", "d
 
 /// The options in `args` (after the program name), or the usage error.
 pub fn parse_options(args: [String]) -> Result[Options, String] {
-    var o = Options { command: String.new(), model: None, file: String.new(), out: None, observe: None, alternative: None, release: false, contracts: None, format: Format.Human, run_args: List.new(), lib: None, fix: false, facts_at: None, facts_source: None, function: None, blockers: false, shard: None, units: false, test: false, test_interp: false, test_format: TestFormat.Text, package_dirs: List.new(), angle: false, version_seen: false }
+    var o = Options { command: String.new(), model: None, file: String.new(), out: None, observe: None, alternative: None, release: false, contracts: None, format: Format.Human, run_args: List.new(), lib: None, fix: false, facts_at: None, facts_source: None, function: None, blockers: false, shard: None, kernel: false, units: false, test: false, test_interp: false, test_format: TestFormat.Text, package_dirs: List.new(), angle: false, version_seen: false }
     var have_file = false
     var k: usize = 0
     while k < args.len() {
@@ -102,6 +104,8 @@ pub fn parse_options(args: [String]) -> Result[Options, String] {
             test_format_option(mut o, a)?
         } else if a == "--interp" {
             o.test_interp = true
+        } else if a == "--kernel" {
+            o.kernel = true
         } else if a == "--units" {
             o.units = true
         } else if a == "--package-dir" {
@@ -127,6 +131,10 @@ pub fn parse_options(args: [String]) -> Result[Options, String] {
             o.run_args.push(a.to_string())
         }
     }
+    finish_options(take o, have_file)
+}
+
+fn finish_options(take o: Options, have_file: bool) -> Result[Options, String] {
     match usage_problem(o, have_file) {
         Some(msg) => Err(msg),
         None => Ok(o),
@@ -404,6 +412,9 @@ fn usage_problem(o: Options, have_file: bool) -> String? {
     }
     if c == "test" && o.test_interp && o.run_args.len() > 1 {
         return Some("`test --interp` accepts at most one filter after `--`".to_string())
+    }
+    if o.kernel && (c != "emit-c" || o.units || o.test || o.lib is Some(_)) {
+        return Some("use `--kernel` with single-unit `emit-c` only".to_string())
     }
     if o.units && c != "emit-c" {
         return Some("`--units` applies to emit-c, not `{c}`")

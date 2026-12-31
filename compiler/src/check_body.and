@@ -365,9 +365,12 @@ impl Globals {
                 Some((ty, v)) => self.value_expr(ty, v, span),
                 None => self.error_expr(span),
             },
-            Some(.Static(i)) => match self.eval_static(src, i as usize) {
-                Some((ty, _)) => self.add_expr(ExprKind.Static(i), ty, span),
-                None => self.error_expr(span),
+            Some(.Static(i)) => {
+                if self.mutable_static(src, i) { self.require_unsafe(span, "reading a mutable static") }
+                match self.eval_static(src, i as usize) {
+                    Some((ty, _)) => self.add_expr(ExprKind.Static(i), ty, span),
+                    None => self.error_expr(span),
+                }
             },
             Some(.Fn(i)) => self.fn_value(src, i, id.span),
             Some(.Struct(sid)) => self.struct_name_value(src, sid, span),

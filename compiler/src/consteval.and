@@ -41,6 +41,11 @@ impl Globals {
         self.eval_named(src, false, i, d.file, name, ty, value)
     }
 
+    pub fn mutable_static(self, src: Sources, i: u32) -> bool {
+        ref item = item_of(src, self.statics[i as usize])
+        item.kind is .Static(s) && s.mutable
+    }
+
     pub fn eval_static(mut self, src: Sources, i: usize) -> (Ty, Value)? {
         self.ensure_states()
         const d = self.statics[i]

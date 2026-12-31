@@ -248,6 +248,7 @@ pub struct FnDecl {
     pub generics: List[GenericParam]
     pub unsafe_: bool
     pub pure_: bool
+    pub interrupt: bool
     pub unchecked: bool
     pub test: TestKind?
     pub inline: InlineHint?
@@ -348,6 +349,7 @@ pub struct ConstDecl {
 }
 
 pub struct StaticDecl {
+    pub mutable: bool
     pub name: Ident
     pub ty: Id[TypeExpr]
     pub value: Id[Expr]

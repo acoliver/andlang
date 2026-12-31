@@ -28,6 +28,7 @@ pub copy struct DeclRef {
 
 /// The parsed files of a program: the user's, then the standard library's.
 pub struct Sources {
+    pub kernel: bool
     /// The impls generated for `@derive` (in file `users`, if any).
     pub derived: List[Derived]
     pub files: List[Ast]
