@@ -246,3 +246,204 @@ fn main() {}
     assert!(text.contains("LOCALS\t1 same\t0 graph-only\t0 core-only\n"), "{text}");
     assert!(rest.contains("DROPS\t2 same\t0 graph-only\t0 core-only\t0 skipped\n"), "{rest}");
 }
+
+#[test]
+fn a_branch_using_a_view_last_registers_its_result_only_on_success() {
+    let source = r#"enum Token { Word(String), Other }
+fn view(x: Token) -> ref Token { x }
+fn probe(x: Token) -> usize {
+    const tk = view(x)
+    const name = match tk { .Word(n) => n.clone(), _ => return 0 }
+    name.len()
+}
+fn main() {}
+"#;
+    let (code, text) = decide("oc-drops", "last-view-commit", source);
+    assert_eq!(code, Some(0), "{text}");
+    let rest = retirement_evidence(&text);
+    let states: Vec<_> = text.lines().filter(|line| line.starts_with("RETIRE\t")).collect();
+    assert_eq!(states, ["RETIRE\t1\t3\t0\t1"], "{text}");
+    assert!(rest.contains("DROPS\t1 same\t0 graph-only\t0 core-only\t0 skipped\n"), "{rest}");
+}
+
+#[test]
+fn a_fallible_scrutinee_registers_its_binding_on_hit_and_miss_but_not_propagation() {
+    let source = r#"fn fallible(k: usize) -> Result[String?, String] {
+    if k == 0 { Err("err".to_string()) } else if k == 1 { Ok(None) } else { Ok(Some("value".to_string())) }
+}
+fn probe(k: usize) -> Result[usize, String] {
+    if fallible(k)? is Some(p) { return Ok(p.len()) } else { return Ok(0) }
+}
+fn main() {}
+"#;
+    let (code, text) = decide("oc-drops", "fallible-pattern", source);
+    assert_eq!(code, Some(0), "{text}");
+    let rest = retirement_evidence(&text);
+    let mut states: Vec<_> = text.lines().filter(|line| line.starts_with("RETIRE\t")).collect();
+    states.sort_unstable();
+    // Slot 3 is p. The first jump propagates Err before the test starts.
+    assert_eq!(
+        states,
+        ["RETIRE\t1\t1\t0\t00", "RETIRE\t1\t2\t0\t0", "RETIRE\t1\t3\t2\t1", "RETIRE\t1\t3\t3\t0"],
+        "{text}"
+    );
+    assert!(text.contains("RETIRED\t4 same\t16 of 16 noticed\n"), "{text}");
+    assert!(rest.contains("DROPS\t1 same\t0 graph-only\t0 core-only\t0 skipped\n"), "{rest}");
+}
+
+fn check_exits(name: &str, source: &str, expected: &[&str], pairs: usize, held: usize) {
+    let (code, text) = decide("oc-drops", name, source);
+    assert_eq!(code, Some(0), "{text}");
+    let rest = retirement_evidence(&text);
+    let mut states: Vec<_> = text.lines().filter_map(|line| line.strip_prefix("RETIRE\t")).collect();
+    states.sort_unstable();
+    assert_eq!(states, expected, "{text}");
+    assert_eq!(rest, format!("TEMPS\t0 same\t0 graph-only\t0 core-only\nLOCALS\t{pairs} same\t0 graph-only\t0 core-only\nDROPS\t{held} same\t0 graph-only\t0 core-only\t0 skipped\n"));
+}
+
+#[test]
+fn propagation_at_last_view_use_precedes_the_result_binding() {
+    let source = r#"struct Token { word: String }
+fn view(x: Token) -> ref Token { x }
+fn read(t: Token, ok: bool) -> String? { if ok { Some(t.word.clone()) } else { None } }
+fn probe(x: Token, ok: bool) -> usize? {
+    const tk = view(x)
+    const word = read(tk, ok)?
+    Some(word.len())
+}
+fn main() {}
+"#;
+    check_exits("scope-view", source, &["2\t3\t0\t0", "2\t4\t0\t1"], 0, 1);
+}
+
+#[test]
+fn a_missed_pattern_stays_empty_on_both_else_exits() {
+    let source = r#"fn get(ok: bool) -> String? { if ok { Some("word".to_string()) } else { None } }
+fn probe(ok: bool) -> usize? {
+    if get(ok) is Some(p) { return Some(p.len()) } else {
+        const extra = get(!ok)?
+        return Some(extra.len())
+    }
+}
+fn main() {}
+"#;
+    check_exits(
+        "scope-else",
+        source,
+        &["1\t1\t1\t1", "1\t1\t2\t0", "1\t1\t3\t0", "1\t2\t0\t0", "1\t3\t3\t1"],
+        0,
+        2,
+    );
+}
+
+#[test]
+fn only_an_available_item_registers_the_two_body_locals() {
+    let source = r#"struct Node { name: String }
+fn probe(nodes: Arena[Node], mode: usize) -> usize {
+    for (id, x) in nodes.iter() {
+        const a = List[usize].new()
+        const b = List[usize].new()
+        if mode == 1 { continue }
+        if mode == 2 { break }
+        if mode == 3 { return x.name.len() }
+        const n = x.name.len() + a.len() + b.len()
+    }
+    0
+}
+fn main() {}
+"#;
+    check_exits(
+        "scope-arena",
+        source,
+        &[
+            "0\t6\t0\t1",
+            "0\t6\t1\t1",
+            "0\t6\t2\t1",
+            "0\t6\t3\t1",
+            "0\t7\t0\t1",
+            "0\t7\t1\t1",
+            "0\t7\t2\t1",
+            "0\t7\t3\t1",
+        ],
+        4,
+        8,
+    );
+}
+
+#[test]
+fn propagation_jump_does_not_retire_the_later_pattern_binding() {
+    let source = r#"fn fallible(k: usize) -> Result[String?, String] {
+    if k == 0 { Err("err".to_string()) } else if k == 1 { Ok(None) } else { Ok(Some("value".to_string())) }
+}
+fn probe(k: usize) -> Result[usize, String] {
+    if k != 4 && fallible(k)? is Some(p) { return Ok(p.len()) } else { return Ok(0) }
+}
+fn main() {}"#;
+    check_exits(
+        "chain-propagation",
+        source,
+        &["1\t1\t0\t00", "1\t2\t0\t0", "1\t3\t2\t1", "1\t3\t3\t0"],
+        0,
+        1,
+    );
+}
+
+#[test]
+fn later_condition_failure_keeps_pattern() {
+    let source = r#"fn fallible(k: usize) -> Result[String?, String] {
+    if k == 0 { Err("err".to_string()) } else if k == 1 { Ok(None) } else { Ok(Some("value".to_string())) }
+}
+fn probe(k: usize) -> Result[usize, String] {
+    if k != 4 && fallible(k)? is Some(p) && k > 2 { return Ok(p.len()) } else { return Ok(0) }
+}
+fn main() {}"#;
+    check_exits(
+        "later-condition-failure",
+        source,
+        &["1\t1\t0\t00", "1\t2\t0\t0", "1\t3\t2\t1", "1\t3\t3\t0", "1\t3\t3\t1"],
+        0,
+        2,
+    );
+}
+
+#[test]
+fn guard_releases_loan_before_registration() {
+    let source = r#"enum Token { Word(String), Other }
+struct Parser { token: Token }
+impl Parser {
+    fn tok(self) -> ref Token { self.token }
+    fn probe(mut self, ok: bool) -> String? {
+        if ok {
+            const _ = ready(ok)?
+            const tk = self.tok()
+            const value = match tk {
+                .Word(t) if ok => { if t.is_empty() { return None } else { t.clone() } },
+                _ => return None,
+            }
+            return Some(value)
+        }
+        None
+    }
+}
+fn ready(ok: bool) -> usize? { if ok { Some(1) } else { None } }
+fn main() {}"#;
+    check_exits("guard-release", source, &["3\t5\t4\t0"], 0, 0);
+}
+
+#[test]
+fn computed_text_view_keeps_registration_after_earlier_exit() {
+    let source = r#"enum Size { Small, Big }
+impl Size {
+    fn name(self) -> str { match self { .Small => "small", .Big => "big" } }
+}
+fn width(ok: bool) -> Size { if ok { Size.Small } else { Size.Big } }
+fn probe(ok: bool) -> String? {
+    const known = ok || !ok
+    if !known { return None }
+    const sfx = width(ok).name()
+    const la = "location".to_string()
+    Some("{sfx} {la}")
+}
+fn main() {}"#;
+    check_exits("computed-text-view", source, &["1\t3\t0\t1"], 0, 1);
+}

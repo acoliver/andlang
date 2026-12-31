@@ -19,19 +19,22 @@ import self.finish_body.{children, place_kids}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Tree, Access}
-import self.og_types.{scoped_kind}
+import self.og_types.{scoped_kind, shape}
 import self.og_facts.{clone_access}
 import self.oc_mir.{Value, Rv, Dest, Op, Region}
-import self.oc_build.{Cx, deliver, owner, temp, unit_to, add, synth, place_access}
+import self.oc_stmt.{has_branch}
+import self.oc_args.{producer}
+import self.oc_build.{Cx, temp_of, deliver, owner, temp, unit_to, add, synth, place_access}
 import self.oc_region.{open_scope, close_scope, declare}
 import self.oc_index.{is_indexed}
-import self.oc_flow.{label, contents, region, condition, left_operand, clone_dest}
+import self.oc_flow.{full_expression, label, contents, region, condition, left_operand, clone_dest}
 import self.oc_match.{Source, copy_scrutinee, binds, select, Selection}
 import self.oc_pat.{test, commit, unstage}
 import self.oc_unwritten.{unwritten_before}
 import self.oc_bind.{owned_copies, scoped_scrutinee, scoped_branch, binds_in, arm_test, arm_commit}
 import self.oc_guard.{bound_locals, viewless}
 import self.oc_view.{reads_view}
+import self.oc_release.{operand_start, operand_slots, end_args}
 
 /// Whether condition `e` has, through `&&` and `||`, an `is` test that
 /// binds or moves, or a right operand that assigns: built as jumps here.
@@ -119,13 +122,15 @@ pub fn if_chain(g: Globals, src: Sources, b: Body, mut cx: Cx, c: Id[Expr], t: I
     contents(g, src, b, mut cx, t, clone_dest(dest))?
     synth(mut cx, Op.Fall(after))
     synth(mut cx, Op.Label(no))
-    synth(mut cx, Op.Fall(other))
-    close_scope(mut cx)
-    synth(mut cx, Op.Label(other))
+    // A failed test leaves its slots empty. They still belong to the
+    // condition scope on a jump out of the alternative.
     match els {
-        Some(z) => region(g, src, b, mut cx, z, take dest, after)?,
+        Some(z) => region(g, src, b, mut cx, z, take dest, other)?,
         None => unit_to(mut cx, take dest)?,
     }
+    synth(mut cx, Op.Label(other))
+    close_scope(mut cx)
+    synth(mut cx, Op.Fall(after))
     synth(mut cx, Op.Label(after))
     Ok(())
 }
@@ -178,11 +183,6 @@ pub fn fresh(g: Globals, src: Sources, b: Body, cx: Cx, s: Id[Expr], p: Pat) -> 
 /// what the test leads to runs ([own.drop]); the bindings are declared
 /// outside it.
 pub fn own_region(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], moves: bool, p: Pat, yes: usize, no: usize?) -> Result[(), String] {
-    if no is Some(_) {
-        var us = List[u32].new()
-        const _ = bound_locals(p, mut us)
-        declare_parts(mut cx, us[..])?
-    }
     own_test(g, src, b, mut cx, s, moves, p, yes, no, None)
 }
 
@@ -195,11 +195,44 @@ fn declare_parts(mut cx: Cx, us: [u32]) -> Result[(), String] {
     Ok(())
 }
 
+/// Plain copies may reserve their storage at entry. Owned parts are
+/// registered only once their operand has produced a scrutinee.
+fn declare_selected(g: Globals, b: Body, mut cx: Cx, us: [u32], dropping: bool) -> Result[(), String] {
+    for u in us {
+        if g.needs_drop(b.locals[u as usize].ty) == dropping {
+            declare_parts(mut cx, [u][..])?
+        }
+    }
+    Ok(())
+}
+
 fn own_test(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], moves: bool, p: Pat, yes: usize, no: usize?, end: Id[Expr]?) -> Result[(), String] {
+    // Keep the declared parts outside the test region. If evaluating
+    // the scrutinee can jump, stage its value before their declaration.
     const open = cx.open.len()
+    var staged: usize? = None
+    if no is Some(_) {
+        if has_branch(b, s) {
+            const ty = b.exprs.get(s).ty
+            const t = temp_of(mut cx, shape(g, src, ty)?, ty)
+            full_expression(g, src, b, mut cx, s, Dest.Init(owner(t)))?
+            staged = Some(t)
+        }
+        var us = List[u32].new()
+        const _ = bound_locals(p, mut us)
+        declare_parts(mut cx, us[..])?
+    }
     synth(mut cx, Op.Open(Region.Block))
     open_scope(mut cx)
-    const (base, how) = copy_scrutinee(g, src, b, mut cx, s, moves, p)?
+    const (base, how) = if staged is Some(t) {
+        const ty = b.exprs.get(s).ty
+        const u = temp_of(mut cx, shape(g, src, ty)?, ty)
+        cx.sites.made.push((cx.i, u, producer(b, s)))
+        add(mut cx, Op.Assign(Dest.Init(owner(u)), Rv.Use(Value.Move(owner(t)))))?
+        (owner(u), Source.Owned)
+    } else {
+        copy_scrutinee(g, src, b, mut cx, s, moves, p)?
+    }
     if no is Some(n) {
         const hit = label(mut cx)
         const miss = label(mut cx)
@@ -243,9 +276,14 @@ fn commit_out(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, how: 
 
 /// `s is p` as an operand of a chain, in the chain's region: the value
 /// lasts until the operands after it are tested ([own.drop]).
-fn operand_test(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], moves: bool, p: Pat, yes: usize, no: usize) -> Result[(), String] {
+fn operand_test(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], moves: bool, p: Pat, yes: usize, no: usize, late: bool) -> Result[(), String] {
     const open = cx.open.len()
     const (base, how) = copy_scrutinee(g, src, b, mut cx, s, moves, p)?
+    if late {
+        var us = List[u32].new()
+        if !bound_locals(p, mut us) { return Err("oc: unknown chain bindings".to_string()) }
+        declare_selected(g, b, mut cx, us[..], true)?
+    }
     const hit = label(mut cx)
     arm_test(g, src, b, clone_access(base), how, p, hit, no, mut cx)?
     synth(mut cx, Op.Label(hit))
@@ -260,7 +298,9 @@ fn hoistable(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr], mut us: Lis
     ref x = b.exprs.get(e)
     match x.kind {
         .Binary(op, l, r) if op is .And || op is .Or => hoistable(g, src, b, cx, l, mut us) && hoistable(g, src, b, cx, r, mut us),
-        .Is(s, p, false) if binds_in(b, p) && scoped_scrutinee(g, src, b, cx, s) => !(p is .Or(_)) && !reads_view(b, cx, s) && owned_copies(g, src, b, p, mut us),
+        // A nonmoving test of a place can copy bindings out immediately.
+        // Earlier operands still live through the containing condition.
+        .Is(s, p, false) if binds_in(b, p) && (scoped_scrutinee(g, src, b, cx, s) || place_in(b, s) is Some(_)) => !(p is .Or(_)) && !reads_view(b, cx, s) && owned_copies(g, src, b, p, mut us),
         .Is(s, p, _) if binds(p) => fresh(g, src, b, cx, s, p) && bound_locals(p, mut us),
         _ => !chained(b, e) && !scoped_chained(g, src, b, cx, e),
     }
@@ -272,55 +312,82 @@ pub fn chain_condition(g: Globals, src: Sources, b: Body, mut cx: Cx, c: Id[Expr
     ref x = b.exprs.get(c)
     var us = List[u32].new()
     if ((x.kind is .Binary(_, _, _) && chained(b, c)) || scoped_chained(g, src, b, cx, c)) && hoistable(g, src, b, cx, c, mut us) {
-        declare_parts(mut cx, us[..])?
-        return chain_region(g, src, b, mut cx, c, yes, no)
+        var late = false
+        for u in us {
+            if g.needs_drop(b.locals[u as usize].ty) {
+                late = has_branch(b, c)
+                break
+            }
+        }
+        if late {
+            declare_selected(g, b, mut cx, us[..], false)?
+        } else {
+            declare_parts(mut cx, us[..])?
+        }
+        return chain_region(g, src, b, mut cx, c, yes, no, late)
     }
     branch_on(g, src, b, mut cx, c, yes, no)
 }
 
-fn chain_region(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], yes: usize, no: usize) -> Result[(), String] {
+fn chain_region(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], yes: usize, no: usize, late: bool) -> Result[(), String] {
     const hit = label(mut cx)
     const miss = label(mut cx)
-    synth(mut cx, Op.Open(Region.Block))
-    open_scope(mut cx)
-    chain_test(g, src, b, mut cx, e, hit, miss)?
-    close_scope(mut cx)
+    if !late {
+        synth(mut cx, Op.Open(Region.Block))
+        open_scope(mut cx)
+    }
+    var slots = List[usize].new()
+    chain_test(g, src, b, mut cx, e, hit, miss, late, mut slots)?
+    if !late { close_scope(mut cx) }
     synth(mut cx, Op.Label(hit))
-    synth(mut cx, Op.EndExpr(e.index() as! u32, 0))
-    synth(mut cx, Op.Fall(yes))
+    chain_end(mut cx, e, yes, late, slots[..])?
     synth(mut cx, Op.Label(miss))
+    chain_end(mut cx, e, no, late, slots[..])
+}
+
+/// When a binding needs the enclosing level, retire just this group's
+/// operands on normal completion. Their outer jobs still cover jumps.
+fn chain_end(mut cx: Cx, e: Id[Expr], next: usize, late: bool, slots: [usize]) -> Result[(), String] {
+    if late {
+        end_args(mut cx, e, slots)
+        return goto(mut cx, next)
+    }
     synth(mut cx, Op.EndExpr(e.index() as! u32, 0))
-    synth(mut cx, Op.Fall(no))
+    synth(mut cx, Op.Fall(next))
     Ok(())
 }
 
 /// Preserve the grouping: `a && (b && c)` keeps `b` alive during `c`,
 /// whereas `(a && b) && c` has already closed `b`'s region.
-fn chain_test(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], yes: usize, no: usize) -> Result[(), String] {
+fn chain_test(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], yes: usize, no: usize, late: bool, mut slots: List[usize]) -> Result[(), String] {
     ref x = b.exprs.get(e)
     // It has no outcome: neither label is reached from it.
     if x.ty is .Never {
         return deliver(g, src, b, mut cx, e, Dest.Discard)
     }
+    const start = operand_start(cx)
     match x.kind {
         .Binary(op, l, r) if op is .And || op is .Or => {
             const mid = label(mut cx)
             if op is .And {
-                chain_test(g, src, b, mut cx, l, mid, no)?
+                chain_test(g, src, b, mut cx, l, mid, no, late, mut slots)?
             } else {
-                chain_test(g, src, b, mut cx, l, yes, mid)?
+                chain_test(g, src, b, mut cx, l, yes, mid, late, mut slots)?
             }
             synth(mut cx, Op.Label(mid))
-            chain_region(g, src, b, mut cx, r, yes, no)
+            return chain_region(g, src, b, mut cx, r, yes, no, late)
         },
-        .Is(s, p, false) if binds_in(b, p) && scoped_scrutinee(g, src, b, cx, s) => scoped_branch(g, src, b, mut cx, s, p, yes, no, None),
-        .Is(s, p, moves) if binds(p) => operand_test(g, src, b, mut cx, s, moves, p, yes, no),
+        .Is(s, p, false) if binds_in(b, p) && scoped_scrutinee(g, src, b, cx, s) => scoped_branch(g, src, b, mut cx, s, p, yes, no, None)?,
+        .Is(s, p, moves) if binds(p) => operand_test(g, src, b, mut cx, s, moves, p, yes, no, late)?,
         _ => {
             const t = left_operand(g, src, b, mut cx, e)?
             synth(mut cx, Op.Branch(owner(t), yes, no))
-            Ok(())
         },
     }
+    if late {
+        slots = operand_slots(g, cx, start, None)
+    }
+    Ok(())
 }
 
 /// Condition `e`, built as a jump to `yes` where it holds and to `no`
@@ -359,9 +426,6 @@ pub fn branch_on(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], yes
                     return Err("oc: alternatives that bind, in a condition (not yet)".to_string())
                 }
                 if fresh(g, src, b, cx, s, pat) {
-                    var us = List[u32].new()
-                    const _ = bound_locals(pat, mut us)
-                    declare_parts(mut cx, us[..])?
                     return own_test(g, src, b, mut cx, s, moves, pat, yes, Some(no), Some(e))
                 }
                 // A `mut` parameter's place is selected where it is tested,
@@ -662,9 +726,6 @@ pub fn commit_else(g: Globals, src: Sources, b: Body, mut cx: Cx, c: Id[Expr], t
             ref sx = b.exprs.get(s)
             const real_move = moves && (sx.kind is .Take(_) || keeps(g, src, b, pat))
             if fresh(g, src, b, cx, s, pat) {
-                var us = List[u32].new()
-                const _ = bound_locals(pat, mut us)
-                declare_parts(mut cx, us[..])?
                 own_test(g, src, b, mut cx, s, real_move, pat, hit, Some(miss), Some(c))?
                 synth(mut cx, Op.Label(miss))
                 region(g, src, b, mut cx, els, Dest.Discard, hit)?

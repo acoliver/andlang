@@ -239,8 +239,9 @@ fn rewritten(p: Program, r: Row, slot: usize) -> bool {
     if node_slot(n) is Some(to) && to == slot {
         return true
     }
+    // Declare schedules cleanup without writing the slot (og_check.work_node).
+    // In particular end_args registers an already tested temporary.
     match n {
-        .Declare(s, _) => s == slot,
         .Borrow(.Exclusive, .Owner(q), _) => q.slot == slot,
         .Perform(.Assign(.Owner(q), _), _) => q.slot == slot,
         .Eval(e, s) => lent_out(p, e, slot) || (s is .Leave && received(p, r) is Some(to) && to == slot),

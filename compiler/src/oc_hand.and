@@ -35,14 +35,14 @@ import self.globals.{Globals, Sources, fn_decl}
 import self.og_graph.{Tree, Field, Access}
 import self.og_facts.{clone_access}
 import self.og_views_ok.{origin_indices}
-import self.oc_view.{untrimmed}
+import self.oc_view.{untrimmed, end_views}
 import self.og_types.{signature, scoped_kind, scoped_shape, shape}
 import self.og_slots.{fixed_const, scoped_slot}
 import self.og_values.{scoped_value, default_value, put}
 import self.og_scoped.{str_scoped}
 import self.oc_mir.{Value, Rv, Dest, Op, held_of}
 import self.oc_build.{Cx, add, deliver, owner, temp_of}
-import self.oc_stmt.{begin_last, end_last, block_view}
+import self.oc_stmt.{begin_last, end_last, block_view, last_use}
 import self.oc_region.{declare}
 import self.oc_unwind.{leaving, run_out, to_body, resume}
 import self.oc_flow.{break_values}
@@ -486,9 +486,11 @@ pub fn init_local(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id
 }
 
 /// An exit in the initializer precedes the binding's retirement job.
-/// Declarations under a view have a separate placement rule (oc_region).
-pub fn stage_eligible(g: Globals, src: Sources, b: Body, cx: Cx, u: usize) -> bool {
-    if block_view(cx) || !g.needs_drop(b.locals[u].ty) {
+/// Under a block view, staging is allowed only when this statement is its
+/// last use, so the result can retire in the existing region after the view
+/// ends. A view that remains keeps the ordinary declaration placement rule.
+pub fn stage_eligible(g: Globals, src: Sources, b: Body, cx: Cx, u: usize, e: Id[Expr]) -> bool {
+    if (block_view(cx) && !last_use(b, cx, e)) || !g.needs_drop(b.locals[u].ty) {
         return false
     }
     !scoped_local(g, src, b, cx, u) && !is_slot(cx, u as! u32) && !fixed_const(g, src, b, u) && !scoped_kind(g, src, b.locals[u].ty)
@@ -502,6 +504,12 @@ pub fn staged_init(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: I
     deliver(g, src, b, mut cx, e, Dest.Init(owner(t)))?
     end_last(g, mut cx, end, e)?
     if cx.live {
+        // A guard can keep the scrutinee's loan through the last arm.
+        // End it at the join, before placing the completed result.
+        if block_view(cx) && !cx.at.is_empty() {
+            const (blk, next, _) = cx.at[cx.at.len() - 1]
+            end_views(b, mut cx, blk, next)
+        }
         declare(mut cx, u)?
         add(mut cx, Op.Assign(Dest.Init(owner(u)), Rv.Use(Value.Move(owner(t)))))?
     }

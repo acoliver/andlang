@@ -6,37 +6,45 @@ import self.oc_build.{Cx, add}
 import self.oc_mir.{Op}
 import self.oc_stmt.{block_view}
 
-/// The local a region declared last in place, and the locals to declare
-/// after such a one: (local, the one before it).
+/// Locals whose declaration belongs just before an open loan in this
+/// scope. Identify the opening by handle: closing a nested scope inserts
+/// declarations and can change operation indices.
 pub struct Follows {
-    pub last: usize?
-    pub after: List[(usize, usize)]
+    pub before: List[(usize, usize)]
 }
 
-/// Local `u` declared here. Under a returned view's loan, itself a
-/// region the loan's end leaves, it is declared before the loan, so the
-/// two regions nest: after the last local its region declared in place,
-/// which is then destroyed after it, or where the region begins.
+/// The loan's child level ends before this local dies. Register in the
+/// parent, but not across earlier exits preceding the loan. An argument
+/// hold may already be open when the returned view is bound.
 pub fn declare(mut cx: Cx, u: usize) -> Result[(), String] {
     const n = cx.scopes.len()
     if !block_view(cx) {
-        cx.scopes[n - 1].3.last = Some(u)
         return add(mut cx, Op.Declare(u))
     }
-    if cx.scopes[n - 1].3.last is Some(last) {
-        cx.scopes[n - 1].3.after.push((u, last))
+    for h in cx.open {
+        if cx.levels[h].0 == n {
+            cx.scopes[n - 1].3.before.push((u, h))
+            return Ok(())
+        }
     }
-    cx.scopes[n - 1].2.push(u)
-    Ok(())
+    Err("oc: a block view without its opening loan".to_string())
 }
 
 /// A region's operations begin here.
 pub fn open_scope(mut cx: Cx) {
-    cx.scopes.push((cx.ops.len(), cx.live, List.new(), Follows { last: None, after: List.new() }))
+    cx.scopes.push((cx.ops.len(), cx.live, List.new(), Follows { before: List.new() }))
 }
 
-/// The innermost region is complete: its slots are declared at its start,
-/// or after the local they follow.
+fn opens(op: Op, h: usize) -> bool {
+    match op {
+        .Hold(k, _, _, _) | .Open(.Lent(k, _, _)) => k == h,
+        .Assign(.View(k), _) | .Assign(.Bind(k, _), _) => k == h,
+        _ => false,
+    }
+}
+
+/// Temporaries start at region entry. Insert locals in source order so
+/// successive declarations before one opening retire in reverse order.
 pub fn close_scope(mut cx: Cx) {
     const (at, live, slots, follows) = cx.scopes.pop().unwrap()
     if !live {
@@ -44,29 +52,14 @@ pub fn close_scope(mut cx: Cx) {
     }
     var k = at
     for s in slots {
-        if !(followed(follows, s) is Some(_)) {
-            cx.ops.insert(k, Op.Declare(s))
-            k += 1
-        }
+        cx.ops.insert(k, Op.Declare(s))
+        k += 1
     }
-    // Last first, so that those after one local keep their order.
-    for j in 0..slots.len() {
-        const s = slots[slots.len() - 1 - j]
-        if followed(follows, s) is Some(last) {
-            var i = at
-            while !(cx.ops[i] is .Declare(d) && d == last) {
-                i += 1
-            }
-            cx.ops.insert(i + 1, Op.Declare(s))
+    for (s, h) in follows.before {
+        var i = k
+        while !opens(cx.ops[i], h) {
+            i += 1
         }
+        cx.ops.insert(i, Op.Declare(s))
     }
-}
-
-fn followed(follows: Follows, slot: usize) -> usize? {
-    for (s, last) in follows.after {
-        if s == slot {
-            return Some(last)
-        }
-    }
-    None
 }

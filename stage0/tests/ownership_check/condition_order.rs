@@ -13,6 +13,21 @@ fn check(name: &str, source: &str, temps: usize, locals: usize) {
 }
 
 #[test]
+fn a_later_place_test_keeps_the_first_scrutinee_in_the_condition_frame() {
+    let source = r#"enum Decision { Budget(usize), Damaged(String) }
+fn decide(ok: bool) -> Decision {
+    if ok { Decision.Budget(1) } else { Decision.Damaged("bad".to_string()) }
+}
+fn probe(ok: bool, each: Decision) -> bool {
+    if decide(ok) is .Budget(i) && each is .Budget(k) && i == k { return true }
+    false
+}
+fn main() {}
+"#;
+    check("mixed-place", source, 1, 0);
+}
+
+#[test]
 fn const_else_ends_arguments_before_either_arm() {
     let source = r#"fn make() -> String { "a".to_string() }
 fn choose(s: String) -> usize? { Some(s.len()) }

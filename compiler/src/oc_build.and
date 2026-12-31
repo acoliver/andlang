@@ -431,7 +431,7 @@ fn let_stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, init: Id[Expr
     if named_kind(g, src, b, u as usize) && !fixed_const(g, src, b, u as usize) {
         return Err("oc: a `const` holding views, set by other than a scoped call (not yet)".to_string())
     }
-    if init is Some(e) && has_branch(b, e) && stage_eligible(g, src, b, cx, u as usize) {
+    if init is Some(e) && has_branch(b, e) && stage_eligible(g, src, b, cx, u as usize, e) {
         return staged_init(g, src, b, mut cx, u as usize, e)
     }
     declare(mut cx, u as usize)?

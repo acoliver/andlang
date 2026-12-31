@@ -152,7 +152,7 @@ pub fn end_last(g: Globals, mut cx: Cx, end: StmtEnd, e: Id[Expr]) -> Result[(),
 
 /// Whether `e` uses the innermost view of this block, and nothing after
 /// the statement being built does.
-fn last_use(b: Body, cx: Cx, e: Id[Expr]) -> bool {
+pub fn last_use(b: Body, cx: Cx, e: Id[Expr]) -> bool {
     if cx.at.is_empty() || !block_view(cx) {
         return false
     }

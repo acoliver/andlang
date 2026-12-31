@@ -463,6 +463,10 @@ fn iterate(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v:
     add(mut cx, Op.Assign(Dest.Init(owner(more)), read(next, list)))?
     synth(mut cx, Op.Branch(owner(more), run, leave))
     synth(mut cx, Op.Label(run))
+    // Locals declared before an item view must still be after the test
+    // for exhaustion. Only an iteration with an item enters this region.
+    synth(mut cx, Op.Open(Region.Block))
+    open_scope(mut cx)
     items(g, src, b, mut cx, u, idx, binding, next, take sh0, list)?
     cx.loops.push(Loop { id: Some(id), step: None, outside, output: None, exit, head })
     const r = contents(g, src, b, mut cx, body, Dest.Discard)
@@ -475,6 +479,10 @@ fn iterate(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32?, v:
     if viewing_items(binding) {
         end_view(mut cx, u)?
     }
+    close_scope(mut cx)
+    const again = label(mut cx)
+    synth(mut cx, Op.Fall(again))
+    synth(mut cx, Op.Label(again))
     synth(mut cx, Op.Again(head))
     synth(mut cx, Op.Label(leave))
     synth(mut cx, Op.Fall(exit))
