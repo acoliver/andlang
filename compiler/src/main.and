@@ -243,6 +243,7 @@ import self.oc_var
 import self.oc_dead
 import self.oc_narrow
 import self.oc_cond
+import self.oc_refscope
 import self.oc_guard
 import self.oc_unwritten
 import self.oc_pat

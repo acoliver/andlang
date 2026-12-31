@@ -467,3 +467,95 @@ fn main() {
     }
     slice_decision("named_upper", &upper, Some(":6:21\tE0601"));
 }
+
+const NODE: &str = r#"struct Node { name: String, kids: List[i64], kind: Kind }
+enum Kind { Word(String), Empty }
+fn part(n: Node) -> str { n.name.as_str() }
+fn node() -> Node {
+    Node { name: "abc".to_string(), kids: List[i64].new(), kind: Kind.Word("w".to_string()) }
+}
+"#;
+
+/// A view read in a block through its `const r: ref Node`, and used after
+/// the block.
+fn view_out(tail: &str, used: &str) -> String {
+    format!(
+        "{NODE}fn main() {{\n    const s = node()\n    const v = {{\n        const r: ref Node = s\n        {tail}\n    }}\n    println(\"{{{used}}}\")\n}}\n"
+    )
+}
+
+/// The same local in a function that returns `ret`.
+fn view_returned(ret: &str, body: &str) -> String {
+    format!(
+        "{NODE}fn get(n: Node) -> {ret} {{\n    const r: ref Node = n\n    {body}\n}}\nfn main() {{\n    const s = node()\n    println(\"{{get(s).len()}}\")\n}}\n"
+    )
+}
+
+/// A view read through a `ref` local borrows from the local as well as
+/// from what it refers to, so it may not outlive the local
+/// ([own.ref.where], [own.ref.return]).
+#[test]
+fn views_do_not_outlive_the_reference_they_are_read_through() {
+    for (name, source) in [
+        ("scope_field_text", view_out("r.name.as_str()", "v")),
+        ("scope_field_slice", view_out("r.kids[..]", "v.len()")),
+        ("scope_nested_slice", view_out("r.kids[..][..]", "v.len()")),
+        ("scope_alias_of_field", view_out("ref q = r.name\n        q.as_str()", "v")),
+        ("scope_match", view_out("match r.kind { .Word(w) => w.as_str(), .Empty => \"\" }", "v")),
+        ("scope_is", view_out("if r.kind is .Word(w) { w.as_str() } else { \"\" }", "v")),
+        ("scope_call", view_out("part(r)", "v")),
+        ("scope_tuple", view_out("(r.name.as_str(), 1)", "v.0")),
+        ("scope_named_tuple", view_out("const t = r.name.as_str()\n        (t, 1)", "v.0")),
+        ("scope_break", view_out("loop { break r.name.as_str() }", "v")),
+        ("scope_return", view_returned("str", "r.name.as_str()")),
+        ("scope_return_slice", view_returned("[i64]", "r.kids[..]")),
+        (
+            "scope_return_early",
+            view_returned("str", "if r.kids.is_empty() { return r.name.as_str() }\n    n.name.as_str()"),
+        ),
+        (
+            "scope_method",
+            format!("{NODE}impl Node {{\n    fn text(self) -> str {{\n        const r: ref Node = self\n        r.name.as_str()\n    }}\n}}\nfn main() {{\n    const s = node()\n    println(\"{{s.text()}}\")\n}}\n"),
+        ),
+        (
+            "scope_generic",
+            "fn cut[T](xs: [T; 3]) -> usize {\n    const v = {\n        const r: ref [T; 3] = xs\n        r[1..]\n    }\n    v.len()\n}\nfn main() {\n    println(\"{cut([1, 2, 3])}\")\n}\n".to_string(),
+        ),
+    ] {
+        let out = pin::run("check", name, &source);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("error[E0613]") || err.contains("error[E0614]"), "{name}: {err}");
+        pin(name, &source, IllegalUnbuilt);
+    }
+}
+
+/// What leaves the block borrows from the owner, or from nothing.
+#[test]
+fn values_that_do_not_borrow_from_an_inner_reference_leave_its_scope() {
+    let outer = "    const s = node()\n    const r: ref Node = s\n";
+    for (name, source) in [
+        ("scope_owner_after_use", view_out("println(\"{r.name}\")\n        s.name.as_str()", "v")),
+        ("scope_only_tested", view_out("if r.kids.is_empty() { \"a\" } else { \"b\" }", "v")),
+        ("scope_copy", view_out("r.kids.len()", "v")),
+        ("scope_clone", view_out("r.name.clone()", "v")),
+        ("scope_place_name", view_out("r.name.as_str()", "v").replace("const r: ref Node", "ref r")),
+        (
+            "scope_same_block",
+            format!("{NODE}fn main() {{\n{outer}    const v = r.name.as_str()\n    println(\"{{v}}\")\n}}\n"),
+        ),
+        (
+            "scope_outer_reference",
+            format!("{NODE}fn main() {{\n{outer}    const v = {{\n        ref q = r.name\n        q.as_str()\n    }}\n    println(\"{{v}}\")\n}}\n"),
+        ),
+        (
+            "scope_return_owner",
+            view_returned("str", "println(\"{r.name}\")\n    n.name.as_str()"),
+        ),
+        (
+            "scope_generic_owner",
+            "fn cut[T](xs: [T; 3]) -> usize {\n    const v = {\n        const r: ref [T; 3] = xs\n        println(\"{r.len()}\")\n        xs[1..]\n    }\n    v.len()\n}\nfn main() {\n    println(\"{cut([1, 2, 3])}\")\n}\n".to_string(),
+        ),
+    ] {
+        pin(name, &source, Legal);
+    }
+}
