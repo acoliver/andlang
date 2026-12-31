@@ -362,7 +362,36 @@ pub fn signature(g: Globals, src: Sources, i: usize) -> Result[Descriptor, Strin
     exclusive_origins(g, i, mut d)
     leaf_result(g, i, mut d)
     scoped_origins(g, src, sig.ret, d)?
+    static_result(g, src, i, mut d)
     Ok(d)
+}
+
+/// A `str` result that no part of a parameter can hold is static text,
+/// owned by nothing: the graph returns a scalar for it, and the function's
+/// own returns are each checked to be static (oc_give.give_static).
+/// A scalar has the shape of text but nothing in it to view.
+fn static_result(g: Globals, src: Sources, i: usize, mut d: Descriptor) {
+    if !(g.sigs[i].ret is .Str) || g.is_std(g.fns[i].decl.file) {
+        return
+    }
+    var lends = false
+    for p in g.sigs[i].params {
+        lends = lends || g.can_lend(p.ty) || g.bw_scoped(src, p.ty)
+    }
+    if !lends || !selectable(d) {
+        d.returns = Returns.Owned(Tree.Int(()))
+    }
+}
+
+/// Whether every `str` function `i` returns is static text (static_result).
+pub fn returns_static(g: Globals, src: Sources, i: usize) -> bool {
+    if !(g.sigs[i].ret is .Str) {
+        return false
+    }
+    match signature(g, src, i) {
+        Ok(d) => d.returns is .Owned(_),
+        Err(_) => false,
+    }
 }
 
 /// A `mut ref` result of a function that is not a method comes from a
@@ -599,6 +628,7 @@ pub fn described(g: Globals, src: Sources, i: usize, b: Body, mir: bool) -> Resu
         exclusive_origins(g, i, mut d)
         leaf_result(g, i, mut d)
         scoped_origins(g, src, sig.ret, d)?
+        static_result(g, src, i, mut d)
     }
     Ok(d)
 }
