@@ -21,8 +21,9 @@ import self.og_graph.{Access, Field, Descriptor, Mode, Passing, Tree}
 import self.og_types.{shape, signature}
 import self.og_views_ok.{selectorb, origin_indices, paths_of}
 import self.og_facts.{clone_access, clone_path, get_fields_ty}
-import self.oc_mir.{Rv, Dest, Op, held_of}
-import self.oc_build.{Cx, add}
+import self.oc_mir.{Arg, Rv, Dest, Op, held_of}
+import self.oc_build.{Cx, add, view_part}
+import self.oc_leaf.{leafy}
 import self.oc_view.{shared_grant, names}
 import self.oc_args.{Pend, viewed, pure, static_text, literal_arg}
 
@@ -34,6 +35,15 @@ pub fn note_copy(g: Globals, b: Body, mut cx: Cx, u: usize, part: Access) {
             cx.copies.push((u, clone_access(part)))
         }
     }
+}
+
+/// Part `e` of the view a call returns, lent through its loan, which the
+/// call this argument is for ends.
+pub fn lent_through(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps: List[(Passing, Tree[()])]) -> Result[Pend, String] {
+    const (acc, ty) = view_part(g, src, b, mut cx, e)?
+    const s = if leafy(cx, acc) { Tree.Int(()) } else { shape(g, src, ty)? }
+    ps.push((Passing.ByBorrow, s))
+    Ok(Pend.Ready(Arg.Lend(acc)))
 }
 
 /// The part of a parameter that the copy binding `e` names stands for

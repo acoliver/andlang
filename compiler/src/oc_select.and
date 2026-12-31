@@ -7,8 +7,10 @@
 import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Tree, Passing}
-import self.oc_mir.{Op, Arg}
-import self.oc_build.{Cx, add, owner}
+import self.oc_mir.{Op, Arg, Dest, Rv, Value}
+import self.oc_build.{Cx, add, finish, owner, temp_of}
+import self.og_types.{shape}
+import self.types.{Ty}
 import self.oc_args.{Pend, Consumer}
 import self.oc_hand.{returns_scoped}
 import self.oc_leaf.{viewing}
@@ -54,6 +56,19 @@ pub fn result_apart(g: Globals, src: Sources, cx: Cx, consumer: Consumer, before
         }
     }
     Ok(())
+}
+
+/// Puts result `rv` of a call at `dest`, then ends the selected views past
+/// `selected`. A returned value ends the path, so they are used before it.
+pub fn finish_selected(g: Globals, src: Sources, mut cx: Cx, ty: Ty, take dest: Dest, take rv: Rv, before: usize, selected: usize) -> Result[(), String] {
+    if dest is .Return && cx.selected.len() > selected {
+        const t = temp_of(mut cx, shape(g, src, ty)?, ty)
+        finish(g, src, mut cx, ty, Dest.Init(owner(t)), take rv, before)?
+        end_selected(mut cx, selected)?
+        return add(mut cx, Op.Assign(take dest, Rv.Use(Value.Move(owner(t)))))
+    }
+    finish(g, src, mut cx, ty, take dest, take rv, before)?
+    end_selected(mut cx, selected)
 }
 
 /// The call lent the selected views past `before` has run.
