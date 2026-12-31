@@ -19,7 +19,6 @@ import self.emit_def.{runtime_path}
 import self.core_contract.{CapturePlan}
 import self.core.{CoreProgram, CoreFn, CoreBlock, CoreClause, CoreClauseId, CoreAnchor, CoreOp, CoreTerm, Site, SourceFile, Rule, Lit, Prim, Input, FmtClass, Glue}
 import self.core_drop.{Frame}
-import self.core_match.{declares}
 import self.interp_text.{str_name, char_name}
 import self.core_mem.{raw_builtin, c_layout}
 import self.core_build.{FnBuilder, SiteOrigin, local_origin, new_builder}
@@ -398,11 +397,6 @@ impl Lower {
                 continue
             }
             const td = self.push_temps()
-            // What a discarded test binds ends with its statement, before
-            // the block's deferred blocks ([stmt.expr]).
-            if s is .Expr(e) && !declares(b, e) {
-                const _ = self.push_scope()
-            }
             if self.stmt(g, src, b, s)? is .Never {
                 return Ok(Out.Never)
             }
@@ -434,7 +428,15 @@ impl Lower {
 
     pub fn stmt(mut self, g: Globals, src: Sources, b: Body, s: Stmt) -> Result[Out, Unsupported] {
         match s {
-            .Expr(e) => Ok(if self.expr(g, src, b, e)? is .Never { Out.Never } else { Out.Unit }),
+            .Expr(e) => {
+                // The bindings of a discarded test end with the statement;
+                // those of a destructuring belong to the block.
+                ref x = b.exprs.get(e)
+                if !(x.kind is .Is(_, _, true)) && !b.binding_else(e) {
+                    const _ = self.push_scope()
+                }
+                Ok(if self.expr(g, src, b, e)? is .Never { Out.Never } else { Out.Unit })
+            },
             .Let(id, init) => {
                 if init is Some(e) {
                     const saved = self.enter_expr(b, e)

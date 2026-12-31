@@ -20,21 +20,6 @@ import self.core_place.{place_in, Located}
 import self.value.{Value, Wide, wide}
 import self.ir_types.{variant_field}
 
-/// Whether statement `e` declares names for the rest of its block:
-/// destructuring, or `const P = x else { ... }`, which is checked as
-/// `if !(x is P)` with a moving test (check_is.and `pattern_binding`).
-pub fn declares(b: Body, e: Id[Expr]) -> bool {
-    ref x = b.exprs.get(e)
-    if x.kind is .If(c, _, None) {
-        ref cx = b.exprs.get(c)
-        if cx.kind is .Unary(.Not, test) {
-            ref t = b.exprs.get(test)
-            return t.kind is .Is(_, _, true)
-        }
-    }
-    x.kind is .Is(_, _, true)
-}
-
 impl Lower {
     /// `match scrut { arms }`: an arm whose pattern or guard fails goes on
     /// to the next; none failing is unreachable, since matches are

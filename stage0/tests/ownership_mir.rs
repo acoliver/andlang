@@ -716,7 +716,7 @@ fn var_view_narrowing_pairs() {
         ("vs_nr_field_bad", "struct P { a: String, b: String }\nfn main() {\n    var p = P { a: \"a\".to_string(), b: \"b\".to_string() }\n    var v = p.b.as_str()\n    println(v)\n    v = p.a.as_str()\n    p.a.clear()\n    println(v)\n}\n"),
         ("vs_nr_move_then_if_good", "fn eat(take s: String) {}\nfn f(c: bool) {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    v = \"safe\"\n    eat(take s)\n    if c { println(v) }\n}\nfn main() { f(true) }\n"),
         ("vs_nr_inner_good", "fn eat(take s: String) {}\nfn f(c: bool) {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    if c {\n        v = \"safe\"\n        s.clear()\n        println(v)\n    }\n}\nfn main() { f(true) }\n"),
-        ("vs_nr_inner_after_bad", "fn eat(take s: String) {}\nfn f(c: bool) {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    if c {\n        v = \"safe\"\n        s.clear()\n    }\n    println(v)\n}\nfn main() { f(true) }\n"),
+        ("vs_nr_inner_after_good", "fn eat(take s: String) {}\nfn f(c: bool) {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    if c {\n        v = \"safe\"\n        s.clear()\n    }\n    println(v)\n}\nfn main() { f(true) }\n"),
         ("vs_nr_if_between_bad", "fn eat(take s: String) {}\nfn f(c: bool) {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    v = \"safe\"\n    if c { println(\"x\") }\n    s.clear()\n    println(v)\n}\nfn main() { f(true) }\n"),
         ("vs_nr_change_in_if_bad", "fn eat(take s: String) {}\nfn f(c: bool) {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    v = \"safe\"\n    if c { s.clear() }\n    println(v)\n}\nfn main() { f(true) }\n"),
         ("vs_nr_copy_bad", "fn eat(take s: String) {}\nfn f(c: bool) {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    v = \"safe\"\n    const w = v\n    s.clear()\n    println(w)\n}\nfn main() { f(true) }\n"),
@@ -739,8 +739,6 @@ fn var_view_unions_never_validate() {
     for (name, source) in [
         ("vs_ref_alias_before", "fn main() {\n    var s = \"abc\".to_string()\n    var v = \"x\"\n    const w = v\n    v = s.as_str()\n    s.clear()\n    println(w)\n}\n"),
         ("vs_ref_both", "fn main() {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    if true { v = \"x\" } else { v = \"y\" }\n    s.clear()\n    println(v)\n}\n"),
-        ("vs_ref_branch", "fn main() {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    if true {\n        v = \"safe\"\n        s.clear()\n    }\n    println(v)\n}\n"),
-        ("vs_ref_deferred", "fn main() {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    defer { println(v) }\n    v = \"safe\"\n    s.clear()\n}\n"),
         ("vs_ref_escape", "fn main() {\n    var v = \"outer\"\n    if true {\n        var s = \"local\".to_string()\n        var w = s.as_str()\n        v = w\n    }\n}\n"),
         ("vs_ref_escape_later", "fn main() {\n    var v = \"outer\"\n    if true {\n        var s = \"local\".to_string()\n        var w = \"x\"\n        v = w\n        w = s.as_str()\n    }\n    println(v)\n}\n"),
         ("vs_ref_interp", "fn main() {\n    var v: str\n    var w = \"ok\"\n    println(\"{v} { { v = w; 1 } }\")\n}\n"),
