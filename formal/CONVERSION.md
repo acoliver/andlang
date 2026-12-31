@@ -6,6 +6,60 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
+### Live loans across binding-pattern moves (2026-12-31)
+
+Upstream `102566d1b09ac1e55df511da6a5e46665a976e1c` from
+`8ac3337022984ba10953e3772a49d6f3dd95e1e4` (five commits, ten paths;
+PR #317). The stage0 and self-hosted checkers now visit moving binding
+patterns, including moving `is` patterns: collect the actual binding
+paths, ignore copies and paths through references, and reject each
+moved non-copy place with an intersecting live loan. An E0603 at the
+binding statement is distinct from a later use-after-move; preserve
+the existing scan when no conflict has been reported. Both histories
+and all ten upstream paths are preserved unchanged; the disjoint
+merge tree was independently verified with Git.
+
+**New upstream obligations, pending:** connect pattern binding-path
+extraction to the places actually moved by lowering, including
+tuple/field and nested enclosing paths and the successful
+pattern-or-else and branch paths. Establish disjoint-place, last-use,
+copy, and through-reference exclusions, and that loop and branch
+liveness preserves later uses. Relate source rejection and exact
+diagnostic position to the corresponding graph operation (or record
+a source-only refusal with no graph). These are new delta obligations,
+not an assertion of validator or source-checker completeness.
+
+[Focused transfer probe](lean/transfer/live_pattern_move_delta.py)
+targets the exact two new upstream fixtures. It requires the nine
+E0603 positions (28:15, 36:12, 44:16, 52:15, 60:15, 68:22, 76:15,
+85:19, 95:19) without other diagnostics, and exact real-interpreter
+and native output from the four legal neighbors (disjoint part,
+last use before move, copy, borrow). It isolates the thirteen case
+functions with unchanged diagnostic line numbers, records compiler
+census/export attempts and distinct verdicts, and requires kernel
+replay of actual unconditional graphs through the existing Rocq
+extraction/Lean validator route. A missing or refused graph is
+pending, never success. Even a replayed concrete graph alone is not
+a general source correspondence proof. No new theorem, axiom, solver
+proof or solver witness is claimed. The Python isolation and diagnostic
+comparison controls passed (13 isolates and four controls; exact
+upstream fixture blob hashes matched); these are static harness
+checks, **not compiler or kernel results**.
+
+**Replay blocker:** no accessible complete bootstrap checkout and no
+local Lean, Rocq, Cargo or Z3 toolchain. The normal Git fetch failed
+certificate verification; the connector could not retrieve the
+bootstrap seed blob. No compiler-generated graph or interpreter output
+has been observed for this delta. Run the focused probe on a freshly
+built compiler with the pinned provers:
+`python3 -B formal/lean/transfer/live_pattern_move_delta.py /absolute/andlang3 --output /tmp/live-pattern-move.json`.
+Also run `python3 -B formal/port.py --since 8ac3337022984ba10953e3772a49d6f3dd95e1e4 --pending`,
+the changed ownership/fixture, interpreter, module-parity and
+self-host tests, and the upstream release checks. Retain this delta
+as pending until genuine replay and source correspondence evidence
+are available. Historical backfill under #268 remains separate; do
+not count or duplicate it.
+
 ### Verification specification and non-regression gates (2026-12-24)
 
 Upstream `aecd5a104b50e7de6fa2bf25705c49de8778e647` from
