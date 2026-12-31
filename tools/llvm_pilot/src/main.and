@@ -37,6 +37,8 @@ extern "C" {
     fn LLVMBuildXor(builder: *mut u8, left: *mut u8, right: *mut u8, name: *u8) -> *mut u8
     fn LLVMBuildOr(builder: *mut u8, left: *mut u8, right: *mut u8, name: *u8) -> *mut u8
     fn LLVMBuildAnd(builder: *mut u8, left: *mut u8, right: *mut u8, name: *u8) -> *mut u8
+    fn LLVMBuildShl(builder: *mut u8, left: *mut u8, right: *mut u8, name: *u8) -> *mut u8
+    fn LLVMBuildAShr(builder: *mut u8, left: *mut u8, right: *mut u8, name: *u8) -> *mut u8
     fn LLVMBuildNot(builder: *mut u8, value: *mut u8, name: *u8) -> *mut u8
     fn LLVMBuildGlobalStringPtr(builder: *mut u8, value: *u8, name: *u8) -> *mut u8
     fn LLVMBuildICmp(builder: *mut u8, predicate: u32, left: *mut u8, right: *mut u8, name: *u8) -> *mut u8
@@ -194,6 +196,28 @@ fn lower_mul(id: u32, inputs: [Input], mut values: List[usize], context: *mut u8
     true
 }
 
+// LLVM gives poison for a count of 64 or more, so the check comes first. The
+// comparison is unsigned, which also catches a negative count.
+fn checked_shift(left_shift: bool, context: *mut u8, module: *mut u8, builder: *mut u8, i64_ty: *mut u8, value: *mut u8, count: *mut u8, site: Site, p: CoreProgram) -> *mut u8 {
+    const width = unsafe { LLVMConstInt(i64_ty, 64, false) }
+    const oversized = unsafe { LLVMBuildICmp(builder, 35, count, width, c"shift.oversized".as_ptr()) }
+    panic_if_overflow(context, module, builder, i64_ty, oversized, if left_shift { "shift left" } else { "shift right" }, site, p)
+    if left_shift {
+        unsafe { LLVMBuildShl(builder, value, count, c"shift.left".as_ptr()) }
+    } else {
+        unsafe { LLVMBuildAShr(builder, value, count, c"shift.right".as_ptr()) }
+    }
+}
+
+fn lower_shift(left_shift: bool, id: u32, inputs: [Input], mut values: List[usize], context: *mut u8, module: *mut u8, builder: *mut u8, i64_ty: *mut u8, site: Site, p: CoreProgram) -> bool {
+    if inputs.len() != 2 { return refuse("Compute", "shifts expect two inputs") }
+    match (inputs[0], inputs[1]) {
+        (.Copy(a), .Copy(b)) => { values[id as usize] = ptr_num(checked_shift(left_shift, context, module, builder, i64_ty, num_ptr(values[a as usize]), num_ptr(values[b as usize]), site, p)) },
+        _ => return refuse("Compute", "Loan input"),
+    }
+    true
+}
+
 fn lower_bitwise(id: u32, prim: Prim, inputs: [Input], mut values: List[usize], builder: *mut u8) -> bool {
     var operands = List[usize].with_capacity(inputs.len())
     for input in inputs {
@@ -326,12 +350,10 @@ fn lower_function(p: CoreProgram, index: usize, decls: [Decl], context: *mut u8,
                     }
                 },
                 .Compute(Some(id), .Arith(.Div, .I64), inputs) => if !lower_div_rem(false, id, inputs[..], mut values, context, module, builder, i64_ty, block.sites[op_index], p) { return false },
-                .Compute(Some(id), .Arith(.Rem, .I64), inputs) => {
-                    if !lower_div_rem(true, id, inputs[..], mut values, context, module, builder, i64_ty, block.sites[op_index], p) { return false }
-                },
-                .Compute(Some(id), .Arith(.Mul, .I64), inputs) => {
-                    if !lower_mul(id, inputs[..], mut values, context, module, builder, i64_ty, block.sites[op_index], p) { return false }
-                },
+                .Compute(Some(id), .Arith(.Rem, .I64), inputs) => if !lower_div_rem(true, id, inputs[..], mut values, context, module, builder, i64_ty, block.sites[op_index], p) { return false },
+                .Compute(Some(id), .Arith(.Mul, .I64), inputs) => if !lower_mul(id, inputs[..], mut values, context, module, builder, i64_ty, block.sites[op_index], p) { return false },
+                .Compute(Some(id), .Arith(.Shl, .I64), inputs) => if !lower_shift(true, id, inputs[..], mut values, context, module, builder, i64_ty, block.sites[op_index], p) { return false },
+                .Compute(Some(id), .Arith(.Shr, .I64), inputs) => if !lower_shift(false, id, inputs[..], mut values, context, module, builder, i64_ty, block.sites[op_index], p) { return false },
                 .Compute(Some(id), .Convert(true, .I32), inputs) if inputs.len() == 1 => {
                     match inputs[0] {
                         .Copy(v) => { values[id as usize] = ptr_num(checked_narrow(context, module, builder, i64_ty, i32_ty, num_ptr(values[v as usize]))) },
