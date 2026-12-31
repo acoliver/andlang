@@ -1,0 +1,4 @@
+fn main() {
+    const minimum: i64 = 0 - 9223372036854775807 - 1
+    std.process.exit((minimum + (0 - 1)) as! i32)
+}

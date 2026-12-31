@@ -7,7 +7,7 @@ import andlang.globals.{new_globals}
 import andlang.body.{Body}
 import andlang.core_lower.{lower_program}
 import andlang.core_check.{validate}
-import andlang.core.{CoreOp, CoreTerm, CoreProgram, Input, Prim, Lit, Site}
+import andlang.core.{CoreFn, CoreOp, CoreTerm, CoreProgram, Input, Prim, Lit, Site}
 
 @link("LLVM")
 extern "C" {
@@ -19,7 +19,7 @@ extern "C" {
     fn LLVMInt128TypeInContext(context: *mut u8) -> *mut u8
     fn LLVMPointerTypeInContext(context: *mut u8, address_space: u32) -> *mut u8
     fn LLVMVoidTypeInContext(context: *mut u8) -> *mut u8
-    fn LLVMFunctionType(result: *mut u8, params: *mut *mut u8, count: u32, variadic: bool) -> *mut u8
+    fn LLVMFunctionType(result: *mut u8, params: *mut *mut u8, count: u32, variadic: i32) -> *mut u8
     fn LLVMAddFunction(module: *mut u8, name: *u8, ty: *mut u8) -> *mut u8
     fn LLVMGetParam(function: *mut u8, index: u32) -> *mut u8
     fn LLVMBuildRet(builder: *mut u8, value: *mut u8) -> *mut u8
@@ -52,7 +52,7 @@ extern "C" {
     fn LLVMBuildUnreachable(builder: *mut u8) -> *mut u8
     fn LLVMGetInsertBlock(builder: *mut u8) -> *mut u8
     fn LLVMGetBasicBlockParent(block: *mut u8) -> *mut u8
-    fn LLVMConstInt(ty: *mut u8, value: u64, sign_extend: bool) -> *mut u8
+    fn LLVMConstInt(ty: *mut u8, value: u64, sign_extend: i32) -> *mut u8
     fn LLVMSetTarget(module: *mut u8, triple: *u8)
     fn LLVMSetDataLayout(module: *mut u8, layout: *u8)
     fn LLVMVerifyModule(module: *mut u8, action: u32, message: *mut *u8) -> i32
@@ -104,13 +104,13 @@ fn panic_if(context: *mut u8, module: *mut u8, builder: *mut u8, i64_ty: *mut u8
     const message = unsafe { LLVMBuildGlobalStringPtr(builder, diagnostic.as_ptr(), c"panic.message".as_ptr()) }
     const ptr_ty = unsafe { LLVMPointerTypeInContext(context, 0) }
     const write_params = [unsafe { LLVMInt32TypeInContext(context) }, ptr_ty, i64_ty]
-    const write_ty = unsafe { LLVMFunctionType(i64_ty, write_params.as_ptr() as *mut *mut u8, 3, false) }
+    const write_ty = unsafe { LLVMFunctionType(i64_ty, write_params.as_ptr() as *mut *mut u8, 3, 0) }
     var write_fn = unsafe { LLVMGetNamedFunction(module, c"write".as_ptr()) }
     if write_fn.is_null() { write_fn = unsafe { LLVMAddFunction(module, c"write".as_ptr(), write_ty) } }
-    var write_args = [unsafe { LLVMConstInt(write_params[0], 2, false) }, message, unsafe { LLVMConstInt(i64_ty, length, false) }]
+    var write_args = [unsafe { LLVMConstInt(write_params[0], 2, 0) }, message, unsafe { LLVMConstInt(i64_ty, length, 0) }]
     unsafe { LLVMBuildCall2(builder, write_ty, write_fn, write_args.as_mut_ptr(), 3, c"".as_ptr()) }
     const i32_ty = unsafe { LLVMInt32TypeInContext(context) }
-    emit_exit(module, builder, void_ty, i32_ty, unsafe { LLVMConstInt(i32_ty, 101, false) })
+    emit_exit(module, builder, void_ty, i32_ty, unsafe { LLVMConstInt(i32_ty, 101, 0) })
     unsafe { LLVMPositionBuilderAtEnd(builder, cont) }
 }
 
@@ -120,7 +120,7 @@ fn panic_if_overflow(context: *mut u8, module: *mut u8, builder: *mut u8, i64_ty
 
 fn emit_exit(module: *mut u8, builder: *mut u8, void_ty: *mut u8, i32_ty: *mut u8, status: *mut u8) {
     const exit_params = [i32_ty]
-    const exit_ty = unsafe { LLVMFunctionType(void_ty, exit_params.as_ptr() as *mut *mut u8, 1, false) }
+    const exit_ty = unsafe { LLVMFunctionType(void_ty, exit_params.as_ptr() as *mut *mut u8, 1, 0) }
     var exit_fn = unsafe { LLVMGetNamedFunction(module, c"exit".as_ptr()) }
     if exit_fn.is_null() { exit_fn = unsafe { LLVMAddFunction(module, c"exit".as_ptr(), exit_ty) } }
     var exit_args = [status]
@@ -140,7 +140,7 @@ fn checked_arith(context: *mut u8, module: *mut u8, builder: *mut u8, i64_ty: *m
     const left_bits = unsafe { LLVMBuildXor(builder, left, result, c"left.overflow".as_ptr()) }
     const right_bits = unsafe { LLVMBuildXor(builder, right, if subtract { left } else { result }, c"right.overflow".as_ptr()) }
     const both = unsafe { LLVMBuildAnd(builder, left_bits, right_bits, c"overflow.bits".as_ptr()) }
-    const zero = unsafe { LLVMConstInt(i64_ty, 0, false) }
+    const zero = unsafe { LLVMConstInt(i64_ty, 0, 0) }
     const overflow = unsafe { LLVMBuildICmp(builder, 40, both, zero, c"overflow".as_ptr()) }
     const operation = if subtract { "subtract" } else { "add" }
     panic_if_overflow(context, module, builder, i64_ty, overflow, operation, site, p)
@@ -160,12 +160,12 @@ fn checked_mul(context: *mut u8, module: *mut u8, builder: *mut u8, i64_ty: *mut
 }
 
 fn checked_div_rem(remainder: bool, context: *mut u8, module: *mut u8, builder: *mut u8, i64_ty: *mut u8, left: *mut u8, right: *mut u8, site: Site, p: CoreProgram) -> *mut u8 {
-    const zero = unsafe { LLVMConstInt(i64_ty, 0, false) }
+    const zero = unsafe { LLVMConstInt(i64_ty, 0, 0) }
     const divisor_zero = unsafe { LLVMBuildICmp(builder, 32, right, zero, c"divisor.zero".as_ptr()) }
     const zero_message = if remainder { "attempt to calculate the remainder with a divisor of zero" } else { "attempt to divide by zero" }
     panic_if(context, module, builder, i64_ty, divisor_zero, zero_message, site, p)
-    const minimum = unsafe { LLVMConstInt(i64_ty, 1u64 << 63, false) }
-    const negative_one = unsafe { LLVMConstInt(i64_ty, 18446744073709551615u64, false) }
+    const minimum = unsafe { LLVMConstInt(i64_ty, 1u64 << 63, 0) }
+    const negative_one = unsafe { LLVMConstInt(i64_ty, 18446744073709551615u64, 0) }
     const left_minimum = unsafe { LLVMBuildICmp(builder, 32, left, minimum, c"dividend.minimum".as_ptr()) }
     const right_negative_one = unsafe { LLVMBuildICmp(builder, 32, right, negative_one, c"divisor.negative.one".as_ptr()) }
     const overflow = unsafe { LLVMBuildAnd(builder, left_minimum, right_negative_one, c"division.overflow".as_ptr()) }
@@ -187,6 +187,15 @@ fn lower_div_rem(remainder: bool, id: u32, inputs: [Input], mut values: List[usi
     true
 }
 
+fn lower_add_sub(subtract: bool, omit_add_check: bool, id: u32, inputs: [Input], mut values: List[usize], context: *mut u8, module: *mut u8, builder: *mut u8, i64_ty: *mut u8, site: Site, p: CoreProgram) -> bool {
+    if inputs.len() != 2 { return refuse("Compute", "addition and subtraction expect two inputs") }
+    match (inputs[0], inputs[1]) {
+        (.Copy(a), .Copy(b)) => { values[id as usize] = ptr_num(checked_arith(context, module, builder, i64_ty, num_ptr(values[a as usize]), num_ptr(values[b as usize]), subtract, omit_add_check, site, p)) },
+        _ => return refuse("Compute", "Loan input"),
+    }
+    true
+}
+
 fn lower_mul(id: u32, inputs: [Input], mut values: List[usize], context: *mut u8, module: *mut u8, builder: *mut u8, i64_ty: *mut u8, site: Site, p: CoreProgram) -> bool {
     if inputs.len() != 2 { return refuse("Compute", "Mul expects two inputs") }
     match (inputs[0], inputs[1]) {
@@ -199,7 +208,7 @@ fn lower_mul(id: u32, inputs: [Input], mut values: List[usize], context: *mut u8
 // LLVM gives poison for a count of 64 or more, so the check comes first. The
 // comparison is unsigned, which also catches a negative count.
 fn checked_shift(left_shift: bool, context: *mut u8, module: *mut u8, builder: *mut u8, i64_ty: *mut u8, value: *mut u8, count: *mut u8, site: Site, p: CoreProgram) -> *mut u8 {
-    const width = unsafe { LLVMConstInt(i64_ty, 64, false) }
+    const width = unsafe { LLVMConstInt(i64_ty, 64, 0) }
     const oversized = unsafe { LLVMBuildICmp(builder, 35, count, width, c"shift.oversized".as_ptr()) }
     panic_if_overflow(context, module, builder, i64_ty, oversized, if left_shift { "shift left" } else { "shift right" }, site, p)
     if left_shift {
@@ -227,10 +236,10 @@ fn lower_bitwise(id: u32, prim: Prim, inputs: [Input], mut values: List[usize], 
         }
     }
     const result = match prim {
-        .Arith(.BitAnd, .I64) => unsafe { LLVMBuildAnd(builder, num_ptr(operands[0]), num_ptr(operands[1]), c"bit.and".as_ptr()) },
-        .Arith(.BitOr, .I64) => unsafe { LLVMBuildOr(builder, num_ptr(operands[0]), num_ptr(operands[1]), c"bit.or".as_ptr()) },
-        .Arith(.BitXor, .I64) => unsafe { LLVMBuildXor(builder, num_ptr(operands[0]), num_ptr(operands[1]), c"bit.xor".as_ptr()) },
-        .Unary(.BitNot, .I64) => unsafe { LLVMBuildNot(builder, num_ptr(operands[0]), c"bit.not".as_ptr()) },
+        .Arith(.BitAnd, .I64) if operands.len() == 2 => unsafe { LLVMBuildAnd(builder, num_ptr(operands[0]), num_ptr(operands[1]), c"bit.and".as_ptr()) },
+        .Arith(.BitOr, .I64) if operands.len() == 2 => unsafe { LLVMBuildOr(builder, num_ptr(operands[0]), num_ptr(operands[1]), c"bit.or".as_ptr()) },
+        .Arith(.BitXor, .I64) if operands.len() == 2 => unsafe { LLVMBuildXor(builder, num_ptr(operands[0]), num_ptr(operands[1]), c"bit.xor".as_ptr()) },
+        .Unary(.BitNot, .I64) if operands.len() == 1 => unsafe { LLVMBuildNot(builder, num_ptr(operands[0]), c"bit.not".as_ptr()) },
         _ => { eprintln("llvm-pilot: unsupported Core operation Compute"); return false },
     }
     values[id as usize] = ptr_num(result)
@@ -250,7 +259,36 @@ copy struct Decl {
     scalar: bool
 }
 
+/// Whether some function can reach itself through direct calls. The pilot
+/// has no stack overflow handler, so it cannot match C on such a program.
+fn has_recursion(p: CoreProgram) -> bool {
+    var settled = List[bool].with_capacity(p.fns.len())
+    for _ in p.fns { settled.push(false) }
+    var left = p.fns.len()
+    loop {
+        const before = left
+        for (index, f) in p.fns.enumerate() {
+            if !settled[index] && calls_only(f, settled[..]) {
+                settled[index] = true
+                left -= 1
+            }
+        }
+        if left == 0 { return false }
+        if left == before { return true }
+    }
+}
+
+fn calls_only(f: CoreFn, settled: [bool]) -> bool {
+    for block in f.blocks {
+        for op in block.ops {
+            if op is .Call(_, target, _) && !settled[target as usize] { return false }
+        }
+    }
+    true
+}
+
 fn lower_main(p: CoreProgram, context: *mut u8, module: *mut u8, builder: *mut u8, i64_ty: *mut u8, i32_ty: *mut u8, omit_add_check: bool) -> bool {
+    if has_recursion(p) { return refuse("Call", "recursion") }
     var decls = List[Decl].with_capacity(p.fns.len())
     for (index, f) in p.fns.enumerate() {
         if f.env || f.library { return refuse("Function", "closure or library ABI") }
@@ -264,7 +302,7 @@ fn lower_main(p: CoreProgram, context: *mut u8, module: *mut u8, builder: *mut u
         var params = List[usize].with_capacity(f.params.len())
         for _ in f.params { params.push(ptr_num(i64_ty)) }
         const result = if scalar { i64_ty } else { unsafe { LLVMVoidTypeInContext(context) } }
-        const ty = unsafe { LLVMFunctionType(result, params[..].as_ptr() as *mut *mut u8, f.params.len() as! u32, false) }
+        const ty = unsafe { LLVMFunctionType(result, params[..].as_ptr() as *mut *mut u8, f.params.len() as! u32, 0) }
         var name = "core.fn.{index}"
         name.push('\0')
         const function = unsafe { LLVMAddFunction(module, name.as_ptr(), ty) }
@@ -277,11 +315,11 @@ fn lower_main(p: CoreProgram, context: *mut u8, module: *mut u8, builder: *mut u
     if entry.scalar || !p.fns[p.entry as usize].params.is_empty() { return refuse("main", "expected fn main()") }
     unsafe {
         const empty = std.ptr.null[u8]() as *mut *mut u8
-        const ty = LLVMFunctionType(i32_ty, empty, 0, false)
+        const ty = LLVMFunctionType(i32_ty, empty, 0, 0)
         const host = LLVMAddFunction(module, c"main".as_ptr(), ty)
         LLVMPositionBuilderAtEnd(builder, LLVMAppendBasicBlockInContext(context, host, c"entry".as_ptr()))
         LLVMBuildCall2(builder, num_ptr(entry.ty), num_ptr(entry.function), empty, 0, c"".as_ptr())
-        LLVMBuildRet(builder, LLVMConstInt(i32_ty, 0, false))
+        LLVMBuildRet(builder, LLVMConstInt(i32_ty, 0, 0))
     }
     true
 }
@@ -318,13 +356,16 @@ fn allocate_slots(builder: *mut u8, function: *mut u8, i64_ty: *mut u8, count: u
 fn lower_function(p: CoreProgram, index: usize, decls: [Decl], context: *mut u8, module: *mut u8, builder: *mut u8, i64_ty: *mut u8, i32_ty: *mut u8, omit_add_check: bool) -> bool {
     ref f = p.fns[index]
     const function = num_ptr(decls[index].function)
+    // LLVM enters a function at its first block, whichever block Core names.
+    const entry = unsafe { LLVMAppendBasicBlockInContext(context, function, c"entry".as_ptr()) }
     var blocks = List[usize].with_capacity(f.blocks.len())
     for _ in f.blocks {
         const block = unsafe { LLVMAppendBasicBlockInContext(context, function, c"core.block".as_ptr()) }
         blocks.push(ptr_num(block))
     }
-    unsafe { LLVMPositionBuilderAtEnd(builder, num_ptr(blocks[f.entry as usize])) }
+    unsafe { LLVMPositionBuilderAtEnd(builder, entry) }
     const slots = allocate_slots(builder, function, i64_ty, f.slots, f.params[..])
+    unsafe { LLVMBuildBr(builder, num_ptr(blocks[f.entry as usize])) }
     var values = List[usize].with_capacity(f.values as usize)
     for _ in 0..f.values { values.push(0) }
     for (block_index, block) in f.blocks.enumerate() {
@@ -332,23 +373,13 @@ fn lower_function(p: CoreProgram, index: usize, decls: [Decl], context: *mut u8,
         for (op_index, op) in block.ops.enumerate() {
             match op {
                 .Const(id, l) => match p.lits[l as usize] {
-                    .Int(w, _) => { values[id as usize] = ptr_num(unsafe { LLVMConstInt(i64_ty, if w.neg { ~w.mag + 1u64 } else { w.mag }, false) }) },
+                    .Int(w, _) => { values[id as usize] = ptr_num(unsafe { LLVMConstInt(i64_ty, if w.neg { ~w.mag + 1u64 } else { w.mag }, 0) }) },
                     _ => return refuse("Const", "only integer literals are lowered"),
                 },
                 .Load(id, s) => { values[id as usize] = ptr_num(unsafe { LLVMBuildLoad2(builder, i64_ty, num_ptr(slots[s as usize]), c"load".as_ptr()) }) },
                 .Store(s, .Copy(v)) => { unsafe { LLVMBuildStore(builder, num_ptr(values[v as usize]), num_ptr(slots[s as usize])) }; },
-                .Compute(Some(id), .Arith(.Add, .I64), inputs) if inputs.len() == 2 => {
-                    match (inputs[0], inputs[1]) {
-                        (.Copy(a), .Copy(b)) => { values[id as usize] = ptr_num(checked_arith(context, module, builder, i64_ty, num_ptr(values[a as usize]), num_ptr(values[b as usize]), false, omit_add_check, block.sites[op_index], p)) },
-                        _ => return refuse("Compute", "Loan input"),
-                    }
-                },
-                .Compute(Some(id), .Arith(.Sub, .I64), inputs) if inputs.len() == 2 => {
-                    match (inputs[0], inputs[1]) {
-                        (.Copy(a), .Copy(b)) => { values[id as usize] = ptr_num(checked_arith(context, module, builder, i64_ty, num_ptr(values[a as usize]), num_ptr(values[b as usize]), true, false, block.sites[op_index], p)) },
-                        _ => return refuse("Compute", "Loan input"),
-                    }
-                },
+                .Compute(Some(id), .Arith(.Add, .I64), inputs) => if !lower_add_sub(false, omit_add_check, id, inputs[..], mut values, context, module, builder, i64_ty, block.sites[op_index], p) { return false },
+                .Compute(Some(id), .Arith(.Sub, .I64), inputs) => if !lower_add_sub(true, omit_add_check, id, inputs[..], mut values, context, module, builder, i64_ty, block.sites[op_index], p) { return false },
                 .Compute(Some(id), .Arith(.Div, .I64), inputs) => if !lower_div_rem(false, id, inputs[..], mut values, context, module, builder, i64_ty, block.sites[op_index], p) { return false },
                 .Compute(Some(id), .Arith(.Rem, .I64), inputs) => if !lower_div_rem(true, id, inputs[..], mut values, context, module, builder, i64_ty, block.sites[op_index], p) { return false },
                 .Compute(Some(id), .Arith(.Mul, .I64), inputs) => if !lower_mul(id, inputs[..], mut values, context, module, builder, i64_ty, block.sites[op_index], p) { return false },
@@ -380,7 +411,7 @@ fn lower_term(term: CoreTerm, blocks: [usize], values: [usize], context: *mut u8
         .Ret(None) => { unsafe { LLVMBuildRetVoid(builder) }; },
         .Goto(target) => { unsafe { LLVMBuildBr(builder, num_ptr(blocks[target as usize])) }; },
         .Branch(value, yes, no) => {
-            const zero = unsafe { LLVMConstInt(i64_ty, 0, false) }
+            const zero = unsafe { LLVMConstInt(i64_ty, 0, 0) }
             const truth = unsafe { LLVMBuildICmp(builder, 33, num_ptr(values[value as usize]), zero, c"truth".as_ptr()) }
             unsafe { LLVMBuildCondBr(builder, truth, num_ptr(blocks[yes as usize]), num_ptr(blocks[no as usize])) };
         },
@@ -449,5 +480,7 @@ fn main() {
         for problem in problems { eprintln("llvm-pilot: invalid Core: {problem}") }
         std.process.exit(3)
     }
-    if !emit_native(p, args[2].as_ptr(), omit_add_check) { std.process.exit(4) }
+    var output = args[2].clone()
+    output.push('\0')
+    if !emit_native(p, output.as_ptr(), omit_add_check) { std.process.exit(4) }
 }
