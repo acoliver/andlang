@@ -15,7 +15,7 @@
 // So is a source operation no path reaches (`add`): the graph checks only
 // what is reachable, while the source checks all of it.
 
-import self.oc_select.{end_selected}
+import self.oc_select.{end_selected, finish_selected}
 import self.oc_unwind.{opened}
 import self.oc_slice.{is_slice, slice_element}
 import self.oc_builtins.{known_builtin}
@@ -627,15 +627,7 @@ fn deliver_at(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take d
         end_selected(mut cx, selected)?
         return never(g, b, mut cx, e)
     }
-    // A returned value ends the path, so the views are used before it.
-    if dest is .Return && cx.selected.len() > selected {
-        const t = temp_of(mut cx, shape(g, src, x.ty)?, x.ty)
-        finish(g, src, mut cx, x.ty, Dest.Init(owner(t)), take rv, before)?
-        end_selected(mut cx, selected)?
-        return add(mut cx, Op.Assign(take dest, Rv.Use(Value.Move(owner(t)))))
-    }
-    finish(g, src, mut cx, x.ty, take dest, take rv, before)?
-    end_selected(mut cx, selected)
+    finish_selected(g, src, mut cx, x.ty, take dest, take rv, before, selected)
 }
 
 /// Whether some operation returns from the function.
@@ -663,7 +655,7 @@ pub fn unit_to(mut cx: Cx, take dest: Dest) -> Result[(), String] {
 /// Assigns `rv` to `dest`, then releases the holds its evaluation opened
 /// beyond `before`. A value stored while they are open goes through a
 /// temporary first, so the store never meets the call's own loans.
-fn finish(g: Globals, src: Sources, mut cx: Cx, ty: Ty, take dest: Dest, take rv: Rv, before: usize) -> Result[(), String] {
+pub fn finish(g: Globals, src: Sources, mut cx: Cx, ty: Ty, take dest: Dest, take rv: Rv, before: usize) -> Result[(), String] {
     if cx.open.len() == before {
         add(mut cx, Op.Assign(take dest, take rv))?
         return Ok(())
