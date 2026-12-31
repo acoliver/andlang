@@ -259,6 +259,7 @@ import self.oc_fixed
 import self.oc_fixlocal
 import self.oc_lent
 import self.oc_mutref
+import self.oc_select
 import self.oc_check.{oc_check_command, oc_controls_command}
 import self.oc_drops.{oc_drops_command}
 import self.oc_moves.{oc_moves_command}
