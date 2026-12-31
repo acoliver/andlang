@@ -6,6 +6,59 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
+### Held operands, temporary destruction and unmatched-pattern paths (2026-12-31)
+
+Upstream advanced again during the application debit transfer, to
+`aea77792cc0b7db7d82ed2b7eb0af3bd449ffab9` from
+`c6b36c62eea620bc17302548e86486ed19d28b19` (17 commits, 34 paths).
+The clean three-way merge retained all 34 blobs and was independently
+verified by Git. These changes preserve the release gates while
+changing the implementation and source/shadow ownership boundary.
+
+**New obligations (not discharged):** previously evaluated owned
+operands must be held in the current temporaries frame until the
+aggregate, assignment or callee takes ownership, and dropped in reverse
+registration order on a later `?`, return, break or continue.
+Successful release must remove only the held operands, not interleaved
+statement temporaries. Core materializes a slot only when destruction
+requires it; both emitters must agree with the actual interpreter,
+including assignment index jumps and partial accumulation. A
+non-consuming `take` produces an owned temporary needing exactly one
+statement-end destruction. A pattern binding a non-copy part of a
+temporary or taken value whose containing type implements Drop now
+rejects (E0532); whole bindings, copy fields and through-reference
+bindings have different permissions.
+
+Source flow now splits the true/false outcomes of `is` and `!`,
+preserves unmatched scrutinees in pattern-or-else (except a `take`
+of the input), and feeds the successful guard state to the body.
+The shadow pilot still loses these distinctions: ten reclassified
+legal rows are explicitly `LegalPending` (four let-else and six
+guard cases), not accepted proofs. Follow #348 as an upstream
+dependency when it merges. Do not weaken new source checks or require
+the pilot to remain broken after the dependency lands. Two new illegal
+let-else cases remain source rejections.
+
+[Focused driver](lean/transfer/operand_cleanup_delta.py) checks the
+four exact new successful fixture outputs in the real interpreter
+and native execution, all six E0532 positions in the new rejection
+fixture, and the thirteen introduced/reclassified embedded source
+cases. It records actual graph census/exports and requires replay of
+unconditional agreeing graphs using the existing extraction/Lean
+kernel route. A missing/refused/disagreeing graph is pending.
+`--runtime-only` explicitly excludes graph verification. It does
+not count a compiler verdict as proof. Source fixture hashes (11),
+exact extraction of the 13 Rust rows, and the 10 upstream pending
+labels were verified locally. No compiler, generated graph, or kernel
+result was obtained. Run the focused probe with the pinned tools
+and fresh compiler:
+`python3 -B formal/lean/transfer/operand_cleanup_delta.py /absolute/andlang3 --output /tmp/operand-cleanup.json`.
+Also run `python3 -B formal/port.py --since c6b36c62eea620bc17302548e86486ed19d28b19 --pending`,
+changed ownership/flow/module-parity/interpreter tests and upstream
+release gates. The upstream source correspondence and cleanup proofs
+remain pending; no solver proof credit. Historical backfill #268
+remains separate.
+
 ### Application debit admitted-success model (2026-12-31)
 
 Upstream `c6b36c62eea620bc17302548e86486ed19d28b19` from
