@@ -17,6 +17,7 @@ Base `651f78937756ae98d1a56e7e1a6d632ed6378909`. Lean `4.10.0`.
 | `Pilot.Exit` | `theories/Exit.v` | `Pilot.Safety` |
 | `Pilot.BackfillExit` | `theories/Exit.v` | `Pilot.Exit`, `Pilot.BackfillCore0` |
 | `Pilot.BackfillExitStatements` | `theories/Exit.v` | `Pilot.BackfillExit` |
+| `Pilot.BackfillExitSort` | `theories/Exit.v`, Section Route | `Pilot.BackfillExitStatements` |
 
 The examples use `Pilot.Ownership.loans` and the existing `Core0.unitVal` and `Core0.intVal` constructors for values of type `Pilot.Memory.Value`.
 
@@ -75,8 +76,31 @@ The examples check the complete job lists, retained loans and destinations by re
 
 `coverage_links.py` checks the source pin, declaration names and kinds, constructors, fields, reverse classification and imported replay roots. The Lean build checks the translated terms and theorem statements.
 
-Rocq's region API accepts `@region True`, so its action domain includes the
-proposition `True`. Lean's `Region (A : Type u)` accepts `Prop` and types in
-`Type`, but not the proposition `True` as an argument. The affected Lean
-translations are narrower, and full equivalence is blocked until the Lean
-interface can represent the Rocq domain, including `True`.
+## Proof actions
+
+Rocq accepts `@region True`. An action in that region is a proof of `True`.
+Lean's `Core0.Exit.Region Prop` instead stores propositions such as `True`
+and `False`. The direct `Type u` interface still serves ordinary callers.
+
+[The lifted interface](Pilot/BackfillExitSort.lean) takes `A : Sort u`.
+`Core0.Exit.Lifted.Region A`, `Stack A` and `Jobs A` use the existing types
+at `PLift A` because Lean's `List` and `Prod` require a type. An action
+`a : A` enters a frame as `PLift.up a` and leaves as the second component
+of a job. Its `down` projection recovers `a`. No inhabitant of `A` is
+required to build an empty frame.
+
+The eleven general theorems above have the same names under
+`Core0.Exit.Lifted`. They use the original `splitExit`, `drain`, `route`
+and `annotate`. Both `retains` and `exitSafety` quantify over `a : A`.
+`drainedOnce` compares the full lists, including repeated actions.
+
+`proofRoutes` checks the jobs, loans and destinations for continue, break,
+return and fall-through on a nested stack. `noHandler` checks stray loop
+jumps and a frame over `False`. Since proofs of a proposition are equal in
+Lean, `ordinaryReturn` uses three distinct actions from `Examples.frames`
+to check their order.
+
+The focused replay over `Pilot.Safety` checked the 17 original Exit roots,
+the 14 lifted roots and the Deferred and Destruction safety results. The
+Exit roots used only `propext` and `Quot.sound`. The declaration map still
+names the direct interface. It does not certify equivalence with Rocq.
