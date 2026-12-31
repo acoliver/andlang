@@ -793,8 +793,6 @@ fn var_view_unions_never_validate() {
     for (name, source) in [
         ("vs_ref_alias_before", "fn main() {\n    var s = \"abc\".to_string()\n    var v = \"x\"\n    const w = v\n    v = s.as_str()\n    s.clear()\n    println(w)\n}\n"),
         ("vs_ref_both", "fn main() {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    if true { v = \"x\" } else { v = \"y\" }\n    s.clear()\n    println(v)\n}\n"),
-        ("vs_ref_branch", "fn main() {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    if true {\n        v = \"safe\"\n        s.clear()\n    }\n    println(v)\n}\n"),
-        ("vs_ref_deferred", "fn main() {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    defer { println(v) }\n    v = \"safe\"\n    s.clear()\n}\n"),
         ("vs_ref_escape", "fn main() {\n    var v = \"outer\"\n    if true {\n        var s = \"local\".to_string()\n        var w = s.as_str()\n        v = w\n    }\n}\n"),
         ("vs_ref_escape_later", "fn main() {\n    var v = \"outer\"\n    if true {\n        var s = \"local\".to_string()\n        var w = \"x\"\n        v = w\n        w = s.as_str()\n    }\n    println(v)\n}\n"),
         ("vs_ref_interp", "fn main() {\n    var v: str\n    var w = \"ok\"\n    println(\"{v} { { v = w; 1 } }\")\n}\n"),

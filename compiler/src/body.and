@@ -128,6 +128,20 @@ impl Body {
         None
     }
 
+    /// `pattern_binding` lowers `const P = x else ...` to `if !(x is P)`
+    /// with a moving test. Its bindings live past the statement.
+    pub fn binding_else(self, e: Id[Expr]) -> bool {
+        ref x = self.exprs.get(e)
+        if x.kind is .If(cond, _, None) {
+            ref c = self.exprs.get(cond)
+            if c.kind is .Unary(.Not, test) {
+                ref t = self.exprs.get(test)
+                return t.kind is .Is(_, _, true)
+            }
+        }
+        false
+    }
+
     /// The clause check whose failure is the expression `e`.
     pub fn clause_check(self, e: Id[Expr]) -> ClauseCheck? {
         for c in self.clause_checks {
