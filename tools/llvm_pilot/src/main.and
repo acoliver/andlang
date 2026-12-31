@@ -16,6 +16,7 @@ extern "C" {
     fn LLVMCreateBuilderInContext(context: *mut u8) -> *mut u8
     fn LLVMInt32TypeInContext(context: *mut u8) -> *mut u8
     fn LLVMInt64TypeInContext(context: *mut u8) -> *mut u8
+    fn LLVMInt128TypeInContext(context: *mut u8) -> *mut u8
     fn LLVMPointerTypeInContext(context: *mut u8, address_space: u32) -> *mut u8
     fn LLVMVoidTypeInContext(context: *mut u8) -> *mut u8
     fn LLVMFunctionType(result: *mut u8, params: *mut *mut u8, count: u32, variadic: bool) -> *mut u8
@@ -30,6 +31,7 @@ extern "C" {
     fn LLVMBuildLoad2(builder: *mut u8, ty: *mut u8, ptr: *mut u8, name: *u8) -> *mut u8
     fn LLVMBuildAdd(builder: *mut u8, left: *mut u8, right: *mut u8, name: *u8) -> *mut u8
     fn LLVMBuildSub(builder: *mut u8, left: *mut u8, right: *mut u8, name: *u8) -> *mut u8
+    fn LLVMBuildMul(builder: *mut u8, left: *mut u8, right: *mut u8, name: *u8) -> *mut u8
     fn LLVMBuildXor(builder: *mut u8, left: *mut u8, right: *mut u8, name: *u8) -> *mut u8
     fn LLVMBuildAnd(builder: *mut u8, left: *mut u8, right: *mut u8, name: *u8) -> *mut u8
     fn LLVMBuildGlobalStringPtr(builder: *mut u8, value: *u8, name: *u8) -> *mut u8
@@ -133,6 +135,27 @@ fn checked_arith(context: *mut u8, module: *mut u8, builder: *mut u8, i64_ty: *m
     const operation = if subtract { "subtract" } else { "add" }
     panic_if_overflow(context, module, builder, i64_ty, overflow, operation, site, p)
     result
+}
+
+fn checked_mul(context: *mut u8, module: *mut u8, builder: *mut u8, i64_ty: *mut u8, left: *mut u8, right: *mut u8, site: Site, p: CoreProgram) -> *mut u8 {
+    const i128_ty = unsafe { LLVMInt128TypeInContext(context) }
+    const wide_left = unsafe { LLVMBuildSExt(builder, left, i128_ty, c"wide.left".as_ptr()) }
+    const wide_right = unsafe { LLVMBuildSExt(builder, right, i128_ty, c"wide.right".as_ptr()) }
+    const product = unsafe { LLVMBuildMul(builder, wide_left, wide_right, c"wide.product".as_ptr()) }
+    const narrow = unsafe { LLVMBuildTrunc(builder, product, i64_ty, c"product".as_ptr()) }
+    const restored = unsafe { LLVMBuildSExt(builder, narrow, i128_ty, c"restored.product".as_ptr()) }
+    const overflow = unsafe { LLVMBuildICmp(builder, 33, product, restored, c"multiply.overflow".as_ptr()) }
+    panic_if_overflow(context, module, builder, i64_ty, overflow, "multiply", site, p)
+    narrow
+}
+
+fn lower_mul(id: u32, inputs: [Input], mut values: List[usize], context: *mut u8, module: *mut u8, builder: *mut u8, i64_ty: *mut u8, site: Site, p: CoreProgram) -> bool {
+    if inputs.len() != 2 { return refuse("Compute", "Mul expects two inputs") }
+    match (inputs[0], inputs[1]) {
+        (.Copy(a), .Copy(b)) => { values[id as usize] = ptr_num(checked_mul(context, module, builder, i64_ty, num_ptr(values[a as usize]), num_ptr(values[b as usize]), site, p)) },
+        _ => return refuse("Compute", "Loan input"),
+    }
+    true
 }
 
 fn checked_narrow(context: *mut u8, module: *mut u8, builder: *mut u8, i64_ty: *mut u8, i32_ty: *mut u8, value: *mut u8) -> *mut u8 {
@@ -241,6 +264,9 @@ fn lower_function(p: CoreProgram, index: usize, decls: [Decl], context: *mut u8,
                         (.Copy(a), .Copy(b)) => { values[id as usize] = ptr_num(checked_arith(context, module, builder, i64_ty, num_ptr(values[a as usize]), num_ptr(values[b as usize]), true, false, block.sites[op_index], p)) },
                         _ => return refuse("Compute", "Loan input"),
                     }
+                },
+                .Compute(Some(id), .Arith(.Mul, .I64), inputs) => {
+                    if !lower_mul(id, inputs[..], mut values, context, module, builder, i64_ty, block.sites[op_index], p) { return false }
                 },
                 .Compute(Some(id), .Convert(true, .I32), inputs) if inputs.len() == 1 => {
                     match inputs[0] {

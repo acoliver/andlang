@@ -1,0 +1,4 @@
+fn main() {
+    const maximum: i64 = 9223372036854775807
+    std.process.exit((maximum * 2) as! i32)
+}

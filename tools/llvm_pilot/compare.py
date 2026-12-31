@@ -17,6 +17,9 @@ WORK = OUT / "compare"
 TESTS = Path(__file__).resolve().parent / "tests"
 EXPECTED = {
     "safe-add": (42, b"", b""),
+    "safe-mul": (214, b"", b""),
+    "overflow-mul": (101, b"", b"panic: attempt to multiply with overflow\n  at overflow-mul.and:3:23\n"),
+    "call-overflow-mul": (101, b"", b"panic: attempt to multiply with overflow\n  at call-overflow-mul.and:2:5\n"),
     "overflow-sub": (101, b"", b"panic: attempt to subtract with overflow\n  at overflow-sub.and:3:23\n"),
     "call-sub": (2, b"", b""),
     "call-sub-overflow-positive": (101, b"", b"panic: attempt to subtract with overflow\n  at call-sub-overflow-positive.and:2:5\n"),
@@ -88,7 +91,7 @@ def damage_control(source: Path) -> bool:
 
 
 def refused_callee() -> bool:
-    source = TESTS / "refuse/callee-mul.and"
+    source = TESTS / "refuse/callee-div.and"
     with tempfile.TemporaryDirectory(dir=WORK) as directory:
         obj = Path(directory) / "callee.o"
         result = run([str(PILOT), str(source), str(obj)])
