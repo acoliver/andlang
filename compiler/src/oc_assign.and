@@ -14,9 +14,13 @@ import self.oc_store.{whole_ready, stepwise}
 import self.oc_scoped.{slot_root, assign_slot}
 import self.oc_build.{Cx, add, place_access, deliver, owner, temp, temp_of, stand}
 import self.oc_mutview.{whole_view}
+import self.oc_raw.{raw_step, raw_store}
 
 /// `p = e`.
 pub fn assign(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, e: Id[Expr]) -> Result[(), String] {
+    if raw_step(g, b, p) is Some(k) {
+        return raw_store(g, src, b, mut cx, p, k, e)
+    }
     if slot_root(cx, p) is Some(u) {
         return assign_slot(g, src, b, mut cx, u as usize, p, e)
     }
@@ -56,6 +60,9 @@ pub fn assign(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, e: Id[Exp
 /// result is stored, as the source checks it ([stmt.assign]): a right
 /// side that moves `p` leaves nothing to read.
 pub fn compound(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, e: Id[Expr]) -> Result[(), String] {
+    if raw_step(g, b, p) is Some(k) {
+        return raw_store(g, src, b, mut cx, p, k, e)
+    }
     const rhs = temp(mut cx, Tree.Int(()))
     deliver(g, src, b, mut cx, e, Dest.Init(owner(rhs)))?
     operand_done(g, src, b, mut cx, e, true)

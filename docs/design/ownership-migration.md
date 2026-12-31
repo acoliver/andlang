@@ -504,9 +504,10 @@ These choices fix the shape of the candidate.
   definitions whoever declares them. Taking a pointer
   (`std.ptr.addr_of_mut(mut x)`) lends its place for that call only;
   what is later read or written through the pointer, in `unsafe` code,
-  is not checked, as in the source ([own.excl]), and a place that
-  dereferences a pointer is refused (`og_frozen.through_pointer` for a
-  frozen `ref`). Trusting a host binding, that it runs no code of the
+  is not checked, as in the source ([own.excl]). Copies are read and
+  written through one (`oc_raw`); an owned value is refused, and so is a
+  borrow of a place that dereferences a pointer
+  (`og_frozen.through_pointer` for a frozen `ref`). Trusting a host binding, that it runs no code of the
   program, including that no function it calls is interposed by an
   export of the program, and what it does with the pointers it is given,
   is the runtime's row of the trusted base (#211, formal-plan section

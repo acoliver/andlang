@@ -128,7 +128,8 @@ fn raw_builtin(name: str) -> bool {
 
 /// Whether `b` reaches a place through a raw pointer, moves one or frees
 /// one. The graph does not follow what a pointer reaches, so that the
-/// access is defined ([ub.deref], [ub.bounds], [ub.free]) is a premise.
+/// access is defined ([ub.deref], [ub.bounds], [ub.free], [ub.alias],
+/// [ub.immutable]) is a premise.
 fn uses_raw(g: Globals, b: Body) -> bool {
     for e in preorder(b) {
         ref x = b.exprs.get(e)

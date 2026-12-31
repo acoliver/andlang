@@ -1289,7 +1289,17 @@ callers out of the closed total. In the compiler 18 rows carry it. The
 pilot answers true, under that premise, for programs that read freed
 memory, read through null or read past an allocation. Both checkers
 accept those programs too. Reads of other types and writes through a raw
-pointer are refused.
+pointer were refused then.
+
+**Copies through a raw pointer.** The pilot also admits any copy value read
+or written through a raw pointer, by a place such as `(*p).a` or `(*p)[i]`
+or by `std.ptr.read`, `write`, `copy_overlapping` and `copy_nonoverlapping`,
+and `std.mem.realloc`. The pointer, the indices and the value stored are
+checked as operands. The premise `raw-pointer` then also covers writes: no
+live borrow of the place is broken ([ub.alias]) and the place is not in an
+immutable `static` ([ub.immutable]). Owned values read or written through a
+pointer, and borrows of what one reaches, are refused. Refusals in `tests/`
+and `std/` drop from 101 to 97.
 
 **Found by review (152 programs, fixed in cf225aae and 0f5e5aaa).** The
 pilot answered true for a program that reads freed text:

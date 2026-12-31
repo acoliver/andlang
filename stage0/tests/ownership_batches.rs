@@ -43,6 +43,8 @@ mod mutviews;
 mod params;
 #[path = "ownership_batches/patterns.rs"]
 mod patterns;
+#[path = "ownership_batches/rawptrs.rs"]
+mod rawptrs;
 #[path = "ownership_batches/scalars.rs"]
 mod scalars;
 #[path = "ownership_batches/scoped.rs"]

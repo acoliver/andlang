@@ -1,0 +1,110 @@
+// Storage behind a raw pointer in the ownership MIR (oc_build). The
+// pointer, the indices after it and the value stored are evaluated and
+// checked like any operands. What the pointer reaches is not followed
+// ([own.excl]), so an access is a stand-in that takes the pointer, and the
+// function rests on the premise that the access is defined (oc_emit.uses_raw).
+// Only copies go through: reading an owned value would leave it two owners,
+// and storing one would drop a value the graph does not know of.
+
+import self.ir.{Expr, CallArg, Place, copy_prefix}
+import self.body.{Body}
+import self.types.{Ty}
+import self.globals.{Globals, Sources}
+import self.core_mem.{place_type}
+import self.og_graph.{Tree, Passing, Descriptor, Returns}
+import self.og_types.{shape}
+import self.og_facts.{clone_ty}
+import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op}
+import self.oc_index.{index}
+import self.oc_release.{operand_done}
+import self.oc_build.{Cx, add, deliver, owner, temp, temp_of, stand, read_place}
+
+/// The step of `p` that dereferences a raw pointer first, if any.
+pub fn raw_step(g: Globals, b: Body, p: Place) -> usize? {
+    for k in 0..p.path.len() {
+        if p.path[k] is .Deref && place_type(g, b, copy_prefix(p, k)) is .Ptr(_) {
+            return Some(k)
+        }
+    }
+    None
+}
+
+/// Reads the pointer that step `k` of `p` dereferences into a temporary,
+/// then runs the indices after it, in source order ([expr.order]).
+fn pointer(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, k: usize) -> Result[usize, String] {
+    const t = temp(mut cx, Tree.Int(()))
+    const rv = read_place(g, src, b, mut cx, copy_prefix(p, k), true)?
+    add(mut cx, Op.Assign(Dest.Init(owner(t)), rv))?
+    for j in k + 1..p.path.len() {
+        if p.path[j] is .Index(x, _) {
+            index(g, src, b, mut cx, x)?
+        }
+    }
+    Ok(t)
+}
+
+/// A stand-in that takes the pointer in `t`, and the value in `v` if any.
+fn access(mut cx: Cx, t: usize, take v: (usize, Tree[()])?) -> Rv {
+    var ps = List[(Passing, Tree[()])].new()
+    var args = List[Arg].new()
+    ps.push((Passing.ByTake, Tree.Int(())))
+    args.push(Arg.Give(Value.Move(owner(t))))
+    if v is Some(_) {
+        const (slot, s) = v.unwrap()
+        ps.push((Passing.ByTake, take s))
+        args.push(Arg.Give(Value.Move(owner(slot))))
+    }
+    const k = stand(mut cx, Descriptor { params: ps, returns: Returns.Owned(Tree.Int(())), locals: List.new() })
+    Rv.Call(Callee.Stand(k), args)
+}
+
+/// The shape of a value of type `t` that is copied through a pointer.
+fn copy_shape(g: Globals, src: Sources, t: Ty) -> Result[Tree[()], String] {
+    if !g.ir_is_copy(src, t) {
+        return Err("oc: an owned value read or written through a raw pointer (not yet)".to_string())
+    }
+    shape(g, src, t)
+}
+
+/// `p = e` or `p op= e`, where step `k` of `p` dereferences a raw pointer:
+/// `e` runs, then the place is located, then the value is stored.
+pub fn raw_store(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, k: usize, e: Id[Expr]) -> Result[(), String] {
+    const _ = copy_shape(g, src, place_type(g, b, p))?
+    const ty = b.exprs.get(e).ty
+    const s = copy_shape(g, src, ty)?
+    const v = temp_of(mut cx, clone_ty(s), ty)
+    deliver(g, src, b, mut cx, e, Dest.Init(owner(v)))?
+    operand_done(g, src, b, mut cx, e, true)
+    const t = pointer(g, src, b, mut cx, p, k)?
+    // An index that never finishes ends the path before the store.
+    if !cx.live {
+        return Ok(())
+    }
+    const done = temp(mut cx, Tree.Int(()))
+    const rv = access(mut cx, t, Some((v, take s)))
+    add(mut cx, Op.Assign(Dest.Init(owner(done)), rv))
+}
+
+/// The address of a place behind a raw pointer, which borrows nothing. For
+/// a built-in that reads, writes or copies through its first argument, this
+/// only checks that what moves is a copy.
+pub fn raw_builtin(g: Globals, src: Sources, b: Body, mut cx: Cx, name: str, args: [CallArg]) -> Result[Rv?, String] {
+    match name {
+        "PtrAddrOf" => {
+            if args[0] is .Mut(p, _) && raw_step(g, b, p) is Some(k) {
+                const t = pointer(g, src, b, mut cx, p, k)?
+                if !cx.live {
+                    return Err("oc: the address of a place whose index never finishes (not yet)".to_string())
+                }
+                return Ok(Some(access(mut cx, t, None)))
+            }
+        },
+        "PtrRead" | "PtrWrite" | "PtrCopy" | "PtrCopyNonoverlapping" => {
+            if args[0] is .Borrow(e) && b.exprs.get(e).ty is .Ptr(r) {
+                const _ = copy_shape(g, src, g.tables.refs[r as usize].0)?
+            }
+        },
+        _ => {},
+    }
+    Ok(None)
+}
