@@ -160,3 +160,52 @@ fn returning_arm_has_no_result_to_retire() {
     assert!(drops.contains("TEMPS\t1 same\t0 graph-only\t0 core-only"), "{drops}");
     assert!(drops.contains("DROPS\t4 same\t0 graph-only\t0 core-only\t0 skipped"), "{drops}");
 }
+
+const BUILT: &str = r#"struct Seal { id: i64 }
+impl Drop for Seal { fn drop(mut self) { println("{self.id}") } }
+struct Two { a: Seal, b: Seal }
+enum Held { Pair(Seal, Seal), None }
+fn mint(i: i64) -> Seal { Seal { id: i } }
+fn work(flag: bool) {
+    const s = mint(1)
+    BUILD;
+    println("9")
+}
+fn main() { work(true) }
+"#;
+
+/// The statement owns the value built, so both sides destroy it once at
+/// the statement's end, before the next statement runs.
+#[test]
+fn discarded_constructor_retires_once_at_the_statement() {
+    for (name, build) in [
+        ("built_variant", "Held.Pair(take s, mint(2))"),
+        ("built_struct", "Two { a: take s, b: mint(2) }"),
+        ("built_tuple", "(take s, mint(2))"),
+    ] {
+        let source = BUILT.replace("BUILD", build);
+        accepted(name, &source);
+        let drops = evidence("oc-drops", name, &source);
+        assert!(drops.contains("TEMPS\t1 same\t0 graph-only\t0 core-only"), "{drops}");
+        assert!(drops.contains("\t0 graph-only\t0 core-only\t0 skipped"), "{drops}");
+        let moves = evidence("oc-moves", name, &source);
+        assert!(moves.contains("MOVES\t1 same\t0 flow-only\t0 graph-only\t0 skipped"), "{moves}");
+        assert_eq!(evidence("interp", name, &source), "1\n2\n9\n");
+        let reused = source.replace("println(\"9\")", "println(\"{s.id}\")");
+        rejected(&format!("{name}_reused"), &reused, "9:15");
+    }
+}
+
+/// A part that returns leaves the parts already built to that exit, and
+/// the whole value to the statement's own end.
+#[test]
+fn discarded_constructor_with_a_returning_part_retires_on_each_exit() {
+    let name = "built_exit";
+    let source = BUILT.replace("BUILD", "Held.Pair(mint(3), if flag { return } else { mint(2) })");
+    accepted(name, &source);
+    let drops = evidence("oc-drops", name, &source);
+    assert!(drops.contains("TEMPS\t2 same\t0 graph-only\t0 core-only"), "{drops}");
+    assert_eq!(evidence("interp", name, &source), "3\n1\n");
+    let completes = source.replace("work(true)", "work(false)");
+    assert_eq!(evidence("interp", "built_completes", &completes), "3\n2\n9\n1\n");
+}

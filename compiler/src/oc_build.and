@@ -37,7 +37,7 @@ import self.oc_state.{reset, seal}
 import self.oc_touch.{Slots, uses, use_before, use_after, use_branch}
 import self.oc_region.{Follows, declare, open_scope}
 import self.oc_site.{Sites, enter, leave, mark, site_of}
-import self.oc_stmt.{branches, has_branch, block_view, begin_last, begin_discard, end_last, completed, choice}
+import self.oc_stmt.{begin_discard, begin_last, block_view, branches, completed, end_last, has_branch, owns_discard}
 import self.oc_elem.{collapsed, leaf_copy, addr_place}
 import self.oc_cond.{path_blind, variant_value, fresh}
 import self.oc_still.{still_call}
@@ -382,10 +382,7 @@ fn expr_stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Resu
         leave(mut cx, was)
         return Ok(())
     }
-    // The statement owns a choice's result. Each completing arm delivers
-    // to this slot after its defers, just as for a used value.
-    const call_result = x.kind is .Call(f, _) && g.sigs[f as usize].ret == x.ty
-    if g.needs_drop(x.ty) && (call_result || choice(b, e)) {
+    if owns_discard(g, src, b, e) {
         const t = temp_of(mut cx, shape(g, src, x.ty)?, x.ty)
         cx.sites.made.push((cx.i, t, site_of(b, e)))
         return completed(g, src, b, mut cx, e, t)
@@ -535,6 +532,9 @@ fn effect(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[
             if t is .Record(_, _) {
                 match x.kind {
                     .Call(f, _) if g.sigs[f as usize].ret == x.ty => {},
+                    // Built in a temporary. A statement's own value that
+                    // needs destroying has a slot instead (expr_stmt).
+                    .Struct(_, _) | .Tuple(_) | .Variant(_, _, _) => {},
                     _ => return Err("oc: a discarded aggregate other than an owned call result".to_string()),
                 }
             }
