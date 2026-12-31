@@ -4,6 +4,7 @@
 
 import self.types.{Ty}
 import self.ast.{ParamMode}
+import self.ir.{Expr}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Tree}
@@ -154,6 +155,32 @@ pub fn mir_binding(b: Body, k: usize) -> bool {
     for f in b.protocol_fors {
         if f.iter as usize == k {
             return true
+        }
+    }
+    false
+}
+
+/// Whether local `u` of a function type holds a function value as a leaf:
+/// a parameter, or a local set from a named function or from another such
+/// local. Any other names the closure it is set from (oc_closure).
+pub fn stored_fn(b: Body, u: u32) -> bool {
+    ref l = b.locals[u as usize]
+    if !(l.ty is .Fn(_)) {
+        return false
+    }
+    if l.kind is .Param(_) {
+        return true
+    }
+    for (_, blk) in b.blocks {
+        for st in blk.stmts {
+            if st is .Let(v, Some(e)) && v == u {
+                ref x = b.exprs.get(e)
+                return match x.kind {
+                    .FnRef(_) => true,
+                    .Local(w) => w != u && stored_fn(b, w),
+                    _ => false,
+                }
+            }
         }
     }
     false

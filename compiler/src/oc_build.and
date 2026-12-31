@@ -30,7 +30,8 @@ import self.core_place.{place_in}
 import self.core_lower.{kind_name}
 import self.og_graph.{Tree, Access, Passing, Descriptor, Returns, Field, Place as GPlace}
 import self.og_types.{shape, stored_access, ref_lead, project, named_text_array, empty_texts, scoped_kind}
-import self.og_slots.{fixed_const, named_kind}
+import self.og_slots.{fixed_const, named_kind, stored_fn}
+import self.oc_fnval.{call_value, indirect, let_fn, named_fn, never}
 import self.oc_statval.{static_value}
 import self.oc_fixed.{fixed_view, fixed_test}
 import self.oc_leaf.{read_through, copied_test, split_tuple, held_leaf, leafy, leaf_view, viewing, taken, rebound}
@@ -407,7 +408,7 @@ fn let_stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, init: Id[Expr
     }
     if t is .Fn(_) {
         return match init {
-            Some(e) => define(g, src, b, mut cx, u, e),
+            Some(e) => if stored_fn(b, u) { let_fn(g, src, b, mut cx, u, e) } else { define(g, src, b, mut cx, u, e) },
             None => Err("oc: a closure local without a value".to_string()),
         }
     }
@@ -558,7 +559,7 @@ fn deliver_at(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take d
         format_parts(g, src, b, mut cx, parts)?
         return unit_to(mut cx, take dest)
     }
-    if x.kind is .CallValue(callee, args) {
+    if x.kind is .CallValue(callee, args) && !indirect(b, callee) {
         return call_closure(g, src, b, mut cx, callee, args, e, take dest)
     }
     if aggregate {
@@ -583,24 +584,6 @@ fn deliver_at(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take d
     }
     finish(g, src, mut cx, x.ty, take dest, take rv, before)?
     Ok(())
-}
-
-/// After a call of type `Never`: the path ends (`Stop`), as it does in
-/// the source, which checks nothing after it. That is the call's meaning
-/// only where the function called is itself declared to return `Never`,
-/// so that it is built with no path that returns (`build_fn`) or is the
-/// library's. An implementation returns `Never` exactly where its trait's
-/// method does (E0716).
-fn never(g: Globals, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(), String] {
-    ref x = b.exprs.get(e)
-    const declared = match x.kind {
-        .Call(callee, _) => g.sigs[callee as usize].ret is .Never,
-        _ => false,
-    }
-    if !declared {
-        return Err("oc: a `Never` value from other than a call of a function declared to return it (not yet)".to_string())
-    }
-    add(mut cx, Op.Stop)
 }
 
 /// Whether some operation returns from the function.
@@ -680,6 +663,14 @@ pub fn temp_at(mut cx: Cx, take t: Tree[()], n: usize) -> usize {
     slot
 }
 
+fn operand_args(g: Globals, src: Sources, b: Body, es: [Id[Expr]]) -> List[CallArg] {
+    var args = List[CallArg].new()
+    for e in es {
+        args.push(operand_arg(g, src, b, e))
+    }
+    args
+}
+
 /// What `e` computes. Calls leave their holds open for `finish`.
 fn value(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[Rv, String] {
     ref x = b.exprs.get(e)
@@ -696,11 +687,7 @@ fn value(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[R
         .Deref(y) if b.exprs.get(y).ty is .Ptr(_) && (scalar(x.ty) || x.ty is .Ptr(_)) => builtin(g, src, b, mut cx, "", taken([y][..]), x.ty),
         // One value, evaluated once whatever the count, and copied.
         .Repeat(y, _) | .FromTag(_, y) => builtin(g, src, b, mut cx, "", taken([y][..]), x.ty),
-        .Tag(y, _) => {
-            var wrapped = List[CallArg].new()
-            wrapped.push(operand_arg(g, src, b, y))
-            builtin(g, src, b, mut cx, "", wrapped, x.ty)
-        },
+        .Tag(y, _) => builtin(g, src, b, mut cx, "", operand_args(g, src, b, [y][..]), x.ty),
         // Not a literal: the graph must not decide a branch by it.
         .SizeOf(_, _) => builtin(g, src, b, mut cx, "", List.new(), x.ty),
         .Local(_) | .Static(_) | .Field(_, _) | .Index(_, _) | .Deref(_) => read(g, src, b, mut cx, e),
@@ -712,6 +699,8 @@ fn value(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[R
         },
         .Call(f, args) if tag_query(g, src, b, cx, f, args[..]) is Some((s, en, v)) => scoped_is(g, src, b, mut cx, s, Pat.Variant(en, v, List.new())),
         .Call(callee, args) => call(g, src, b, mut cx, e, callee, args),
+        .CallValue(callee, args) => call_value(g, src, b, mut cx, callee, args, x.ty),
+        .FnRef(f) => named_fn(g, src, b, mut cx, f, x.ty),
         .Intrinsic(name, args) => builtin(g, src, b, mut cx, name, args, x.ty),
         .Format(parts) => formatted(g, src, b, mut cx, parts),
         .StrCall(name, args) => str_op(g, src, b, mut cx, name, args[..], x.ty),
@@ -720,10 +709,7 @@ fn value(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[R
             if x.ty is .Bool && text(b.exprs.get(l).ty) && text(b.exprs.get(r).ty) {
                 return compare_text(g, src, b, mut cx, l, r)
             }
-            var wrapped = List[CallArg].new()
-            wrapped.push(operand_arg(g, src, b, l))
-            wrapped.push(operand_arg(g, src, b, r))
-            builtin(g, src, b, mut cx, "", wrapped, x.ty)
+            builtin(g, src, b, mut cx, "", operand_args(g, src, b, [l, r][..]), x.ty)
         },
         .Unary(.Deref, _) => Err("oc: a dereference (not yet)".to_string()),
         .Unary(_, y) | .Convert(_, y) => {
@@ -935,7 +921,7 @@ fn builtin(g: Globals, src: Sources, b: Body, mut cx: Cx, name: str, args: List[
     operation(g, src, b, mut cx, if in_place(name) { Consumer.InPlace } else { Consumer.Builtin }, args, ty)
 }
 
-fn operation(g: Globals, src: Sources, b: Body, mut cx: Cx, consumer: Consumer, args: List[CallArg], ty: Ty) -> Result[Rv, String] {
+pub fn operation(g: Globals, src: Sources, b: Body, mut cx: Cx, consumer: Consumer, args: List[CallArg], ty: Ty) -> Result[Rv, String] {
     const (out, ps) = arguments(g, src, b, mut cx, args, consumer is .InPlace, consumer)?
     const r = shape(g, src, ty)?
     const k = stand(mut cx, Descriptor { params: ps, returns: Returns.Owned(r), locals: List.new() })

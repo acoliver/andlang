@@ -984,3 +984,6 @@ mod discard_take;
 
 #[path = "ownership_check/discard_index.rs"]
 mod discard_index;
+
+#[path = "ownership_check/callback.rs"]
+mod callback;

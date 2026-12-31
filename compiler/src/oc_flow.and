@@ -39,6 +39,7 @@ import self.oc_leaf.{leafy, field_of_view, viewing}
 import self.oc_site.{enter, enter_stmt, leave}
 import self.oc_args.{through_call}
 import self.oc_still.{still_dest, still_into}
+import self.oc_callback.{in_callback, next_run}
 
 /// Whether `e` is control flow this module lowers.
 pub fn is_control(k: ExprKind) -> bool {
@@ -140,6 +141,9 @@ fn regions(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take dest
 /// `return v`. One in a closure body built inline would return from the
 /// enclosing function.
 fn ret(g: Globals, src: Sources, b: Body, mut cx: Cx, v: Id[Expr]?) -> Result[(), String] {
+    if in_callback(cx) {
+        return next_run(g, src, b, mut cx, v)
+    }
     if cx.bodies > 0 {
         return Err("oc: a `return` in a closure (not yet)".to_string())
     }

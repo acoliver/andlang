@@ -208,9 +208,14 @@ fn body_ok(g: Globals, b: Body, mut calls: List[u32]) -> bool {
         match x.kind {
             // A function value comes from library code: a closure (whose
             // calls are in some library body) or a reference to a
-            // function, which counts as a call of it. The program cannot
-            // pass one in, since a stand-in's parameters have shapes and
-            // a function value has none.
+            // function, which counts as a call of it. One the program
+            // passes in does run code of the program, which the ownership
+            // MIR alone allows (oc_elem.library): that code is checked
+            // where it is written, on arguments of unknown value, and
+            // reaches only those and captures held for the whole call
+            // (oc_callback). That the library gives it arguments of its
+            // modes, and keeps neither it nor a borrow of its result, is a
+            // premise about the library.
             .Call(c, _) | .FnRef(c) => calls.push(c),
             .GenericCall(_, _, _) => return false,
             .Binary(_, l, r) => if !builtin(b.exprs.get(l).ty) || !builtin(b.exprs.get(r).ty) { return false },
