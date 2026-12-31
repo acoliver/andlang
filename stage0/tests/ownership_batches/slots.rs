@@ -312,3 +312,18 @@ fn slots_held_by_calls() {
         ("slot_held_plain_variant_var_good", "fn app(mut s: String) -> usize { for _ in 0..50 { s.push_str(\"zzzzzzzzzzzzzzzz\"); } 0 }\nfn opt(a: str?, n: usize) -> usize { match a { Some(t) => t.len() + n, None => n } }\nfn main() {\n    var text = String.from(\"hello\")\n    var other = String.from(\"there\")\n    var v = text.as_str()\n    if other.len() == 9 { v = other.as_str()[1..] }\n    const n = opt(Some(v), app(mut other))\n    println(\"{n}\")\n}\n", LegalPending, "main"),
     ]);
 }
+
+/// An array of views inside a slot is lent as one leaf: reading only its
+/// length still uses what every element views, and an empty one views nothing.
+#[test]
+fn arrays_of_views_are_lent_whole() {
+    pins(&[
+        ("slot_array_len_dead_good", "fn main() { var d = List[i64].new(); d.push(1); const v = [d[..], d[..]]; println(\"{v.len()}\"); d.push(2); println(\"{d.len()}\") }\n", Legal, "main"),
+        ("slot_array_len_live_bad", "fn main() { var d = List[i64].new(); d.push(1); const v = [d[..], d[..]]; d.push(2); println(\"{v.len()}\") }\n", Illegal, "main"),
+        ("slot_array_len_empty_good", "fn main() { var d = List[i64].new(); d.push(1); const v = [d[..]; 0]; d.push(2); println(\"{v.len()}\") }\n", Legal, "main"),
+        ("slot_array_len_nested_bad", "fn main() { var d = List[i64].new(); d.push(1); const v = (1, [d[..]; 1]); d.push(2); println(\"{v.1.len()}\") }\n", Illegal, "main"),
+        ("slot_array_len_index_writes_bad", "fn grow(mut d: List[i64]) -> usize { d.push(2); 0 }\nfn main() { var d = List[i64].new(); d.push(1); const v = [[d[..]; 1]; 2]; println(\"{v[grow(mut d)].len()}\") }\n", Illegal, "main"),
+        ("slot_array_len_moved_owner_bad", "fn eat(take d: List[i64]) {}\nfn main() { var d = List[i64].new(); d.push(1); const v = [d[..]; 1]; eat(take d); println(\"{v.len()}\") }\n", Illegal, "main"),
+        ("slot_array_len_rebound_good", "fn main() { var d = List[i64].new(); d.push(1); const e: [i64; 1] = [5]; var v = [d[..]; 1]; v = [e[..]; 1]; d.push(2); println(\"{v.len()}\") }\n", Legal, "main"),
+    ]);
+}

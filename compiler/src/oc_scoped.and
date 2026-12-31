@@ -797,14 +797,20 @@ pub fn param_part(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr]) -> Res
     Ok(Some(a))
 }
 
-/// The storage of `e`, a `str` or slice part of a slot, once its indices have
+/// Whether a part of type `t` is one leaf of a slot (og_slots.slot_shape): a
+/// view, or an array holding views.
+fn leaf_part(g: Globals, src: Sources, t: Ty) -> bool {
+    text_or_slice(t) || (t is .Array(_) && scoped_kind(g, src, t))
+}
+
+/// The storage of `e`, a slot's part that is one leaf, once its indices have
 /// run; `None`, with nothing built, for anything else. Lending it uses every
 /// shadow of the slot before the call and after it (oc_touch).
 pub fn part_access(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[Access?, String] {
     if param_part(g, src, b, cx, e)? is Some(a) {
         return Ok(Some(a))
     }
-    if !text_or_slice(b.exprs.get(e).ty) || slot_read(b, cx, e) is None || static_part(g, b, cx, e)? {
+    if !leaf_part(g, src, b.exprs.get(e).ty) || slot_read(b, cx, e) is None || static_part(g, b, cx, e)? {
         return Ok(None)
     }
     const p = place_in(b, e).unwrap()
