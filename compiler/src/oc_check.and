@@ -11,6 +11,7 @@
 //
 // `andlang oc-controls FILE` damages the evidence of an accepted program
 // in each way listed at `controls` and fails unless every one is blocked.
+// It also runs the fixed graphs of oc_activation.
 
 import self.types.{Ty}
 import self.body.{Body}
@@ -18,6 +19,7 @@ import self.check_main.{derived_at, elaborated, program_sources, warned_unported
 import self.diag.{line_col}
 import self.driver.{Options}
 import self.globals.{Globals, Sources, new_globals}
+import self.oc_activation.{activation_controls}
 import self.oc_emit.{RAW_POINTER, oc_program, oc_included, generic_definition}
 import self.oc_mir.{Site}
 import self.oc_rule.{rule}
@@ -417,5 +419,6 @@ pub fn oc_controls_command(o: Options) -> i32 {
     row_control(p, req, ev, built[..], "row with another fact", Change.Fact, mut t)
     table_controls(p, req, ev, built[..], mut t)
     budget_controls(p, req, ev, mut t)
-    if t.failed { 1 } else { 0 }
+    const activations = activation_controls()
+    if t.failed || !activations { 1 } else { 0 }
 }
