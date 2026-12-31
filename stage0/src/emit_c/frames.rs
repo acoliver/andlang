@@ -44,6 +44,34 @@ impl<'a> FnEmitter<'a> {
         unreachable!("no temporaries frame");
     }
 
+    /// Where the operands held from now on start, for `release`.
+    pub(super) fn operands(&self) -> usize {
+        self.frames
+            .iter()
+            .rev()
+            .find_map(|f| if let Frame::Temps(ts) = f { Some(ts.len()) } else { None })
+            .unwrap_or(0)
+    }
+
+    /// Holds an evaluated operand of type `ty` that a call, aggregate or
+    /// assignment is to own, so that a jump out of a later operand
+    /// destroys it ([own.drop]).
+    pub(super) fn hold(&mut self, val: &str, ty: Ty) {
+        self.register_temp(TempDrop { val: val.to_string(), ty, except: Except::Operand });
+    }
+
+    /// The operands held since `start` have their owner. Temporaries made
+    /// among them stay until the statement ends.
+    pub(super) fn release(&mut self, start: usize) {
+        for f in self.frames.iter_mut().rev() {
+            if let Frame::Temps(ts) = f {
+                let rest = ts.split_off(start);
+                ts.extend(rest.into_iter().filter(|t| !matches!(t.except, Except::Operand)));
+                return;
+            }
+        }
+    }
+
     /// The cleanup of the frames from `from` up, innermost first.
     pub(super) fn steps(&self, from: usize) -> Vec<Step> {
         let mut out = Vec::new();
@@ -212,7 +240,7 @@ impl<'a> FnEmitter<'a> {
 
     pub(super) fn drop_temp(&mut self, t: &TempDrop) {
         match &t.except {
-            Except::None => self.drop_value(&t.val, t.ty),
+            Except::None | Except::Operand => self.drop_value(&t.val, t.ty),
             Except::Static(rules) => self.drop_at(&t.val, t.ty, &mut Vec::new(), rules),
             Except::Dynamic(sel, arms) => {
                 let mut first = true;

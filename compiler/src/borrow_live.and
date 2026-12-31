@@ -187,7 +187,10 @@ impl Globals {
             .Match(s, n) => self.scan_live_match(src, e, s, n, mut live),
             .Is(v, binds) => {
                 kill_binds(binds[..], mut live)
-                self.scan_live_result(src, v, mut live)
+                self.check_live_pattern_moves(src, e, live[..])
+                if !self.bw.reported {
+                    self.scan_live_result(src, v, mut live)
+                }
             },
             .Logic(l, r) => {
                 // The right operand may be skipped. Its reads are live
