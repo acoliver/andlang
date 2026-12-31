@@ -48,7 +48,7 @@ impl Globals {
         const owner = self.owned_storage_root(src, target)?
         const dest: u32? = if !owned && p.root is .Local(id) { Some(id) } else { None }
         for u in live {
-            const overlaps = match self.use_overlaps(u, owner, dest, target) {
+            const overlaps = match self.use_overlaps(src, u, owner, dest, target) {
                 Some(o) => o,
                 None => continue,
             }
@@ -61,7 +61,7 @@ impl Globals {
 
     /// Whether live use `u` borrows storage overlapping `target` of
     /// `owner`; None if it cannot (stage0's `find_map` skips it).
-    fn use_overlaps(self, u: LiveUse, owner: u32, dest: u32?, target: Place) -> bool? {
+    fn use_overlaps(self, src: Sources, u: LiveUse, owner: u32, dest: u32?, target: Place) -> bool? {
         match u {
             // A resolved destination uses its own mutable reference loan.
             .Local(id) if dest == Some(id) => Some(false),
@@ -84,11 +84,24 @@ impl Globals {
                         return Some(self.any_overlaps(view.places[..], target))
                     }
                 }
-                Some(self.any_overlaps(self.bw.binding_places[id as usize][..], target))
+                if self.any_overlaps(self.bw.binding_places[id as usize][..], target) {
+                    return Some(true)
+                }
+                // Overwriting a copy value frees nothing a view could read.
+                // A type parameter may own storage, and is not copy.
+                Some(self.any_overlaps(self.bw.lent_places[id as usize][..], target) && !self.ir_is_copy(src, self.place_ty(target)))
             },
             .Argument(s, c, _, _) | .FormattedView(s, c, _, _) | .AggregateMember(s, c, _, _) if c == owner => self.captured_overlaps(s, target),
             .StringSlice(s, c, _, _) | .IndexedSlice(s, c, _, _) | .ArraySubview(s, c, _, _) if c == owner => self.captured_overlaps(s, target),
             .CleanupResult(s, c, _) if c == owner => self.captured_overlaps(s, target),
+            .Iterator(id) => {
+                for t in self.bw.live_loops {
+                    if t.id == id {
+                        return Some(self.any_overlaps(t.places[..], target) && !self.ir_is_copy(src, self.place_ty(target)))
+                    }
+                }
+                None
+            },
             _ => None,
         }
     }

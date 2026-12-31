@@ -26,6 +26,7 @@ use crate::source::Span;
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
+mod escape;
 mod live;
 mod pattern;
 
@@ -69,7 +70,9 @@ pub fn check(p: &Program) -> Diagnostics {
             pending_view_uses: Vec::new(),
             binding_captures: vec![None; f.locals.len()],
             binding_places: vec![Vec::new(); f.locals.len()],
+            lent_places: vec![Vec::new(); f.locals.len()],
             direct_ref_places: vec![None; f.locals.len()],
+            escape: None,
         };
         for &id in &f.params {
             a.origins[id].insert(Origin::Param(id));
@@ -88,6 +91,7 @@ pub fn check(p: &Program) -> Diagnostics {
         if let Some(t) = &f.body.tail {
             a.check_return(t, t.loc.span);
         }
+        a.report_escape();
         a.check_live_borrows(&f.body);
     }
     diags
@@ -130,8 +134,12 @@ struct Analyzer<'a> {
     pending_view_uses: Vec<(LocalId, Span)>,
     binding_captures: Vec<Option<(LocalId, Span)>>,
     binding_places: Vec<Vec<Place>>,
+    /// Every owned place the binding's value may read, however it was made.
+    lent_places: Vec<Vec<Place>>,
     /// Definite targets, not the possibly incomplete set of backing places.
     direct_ref_places: Vec<Option<Place>>,
+    /// A local whose view left the local's scope in this statement.
+    escape: Option<(LocalId, Span)>,
 }
 
 impl Analyzer<'_> {
@@ -251,10 +259,9 @@ impl Analyzer<'_> {
                 }
             }
             ExprKind::Call(target, args) | ExprKind::GenericCall(target, _, args) => {
-                let callee = &self.p.fns[*target];
-                let has_self = callee.params.first().is_some_and(|&id| callee.locals[id].name == "self");
+                let first_only = self.derives_from_first(*target);
                 for (k, a) in args.iter().enumerate() {
-                    if (has_self || callee.borrows_first) && k > 0 {
+                    if first_only && k > 0 {
                         break;
                     }
                     o.extend(self.arg(a));
@@ -288,6 +295,13 @@ impl Analyzer<'_> {
             _ => {}
         }
         o
+    }
+
+    /// Whether a borrow the function returns derives from its first
+    /// parameter only ([own.ref.return]).
+    fn derives_from_first(&self, target: usize) -> bool {
+        let callee = &self.p.fns[target];
+        callee.borrows_first || callee.params.first().is_some_and(|&id| callee.locals[id].name == "self")
     }
 
     fn arg(&self, a: &CallArg) -> Origins {
@@ -347,10 +361,19 @@ impl Analyzer<'_> {
         }
         if let Some(t) = &b.tail {
             self.expr(t, depth);
+            // The function's own result is checked as a return.
+            if depth > 1 {
+                self.leaves_scope(t, |a, id| a.depth[id] >= depth);
+            }
         }
     }
 
     fn stmt(&mut self, s: &Stmt, depth: u32) {
+        self.stmt_borrows(s, depth);
+        self.report_escape();
+    }
+
+    fn stmt_borrows(&mut self, s: &Stmt, depth: u32) {
         match s {
             Stmt::Let(id, init) => {
                 self.depth[*id] = depth;
@@ -384,6 +407,11 @@ impl Analyzer<'_> {
                     .alias_initializer_source(p)
                     .filter(|_| !p.path.is_empty())
                     .or_else(|| self.inline_alias_root(p).and_then(|root| self.alias_borrow_source[root]));
+                if self.report && self.alias_places[*id].is_none() {
+                    let mut places = Vec::new();
+                    self.collect_place_backing(p, &mut places);
+                    self.lent_places[*id] = places;
+                }
                 let o = self.place_origins(p);
                 self.add(*id, &o);
                 p.for_each_index(&mut |i| self.expr(i, depth));
@@ -773,6 +801,7 @@ impl Analyzer<'_> {
                         self.expr(g, depth);
                     }
                     self.expr(&a.body, depth);
+                    self.leaves_scope(&a.body, |a, id| a.depth[id] > depth);
                 }
                 return;
             }
@@ -782,13 +811,16 @@ impl Analyzer<'_> {
             ExprKind::If(c, t, el) => {
                 self.expr(c, depth);
                 self.block(t, depth + 1);
+                self.leaves_branch(c, t);
                 if let Some(el) = el {
                     self.block(el, depth + 1);
                 }
                 return;
             }
-            ExprKind::Block(b) | ExprKind::Loop(_, b) => {
+            ExprKind::Block(b) => return self.block(b, depth + 1),
+            ExprKind::Loop(id, b) => {
                 self.block(b, depth + 1);
+                b.for_each_break_value(*id, &mut |v| self.leaves_scope(v, |a, id| a.depth[id] > depth));
                 return;
             }
             ExprKind::While(_, c, b) => {
@@ -864,6 +896,15 @@ impl Analyzer<'_> {
             _ => Origins::new(),
         };
         self.add(var, &o);
+        if self.report {
+            let mut places = Vec::new();
+            match src {
+                IterSrc::Elems(p, ..) => self.collect_place_backing(p, &mut places),
+                IterSrc::Lines(x) | IterSrc::Split(x, _) => self.collect_value_places(x, &mut places),
+                _ => {}
+            }
+            self.lent_places[var] = places;
+        }
         self.block(body, depth + 1);
     }
 

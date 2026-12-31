@@ -18,10 +18,15 @@ impl Globals {
         var stmts = self.take_stmts(b)
         for s in stmts {
             self.bw_stmt(src, s, depth)
+            self.bw_report_escape()
         }
         self.put_stmts(b, take stmts)
         if self.body.blocks.get(b).tail is Some(t) {
             self.bw_expr(src, t, depth)
+            // The function's own result is checked as a return.
+            if depth > 1 {
+                self.bw_leaves_scope(src, t, depth)
+            }
         }
     }
 
@@ -95,6 +100,11 @@ impl Globals {
                 Some(root) => self.bw.alias_borrow_source[root as usize],
                 None => None,
             },
+        }
+        if self.bw.report && self.bw.alias_places[i] is None {
+            var places = List[Place].new()
+            self.collect_place_backing(src, p, mut places)
+            self.bw.lent_places[i] = places
         }
         const o = self.bw_place_origins(src, p)
         self.bw_add(id, o[..])

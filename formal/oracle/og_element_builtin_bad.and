@@ -1,8 +1,8 @@
 // `andlang og` lowers this into formal/theories/OgElementBuiltinBad.v: an
 // element of `xs` replaced while `for` iterates over `xs`, which the spec
 // rejects ("Modifying a collection while iterating over it is rejected").
-// The candidate and Rocq's validate10 reject it; stage0 and the
-// self-hosted compiler accept it, and `andlang run` prints 0 (#217).
+// stage0, the self-hosted compiler, the candidate and Rocq's validate10
+// reject it (#217).
 enum Value {
     Unit,
     Text(String),

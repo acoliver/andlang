@@ -1,0 +1,72 @@
+// Views that leave the block, branch or arm that owns what they borrow
+// (stage0/src/borrow/escape.rs). A binding, assignment or `return` that
+// receives such a view has its own error, so an escape is reported only
+// when its statement ends.
+
+import self.types.{Ty}
+import self.ir.{Expr, ExprKind, Block}
+import self.globals.{Globals, Sources}
+import self.borrow_types.{is_local, o_id}
+
+impl Globals {
+    /// The value `e` leaves a scope that destroys the locals declared at
+    /// block nesting `depth` or deeper.
+    pub fn bw_leaves_scope(mut self, src: Sources, e: Id[Expr], depth: u32) {
+        if !self.bw.report || self.bw.escape is Some(_) {
+            return
+        }
+        for x in self.bw_value(src, e) {
+            if is_local(x) && self.bw.depth[o_id(x) as usize] >= depth && self.owns_storage(o_id(x)) {
+                self.bw.escape = Some((o_id(x), self.espan(e)))
+                return
+            }
+        }
+    }
+
+    /// The names an `if` condition moved out of its operands die with the
+    /// branch.
+    pub fn bw_leaves_branch(mut self, src: Sources, cond: Id[Expr], then: Id[Block]) {
+        if !self.bw.report || self.bw.escape is Some(_) {
+            return
+        }
+        const tail = match self.body.blocks.get(then).tail {
+            Some(t) => t,
+            None => return,
+        }
+        var binds = List[u32].new()
+        self.condition_binds(cond, mut binds)
+        for x in self.bw_value(src, tail) {
+            if is_local(x) && binds.contains(o_id(x)) && self.owns_storage(o_id(x)) {
+                self.bw.escape = Some((o_id(x), self.espan(tail)))
+                return
+            }
+        }
+    }
+
+    pub fn bw_report_escape(mut self) {
+        const (id, span) = match self.bw.escape {
+            Some(found) => found,
+            None => return,
+        }
+        self.bw.escape = None
+        const name = self.body.locals[id as usize].name.clone()
+        self.bw_error("E0614", span, "this borrows from `{name}`, which is destroyed before the value is used", "declare the borrowed value before the block, or produce an owned value")
+    }
+
+    /// A reference owns nothing that dies with it.
+    fn owns_storage(self, id: u32) -> bool {
+        !(self.bw_local_ty(id) is .Ref(_))
+    }
+
+    fn condition_binds(self, e: Id[Expr], mut out: List[u32]) {
+        ref x = self.body.exprs.get(e)
+        if x.kind is .Is(_, pat, _) {
+            for id in self.bind_ids(pat) {
+                out.push(id)
+            }
+        }
+        for k in self.expr_kids(e) {
+            self.condition_binds(k, mut out)
+        }
+    }
+}

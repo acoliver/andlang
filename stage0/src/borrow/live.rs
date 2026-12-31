@@ -4,6 +4,7 @@ mod blocks;
 mod calls;
 mod diagnostic;
 mod loops;
+mod places;
 mod slices;
 
 use super::*;
@@ -41,6 +42,8 @@ pub(super) struct LoopTargets {
     defer_base: usize,
     source: Option<(LocalId, Origins)>,
     captures: [Option<(LocalId, Span)>; 2],
+    /// The owned places the iterator may read.
+    places: Vec<Place>,
 }
 
 impl Analyzer<'_> {

@@ -74,6 +74,7 @@ impl Globals {
             },
             .Block(b) | .Loop(_, b) => {
                 self.bw_block(src, b, depth + 1)
+                if k is .Loop(id, _) { self.bw_leaves_loop(src, id, b, depth) }
                 return false
             },
             .While(_, c, b) => {
@@ -93,9 +94,18 @@ impl Globals {
         true
     }
 
+    fn bw_leaves_loop(mut self, src: Sources, id: u32, b: Id[Block], depth: u32) {
+        var values = List[Id[Expr]].new()
+        self.bw_break_values(id, b, mut values)
+        for v in values {
+            self.bw_leaves_scope(src, v, depth + 1)
+        }
+    }
+
     fn bw_if(mut self, src: Sources, c: Id[Expr], t: Id[Block], el: Id[Block]?, depth: u32) {
         self.bw_expr(src, c, depth)
         self.bw_block(src, t, depth + 1)
+        self.bw_leaves_branch(src, c, t)
         if el is Some(b) {
             self.bw_block(src, b, depth + 1)
         }
@@ -111,6 +121,7 @@ impl Globals {
                 self.bw_expr(src, g, depth)
             }
             self.bw_expr(src, a.body, depth)
+            self.bw_leaves_scope(src, a.body, depth + 1)
         }
     }
 
@@ -200,6 +211,15 @@ impl Globals {
             _ => {},
         }
         self.bw_add(elem, o[..])
+        if self.bw.report {
+            var places = List[Place].new()
+            match it {
+                .Elems(p, _, _) => self.collect_place_backing(src, p, mut places),
+                .Lines(x) | .Split(x, _) => self.collect_value_places(src, x, mut places),
+                _ => {},
+            }
+            self.bw.lent_places[elem as usize] = places
+        }
         self.bw_block(src, body, depth + 1)
     }
 
@@ -233,6 +253,10 @@ impl Globals {
         if place is Some(p) && !moves {
             const _ = o_union(mut o, self.bw_place_origins(src, p)[..])
         }
+        var places = List[Place].new()
+        if self.bw.report && self.bw_scoped(src, self.body.exprs.get(x).ty) {
+            self.collect_value_places(src, x, mut places)
+        }
         var statics = List[u32].new()
         self.static_binds(pat, mut statics)
         for b in binds {
@@ -257,6 +281,12 @@ impl Globals {
             }
             if self.bw_scoped(src, self.bw_local_ty(id)) || self.bw.alias[id as usize] {
                 self.bw_add(id, o[..])
+                if self.bw.report {
+                    self.lend_to_binding(id, places[..])
+                    if place is Some(p) && self.bw.alias[id as usize] && !moves && !b.2 {
+                        self.lend_pattern_part(src, id, p, b.1[..])
+                    }
+                }
             }
         }
     }
@@ -305,6 +335,26 @@ impl Globals {
             .Bind(id, None) if static_ref => out.push(id),
             _ => self.static_binds(sub, mut out),
         }
+    }
+
+    fn lend_to_binding(mut self, id: u32, places: [Place]) {
+        for p in places {
+            if !self.places_contain(self.bw.lent_places[id as usize][..], p) {
+                self.bw.lent_places[id as usize].push(copy_place(p))
+            }
+        }
+    }
+
+    /// `id` may read the part of the matched place it names. Alternative
+    /// patterns may bind one name to more than one part.
+    fn lend_pattern_part(mut self, src: Sources, id: u32, p: Place, path: [u32]) {
+        var part = copy_place(p)
+        for field in path {
+            part.path.push(Proj.Field(field))
+        }
+        var places = List[Place].new()
+        self.collect_place_backing(src, part, mut places)
+        self.lend_to_binding(id, places[..])
     }
 
     /// A pattern borrows the selected payload. Replacing an ancestor
