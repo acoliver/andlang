@@ -15,6 +15,7 @@
 // So is a source operation no path reaches (`add`): the graph checks only
 // what is reachable, while the source checks all of it.
 
+import self.oc_discard.{expr_stmt, effect}
 import self.oc_unwind.{opened}
 import self.oc_slice.{is_slice, slice_element}
 import self.oc_builtins.{known_builtin}
@@ -27,7 +28,7 @@ import self.types.{Ty}
 import self.globals.{Globals, Sources}
 import self.core_place.{place_in}
 import self.core_lower.{kind_name}
-import self.og_graph.{Tree, Access, Mode, Passing, Descriptor, Returns, Field, Place as GPlace}
+import self.og_graph.{Tree, Access, Passing, Descriptor, Returns, Field, Place as GPlace}
 import self.og_types.{shape, stored_access, ref_lead, project, text_array, scoped_kind}
 import self.og_slots.{fixed_const, named_kind}
 import self.oc_statval.{static_value}
@@ -36,8 +37,8 @@ import self.oc_leaf.{read_through, copied_test, split_tuple, held_leaf, leafy, l
 import self.oc_state.{reset, seal}
 import self.oc_touch.{Slots, uses, use_before, use_after, use_branch}
 import self.oc_region.{Follows, declare, open_scope}
-import self.oc_site.{Sites, enter, leave, mark, site_of}
-import self.oc_stmt.{begin_discard, begin_last, block_view, branches, completed, end_last, has_branch, owns_discard}
+import self.oc_site.{Sites, enter, leave, mark}
+import self.oc_stmt.{begin_discard, begin_last, block_view, branches, end_last, has_branch}
 import self.oc_elem.{collapsed, leaf_copy, addr_place}
 import self.oc_cond.{path_blind, variant_value, fresh}
 import self.oc_still.{still_call}
@@ -56,7 +57,7 @@ import self.oc_live.{end_names}
 import self.oc_whole.{moved_whole}
 import self.og_box.{opaque_step}
 import self.oc_match.{shared_access, bind_ref, binds, destructures, destructure, extend}
-import self.oc_index.{is_indexed, inside_owner, indexed, element_read, call_element, index, discard_element}
+import self.oc_index.{is_indexed, indexed, element_read, call_element, index}
 import self.oc_closure.{define, call as call_closure, moves_frozen}
 import self.oc_bind.{scoped_scrutinee, scoped_is, binds_in, grant_hold, through_grant}
 import self.oc_hand.{tag_query}
@@ -68,7 +69,7 @@ import self.oc_dead.{cut_short, stops_stmt}
 import self.oc_texts.{TextVar, array_method, declare_texts, new_texts, declare_list, bind_element, text_element, text_len}
 import self.oc_call.{call}
 import self.oc_taken.{open_view, taken_scoped}
-import self.oc_args.{Consumer, arguments, hold, through_call, sliced_call, scalar_literal, owned_part}
+import self.oc_args.{Consumer, arguments, through_call, sliced_call, scalar_literal, owned_part}
 import self.oc_scoped.{is_temp, temp_slot}
 
 /// The state of the function being built, and the program-wide table of
@@ -366,28 +367,19 @@ fn build_once(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[MFn, Stri
     Ok(MFn { index: cx.i, first_temp: cx.first_temp, ops, temps: std.mem.replace(mut cx.temps, List.new()) })
 }
 
-fn expr_stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(), String] {
-    if destructures(b, e) {
-        return destructure(g, src, b, mut cx, e)
-    }
-    ref x = b.exprs.get(e)
-    // Flow reads a statement's place without consuming it. An explicit
-    // `take` is a separate expression, not a place. Keep copy reads as is.
-    if place_in(b, e) is Some(p) && !g.ir_is_copy(src, x.ty) {
-        const was = enter(b, mut cx, e)
-        const (a, _) = if is_indexed(g, b, p) { indexed(g, src, b, mut cx, p, true)? } else { shared_access(g, src, b, mut cx, p)? }
-        const before = cx.open.len()
-        hold(mut cx, Mode.Shared, take a, false)?
-        release_to(mut cx, before)?
-        leave(mut cx, was)
+/// Local `u`, a name for a `str` or slice.
+fn let_view(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, init: Id[Expr]?) -> Result[(), String] {
+    if init is Some(e) && bind_receiver(g, src, b, mut cx, u, e)? {
         return Ok(())
     }
-    if owns_discard(g, src, b, e) {
-        const t = temp_of(mut cx, shape(g, src, x.ty)?, x.ty)
-        cx.sites.made.push((cx.i, t, site_of(b, e)))
-        return completed(g, src, b, mut cx, e, t)
+    if !is_name(b, u) {
+        return Err("oc: a `str` or slice local of this kind (not yet)".to_string())
     }
-    effect(g, src, b, mut cx, e)
+    match init {
+        Some(e) => bind(g, src, b, mut cx, u as usize, e),
+        None if cx.dynamic[u as usize] => Ok(()),
+        None => Err("oc: a `str` local without a value".to_string()),
+    }
 }
 
 /// Local `u`, declared with value `init` where it has one.
@@ -397,17 +389,7 @@ fn let_stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, init: Id[Expr
     if text_array(g, t) {
         return if b.locals[u as usize].kind is .Var { declare_texts(g, src, b, mut cx, u, init) } else { name_texts(g, src, b, mut cx, u, init) }
     } else if t is .Str || t is .Slice(_) {
-        if init is Some(e) && bind_receiver(g, src, b, mut cx, u, e)? {
-            return Ok(())
-        }
-        if !is_name(b, u) {
-            return Err("oc: a `str` or slice local of this kind (not yet)".to_string())
-        }
-        return match init {
-            Some(e) => bind(g, src, b, mut cx, u as usize, e),
-            None if cx.dynamic[u as usize] => Ok(()),
-            None => Err("oc: a `str` local without a value".to_string()),
-        }
+        return let_view(g, src, b, mut cx, u, init)
     }
     if t is .Ref(r) {
         // A shared `ref` the function returns: a name for the loan
@@ -515,54 +497,6 @@ pub fn place_access(g: Globals, src: Sources, b: Body, cx: Cx, p: Place) -> Resu
         return Err("oc: an indexed or dereferenced place (not yet)".to_string())
     }
     stored_access(g, cx.i, b, p, cx.trusted[..])
-}
-
-/// A statement's expression, its value unused.
-fn effect(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(), String] {
-    ref x = b.exprs.get(e)
-    match x.kind {
-        .Print(_, parts) => format_parts(g, src, b, mut cx, parts),
-        _ => {
-            if is_control(x.kind) || x.ty is .Never || x.kind is .CallValue(_, _) {
-                return deliver(g, src, b, mut cx, e, Dest.Discard)
-            }
-            if is_temp(g, src, b, e) {
-                return deliver(g, src, b, mut cx, e, Dest.Discard)
-            }
-            const t = shape(g, src, x.ty)?
-            // Both `d;` and `const _ = d` read the place, even when a
-            // one-field record has the shape of its sole field. A `take`
-            // is a value expression, not a place.
-            const direct = x.ty is .Struct(_) || x.ty is .Tuple(_) || x.ty is .String
-            if direct && place_in(b, e) is Some(p) && p.root is .Local(_) && !inside_owner(b, p) {
-                const was = enter(b, mut cx, e)
-                const result = discard_read(g, src, b, mut cx, p)
-                leave(mut cx, was)
-                return result
-            }
-            const aggregate = x.ty is .Struct(_) || x.ty is .Tuple(_) || x.ty is .Enum(_)
-            if aggregate && place_in(b, e) is Some(p) && discard_element(g, src, b, mut cx, p)? {
-                return Ok(())
-            }
-            // Ignore discards the owned result, not the call's effects.
-            if t is .Record(_, _) {
-                match x.kind {
-                    // An explicit move gives the statement a temporary to
-                    // destroy even when nothing reads the result.
-                    .Take(_) => {
-                        const slot = temp_of(mut cx, take t, x.ty)
-                        return deliver(g, src, b, mut cx, e, Dest.Init(owner(slot)))
-                    },
-                    .Call(f, _) if g.sigs[f as usize].ret == x.ty => {},
-                    // Built in a temporary. A statement's own value that
-                    // needs destroying has a slot instead (expr_stmt).
-                    .Struct(_, _) | .Tuple(_) | .Variant(_, _, _) => {},
-                    _ => return Err("oc: a discarded aggregate other than an owned call result".to_string()),
-                }
-            }
-            deliver(g, src, b, mut cx, e, Dest.Discard)
-        },
-    }
 }
 
 /// A contract failure, a panic or an exit: the path ends.
@@ -702,15 +636,6 @@ fn finish(g: Globals, src: Sources, mut cx: Cx, ty: Ty, take dest: Dest, take rv
     release_to(mut cx, before)?
     add(mut cx, Op.Assign(take dest, Rv.Use(Value.Move(owner(t)))))?
     Ok(())
-}
-
-/// A short shared hold checks the whole place without moving its fields
-/// or creating a temporary that would need destruction.
-fn discard_read(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) -> Result[(), String] {
-    const (a, _) = shared_access(g, src, b, mut cx, p)?
-    const before = cx.open.len()
-    const _ = hold(mut cx, Mode.Shared, clone_access(a), false)?
-    release_to(mut cx, before)
 }
 
 pub fn release_to(mut cx: Cx, before: usize) -> Result[(), String] {
