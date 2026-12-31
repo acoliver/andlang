@@ -1,6 +1,112 @@
 //! The order in which source locals are destroyed ([own.drop]): for every
 //! two of a scope, or of all the scopes a jump leaves, which goes first.
 use super::decide;
+use std::collections::HashSet;
+
+fn cleanup_counts(rest: &str) -> (usize, usize, usize, usize) {
+    let fields: Vec<_> = rest.split('\t').collect();
+    let number = |s: &str| {
+        assert!(!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()), "{rest}");
+        s.parse::<usize>().unwrap()
+    };
+    assert_eq!(fields.len(), 3, "{rest}");
+    let graph = number(fields[0].strip_suffix(" graph").unwrap());
+    let core = number(fields[1].strip_suffix(" core").unwrap());
+    let counts = fields[2].strip_suffix(" noticed").unwrap();
+    let (noticed, tried) = counts.split_once(" of ").unwrap();
+    (graph, core, number(noticed), number(tried))
+}
+
+fn retirement_fields(rest: &str) -> [&str; 4] {
+    let fields: [&str; 4] = rest.split('\t').collect::<Vec<_>>().try_into().unwrap();
+    for field in &fields[..3] {
+        assert!(!field.is_empty() && field.bytes().all(|b| b.is_ascii_digit()), "{rest}");
+    }
+    assert!(!fields[3].is_empty() && fields[3].bytes().all(|b| b == b'0' || b == b'1'), "{rest}");
+    fields
+}
+
+/// Check retirement evidence before removing it from the historical drop output.
+pub(super) fn retirement_evidence(text: &str) -> String {
+    let mut count = None;
+    let mut held = 0;
+    let mut remaining = Vec::new();
+    let mut detail_rows = HashSet::new();
+    let mut core = 0;
+    let mut cleanup = None;
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("RETIRE\t") {
+            let fields = retirement_fields(rest);
+            assert!(detail_rows.insert(fields), "duplicate RETIRE detail: {line}");
+            held += usize::from(fields[3].contains('1'));
+        } else if line.starts_with("COREEDGE\t") {
+            assert!(line.ends_with("\t1\t1"), "{text}");
+        } else if line.starts_with("COREMOVES\t") {
+            core += 1;
+            assert!(line.contains("\t0 core-only\t0 graph-only\t"), "{text}");
+        } else if let Some(rest) = line.strip_prefix("RETIRED\t") {
+            assert!(count.is_none(), "duplicate RETIRED line: {line}");
+            let fields: Vec<_> = rest.split_whitespace().collect();
+            assert_eq!(fields.len(), 6, "{line}");
+            assert_eq!(fields[1], "same", "{line}");
+            assert_eq!(fields[3], "of", "{line}");
+            assert_eq!(fields[5], "noticed", "{line}");
+            count = Some(fields[0].parse::<usize>().unwrap());
+            assert_eq!(
+                rest,
+                format!("{} same\t{} of {} noticed", count.unwrap(), 4 * count.unwrap(), 4 * count.unwrap())
+            );
+        } else if let Some(rest) = line.strip_prefix("CLEANUP\t") {
+            assert!(cleanup.is_none(), "duplicate CLEANUP line: {line}");
+            cleanup = Some(cleanup_counts(rest));
+        } else {
+            remaining.push(line);
+        }
+    }
+    assert_eq!(core, 1, "{text}");
+    let count = count.expect("missing RETIRED line");
+    assert_eq!(detail_rows.len(), count, "{text}");
+    let (graph, cleanup_core, cleanup_noticed, cleanup_tried) = cleanup.expect("missing CLEANUP line");
+    assert!(graph >= count, "{text}");
+    assert!(cleanup_core >= count, "{text}");
+    assert_eq!(cleanup_noticed, 3 * (graph + cleanup_core), "{text}");
+    assert_eq!(cleanup_tried, cleanup_noticed, "{text}");
+    let drops = remaining.iter().find_map(|line| {
+        line.strip_prefix("DROPS\t")
+            .and_then(|rest| rest.split_whitespace().next())
+            .and_then(|n| n.parse::<usize>().ok())
+    });
+    assert_eq!(Some(held), drops, "{text}");
+    format!("{}\n", remaining.join("\n"))
+}
+
+/// Both paths reach the same return. x is empty on both visits, while
+/// y differs. The four distinct states require five executions per side.
+#[test]
+fn an_empty_local_retires_once_on_each_visit_to_the_same_return() {
+    let source = r#"fn probe(flag: bool) -> String {
+    const x = "retired".to_string()
+    const y = "branch".to_string()
+    if flag { const z = take y; }
+    return take x
+}
+fn main() {}
+"#;
+    let (code, text) = decide("oc-drops", "repeated-empty", source);
+    assert_eq!(code, Some(0), "{text}");
+    let rest = retirement_evidence(&text);
+    for expected in [
+        "RETIRE\t0\t1\t1\t0",
+        "RETIRE\t0\t2\t1\t0",
+        "RETIRE\t0\t2\t1\t1",
+        "RETIRE\t0\t3\t0\t1",
+        "RETIRED\t4 same\t16 of 16 noticed",
+        "CLEANUP\t5 graph\t5 core\t30 of 30 noticed",
+    ] {
+        assert!(text.lines().any(|line| line == expected), "expected {expected}: {text}");
+    }
+    assert!(rest.contains("DROPS\t2 same\t0 graph-only\t0 core-only\t0 skipped\n"), "{rest}");
+}
 
 const HEAD: &str = r#"struct N { id: i64 }
 impl Drop for N { fn drop(mut self) { println("drop {self.id}") } }

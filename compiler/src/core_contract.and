@@ -189,7 +189,7 @@ fn refused_predicate(file: u32, take u: Unsupported) -> List[CoreBlock] {
     var sites = List[Site].new()
     sites.push(u.origin.site(file, u.span, Rule.Jump))
     var blocks = List[CoreBlock].new()
-    blocks.push(CoreBlock { ops: List.new(), sites, term: CoreTerm.Refuse(u.what) })
+    blocks.push(CoreBlock { ops: List.new(), due: List.new(), sites, term: CoreTerm.Refuse(u.what) })
     blocks
 }
 

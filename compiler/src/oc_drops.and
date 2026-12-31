@@ -29,6 +29,7 @@ import self.oc_moves.{node_moves, Moved, CoreMoves, no_core_moves, compare_core_
 import self.oc_site.{site_at, unrun_at}
 import self.oc_stmt.{call_site, choice}
 import self.oc_temp_drops.{core_temps, graph_temps, no_temps, tail_end}
+import self.og_check.{replay_jobs}
 import self.og_evidence.{evidence_each}
 import self.og_facts.{clear_facts, clone_fact, clone_facts, clone_ty, get}
 import self.og_graph.{Descriptor, Node, Row, Sink, Tree}
@@ -68,7 +69,49 @@ pub struct Held {
 /// Which scopes a node leaves.
 pub copy enum Leaving { Stay, One, Loop, All }
 
+pub struct CleanupChecks {
+    count: usize
+    noticed: usize
+}
+
+/// One cursor per reached cleanup, before projecting to sets of facts.
+/// Mutually exclusive visits to the same instructions never add together.
+pub fn check_cleanup(due: [(usize, u32, usize)], actual: [(usize, u32, usize)], mut checks: CleanupChecks) -> Result[(), String] {
+    if !discharged(due, actual) {
+        return Err("cleanup disagrees with registered local obligations".to_string())
+    }
+    for i in 0..actual.len() {
+        var changed = List[(usize, u32, usize)].new()
+        for j in 0..actual.len() {
+            if j != i { changed.push(actual[j]) }
+        }
+        if !discharged(due, changed[..]) { checks.noticed += 1 }
+        changed.insert(i, actual[i])
+        changed.insert(i, actual[i])
+        if !discharged(due, changed[..]) { checks.noticed += 1 }
+        const _ = changed.remove(i)
+        const (at, slot, edge) = actual[i]
+        changed[i] = (at, slot, edge + 1)
+        if !discharged(due, changed[..]) { checks.noticed += 1 }
+        checks.count += 1
+    }
+    Ok(())
+}
+
+fn discharged(due: [(usize, u32, usize)], actual: [(usize, u32, usize)]) -> bool {
+    var next: usize = 0
+    for (at, slot, edge) in actual {
+        if next == due.len() { return false }
+        const (position, local, route) = due[next]
+        if at != position || slot != local || edge != route { return false }
+        next += 1
+    }
+    next == due.len()
+}
+
 struct Totals {
+    graph_checks: CleanupChecks
+    core_checks: CleanupChecks
     moves: CoreMoves
     same: usize
     graph_only: usize
@@ -111,19 +154,25 @@ pub fn oc_drops_command(o: Options) -> i32 {
         return 3
     }
     const p = lower_program(c.g, c.src, c.bodies[..], c.main, c.order[..], false, None)
-    var t = Totals { moves: no_core_moves(), same: 0, graph_only: 0, core_only: 0, skipped: 0, temps: 0, temps_graph: 0, temps_core: 0, temp_gaps: 0, order_diffs: 0, locals: 0, locals_graph: 0, locals_core: 0, retired: 0, noticed: 0, tried: 0 }
+    var t = Totals { graph_checks: CleanupChecks { count: 0, noticed: 0 }, core_checks: CleanupChecks { count: 0, noticed: 0 }, moves: no_core_moves(), same: 0, graph_only: 0, core_only: 0, skipped: 0, temps: 0, temps_graph: 0, temps_core: 0, temp_gaps: 0, order_diffs: 0, locals: 0, locals_graph: 0, locals_core: 0, retired: 0, noticed: 0, tried: 0 }
     for k in 0..c.order.len() {
         if compare(c, p, k, ev.functions[k][..], mut t) is Err(why) {
             t.skipped += 1
             println("SKIP\t{c.names[k]}\t{why}")
         }
     }
+    const graph = t.graph_checks.count
+    const core = t.core_checks.count
+    const noticed = t.graph_checks.noticed + t.core_checks.noticed
+    const tried = 3 * (graph + core)
+    println("CLEANUP\t{graph} graph\t{core} core\t{noticed} of {tried} noticed")
     ref m = t.moves
     println("COREMOVES\t{m.same} same\t{m.core_only} core-only\t{m.graph_only} graph-only\t{m.removed} of {m.tried} removed\t{m.relabelled} of {m.edges} relabelled")
     println("RETIRED\t{t.retired} same\t{t.noticed} of {t.tried} noticed")
     println("TEMPS\t{t.temps} same\t{t.temps_graph} graph-only\t{t.temps_core} core-only")
     println("LOCALS\t{t.locals} same\t{t.locals_graph} graph-only\t{t.locals_core} core-only")
     println("DROPS\t{t.same} same\t{t.graph_only} graph-only\t{t.core_only} core-only\t{t.skipped} skipped")
+    if noticed != tried || graph < t.retired || core < t.retired { return 1 }
     if m.core_only + m.graph_only != 0 || m.removed != m.tried || m.relabelled != m.edges { return 1 }
     if t.noticed == t.tried && t.tried == 4 * t.retired && t.skipped + t.graph_only + t.core_only + t.temps_graph + t.temps_core + t.temp_gaps + t.order_diffs + t.locals_graph + t.locals_core == 0 { 0 } else { 1 }
 }
@@ -152,7 +201,7 @@ fn compare(c: Candidate, p: CoreProgram, k: usize, rows: [Row], mut t: Totals) -
         None => return Err("no body".to_string()),
     }
     var graph = no_states(l)
-    graph_states(c, rows, d, l, mut graph)?
+    graph_states(c, rows, d, l, mut graph, mut t.graph_checks)?
     var core = no_states(l)
     var found = false
     var dropped = no_temps()
@@ -162,7 +211,7 @@ fn compare(c: Candidate, p: CoreProgram, k: usize, rows: [Row], mut t: Totals) -
         if f.source as usize == i && f.predicate is None {
             found = true
             var mine = List[List[(u32, usize)]].new()
-            core_states(c.g, p, f, l, mut core, mut mine, mut moves)?
+            core_states(c.g, p, f, l, mut core, mut mine, mut moves, mut t.core_checks)?
             core_temps(c, f, l, mine, mut dropped)
             core_retired(l, d.params.len(), mine, mut core_left)
         }
@@ -512,7 +561,7 @@ fn no_states(l: Locals) -> List[List[Held]] {
 /// What the graph's rows say each local holds where it is retired. A
 /// `take` parameter is not declared, so nothing retires it: it is read
 /// where the function returns.
-fn graph_states(c: Candidate, rows: [Row], d: Descriptor, l: Locals, mut out: List[List[Held]]) -> Result[(), String] {
+fn graph_states(c: Candidate, rows: [Row], d: Descriptor, l: Locals, mut out: List[List[Held]], mut checks: CleanupChecks) -> Result[(), String] {
     ref code = c.lowered.program.code
     for r in rows {
         const how = leaving(code[r.pc])
@@ -532,25 +581,61 @@ fn graph_states(c: Candidate, rows: [Row], d: Descriptor, l: Locals, mut out: Li
             Some(s) => exit_at(l, s.file, s.span, how),
             None => 0,
         }
-        for level in r.levels {
-            for j in level.1 {
-                match j {
-                    .RetireLocal(slot) => note(l, slot, exit, facts, mut out),
-                    .Assign(_, _) => return Err("a deferred assignment".to_string()),
-                    _ => {},
-                }
-            }
-            if how is .One || (how is .Loop && level.0 is .LOpen(.Iter(_, _))) {
-                break
+        var due = List[(usize, u32, usize)].new()
+        const levels = registered(r, how, l, exit, mut due)?
+        var trace = List[(usize, Tree[bool])].new()
+        const hide = code[r.pc] is .EndChild(_)
+        const frozen = how is .All && !(d.returns is .Owned(_))
+        const Some(after) = replay_jobs(d, r, levels, hide, frozen, facts, mut trace) else {
+            return Err("incomplete retirement replay at PC {r.pc}")
+        }
+        var actual = List[(usize, u32, usize)].new()
+        for event in trace {
+            const slot = event.0
+            if slot < l.owned.len() && l.owned[slot] {
+                append_local(mut actual, slot, exit)
+                record_state(l, slot, exit, event.1, mut out)
             }
         }
         if how is .All {
             for u in 0..d.params.len() {
-                note(l, u, exit, facts, mut out)
+                if l.owned[u] {
+                    append_local(mut due, u, exit)
+                    append_local(mut actual, u, exit)
+                    note(l, u, exit, after, mut out)
+                }
             }
         }
+        check_cleanup(due[..], actual[..], mut checks)?
     }
     Ok(())
+}
+
+fn append_local(mut events: List[(usize, u32, usize)], slot: usize, exit: usize) {
+    const position = events.len()
+    events.push((position, slot as! u32, exit))
+}
+
+/// Read obligations from the validated queues, independently of the
+/// successful retirements observed by replay_jobs. Never merge visits.
+fn registered(r: Row, how: Leaving, l: Locals, exit: usize, mut due: List[(usize, u32, usize)]) -> Result[usize, String] {
+    var levels: usize = 0
+    for level in r.levels {
+        levels += 1
+        for j in level.1 {
+            match j {
+                .RetireLocal(slot) if slot < l.owned.len() && l.owned[slot] => {
+                    append_local(mut due, slot, exit)
+                },
+                .Assign(_, _) => return Err("a deferred assignment".to_string()),
+                _ => {},
+            }
+        }
+        if how is .One || (how is .Loop && level.0 is .LOpen(.Iter(_, _))) {
+            break
+        }
+    }
+    Ok(levels)
 }
 
 pub fn leaving(n: Node) -> Leaving {
@@ -582,8 +667,12 @@ pub fn note(l: Locals, u: usize, exit: usize, facts: List[Tree[bool]], mut out: 
     if u >= l.tys.len() || !l.owned[u] {
         return
     }
+    record_state(l, u, exit, facts[u], mut out)
+}
+
+fn record_state(l: Locals, u: usize, exit: usize, before: Tree[bool], mut out: List[List[Held]]) {
     const within = exit != 0 && l.jumps[exit - 1].start <= l.decls[u].start && l.decls[u].end <= l.jumps[exit - 1].end
-    const h = Held { exit: if within { 0 } else { exit }, facts: clone_fact(facts[u]) }
+    const h = Held { exit: if within { 0 } else { exit }, facts: clone_fact(before) }
     if !has(out[u], h) {
         out[u].push(take h)
     }

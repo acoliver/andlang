@@ -38,6 +38,7 @@ pub struct Frame {
 /// One step of leaving frames.
 enum Cleanup {
     Defer(Id[Block]),
+    LocalGroup(usize),
     Destroy(Held, Ty),
 }
 
@@ -169,6 +170,9 @@ impl Lower {
                 d -= 1
                 steps.push(Cleanup.Defer(f.defers[d]))
             }
+            if !f.locals.is_empty() {
+                steps.push(Cleanup.LocalGroup(k))
+            }
             var l = f.locals.len()
             while l > 0 {
                 l -= 1
@@ -186,6 +190,11 @@ impl Lower {
                     if self.block(g, src, b, blk)? is .Never {
                         return Ok(false)
                     }
+                },
+                .LocalGroup(frame) => {
+                    const locals = self.frames[frame].locals.clone()
+                    const edge = self.fb.origin.edge
+                    self.fb.due_locals(locals[..], edge)
                 },
                 .Destroy(h, t) => {
                     const slot = match h {

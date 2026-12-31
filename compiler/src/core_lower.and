@@ -252,7 +252,7 @@ impl Lower {
         var sites = List[Site].new()
         sites.push(u.origin.site(self.file(src, g.fns[i].decl.file), u.span, Rule.Jump))
         var blocks = List[CoreBlock].new()
-        blocks.push(CoreBlock { ops: List.new(), sites, term: CoreTerm.Refuse(u.what) })
+        blocks.push(CoreBlock { ops: List.new(), due: List.new(), sites, term: CoreTerm.Refuse(u.what) })
         CoreFn { source: i as! u32, owner: self.anchor_owner(), anchor: self.fn_anchor, name, params, env: closure is Some(_), slots: n as! u32, values: 0, blocks, entry: 0, library: false, predicate: None, observed_ensures: None }
     }
 

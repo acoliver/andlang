@@ -12,7 +12,7 @@
 // which keeps the port no more permissive than the Rocq validator.
 import self.og_graph.{Tree, Origins, Place, Mode, Access, Atom, Expression, Argument, Passing, Returns, Descriptor, Src,
     Level, Boundary, Job, Sink, Node, Program, Names, Origin, Row, Field, Writer}
-import self.og_facts.{clone_value, clone_ty, clone_facts, clone_place, clone_path, clone_access, shape_eqb, facts_eqb,
+import self.og_facts.{clone_fact, clone_value, clone_ty, clone_facts, clone_place, clone_path, clone_access, shape_eqb, facts_eqb,
     clear_facts, get}
 import self.og_scope.{Levels, clone_src, clone_chain, clone_ms, sauth, src_ready, wflb, sext}
 import self.og_views_ok.{view_ok, valid_originb, origin_indices, selectorb, paths_of}
@@ -83,6 +83,31 @@ enum JobsOut {
 /// where Rocq succeeds without it, Reject where it fails. SetMut, which
 /// writes through a name, is not ported.
 fn jobs8(d: Descriptor, ls: [(Level, List[Job])], free: bool, js: [Job], nm: Names, g0: Facts) -> JobsOut {
+    var trace = List[(usize, Tree[bool])].new()
+    run_jobs(d, ls, free, js, nm, g0, false, mut trace)
+}
+
+/// Replay one leaving row for correspondence only. EndChild runs the
+/// child's retirements under its parent (end11). An early Accept gives
+/// no evidence for the remainder of a cleanup.
+pub fn replay_jobs(d: Descriptor, r: Row, levels: usize, hide: bool, frozen: bool, g0: Facts, mut trace: List[(usize, Tree[bool])]) -> Facts? {
+    var ls = clone_levels(r.levels)
+    if hide { ls[0] = (Level.LHidden, List.new()) }
+    var g = clone_facts(g0)
+    var names = clone_names(r.names)
+    for i in 0..levels {
+        match run_jobs(d, ls[i..], frozen, r.levels[i].1[..], names, g, true, mut trace) {
+            .Go(n, next) => {
+                names = n
+                g = next
+            },
+            _ => return None,
+        }
+    }
+    Some(g)
+}
+
+fn run_jobs(d: Descriptor, ls: [(Level, List[Job])], free: bool, js: [Job], nm: Names, g0: Facts, observe: bool, mut trace: List[(usize, Tree[bool])]) -> JobsOut {
     var g = clone_facts(g0)
     var names = clone_names(nm)
     for j in js {
@@ -117,6 +142,7 @@ fn jobs8(d: Descriptor, ls: [(Level, List[Job])], free: bool, js: [Job], nm: Nam
                 if free { return JobsOut.Reject }
                 match retire(d, ls, n[..], g, slot) {
                     Some(g2) => {
+                        if observe { trace.push((slot, clone_fact(g[slot]))) }
                         g = g2
                     },
                     None => return JobsOut.Reject,

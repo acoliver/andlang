@@ -61,7 +61,7 @@ impl FnBuilder {
     }
 
     pub fn new_block(mut self) -> u32 {
-        self.blocks.push(CoreBlock { ops: List.new(), sites: List.new(), term: CoreTerm.Unreachable })
+        self.blocks.push(CoreBlock { ops: List.new(), due: List.new(), sites: List.new(), term: CoreTerm.Unreachable })
         self.open_origins.push(Some(self.origin))
         (self.blocks.len() - 1) as! u32
     }
@@ -75,6 +75,18 @@ impl FnBuilder {
         mut ref blk = self.blocks[self.current as usize]
         blk.ops.push(take op)
         blk.sites.push(take site)
+    }
+
+    /// Records the source-local retirements expected at the current operation positions.
+    pub fn due_locals(mut self, locals: [u32], edge: usize) {
+        const k = self.current as usize
+        var at = self.blocks[k].ops.len()
+        var i = locals.len()
+        while i > 0 {
+            i -= 1
+            self.blocks[k].due.push((at, locals[i], edge))
+            at += 1
+        }
     }
 
     /// Ends the current block.

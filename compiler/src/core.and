@@ -527,6 +527,8 @@ pub copy struct CoreClauseId { pub index: u32 }
 
 pub struct CoreBlock {
     pub ops: List[CoreOp]
+    /// Expected source-local retirements: operation index, slot, executing edge.
+    pub due: List[(usize, u32, usize)]
     /// The site of each operation, then of the terminator.
     pub sites: List[Site]
     pub term: CoreTerm

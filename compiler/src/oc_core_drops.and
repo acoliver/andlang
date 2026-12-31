@@ -5,7 +5,7 @@ import self.core.{CoreBlock, CoreFn, CoreProgram, Input, Site, Step}
 import self.globals.{Globals}
 import self.ir_types.{decode_variant_field, variant_field}
 import self.oc_check.{BUDGET}
-import self.oc_drops.{Held, Leaving, Locals, exit_at, holds, note, same, statement_drop_expr}
+import self.oc_drops.{CleanupChecks, Held, Leaving, Locals, check_cleanup, exit_at, holds, note, same, statement_drop_expr}
 import self.og_facts.{clone_facts, fact_shape, get, mark, put}
 import self.og_graph.{Field, Place as GPlace, Tree}
 import self.og_types.{project}
@@ -203,7 +203,7 @@ fn finish_jump(l: Locals, home: u32, end: Site, mut s: State, mut visits: List[L
 }
 
 /// What each local holds where `f` destroys it, over every path of `f`.
-pub fn core_states(g: Globals, p: CoreProgram, f: CoreFn, l: Locals, mut out: List[List[Held]], mut visits: List[List[(u32, usize)]], mut moves: List[Moved]) -> Result[(), String] {
+pub fn core_states(g: Globals, p: CoreProgram, f: CoreFn, l: Locals, mut out: List[List[Held]], mut visits: List[List[(u32, usize)]], mut moves: List[Moved], mut checks: CleanupChecks) -> Result[(), String] {
     const home = p.anchors[f.anchor as usize].file
     const read = read_later(f)
     const kept = destroyed_slots(f, l)
@@ -219,6 +219,13 @@ pub fn core_states(g: Globals, p: CoreProgram, f: CoreFn, l: Locals, mut out: Li
         var s = clone_state(states[at])
         at += 1
         ref blk = f.blocks[s.block]
+        var actual = List[(usize, u32, usize)].new()
+        for j in 0..blk.ops.len() {
+            if blk.ops[j] is .Drop(slot, path, _) && slot as usize < l.tys.len() && path.is_empty() && !overwrites(blk, j, slot) {
+                actual.push((j, slot, blk.sites[j].edge))
+            }
+        }
+        check_cleanup(blk.due[..], actual[..], mut checks)?
         // Preserve the order within one visit. A later path through this
         // block observes another cleanup, not more drops in this one.
         var gone = List[(u32, usize)].new()

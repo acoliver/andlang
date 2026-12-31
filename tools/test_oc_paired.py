@@ -34,6 +34,7 @@ DROPS = (
     "RETIRE\t1\t4\t1\t10\n"
     "RETIRE\t1\t4\t3\t101\n"
     "RETIRED\t4 same\t16 of 16 noticed\n"
+    "CLEANUP\t5 graph\t4 core\t27 of 27 noticed\n"
 )
 
 
@@ -120,9 +121,29 @@ class PairedParserTests(unittest.TestCase):
             "DROPS\t0 same\t0 graph-only\t0 core-only\t0 skipped\n"
             "COREMOVES\t0 same\t0 core-only\t0 graph-only\t0 of 0 removed\t0 of 0 relabelled\n"
             "RETIRED\t0 same\t0 of 0 noticed\n"
+            "CLEANUP\t0 graph\t0 core\t0 of 0 noticed\n"
         )
         self.assertTrue(oc_paired.validate_output("drops", empty))
         self.assertTrue(oc_paired.validate_output("drops", DROPS))
+
+    def test_cleanup_summary_requires_complete_integer_realizations(self):
+        cases = (
+            DROPS.replace("CLEANUP\t5 graph\t4 core\t27 of 27 noticed\n", ""),
+            DROPS + "CLEANUP\t5 graph\t4 core\t27 of 27 noticed\n",
+            DROPS.replace("CLEANUP\t5 graph\t4 core\t27 of 27 noticed", "CLEANUP\tfive graph\t4 core\t27 of 27 noticed"),
+            DROPS.replace("CLEANUP\t5 graph\t4 core\t27 of 27 noticed", "CLEANUP\t5 graph\tfour core\t27 of 27 noticed"),
+            DROPS.replace("CLEANUP\t5 graph\t4 core\t27 of 27 noticed", "CLEANUP\t5 graph\t4 core\ttwenty-seven of 27 noticed"),
+            DROPS.replace("CLEANUP\t5 graph\t4 core\t27 of 27 noticed", "CLEANUP\t3 graph\t4 core\t21 of 21 noticed"),
+            DROPS.replace("CLEANUP\t5 graph\t4 core\t27 of 27 noticed", "CLEANUP\t5 graph\t3 core\t24 of 24 noticed"),
+            DROPS.replace("CLEANUP\t5 graph\t4 core\t27 of 27 noticed", "CLEANUP\t5 graph\t4 core\t26 of 27 noticed"),
+            DROPS.replace("CLEANUP\t5 graph\t4 core\t27 of 27 noticed", "CLEANUP\t5 graph\t4 core\t27 of 26 noticed"),
+            DROPS.replace("CLEANUP\t5 graph\t4 core\t27 of 27 noticed", "CLEANUP\t5 graph\t4 core\t26 of 26 noticed"),
+        )
+        for output in cases:
+            with self.subTest(output=output):
+                with self.assertRaises(oc_paired.IncompleteComparison):
+                    oc_paired.validate_output("drops", output)
+
 
     def test_retirement_summary_rejects_incomplete_or_inconsistent_facts(self):
         cases = (

@@ -29,6 +29,7 @@ SUMMARY_PATTERNS = {
     "DROPS": re.compile(r"DROPS\t([0-9]+) same\t([0-9]+) graph-only\t([0-9]+) core-only\t([0-9]+) skipped\Z"),
     "COREMOVES": re.compile(r"COREMOVES\t([0-9]+) same\t([0-9]+) core-only\t([0-9]+) graph-only\t([0-9]+) of ([0-9]+) removed\t([0-9]+) of ([0-9]+) relabelled\Z"),
     "RETIRED": re.compile(r"RETIRED\t([0-9]+) same\t([0-9]+) of ([0-9]+) noticed\Z"),
+    "CLEANUP": re.compile(r"CLEANUP\t([0-9]+) graph\t([0-9]+) core\t([0-9]+) of ([0-9]+) noticed\Z"),
 }
 RETIRE_PATTERN = re.compile(r"RETIRE\t([0-9]+)\t([0-9]+)\t([0-9]+)\t([01]+)\Z")
 COREEDGE_PATTERN = re.compile(
@@ -37,7 +38,7 @@ COREEDGE_PATTERN = re.compile(
 )
 EXPECTED = {
     "moves": {"CONTROL", "EDGES", "MOVES"},
-    "drops": {"TEMPS", "LOCALS", "DROPS", "COREMOVES", "RETIRED"},
+    "drops": {"TEMPS", "LOCALS", "DROPS", "COREMOVES", "RETIRED", "CLEANUP"},
 }
 DIFFERENCE_PREFIXES = ("MOVE\t", "DROP\t", "TEMP\t", "LOCAL\t", "ORDER\t", "SKIP\t")
 
@@ -145,6 +146,11 @@ def validate_output(mode, output):
         held = sum("1" in bits for _, _, _, bits in retirements)
         if held != drops_same:
             raise IncompleteComparison("held retirement count does not match DROPS.same")
+        graph, core, cleanup_noticed, cleanup_tried = summaries["CLEANUP"]
+        if graph < retired_same or core < retired_same:
+            raise IncompleteComparison("cleanup counts do not cover every retired state")
+        if cleanup_noticed != cleanup_tried or cleanup_tried != 3 * (graph + core):
+            raise IncompleteComparison("cleanup control does not cover three realizations per graph and core visit")
     return True
 
 
