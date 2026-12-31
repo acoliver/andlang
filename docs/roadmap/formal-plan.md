@@ -1013,6 +1013,14 @@ compiler checks neither.
 - It runs no code of the program, during the call or later, on this
   thread or another, including code that then aborts. Rule 3 removes the
   declared ways only.
+- A raw pointer passed to it points into storage that is still live, for
+  as long as the function uses it. The graph and the core do not record
+  which local a raw pointer came from. `span` in
+  `compiler/src/interp_host.and` returns a pointer into its argument's
+  text, and nothing checks that its callers keep that text until the
+  call. `oc-drops` compares what each owned local holds at every such
+  call (`HELD`), so the two sides must agree on what is live there. It
+  does not say which of those locals the pointer needs.
 
 Status. By 2.5 such a call is neither a binding nor a model, so every
 claim that reaches it is unsupported, and the verdict is the checker's
