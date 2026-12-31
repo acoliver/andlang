@@ -1,0 +1,267 @@
+// A closure given to a call as an argument, in the ownership MIR. The
+// function that receives it may call it any number of times, with any
+// values, until it returns, and cannot keep it. So where the argument is
+// evaluated the body is built once in a loop that runs any number of
+// times, on parameters of unknown value, and then every capture is held
+// until the call ends: shared for a read capture, exclusive for a `mut`
+// one. Later arguments and the call itself meet those holds. The body is
+// built before them and reaches the captures directly, under the holds
+// of the arguments before it.
+//
+// What the receiver gets is an opaque leaf, as any stored function value
+// (oc_fnval). This is the same for a function of the graph and for a
+// trusted library function, whose stand-in then does run code of the
+// program: only this body, or that of a function with a graph of its own
+// (og_trust).
+
+import self.types.{Ty}
+import self.ir.{Expr, CallArg, Place, Root}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.og_graph.{Access, Descriptor, Mode, Passing, Returns, Tree}
+import self.og_facts.{clone_access}
+import self.og_slots.{stored_fn}
+import self.og_types.{shape}
+import self.oc_mir.{Arg, Callee, Dest, Op, Region, Rv}
+import self.oc_args.{Pend, hold_as}
+import self.oc_build.{Cx, Loop, add, deliver, owner, place_access, stand, synth, temp, temp_of}
+import self.oc_flow.{closure_body, label}
+import self.oc_mutview.{mut_slice}
+import self.oc_flow.{clone_dest}
+import self.oc_region.{close_scope, open_scope}
+import self.oc_unwind.{leave_loop, resume}
+import self.oc_view.{Origin, is_name, note, single_origin}
+
+/// The closure argument `a` gives: written there, or named by a local
+/// that holds no stored function value.
+pub fn closure_given(b: Body, a: CallArg) -> Id[Expr]? {
+    if a is .Borrow(e) {
+        ref x = b.exprs.get(e)
+        return match x.kind {
+            .Closure(_, _, _, _, _) => Some(e),
+            .Temp(y) if written_closure(b, y) => Some(y),
+            .Local(u) if x.ty is .Fn(_) && !stored_fn(b, u) => Some(e),
+            _ => None,
+        }
+    }
+    None
+}
+
+fn written_closure(b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    x.kind is .Closure(_, _, _, _, _)
+}
+
+/// Whether closure local `c` is given to a call somewhere in the body.
+pub fn given_away(b: Body, c: u32) -> bool {
+    for (_, x) in b.exprs {
+        const found = match x.kind {
+            .Call(_, args) | .CallValue(_, args) => gives(b, args[..], c),
+            _ => false,
+        }
+        if found {
+            return true
+        }
+    }
+    false
+}
+
+fn gives(b: Body, args: [CallArg], c: u32) -> bool {
+    for a in args {
+        if closure_given(b, a) is Some(e) {
+            ref x = b.exprs.get(e)
+            if x.kind is .Local(u) && u == c {
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// Closure `e` as the next argument: its body checked, its captures held.
+pub fn callback(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps: List[(Passing, Tree[()])], mut earlier: List[Pend]) -> Result[Pend, String] {
+    ref x = b.exprs.get(e)
+    var params = List[u32].new()
+    var caps = List[(u32, bool)].new()
+    const body = match x.kind {
+        .Closure(own, body, cs, _, _) => {
+            for p in own { params.push(p) }
+            for c in cs { caps.push(c) }
+            body
+        },
+        .Local(u) => named_closure(mut cx, u, mut params, mut caps)?,
+        _ => return Err("oc: a computed closure argument (not yet)".to_string()),
+    }
+    const ret = match x.ty {
+        .Fn(t) => g.tables.fn_types[t as usize].ret,
+        _ => return Err("oc: a closure of other than a function type".to_string()),
+    }
+    if ret is .Never || borrows(g, src, ret) {
+        return Err("oc: a closure argument whose result may borrow, or that never returns (not yet)".to_string())
+    }
+    var held = List[(Access, Mode)].new()
+    for (u, exclusive) in caps {
+        if captured(g, src, b, cx, u, exclusive)? is Some(a) {
+            held.push((a, if exclusive { Mode.Exclusive } else { Mode.Shared }))
+        }
+    }
+    repeated(g, src, b, mut cx, params[..], body, ret)?
+    for h in held {
+        const _ = hold_as(mut cx, mut earlier, h.1, clone_access(h.0))?
+    }
+    const t = temp(mut cx, Tree.Int(()))
+    unknown(mut cx, t, Tree.Int(()))?
+    ps.push((Passing.ByBorrow, Tree.Int(())))
+    Ok(Pend.Ready(Arg.Lend(owner(t))))
+}
+
+/// The closure local `u` names, at its latest definition. Its names keep
+/// watching what it captures; a writer would have to end for the body and
+/// the call and be taken again after it.
+fn named_closure(mut cx: Cx, u: u32, mut params: List[u32], mut caps: List[(u32, bool)]) -> Result[Id[Expr], String] {
+    var found: usize? = None
+    for i in 0..cx.closures.len() {
+        if cx.closures[i].local == u {
+            found = Some(i)
+        }
+    }
+    const k = match found {
+        Some(k) => k,
+        None => return Err("oc: a closure value not defined here given to a call (not yet)".to_string()),
+    }
+    for p in cx.closures[k].params {
+        params.push(p)
+    }
+    var names = List[usize].new()
+    for c in cx.closures[k].caps {
+        if c.1 {
+            return Err("oc: a named closure that changes a capture given to a call (not yet)".to_string())
+        }
+        caps.push((c.0, c.1))
+        names.push(c.2)
+    }
+    for n in names {
+        add(mut cx, Op.Use(n))?
+    }
+    Ok(cx.closures[k].body)
+}
+
+/// Whether a value of type `t` may hold a borrow or a function value.
+fn borrows(g: Globals, src: Sources, t: Ty) -> bool {
+    t is .Fn(_) || g.holds_ref(t) || g.is_scoped_in(src, t) || g.bw_scoped(src, t)
+}
+
+/// What a capture of local `u` keeps borrowed: its storage, or what the
+/// text or slice it names views. None for static text.
+fn captured(g: Globals, src: Sources, b: Body, cx: Cx, u: u32, exclusive: bool) -> Result[Access?, String] {
+    ref l = b.locals[u as usize]
+    if is_name(b, u) && !mut_slice(b, u) && !exclusive && !cx.dynamic[u as usize] {
+        if cx.origins[u as usize].is_empty() {
+            return Err("oc: a closure argument capturing an unbound view".to_string())
+        }
+        return match single_origin(cx.origins[u as usize][..])? {
+            None | Some(.Text) | Some(.Element) => Ok(None),
+            Some(.Param(a)) | Some(.Place(a)) => Ok(Some(clone_access(a))),
+            _ => Err("oc: a closure argument capturing a view of this kind (not yet)".to_string()),
+        }
+    }
+    if !stored_fn(b, u) && borrows(g, src, l.ty) {
+        return Err("oc: a closure argument capturing a value that borrows (not yet)".to_string())
+    }
+    const (a, _) = place_access(g, src, b, cx, Place { root: Root.Local(u), path: List.new() })?
+    Ok(Some(a))
+}
+
+/// `slot` set to a value of shape `s` that nothing is known of.
+fn unknown(mut cx: Cx, slot: usize, take s: Tree[()]) -> Result[(), String] {
+    const k = stand(mut cx, Descriptor { params: List.new(), returns: Returns.Owned(s), locals: List.new() })
+    add(mut cx, Op.Assign(Dest.Init(owner(slot)), Rv.Call(Callee.Stand(k), List.new())))
+}
+
+/// The body, run any number of times. A `return` in it goes on to the
+/// next run (`next_run`).
+fn repeated(g: Globals, src: Sources, b: Body, mut cx: Cx, params: [u32], body: Id[Expr], ret: Ty) -> Result[(), String] {
+    const slot = temp(mut cx, Tree.Unit(()))
+    const (exit, head) = (label(mut cx), label(mut cx))
+    const (run, leave) = (label(mut cx), label(mut cx))
+    synth(mut cx, Op.Label(head))
+    synth(mut cx, Op.Open(Region.Loop(slot, exit)))
+    const outside = cx.scopes.len()
+    open_scope(mut cx)
+    const test = temp(mut cx, Tree.Int(()))
+    unknown(mut cx, test, Tree.Int(()))?
+    synth(mut cx, Op.Branch(owner(test), run, leave))
+    synth(mut cx, Op.Label(run))
+    for p in params {
+        parameter(g, src, b, mut cx, p)?
+    }
+    const into = if ret is .Unit { Dest.Discard } else { Dest.Init(owner(temp_of(mut cx, shape(g, src, ret)?, ret))) }
+    // As for a call built inline (oc_closure.call), no jump leaves the body.
+    const loops = std.mem.replace(mut cx.loops, List.new())
+    const defers = std.mem.replace(mut cx.defers, List.new())
+    const guarded = std.mem.replace(mut cx.guarded, List.new())
+    cx.loops.push(Loop { id: None, step: None, outside, output: Some((clone_dest(into), ret)), exit, head })
+    cx.bodies += 1
+    const r = closure_body(g, src, b, mut cx, body, take into)
+    cx.bodies -= 1
+    cx.loops = loops
+    cx.defers = defers
+    cx.guarded = guarded
+    r?
+    synth(mut cx, Op.Again(head))
+    synth(mut cx, Op.Label(leave))
+    synth(mut cx, Op.Fall(exit))
+    close_scope(mut cx)
+    synth(mut cx, Op.Label(exit))
+    Ok(())
+}
+
+/// Parameter `p` of the closure, of unknown value: a slot of its own, as
+/// a call built inline gives it, or a name for unknown text or elements.
+/// Nothing may move out of it (oc_closure.frozen).
+fn parameter(g: Globals, src: Sources, b: Body, mut cx: Cx, p: u32) -> Result[(), String] {
+    const u = p as usize
+    ref l = b.locals[u]
+    if is_name(b, p) {
+        const t = temp(mut cx, Tree.Int(()))
+        unknown(mut cx, t, Tree.Int(()))?
+        cx.depths[u] = cx.scopes.len()
+        cx.origins[u] = List.new()
+        add(mut cx, Op.Watch(u, owner(t)))?
+        note(mut cx, u, Origin.Place(owner(t)))
+        return Ok(())
+    }
+    if borrows(g, src, l.ty) {
+        return Err("oc: a closure argument with a parameter that borrows (not yet)".to_string())
+    }
+    cx.depths[u] = cx.scopes.len()
+    add(mut cx, Op.Declare(u))?
+    unknown(mut cx, u, shape(g, src, l.ty)?)
+}
+
+/// Whether the innermost body being built is a closure argument's: its
+/// loop has no source id but takes a result.
+pub fn in_callback(cx: Cx) -> bool {
+    !cx.loops.is_empty() && cx.loops[0].id is None && cx.loops[0].output is Some(_)
+}
+
+/// `return v` in a closure argument's body: its value is stored, what the
+/// run holds is left, and the next run may begin.
+pub fn next_run(g: Globals, src: Sources, b: Body, mut cx: Cx, v: Id[Expr]?) -> Result[(), String] {
+    const into = match cx.loops[0].output {
+        Some((d, _)) => clone_dest(d),
+        None => return Err("oc: a closure argument without a result".to_string()),
+    }
+    if v is Some(r) {
+        deliver(g, src, b, mut cx, r, take into)?
+        if !cx.live {
+            return Ok(())
+        }
+    }
+    const outside = if cx.loops.len() > 1 { cx.loops[1].outside } else { cx.scopes.len() }
+    const head = cx.loops[0].head
+    const out = leave_loop(g, src, b, mut cx, 1, outside)?
+    add(mut cx, Op.Again(head))?
+    resume(mut cx, take out)
+    Ok(())
+}

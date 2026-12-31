@@ -22,10 +22,11 @@
 // ends). The MIR refuses a move of any local a closure of the function
 // captures or has as a parameter, anywhere in the function (`frozen`).
 //
-// A closure that is never called is refused, since its body would never
-// be checked, as are a closure value used other than by calling it, a
-// nonterminal `return` in a body, and captures of a view or closure. A
-// borrowed integer parameter can be captured through its existing grant.
+// A closure that is neither called nor given to a call (oc_callback) is
+// refused, since its body would never be checked, as are any other use of
+// a closure value, a nonterminal `return` in a body, and captures of a
+// view or closure. A borrowed integer parameter can be captured through
+// its existing grant.
 
 import self.ir.{Expr, CallArg, Place, Root}
 import self.body.{Body}
@@ -45,6 +46,7 @@ import self.oc_slice.{slice_inert}
 import self.oc_index.{is_indexed}
 import self.oc_args.{pure, literal_arg, static_text, evaluated, owned_call_field}
 import self.oc_site.{site_of}
+import self.oc_callback.{given_away}
 
 /// A closure whose entire body slices its borrowed argument's only
 /// field. The array and the whole argument are the same graph leaf.
@@ -84,7 +86,8 @@ pub fn define(g: Globals, src: Sources, b: Body, mut cx: Cx, c: u32, e: Id[Expr]
         },
         _ => return Err("oc: a closure value from this kind of expression (not yet)".to_string()),
     }
-    if !called(b, c) {
+    const direct = called(b, c)
+    if !direct && !given_away(b, c) {
         return Err("oc: a closure that is never called".to_string())
     }
     if caps.is_empty() && array_slice(g, b, params[..], body) {
@@ -93,7 +96,7 @@ pub fn define(g: Globals, src: Sources, b: Body, mut cx: Cx, c: u32, e: Id[Expr]
     }
     for p in params {
         ref l = b.locals[p as usize]
-        if !(l.kind is .Param(.Borrow)) || !(l.ty is .Int(_) || l.ty is .Bool || l.ty is .String) {
+        if direct && (!(l.kind is .Param(.Borrow)) || !(l.ty is .Int(_) || l.ty is .Bool || l.ty is .String)) {
             return Err("oc: a closure parameter other than a borrowed integer, `bool` or `String` (not yet)".to_string())
         }
     }

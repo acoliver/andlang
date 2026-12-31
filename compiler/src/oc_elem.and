@@ -94,7 +94,8 @@ pub fn library(g: Globals, src: Sources, b: Body, mut cx: Cx, params: [SigParam]
     for p in params {
         // A shared option or tuple of views (`str?`) is a fixed value, as a
         // function of the graph takes it (oc_fixed.fixed_arg).
-        const s = if fixed_scoped(g, src, p.mode, p.ty) { (Passing.ByBorrow, fixed_shape(g, src, p.ty)?) } else { param_shape(g, src, p.mode, p.ty)? }
+        // A callback, or a named function: og_trust says why it is safe.
+        const s = if p.ty is .Fn(_) && p.mode is .Borrow { (Passing.ByBorrow, Tree.Int(())) } else if fixed_scoped(g, src, p.mode, p.ty) { (Passing.ByBorrow, fixed_shape(g, src, p.ty)?) } else { param_shape(g, src, p.mode, p.ty)? }
         ps.push(take s)
     }
     const _ = leaves(g, b, params, mut ps, args, lent)?

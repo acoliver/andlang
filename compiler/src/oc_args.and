@@ -12,6 +12,7 @@ import self.ir.{CallArg, Expr, Place}
 import self.oc_bind.{grant_hold, grant_shape}
 import self.oc_build.{Cx, add, deliver, owner, place_access, temp_at, temp_of, view_part}
 import self.oc_mutview.{mut_view}
+import self.oc_callback.{callback, closure_given}
 import self.oc_elem.{collapsed}
 import self.oc_fixed.{fixed_arg, fixed_lent, held_texts, held_variant}
 import self.oc_fixlocal.{fixed_element, fixed_input}
@@ -86,9 +87,9 @@ pub fn arguments(g: Globals, src: Sources, b: Body, mut cx: Cx, args: List[CallA
         if !inert(g, src, b, a) {
             flush(mut cx, mut pend, method && !deferred, deferred, plain_read(g, src, b, a))?
         }
-        const viewed_mut = mut_view(g, src, b, mut cx, consumer, args[..i], a, mut ps)?
-        if viewed_mut is Some(_) {
-            pend.push(viewed_mut.unwrap())
+        const whole = if closure_given(b, a) is Some(e) { Some(callback(g, src, b, mut cx, e, mut ps, mut pend)?) } else { mut_view(g, src, b, mut cx, consumer, args[..i], a, mut ps)? }
+        if whole is Some(_) {
+            pend.push(whole.unwrap())
             continue
         }
         if (predicate || (consumer is .TextRead && pend.is_empty())) && a is .Borrow(e) {
@@ -266,9 +267,11 @@ fn restore_receiver(mut cx: Cx, mut pend: List[Pend], reserved: Access?) -> Resu
 
 /// A projection can start borrowing during operand evaluation, before
 /// flush next sees it. Leave the receiver on top for activation.
-pub fn hold_operand(mut cx: Cx, mut earlier: List[Pend], take a: Access) -> Result[usize, String] {
+pub fn hold_operand(mut cx: Cx, mut earlier: List[Pend], take a: Access) -> Result[usize, String] { hold_as(mut cx, mut earlier, Mode.Shared, take a) }
+
+pub fn hold_as(mut cx: Cx, mut earlier: List[Pend], m: Mode, take a: Access) -> Result[usize, String] {
     const reserved = suspend_receiver(mut cx, mut earlier)?
-    const h = hold(mut cx, Mode.Shared, take a, false)?
+    const h = hold(mut cx, m, take a, false)?
     restore_receiver(mut cx, mut earlier, reserved)?
     Ok(h)
 }
@@ -378,7 +381,7 @@ pub fn inert(g: Globals, src: Sources, b: Body, a: CallArg) -> bool {
     match a {
         // An element's index runs when the argument is evaluated.
         .Mut(p, _) => literal_indices(b, p),
-        .Borrow(e) => static_text(b, e) || names(b, e) is Some(_) || lent_place(g, src, b, e) || slice_inert(b, e),
+        .Borrow(e) => closure_given(b, a) is None && (static_text(b, e) || names(b, e) is Some(_) || lent_place(g, src, b, e) || slice_inert(b, e)),
         .Take(e) => moves_place(b, e) || literal_arg(b, e) || plain_place(g, src, b, e, false),
         .MutView(_, _, _) => false,
     }
