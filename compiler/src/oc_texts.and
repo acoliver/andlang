@@ -24,12 +24,12 @@ import self.core_place.{place_in}
 import self.og_graph.{Access, Tree}
 import self.oc_mir.{Op, Dest, Rv, Value}
 import self.oc_build.{Cx, add, owner, deliver}
-import self.oc_args.{static_text}
+import self.oc_args.{static_text, viewed}
 import self.oc_flow.{control, is_control}
 import self.oc_index.{index}
 import self.oc_view.{Origin, is_name, names, untrimmed, of_place, check_depth}
 import self.oc_select.{selected_depth}
-import self.oc_slice.{slice_inert}
+import self.oc_slice.{slice_inert, literal_slice}
 import self.oc_static.{text_slot}
 
 /// A `var` text array: its local, how many loops enclose its declaration,
@@ -272,6 +272,8 @@ pub fn bind_element(g: Globals, src: Sources, b: Body, mut cx: Cx, n: usize, e: 
             }
             bind_element(g, src, b, mut cx, n, base)
         },
+        // `s.as_str()[lo..hi]` views `s`, as `s.as_str()` does.
+        .Slice(base, _, _, _) if literal_slice(b, e) is Some(_) && viewed(b, base).index() != base.index() => bind_element(g, src, b, mut cx, n, base),
         .Intrinsic(name, args) if name == "StringAsStr" && args.len() == 1 && args[0] is .Borrow(_) => {
             if args[0] is .Borrow(z) {
                 const o = of_place(g, src, b, mut cx, z)?
