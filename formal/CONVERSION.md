@@ -6,6 +6,68 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
+### Application debit admitted-success model (2026-12-31)
+
+Upstream `c6b36c62eea620bc17302548e86486ed19d28b19` from
+`102566d1b09ac1e55df511da6a5e46665a976e1c` (three commits, six
+paths; PR #324). All six upstream file blobs are retained unchanged;
+the merge tree was independently reproduced by Git. The new standalone
+Rocq file in `cases/adequacy/ApplicationDebit.v` is outside
+`_CoqProject`, so the ordinary release gate and the existing
+`port.py` manifest inventory alone do not check its four assumption
+queries. Its hand-written natural-number model is not the older
+D028 Paid/NSF model or a compiler-generated Core proof.
+
+**New transfer candidate, pending actual replay:** [ApplicationDebit.lean](lean/transfer/ApplicationDebit.lean)
+mirrors all six definitions, the exact i64 maximum and the four audited
+propositions with the same admitted-domain conjuncts and Nat subtraction.
+The stronger body returns 68; the waived-fee body can satisfy the weak
+clause and return 70. Three supplementary model-only statements expose
+the admitted subtraction bounds, strong determination, and two distinct
+weak observations. None establishes source/checked-Core correspondence,
+the semantics of actual i64 subtraction, call permissions, clause
+definedness, totality, service, or law preservation at an app1 boundary.
+The positive statement checks freeze the six definitions and four
+theorem types. A separately elaborated weak-as-strong misuse must fail
+by type mismatch. [Independent replay](lean/transfer/ApplicationDebitReplay.lean)
+loads the compiled candidate into a fresh Std environment and checks
+all seven required roots and transitive assumptions; no new local
+axioms, unsafe/partial declarations or skipped roots are permitted.
+
+The [delta driver](lean/transfer/application_debit_delta.py) pins all
+four upstream proof/audit and .and source files, requires exactly the
+four audit names, checks reference Rocq compilation/audits/kernel,
+and runs both exact programs through the genuine interpreter and
+compiled executable with `--contracts=all`. Expected outputs are 68
+and 70, respectively. Source hash checks, the changed-source rejection
+control and Python syntax/import checks passed locally. These are
+harness controls, not evidence that the candidate Lean proofs
+elaborated or that the compiler executed the programs. Upstream's
+[worked example](../docs/verification-application-debit.md) reports
+Rocq 9.3.1 and real runs; the introducing paragraph in
+`docs/verification.md` still says the Rocq file has not been
+kernel-checked. Keep that distinction visible; independently check
+the standalone file rather than crediting the documentation.
+
+Local Git transport still fails certificate verification and the
+pinned compiler/provers are unavailable. A separate research-only,
+read-only-permissions GitHub Actions workflow requests all three
+focused observations at the new tree without changing existing release
+gates. Do not count any job until its exact result is observed.
+Reproduce locally with Lean 4.10.0, Rocq 9.3 and a fresh fixed-point
+compiler:
+
+```sh
+python3 -B formal/lean/transfer/application_debit_delta.py --lean
+python3 -B formal/lean/transfer/application_debit_delta.py --reference
+python3 -B formal/lean/transfer/application_debit_delta.py --compiler /absolute/andlang3
+python3 -B formal/port.py --since 102566d1b09ac1e55df511da6a5e46665a976e1c --pending
+```
+
+The #317 live-pattern delta and #268 historical backfill remain separate.
+No solver proof or solver witness is claimed. The current static verifier
+does not prove these Andlang programs.
+
 ### Live loans across binding-pattern moves (2026-12-31)
 
 Upstream `102566d1b09ac1e55df511da6a5e46665a976e1c` from

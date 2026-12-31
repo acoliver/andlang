@@ -1,0 +1,69 @@
+name: Conversion application debit (research only)
+on:
+  push:
+    branches:
+      - research/lean-z3-conversion
+    paths:
+      - formal/cases/adequacy/ApplicationDebit*.v
+      - formal/cases/adequacy/application_debit*.and
+      - formal/lean/transfer/ApplicationDebit*.lean
+      - formal/lean/transfer/application_debit_delta.py
+      - .github/workflows/conversion-application-debit.yml
+
+permissions:
+  contents: read
+
+jobs:
+  lean:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Use the pinned Lean 4.10.0 release
+        run: |
+          curl --fail --location --retry 3 https://github.com/leanprover/lean4/releases/download/v4.10.0/lean-4.10.0-linux.tar.zst -o "$RUNNER_TEMP/lean.tar.zst"
+          tar --zstd -xf "$RUNNER_TEMP/lean.tar.zst" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/lean-4.10.0-linux/bin" >> "$GITHUB_PATH"
+      - name: Independent kernel replay and negative control
+        run: python3 -B formal/lean/transfer/application_debit_delta.py --lean
+
+  reference:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Check the standalone upstream Rocq model and assumptions
+        shell: bash
+        run: |
+          work=$(mktemp -d "$RUNNER_TEMP/debit-reference.XXXXXXXX")
+          cp formal/cases/adequacy/ApplicationDebit*.v "$work/"
+          chmod -R a+rwX "$work"
+          docker run --rm -v "$work:/work" -w /work rocq/rocq-prover:9.3 bash -lc '
+            set -eu
+            eval $(opam env)
+            rocq --version
+            rocq compile ApplicationDebit.v
+            rocq compile ApplicationDebitAssumptions.v > audit.txt
+            cat audit.txt
+            test "$(grep -cx "Closed under the global context" audit.txt)" -eq 4
+            rocq check -silent ApplicationDebit
+          '
+
+  interpreter:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Bootstrap the exact compiler and verify the fixed point
+        run: |
+          work=$(mktemp -d "$RUNNER_TEMP/debit-bootstrap.XXXXXXXX")
+          ./tools/bootstrap "$work" --verify
+          echo "ANDC=$work/andlang3" >> "$GITHUB_ENV"
+      - name: Replay the strong and weak source cases
+        run: python3 -B formal/lean/transfer/application_debit_delta.py --compiler "$ANDC"
