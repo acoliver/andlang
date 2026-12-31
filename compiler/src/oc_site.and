@@ -30,6 +30,8 @@ pub struct Sites {
     pub made: List[(usize, usize, Site)]
     /// Consuming iterator local to graph holder slot, by function.
     pub holders: List[(usize, usize, usize)]
+    /// Function, reserved local and its independent activation slot.
+    pub activations: List[(usize, usize, usize)]
     /// The variant each branch on an enum's tag tests for, by PC.
     pub tags: List[(usize, u32)]
     /// PCs of the synthetic miss branches of irrefutable pattern tests.
@@ -44,7 +46,7 @@ pub struct Sites {
     pub aside: List[(usize, usize)]
 }
 
-pub fn no_sites() -> Sites { Sites { now: None, marked: None, edge: 0, jump: None, placed: List.new(), temps: List.new(), operands: List.new(), made: List.new(), holders: List.new(), tags: List.new(), irrefutable: List.new(), alternatives: List.new(), end_exprs: List.new(), unrun: List.new(), aside: List.new() } }
+pub fn no_sites() -> Sites { Sites { now: None, marked: None, edge: 0, jump: None, placed: List.new(), temps: List.new(), operands: List.new(), made: List.new(), activations: List.new(), holders: List.new(), tags: List.new(), irrefutable: List.new(), alternatives: List.new(), end_exprs: List.new(), unrun: List.new(), aside: List.new() } }
 
 /// Expression `e` is lowered from here on. The site it replaces, for
 /// `leave`. A clause's expression is in the file the clause is written

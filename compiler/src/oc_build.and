@@ -315,15 +315,20 @@ pub fn build_fn(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[MFn, St
     const premises = cx.premises.len()
     const temps = cx.sites.temps.len()
     const made = cx.sites.made.len()
+    const holders = cx.sites.holders.len()
+    const activations = cx.sites.activations.len()
     cx.unended = List.new()
     cx.rebuilt = false
     const m = build_once(g, src, b, mut cx)?
     if cx.unended.is_empty() {
         return Ok(m)
     }
+    // Registration checks in the second pass can renumber every temporary.
     cx.premises.truncate(premises)
     cx.sites.temps.truncate(temps)
     cx.sites.made.truncate(made)
+    cx.sites.holders.truncate(holders)
+    cx.sites.activations.truncate(activations)
     cx.rebuilt = true
     build_once(g, src, b, mut cx)
 }
@@ -431,7 +436,7 @@ fn let_stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, init: Id[Expr
     if named_kind(g, src, b, u as usize) && !fixed_const(g, src, b, u as usize) {
         return Err("oc: a `const` holding views, set by other than a scoped call (not yet)".to_string())
     }
-    if init is Some(e) && has_branch(b, e) && stage_eligible(g, src, b, cx, u as usize, e) {
+    if init is Some(e) && has_branch(b, e) && stage_eligible(g, src, b, cx, u as usize) {
         return staged_init(g, src, b, mut cx, u as usize, e)
     }
     declare(mut cx, u as usize)?

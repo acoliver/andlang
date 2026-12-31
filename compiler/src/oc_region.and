@@ -2,8 +2,9 @@
 // where in one each local and temporary is declared. Leaving a region
 // destroys its slots in reverse order of their declarations ([own.drop]).
 
-import self.oc_build.{Cx, add}
-import self.oc_mir.{Op}
+import self.oc_build.{Cx, add, owner}
+import self.oc_mir.{Op, Dest, Rv, Value}
+import self.og_graph.{Tree}
 import self.oc_stmt.{block_view}
 
 /// Locals whose declaration belongs just before an open loan in this
@@ -23,11 +24,35 @@ pub fn declare(mut cx: Cx, u: usize) -> Result[(), String] {
     }
     for h in cx.open {
         if cx.levels[h].0 == n {
-            cx.scopes[n - 1].3.before.push((u, h))
-            return Ok(())
+            const handle = h
+            return reserve(mut cx, n, u, handle)
         }
     }
     Err("oc: a block view without its opening loan".to_string())
+}
+
+/// Reserve in the parent level, but activate at this point in the CFG.
+/// The marker is an ordinary graph slot. Its initialization bit survives
+/// moves of the payload, joins by full row equality and clears on unwind.
+fn reserve(mut cx: Cx, n: usize, u: usize, h: usize) -> Result[(), String] {
+    const at = cx.scopes[n - 1].0
+    if !has_opening(cx.ops[at..], h) {
+        return Err("oc: no opening operation for a block view".to_string())
+    }
+    const flag = cx.first_temp + cx.temps.len()
+    cx.temps.push(Tree.Int(()))
+    cx.depths.push(n)
+    cx.sites.activations.push((cx.i, u, flag))
+    cx.scopes[n - 1].3.before.push((flag, h))
+    cx.scopes[n - 1].3.before.push((u, h))
+    add(mut cx, Op.Assign(Dest.Init(owner(flag)), Rv.Use(Value.Lit(Tree.Int(1)))))
+}
+
+fn has_opening(ops: [Op], h: usize) -> bool {
+    for op in ops {
+        if opens(op, h) { return true }
+    }
+    false
 }
 
 /// A region's operations begin here.

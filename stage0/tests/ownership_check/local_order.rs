@@ -447,3 +447,59 @@ fn probe(ok: bool) -> String? {
 fn main() {}"#;
     check_exits("computed-text-view", source, &["1\t3\t0\t1"], 0, 1);
 }
+
+#[test]
+fn interpolated_local_registers_only_after_the_guarded_jump() {
+    let source = r#"enum Size { Small, Big }
+impl Size {
+    fn name(self) -> str { match self { .Small => "small", .Big => "big" } }
+}
+fn width(ok: bool) -> Size { if ok { Size.Small } else { Size.Big } }
+fn probe(ok: bool) -> String? {
+    const sfx = width(ok).name()
+    const known = ok || !ok
+    if !known { return Some(sfx.to_string()) }
+    const la = "location".to_string()
+    Some("{sfx} {la}")
+}
+fn main() {}"#;
+    check_exits("crossing-view-interpolated-local", source, &["1\t3\t0\t1"], 0, 1);
+}
+
+#[test]
+fn moved_interpolated_local_registers_after_the_guarded_jump() {
+    let source = r#"enum Size { Small, Big }
+impl Size {
+    fn name(self) -> str { match self { .Small => "small", .Big => "big" } }
+}
+fn width(ok: bool) -> Size { if ok { Size.Small } else { Size.Big } }
+fn probe(ok: bool) -> String? {
+    const sfx = width(ok).name()
+    const known = ok || !ok
+    if !known { return Some(sfx.to_string()) }
+    const la = "location".to_string()
+    const consumed = take la
+    Some("{sfx} {consumed}")
+}
+fn main() {}"#;
+    check_exits("crossing-view-moved-interpolated-local", source, &["1\t3\t0\t0", "1\t4\t0\t1"], 0, 1);
+}
+
+#[test]
+fn rebuilding_a_deferred_view_keeps_only_the_final_activation_slots() {
+    let source = r#"enum Size { Small, Big }
+impl Size {
+    fn name(self) -> str { match self { .Small => "small", .Big => "big" } }
+}
+fn width(ok: bool) -> Size { if ok { Size.Small } else { Size.Big } }
+fn probe(ok: bool) -> String? {
+    const sfx = width(ok).name()
+    defer { const n = sfx.len(); }
+    const known = ok || !ok
+    if !known { return Some(sfx.to_string()) }
+    const la = "location".to_string()
+    return Some("{sfx} {la}")
+}
+fn main() {}"#;
+    check_exits("deferred-crossing-view", source, &["1\t4\t2\t1"], 0, 1);
+}

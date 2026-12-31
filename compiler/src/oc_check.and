@@ -116,6 +116,8 @@ pub struct Candidate {
     pub operands: List[(usize, usize, Site)]
     pub made: List[(usize, usize, Site)]
     pub holders: List[(usize, usize, usize)]
+    /// Function, reserved local and its independent activation slot.
+    pub activations: List[(usize, usize, usize)]
     pub tags: List[(usize, u32)]
     pub irrefutable: List[usize]
     pub alternatives: List[(usize, usize, usize, usize)]
@@ -154,7 +156,7 @@ pub fn candidate(o: Options) -> Result[Box[Candidate], i32] {
             for i in order {
                 names.push(g.clause_owner(src, i))
             }
-            Ok(Box.new(Candidate { main, src: take src, g: take g, bodies: take bodies, lowered: take lowered, order, names, premises: take premises, sites: std.mem.replace(mut sites.placed, List.new()), temps: std.mem.replace(mut sites.temps, List.new()), operands: std.mem.replace(mut sites.operands, List.new()), made: std.mem.replace(mut sites.made, List.new()), holders: std.mem.replace(mut sites.holders, List.new()), tags: std.mem.replace(mut sites.tags, List.new()), irrefutable: std.mem.replace(mut sites.irrefutable, List.new()), alternatives: std.mem.replace(mut sites.alternatives, List.new()), end_exprs: std.mem.replace(mut sites.end_exprs, List.new()), unrun: std.mem.replace(mut sites.unrun, List.new()), aside: std.mem.replace(mut sites.aside, List.new()) }))
+            Ok(Box.new(Candidate { main, src: take src, g: take g, bodies: take bodies, lowered: take lowered, order, names, premises: take premises, sites: std.mem.replace(mut sites.placed, List.new()), temps: std.mem.replace(mut sites.temps, List.new()), operands: std.mem.replace(mut sites.operands, List.new()), made: std.mem.replace(mut sites.made, List.new()), activations: std.mem.replace(mut sites.activations, List.new()), holders: std.mem.replace(mut sites.holders, List.new()), tags: std.mem.replace(mut sites.tags, List.new()), irrefutable: std.mem.replace(mut sites.irrefutable, List.new()), alternatives: std.mem.replace(mut sites.alternatives, List.new()), end_exprs: std.mem.replace(mut sites.end_exprs, List.new()), unrun: std.mem.replace(mut sites.unrun, List.new()), aside: std.mem.replace(mut sites.aside, List.new()) }))
         },
         Err(why) => {
             println("GATE3\trefused\t{why}")

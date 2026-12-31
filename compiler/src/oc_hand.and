@@ -42,7 +42,7 @@ import self.og_values.{scoped_value, default_value, put}
 import self.og_scoped.{str_scoped}
 import self.oc_mir.{Value, Rv, Dest, Op, held_of}
 import self.oc_build.{Cx, add, deliver, owner, temp_of}
-import self.oc_stmt.{begin_last, end_last, block_view, last_use}
+import self.oc_stmt.{begin_last, end_last, block_view}
 import self.oc_region.{declare}
 import self.oc_unwind.{leaving, run_out, to_body, resume}
 import self.oc_flow.{break_values}
@@ -486,11 +486,10 @@ pub fn init_local(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id
 }
 
 /// An exit in the initializer precedes the binding's retirement job.
-/// Under a block view, staging is allowed only when this statement is its
-/// last use, so the result can retire in the existing region after the view
-/// ends. A view that remains keeps the ordinary declaration placement rule.
-pub fn stage_eligible(g: Globals, src: Sources, b: Body, cx: Cx, u: usize, e: Id[Expr]) -> bool {
-    if (block_view(cx) && !last_use(b, cx, e)) || !g.needs_drop(b.locals[u].ty) {
+/// A surviving view needs parent storage but does not establish the
+/// destination until evaluation reaches the normal continuation.
+pub fn stage_eligible(g: Globals, src: Sources, b: Body, cx: Cx, u: usize) -> bool {
+    if !g.needs_drop(b.locals[u].ty) {
         return false
     }
     !scoped_local(g, src, b, cx, u) && !is_slot(cx, u as! u32) && !fixed_const(g, src, b, u) && !scoped_kind(g, src, b.locals[u].ty)

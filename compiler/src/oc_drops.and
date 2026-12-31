@@ -53,6 +53,7 @@ pub struct Locals {
     /// The hidden iterators of loops that take their source.
     pub iters: List[u32]
     holders: List[(usize, usize)]
+    activations: List[(usize, usize)]
     /// The match arm values and final expressions of blocks, whose own
     /// temporaries end with them ([own.drop]).
     pub ends: List[Span]
@@ -277,7 +278,20 @@ fn compare(c: Candidate, p: CoreProgram, k: usize, rows: [Row], mut t: Totals) -
         None => return Err("no body".to_string()),
     }
     map_holders(c, i, d, mut l)?
-    const _ = check_pending(c.lowered.program, d, rows, l.owned[..])?
+    for (f, u, flag) in c.activations {
+        if f != i { continue }
+        if u >= l.tys.len() || flag < l.tys.len() || flag >= d.params.len() + d.locals.len() {
+            return Err("invalid activation mapping".to_string())
+        }
+        if !(d.locals[flag - d.params.len()] is .Int(_)) {
+            return Err("invalid activation shape".to_string())
+        }
+        for pair in l.activations {
+            if pair.1 == flag { return Err("activation slot reused".to_string()) }
+        }
+        l.activations.push((u, flag))
+    }
+    const _ = check_pending(c.lowered.program, d, rows, l.owned[..], l.activations[..])?
     for r in rows {
         if c.irrefutable[..].contains(r.pc) {
             const reached = executed(c.lowered.program, d, rows, c.irrefutable[..])?
@@ -510,7 +524,7 @@ fn owner_local(l: Locals, slot: usize) -> usize {
 }
 
 fn locals_of(g: Globals, b: Body, d: Descriptor) -> Locals {
-    var l = Locals { tys: List.new(), owned: List.new(), shapes: List.new(), file: b.file, jumps: List.new(), jump_ids: List.new(), returns: List.new(), decls: List.new(), iters: List.new(), holders: List.new(), ends: List.new(), statement_drops: statement_drops(b) }
+    var l = Locals { tys: List.new(), owned: List.new(), shapes: List.new(), file: b.file, jumps: List.new(), jump_ids: List.new(), returns: List.new(), decls: List.new(), iters: List.new(), holders: List.new(), activations: List.new(), ends: List.new(), statement_drops: statement_drops(b) }
     for f in b.protocol_fors {
         if f.consuming {
             l.iters.push(f.iter)
@@ -729,14 +743,7 @@ fn graph_states(c: Candidate, rows: [Row], d: Descriptor, l: Locals, mut out: Li
         }
         var actual = List[(usize, u32, usize)].new()
         var empty = List[(usize, usize)].new()
-        for event in trace {
-            const slot = owner_local(l, event.0)
-            if slot < l.owned.len() && l.owned[slot] {
-                if !holds(event.1) { empty.push((actual.len(), local_exit(l, slot, exit))) }
-                append_local(mut actual, slot, exit)
-                record_state(l, slot, exit, event.1, mut out)
-            }
-        }
+        observe_jobs(l, r, trace[..], exit, mut actual, mut empty, mut out)?
         if how is .All {
             for u in 0..d.params.len() {
                 if l.owned[u] {
@@ -750,6 +757,39 @@ fn graph_states(c: Candidate, rows: [Row], d: Descriptor, l: Locals, mut out: Li
         check_cleanup(due[..], actual[..], empty[..], mut checks)?
     }
     Ok(())
+}
+
+/// A reserved slot and its flag retire in consecutive jobs. Both paths
+/// discharge the physical obligation. Only a reached binding retires a
+/// source local, including the case where every field has since moved.
+fn observe_jobs(l: Locals, r: Row, trace: [(usize, Tree[bool])], exit: usize, mut actual: List[(usize, u32, usize)], mut empty: List[(usize, usize)], mut out: List[List[Held]]) -> Result[(), String] {
+    for j in 0..trace.len() {
+        ref event = trace[j]
+        const slot = owner_local(l, event.0)
+        if slot >= l.owned.len() || !l.owned[slot] { continue }
+        const position = actual.len()
+        append_local(mut actual, slot, exit)
+        if j + 1 < trace.len() && activation_pair(l, event.0, trace[j + 1].0) {
+            ref token = trace[j + 1]
+            if !same(token.1, r.facts[token.0]) {
+                return Err("activation changed during cleanup at PC {r.pc}")
+            }
+            if !holds(token.1) {
+                if holds(event.1) { return Err("unbound storage holds a value at PC {r.pc}") }
+                continue
+            }
+        }
+        if !holds(event.1) { empty.push((position, local_exit(l, slot, exit))) }
+        record_state(l, slot, exit, event.1, mut out)
+    }
+    Ok(())
+}
+
+fn activation_pair(l: Locals, slot: usize, flag: usize) -> bool {
+    for (u, token) in l.activations {
+        if u == slot && token == flag { return true }
+    }
+    false
 }
 
 fn append_local(mut events: List[(usize, u32, usize)], slot: usize, exit: usize) {

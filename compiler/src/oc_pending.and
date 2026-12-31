@@ -90,11 +90,58 @@ fn has_registration(stack: List[List[usize]], slot: usize) -> bool {
     false
 }
 
+/// A reservation is followed immediately by its owner declaration. The
+/// marker must have its own pending job until the level leaves. A store to
+/// the marker establishes the binding once, independently of later moves.
+fn check_activation(r: Row, n: Node, pairs: [(usize, usize)], needs: [Row]) -> Result[(), String] {
+    const store = node_store(n)
+    const stack = pending(r)
+    for (u, flag) in pairs {
+        const present = has_registration(stack, flag)
+        const activating = store is Some(dst) && dst == flag
+        const active = r.facts[flag] is .Int(true)
+        if !present {
+            if active || activating { return Err("activation outside reservation at PC {r.pc}") }
+            continue
+        }
+        if n is .Declare(slot, _) && slot == u && stack[0][0] == flag {
+            if active { return Err("premature activation at PC {r.pc}") }
+            continue
+        }
+        if !paired(stack, u, flag) { return Err("broken activation pair at PC {r.pc}") }
+        if activating && active { return Err("duplicate activation at PC {r.pc}") }
+        if store is Some(dst) && dst == u && !active {
+            return Err("write before binding activation at PC {r.pc}")
+        }
+        for next in needs {
+            const live = has_registration(pending(next), flag)
+            const expected = live && (activating || active)
+            if (next.facts[flag] is .Int(true)) != expected {
+                return Err("activation mismatch from PC {r.pc} to PC {next.pc}")
+            }
+        }
+    }
+    Ok(())
+}
+
+fn paired(stack: List[List[usize]], slot: usize, flag: usize) -> bool {
+    var found = false
+    for level in stack {
+        for j in 0..level.len() {
+            if level[j] == flag {
+                if found || j == 0 || level[j - 1] != slot { return false }
+                found = true
+            }
+        }
+    }
+    found
+}
+
 /// Check the finite table by full row equality, never by PC alone.
 /// For every successful source-local owner store, the successor's pending
 /// retirement is checked independently by removing that destination's
 /// registrations and confirming that this transition then fails equality.
-pub fn check_pending(p: Program, d: Descriptor, rows: [Row], owned: [bool]) -> Result[usize, String] {
+pub fn check_pending(p: Program, d: Descriptor, rows: [Row], owned: [bool], activations: [(usize, usize)]) -> Result[usize, String] {
     if rows.is_empty() || !rows[0].levels.is_empty() {
         return Err("missing empty registration stack at entry".to_string())
     }
@@ -106,6 +153,9 @@ pub fn check_pending(p: Program, d: Descriptor, rows: [Row], owned: [bool]) -> R
         var needs = List[Row].new()
         if !node8(p, d, give, r, mut needs) {
             return Err("invalid transition at PC {r.pc}")
+        }
+        if !activations.is_empty() {
+            check_activation(r, p.code[r.pc], activations, needs[..])?
         }
         if needs.is_empty() { continue }
         const Some(expected) = transition(p.code[r.pc], r) else {
