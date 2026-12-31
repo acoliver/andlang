@@ -91,6 +91,20 @@ fn scoped_ref_in_if_and_let_else() {
     ]);
 }
 
+/// A block's final `return` ends the scoped view it uses last, as a tail
+/// does (oc_dead.stops_stmt): the checker makes it a statement in an `if`
+/// without `else`, and a semicolon does anywhere. A change to the origin
+/// while the view is still to be read is rejected.
+#[test]
+fn scoped_ref_in_a_final_return() {
+    pins(&[
+        ("b41_t_scoped_ref_final_return_semicolon", "copy struct CC { n: i64 }\nstruct S { m: Map[i64, CC], x: i64 }\nimpl S {\n    fn bump(mut self, c: CC) -> i64 { self.x += c.n; self.x }\n    fn f(mut self, k: i64) -> i64 {\n        if !self.m.is_empty() && self.m.get(k) is Some(c) {\n            return self.bump(c);\n        }\n        0\n    }\n}\nfn main() { var s = S { m: Map.new(), x: 0 }; const _ = s.m.insert(1, CC { n: 5 }); println(\"{s.f(1)}\") }\n", Legal, "S.f"),
+        ("b41_t_scoped_ref_final_return_else", "copy struct CC { n: i64 }\nstruct S { m: Map[i64, CC], x: i64 }\nimpl S {\n    fn bump(mut self, c: CC) -> i64 { self.x += c.n; self.x }\n    fn f(mut self, k: i64) -> i64 {\n        if !self.m.is_empty() && self.m.get(k) is Some(c) {\n            return self.bump(c);\n        } else {}\n        0\n    }\n}\nfn main() { var s = S { m: Map.new(), x: 0 }; const _ = s.m.insert(1, CC { n: 5 }); println(\"{s.f(1)}\") }\n", Legal, "S.f"),
+        ("b41_f_scoped_ref_clear_before_final_return", "copy struct CC { n: i64 }\nstruct S { m: Map[i64, CC], x: i64 }\nimpl S {\n    fn bump(mut self, c: CC) -> i64 { self.x += c.n; self.x }\n    fn two(mut self, a: i64, c: CC) -> i64 { self.x += a + c.n; self.x }\n    fn f(mut self, k: i64) -> i64 {\n        if self.m.get(k) is Some(c) {\n            self.m.clear()\n            return self.bump(c);\n        }\n        0\n    }\n}\nfn main() { var s = S { m: Map.new(), x: 0 }; const _ = s.m.insert(1, CC { n: 5 }); println(\"{s.f(1)}\") }\n", IllegalHole, "S.f"),
+        ("b41_f_scoped_ref_clear_in_final_return", "copy struct CC { n: i64 }\nstruct S { m: Map[i64, CC], x: i64 }\nimpl S {\n    fn bump(mut self, c: CC) -> i64 { self.x += c.n; self.x }\n    fn two(mut self, a: i64, c: CC) -> i64 { self.x += a + c.n; self.x }\n    fn f(mut self, k: i64) -> i64 {\n        if self.m.get(k) is Some(c) {\n            return self.two({ self.m.clear(); 1 }, c);\n        }\n        0\n    }\n}\nfn main() { var s = S { m: Map.new(), x: 0 }; const _ = s.m.insert(1, CC { n: 5 }); println(\"{s.f(1)}\") }\n", IllegalHole, "S.f"),
+    ]);
+}
+
 /// A scoped call whose argument for one of its result's origins is lent
 /// from a temporary is refused (oc_bind.lends_temporary, batch 52): the
 /// graph kept the loan on the temporary until the binding ended, while the
