@@ -22,6 +22,10 @@ EXPECTED = {
     "call-overflow-mul": (101, b"", b"panic: attempt to multiply with overflow\n  at call-overflow-mul.and:2:5\n"),
     "overflow-sub": (101, b"", b"panic: attempt to subtract with overflow\n  at overflow-sub.and:3:23\n"),
     "call-sub": (2, b"", b""),
+    "call-bit-xor": (255, b"", b""),
+    "call-bit-or": (249, b"", b""),
+    "call-bit-and": (248, b"", b""),
+    "call-bit-not": (255, b"", b""),
     "call-sub-overflow-positive": (101, b"", b"panic: attempt to subtract with overflow\n  at call-sub-overflow-positive.and:2:5\n"),
     "call-sub-overflow-negative": (101, b"", b"panic: attempt to subtract with overflow\n  at call-sub-overflow-negative.and:2:5\n"),
     "call-order": (23, b"", b""),
@@ -98,14 +102,16 @@ def damage_control(source: Path) -> bool:
 
 
 def refused_callee() -> bool:
-    source = TESTS / "refuse/callee-xor.and"
-    with tempfile.TemporaryDirectory(dir=WORK) as directory:
-        obj = Path(directory) / "callee.o"
-        result = run([str(PILOT), str(source), str(obj)])
-        expected = (4, b"", b"llvm-pilot: unsupported Core operation Compute\n")
-        refused = outcome(result) == expected and not obj.exists()
-        print(f"{source.name}: {'REFUSED' if refused else 'REFUSAL-FAIL'} {show(result)}")
-        return refused
+    passed = True
+    for source in sorted((TESTS / "refuse").glob("*.and")):
+        with tempfile.TemporaryDirectory(dir=WORK) as directory:
+            obj = Path(directory) / "callee.o"
+            result = run([str(PILOT), str(source), str(obj)])
+            expected = (4, b"", b"llvm-pilot: unsupported Core operation Compute\n")
+            refused = outcome(result) == expected and not obj.exists()
+            print(f"{source.name}: {'REFUSED' if refused else 'REFUSAL-FAIL'} {show(result)}")
+            passed = refused and passed
+    return passed
 
 
 def main() -> int:

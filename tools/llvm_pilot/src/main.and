@@ -35,7 +35,9 @@ extern "C" {
     fn LLVMBuildSDiv(builder: *mut u8, left: *mut u8, right: *mut u8, name: *u8) -> *mut u8
     fn LLVMBuildSRem(builder: *mut u8, left: *mut u8, right: *mut u8, name: *u8) -> *mut u8
     fn LLVMBuildXor(builder: *mut u8, left: *mut u8, right: *mut u8, name: *u8) -> *mut u8
+    fn LLVMBuildOr(builder: *mut u8, left: *mut u8, right: *mut u8, name: *u8) -> *mut u8
     fn LLVMBuildAnd(builder: *mut u8, left: *mut u8, right: *mut u8, name: *u8) -> *mut u8
+    fn LLVMBuildNot(builder: *mut u8, value: *mut u8, name: *u8) -> *mut u8
     fn LLVMBuildGlobalStringPtr(builder: *mut u8, value: *u8, name: *u8) -> *mut u8
     fn LLVMBuildICmp(builder: *mut u8, predicate: u32, left: *mut u8, right: *mut u8, name: *u8) -> *mut u8
     fn LLVMBuildCondBr(builder: *mut u8, condition: *mut u8, yes: *mut u8, no: *mut u8) -> *mut u8
@@ -192,6 +194,25 @@ fn lower_mul(id: u32, inputs: [Input], mut values: List[usize], context: *mut u8
     true
 }
 
+fn lower_bitwise(id: u32, prim: Prim, inputs: [Input], mut values: List[usize], builder: *mut u8) -> bool {
+    var operands = List[usize].with_capacity(inputs.len())
+    for input in inputs {
+        match input {
+            .Copy(v) => { operands.push(values[v as usize]) },
+            _ => return refuse("Compute", "Loan input"),
+        }
+    }
+    const result = match prim {
+        .Arith(.BitAnd, .I64) => unsafe { LLVMBuildAnd(builder, num_ptr(operands[0]), num_ptr(operands[1]), c"bit.and".as_ptr()) },
+        .Arith(.BitOr, .I64) => unsafe { LLVMBuildOr(builder, num_ptr(operands[0]), num_ptr(operands[1]), c"bit.or".as_ptr()) },
+        .Arith(.BitXor, .I64) => unsafe { LLVMBuildXor(builder, num_ptr(operands[0]), num_ptr(operands[1]), c"bit.xor".as_ptr()) },
+        .Unary(.BitNot, .I64) => unsafe { LLVMBuildNot(builder, num_ptr(operands[0]), c"bit.not".as_ptr()) },
+        _ => { eprintln("llvm-pilot: unsupported Core operation Compute"); return false },
+    }
+    values[id as usize] = ptr_num(result)
+    true
+}
+
 fn checked_narrow(context: *mut u8, module: *mut u8, builder: *mut u8, i64_ty: *mut u8, i32_ty: *mut u8, value: *mut u8) -> *mut u8 {
     const narrow = unsafe { LLVMBuildTrunc(builder, value, i32_ty, c"narrow".as_ptr()) }
     unsafe { LLVMBuildSExt(builder, narrow, i64_ty, c"widen".as_ptr()) }
@@ -304,9 +325,7 @@ fn lower_function(p: CoreProgram, index: usize, decls: [Decl], context: *mut u8,
                         _ => return refuse("Compute", "Loan input"),
                     }
                 },
-                .Compute(Some(id), .Arith(.Div, .I64), inputs) => {
-                    if !lower_div_rem(false, id, inputs[..], mut values, context, module, builder, i64_ty, block.sites[op_index], p) { return false }
-                },
+                .Compute(Some(id), .Arith(.Div, .I64), inputs) => if !lower_div_rem(false, id, inputs[..], mut values, context, module, builder, i64_ty, block.sites[op_index], p) { return false },
                 .Compute(Some(id), .Arith(.Rem, .I64), inputs) => {
                     if !lower_div_rem(true, id, inputs[..], mut values, context, module, builder, i64_ty, block.sites[op_index], p) { return false }
                 },
@@ -318,6 +337,9 @@ fn lower_function(p: CoreProgram, index: usize, decls: [Decl], context: *mut u8,
                         .Copy(v) => { values[id as usize] = ptr_num(checked_narrow(context, module, builder, i64_ty, i32_ty, num_ptr(values[v as usize]))) },
                         _ => return refuse("Compute", "Loan input"),
                     }
+                },
+                .Compute(Some(id), prim, inputs) => {
+                    if !lower_bitwise(id, prim, inputs[..], mut values, builder) { return false }
                 },
                 .Call(out, target, inputs) => {
                     if !direct_call(builder, decls[target as usize], inputs[..], out, mut values) { return false }

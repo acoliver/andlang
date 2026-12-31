@@ -1,5 +1,5 @@
 fn unsupported(x: i64) -> i64 {
-    x ^ 2
+    x << 2
 }
 fn main() {
     std.process.exit(unsupported(6) as! i32)
