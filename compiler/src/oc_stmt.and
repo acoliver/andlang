@@ -1,7 +1,8 @@
 // A statement as a region of the candidate's graph, which its temporaries
 // end with ([own.drop]).
 
-import self.ir.{Expr}
+import self.ir.{Expr, Block}
+import self.finish_body.{children}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.oc_build.{Cx, deliver, owner, synth}
@@ -46,6 +47,22 @@ pub fn branches(b: Body, e: Id[Expr]) -> bool {
         .For(_, _, _, _, _, _) | .ForEach(_, _, _, _, _) => true,
         _ => false,
     }
+}
+
+/// Whether an expression or any expression it evaluates contains a branch.
+pub fn has_branch(b: Body, e: Id[Expr]) -> bool {
+    if branches(b, e) {
+        return true
+    }
+    var kids = List[Id[Expr]].new()
+    var blocks = List[Id[Block]].new()
+    children(b.exprs.get(e).kind, mut kids, mut blocks)
+    for k in kids {
+        if has_branch(b, k) {
+            return true
+        }
+    }
+    !blocks.is_empty()
 }
 
 /// Whether the innermost view held is one of the block being built, which

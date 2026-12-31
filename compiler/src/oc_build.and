@@ -37,7 +37,7 @@ import self.oc_state.{reset, seal}
 import self.oc_touch.{Slots, uses, use_before, use_after, use_branch}
 import self.oc_region.{Follows, declare, open_scope}
 import self.oc_site.{Sites, enter, leave, mark, site_of}
-import self.oc_stmt.{branches, block_view, begin_last, begin_discard, end_last, completed, choice}
+import self.oc_stmt.{branches, has_branch, block_view, begin_last, begin_discard, end_last, completed, choice}
 import self.oc_elem.{collapsed, leaf_copy, addr_place}
 import self.oc_cond.{path_blind, variant_value, fresh}
 import self.oc_still.{still_call}
@@ -431,7 +431,7 @@ fn let_stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, init: Id[Expr
     if named_kind(g, src, b, u as usize) && !fixed_const(g, src, b, u as usize) {
         return Err("oc: a `const` holding views, set by other than a scoped call (not yet)".to_string())
     }
-    if init is Some(e) && branches(b, e) && stage_eligible(g, src, b, cx, u as usize) {
+    if init is Some(e) && has_branch(b, e) && stage_eligible(g, src, b, cx, u as usize) {
         return staged_init(g, src, b, mut cx, u as usize, e)
     }
     declare(mut cx, u as usize)?

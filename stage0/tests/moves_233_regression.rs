@@ -157,3 +157,72 @@ fn main() {}
         false,
     );
 }
+
+#[test]
+fn explicit_take_keeps_the_move_witness_on_a_copy_read() {
+    let source = r#"struct Pair { n: i32, text: String }
+fn consume(take n: i32, take text: String) {}
+fn main() {
+    const p = Pair { n: 3, text: "one".to_string() }
+    const first = take p.n
+    consume(take first, take p.text)
+}
+"#;
+    assert_move_counts(
+        "copy-field",
+        source,
+        "CONTROL\tmove removed\t6 of 6 noticed\nEDGES\t0 of 0 noticed\nMOVES\t3 same\t0 flow-only\t0 graph-only\t0 skipped\n",
+        "COREMOVES\t3 same\t0 core-only\t0 graph-only\t6 of 6 removed\t0 of 0 relabelled",
+        0,
+        true,
+    );
+    let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join("moves-233-copy-reuse.and");
+    std::fs::write(&file, source.replace("take first", "take p.n")).unwrap();
+    let out = Command::new(compiler())
+        .args(["check", "--error-format=short", file.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let diagnostic = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{diagnostic}");
+    assert!(diagnostic.contains(":6:13: error[E0505]"), "{diagnostic}");
+}
+
+#[test]
+fn binding_alternatives_sharing_one_body_match_one_removal() {
+    assert_move_counts(
+        "binding-or-pattern",
+        r#"enum Choice { A(i32), B(i32) }
+fn consume(take value: String) {}
+fn probe(c: Choice, take s: String) -> i32 {
+    match c {
+        .A(n) | .B(n) => { consume(take s); n },
+    }
+}
+fn main() {}"#,
+        "CONTROL\tmove removed\t2 of 2 noticed\nEDGES\t0 of 0 noticed\nMOVES\t1 same\t0 flow-only\t0 graph-only\t0 skipped\n",
+        "COREMOVES\t1 same\t0 core-only\t0 graph-only\t2 of 2 removed\t0 of 0 relabelled",
+        0,
+        false,
+    );
+}
+
+#[test]
+fn nested_binding_alternatives_match_one_removal() {
+    assert_move_counts(
+        "nested-binding-or-pattern",
+        r#"enum Choice { A(i32), B(i32) }
+fn consume(take value: String) {}
+fn probe(outer: Choice, inner: Choice, take s: String) -> i32 {
+    match outer {
+        .A(outer_n) | .B(outer_n) => match inner {
+            .A(inner_n) | .B(inner_n) => { consume(take s); outer_n + inner_n },
+        },
+    }
+}
+fn main() {}"#,
+        "CONTROL\tmove removed\t2 of 2 noticed\nEDGES\t0 of 0 noticed\nMOVES\t1 same\t0 flow-only\t0 graph-only\t0 skipped\n",
+        "COREMOVES\t1 same\t0 core-only\t0 graph-only\t2 of 2 removed\t0 of 0 relabelled",
+        0,
+        false,
+    );
+}

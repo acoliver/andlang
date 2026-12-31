@@ -14,13 +14,12 @@ import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Tree, Access, Field}
 import self.types.{Ty}
-import self.og_types.{variant_path, field_path, index_path, scoped_kind}
+import self.og_types.{variant_path, field_path, index_path, scoped_kind, shape}
 import self.og_facts.{clone_access}
 import self.oc_mir.{Value, Rv, Dest, Op, Region}
-import self.oc_build.{Cx, synth, add, temp, owner, stmt}
+import self.oc_build.{Cx, synth, add, temp, temp_at, owner, stmt}
 import self.oc_region.{declare}
 import self.oc_flow.{label}
-import self.oc_cond.{either}
 import self.oc_match.{Source, bind_part, extend, binds, leaf}
 import self.oc_bind.{through_grant, arm_commit, end_in_arm, Ended}
 import self.oc_view.{static_name}
@@ -139,7 +138,7 @@ pub fn test(g: Globals, base: Access, how: Source, p: Pat, yes: usize, no: usize
         .Struct(s, fs) => {
             // The source keeps both outcomes of a test that cannot fail.
             if !refutable(p) {
-                return either(mut cx, yes, no)
+                return irrefutable_miss(mut cx, yes, no)
             }
             var parts = List[(Access, usize)].new()
             for k in 0..fs.len() {
@@ -205,7 +204,7 @@ fn tuple_parts(g: Globals, parts: List[(Access, usize)], how: Source, ps: [Pat],
         }
     }
     if todo.is_empty() {
-        return either(mut cx, yes, no)
+        return irrefutable_miss(mut cx, yes, no)
     }
     for j in 0..todo.len() {
         const (a, k) = (clone_access(parts[todo[j]].0), parts[todo[j]].1)
@@ -215,6 +214,15 @@ fn tuple_parts(g: Globals, parts: List[(Access, usize)], how: Source, ps: [Pat],
             synth(mut cx, Op.Label(ok))
         }
     }
+    Ok(())
+}
+
+/// Keeps both outcomes of a source-irrefutable test and marks its synthetic miss branch.
+fn irrefutable_miss(mut cx: Cx, yes: usize, no: usize) -> Result[(), String] {
+    const t = temp(mut cx, Tree.Int(()))
+    add(mut cx, Op.Assign(Dest.Init(owner(t)), Rv.Use(Value.Lit(Tree.Int(1)))))?
+    synth(mut cx, Op.Irrefutable)
+    synth(mut cx, Op.Branch(owner(t), yes, no))
     Ok(())
 }
 
@@ -238,7 +246,12 @@ fn part(base: Access, take path: List[Field], how: Source) -> Access {
 pub fn commit(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, how: Source, p: Pat) -> Result[(), String] {
     match p {
         .Wild | .Bool(_) | .Int(_) | .Str(_) | .Range(_, _) => Ok(()),
-        .Bind(u, None) => bind_part(g, src, b, mut cx, u, clone_access(base), how),
+        .Bind(u, None) => {
+            if cx.staging && (how is .Owned || how is .Transfer) && !g.ir_is_copy(src, b.locals[u as usize].ty) {
+                return stage_owned(g, src, b, mut cx, u as usize, clone_access(base))
+            }
+            bind_part(g, src, b, mut cx, u, clone_access(base), how)
+        },
         .Variant(en, v, fs) => {
             for f in fs {
                 var path = List[Field].new()
@@ -285,6 +298,18 @@ pub fn commit(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Access, how: 
         },
         _ => Err("oc: this kind of pattern (not yet)".to_string()),
     }
+}
+
+/// Move a non-copy part into temporary storage until its binding's outer
+/// region is open; the scrutinee region can then end before the transfer.
+fn stage_owned(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, take part: Access) -> Result[(), String] {
+    const ty = b.locals[u].ty
+    const depth = cx.scopes.len() - 1
+    const t = temp_at(mut cx, shape(g, src, ty)?, depth)
+    cx.sites.temps.push((cx.i, t, ty))
+    cx.aliases[u] = None
+    cx.staged.push((u, t))
+    add(mut cx, Op.Assign(Dest.Init(owner(t)), Rv.Use(Value.Move(part))))
 }
 
 /// A name bound directly to a `ref(static) str` field views static text,
@@ -335,7 +360,8 @@ pub fn tested_at(mut cx: Cx, a: Access, whole: bool) -> Result[Source, String] {
 /// moved into `u` once the arm's region is open.
 pub fn copy_slot(mut cx: Cx, u: usize, take sh: Tree[()]) -> Result[usize, String] {
     if cx.staging {
-        const t = temp(mut cx, take sh)
+        const depth = if cx.hoisted { cx.scopes.len() - 1 } else { cx.scopes.len() }
+        const t = temp_at(mut cx, take sh, depth)
         cx.staged.push((u, t))
         return Ok(t)
     }

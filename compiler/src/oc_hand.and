@@ -42,7 +42,7 @@ import self.og_values.{scoped_value, default_value, put}
 import self.og_scoped.{str_scoped}
 import self.oc_mir.{Value, Rv, Dest, Op, held_of}
 import self.oc_build.{Cx, add, deliver, owner, temp_of}
-import self.oc_stmt.{begin_last, end_last}
+import self.oc_stmt.{begin_last, end_last, block_view}
 import self.oc_region.{declare}
 import self.oc_unwind.{leaving, run_out, to_body, resume}
 import self.oc_flow.{break_values}
@@ -488,7 +488,7 @@ pub fn init_local(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id
 /// An exit in the initializer precedes the binding's retirement job.
 /// Declarations under a view have a separate placement rule (oc_region).
 pub fn stage_eligible(g: Globals, src: Sources, b: Body, cx: Cx, u: usize) -> bool {
-    if !cx.views.is_empty() || !g.needs_drop(b.locals[u].ty) {
+    if block_view(cx) || !g.needs_drop(b.locals[u].ty) {
         return false
     }
     !scoped_local(g, src, b, cx, u) && !is_slot(cx, u as! u32) && !fixed_const(g, src, b, u) && !scoped_kind(g, src, b.locals[u].ty)

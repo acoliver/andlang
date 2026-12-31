@@ -654,7 +654,7 @@ impl Lower {
         const (ty, span) = (x.ty, x.span)
         match x.kind {
             // A checked `take` of a copy is a copy.
-            .Move(p) | .Take(p) if g.is_copy(src, ty) => self.read_place(g, src, b, p, span),
+            .Move(p) | .Take(p) if g.is_copy(src, ty) => self.copy_place_value(g, src, b, p, span, true),
             .Move(p) | .Take(p) => {
                 const id = match p.root {
                     .Local(id) if p.path.is_empty() && !self.is_alias(id) => id,

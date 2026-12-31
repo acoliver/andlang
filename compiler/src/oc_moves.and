@@ -72,7 +72,11 @@ pub fn oc_moves_command(o: Options) -> i32 {
                 return 3
             },
         }
-        const moves = graph_moves(c.lowered.program.code[..], ev.functions[k][..], c.sites[..], c.operands[..], c.unrun[..], c.g.body.locals.len())
+        const moves = match graph_moves(c, ev.functions[k][..], c.g.body.locals.len()) {
+            Ok(ms) => ms,
+            Err(why) => { eprintln("oc-moves: {why} (in {c.names[k]})")
+                return 1 },
+        }
         tried += marks.len() + moves.len()
         const pairs = pairing(marks[..], moves[..], None, None)
         const count = pair_count(pairs[..])
@@ -159,27 +163,93 @@ fn add_place(g: Globals, p: Place, extra: [u32], site: Site, expr: u32?, edge: u
 /// The moves of source locals in the nodes `rows` reach. A closure or a
 /// `defer` body is built once for each place it runs, so one source move
 /// may be several nodes.
-fn graph_moves(code: [Node], rows: [Row], sites: [(usize, Site?)], operands: [(usize, usize, Site)], unrun: [(usize, usize)], locals: usize) -> List[Moved] {
-    var out = List[Moved].new()
-    var seen = List[usize].new()
+fn graph_moves(c: Candidate, rows: [Row], locals: usize) -> Result[List[Moved], String] {
+    var pcs = List[usize].new()
     for r in rows {
-        if unrun_at(unrun, r.pc) || seen_pc(seen[..], r.pc) { continue }
-        seen.push(r.pc)
-        const at = site_at(sites, r.pc)
-        const places = node_moves(code[r.pc])
-        for index in 0..places.len() {
-            ref p = places[index]
-            if p.slot < locals {
-                var path = List[Field].new()
-                for f in p.path {
-                    path.push(f)
-                }
-                const site = operand_site(operands, r.pc, index, at)
-                out.push(Moved { slot: p.slot, path, site, expr: if site is Some(s) { s.expr } else { None }, edge: if at is Some(s) { Some(s.edge) } else { None } })
+        if unrun_at(c.unrun[..], r.pc) || seen_pc(pcs[..], r.pc) { continue }
+        var at = pcs.len()
+        while at > 0 && pcs[at - 1] > r.pc { at -= 1 }
+        pcs.insert(at, r.pc)
+    }
+    var out = List[Moved].new()
+    var stack = List[Expansion].new()
+    var pos: usize = 0
+    for boundary in c.alternatives {
+        while pos < pcs.len() && pcs[pos] < boundary.0 {
+            moves_at(c, pcs[pos], locals, mut out)
+            pos += 1
+        }
+        check_alternative(boundary, mut stack, mut out)?
+    }
+    if !stack.is_empty() { return Err("unterminated binding alternatives".to_string()) }
+    while pos < pcs.len() {
+        moves_at(c, pcs[pos], locals, mut out)
+        pos += 1
+    }
+    Ok(out)
+}
+
+fn moves_at(c: Candidate, pc: usize, locals: usize, mut out: List[Moved]) {
+    const at = site_at(c.sites[..], pc)
+    const places = node_moves(c.lowered.program.code[pc])
+    for index in 0..places.len() {
+        ref p = places[index]
+        if p.slot >= locals { continue }
+        var path = List[Field].new()
+        for f in p.path { path.push(f) }
+        const site = operand_site(c.operands[..], pc, index, at)
+        out.push(Moved { slot: p.slot, path, site, expr: if site is Some(s) { s.expr } else { None }, edge: if at is Some(s) { Some(s.edge) } else { None } })
+    }
+}
+
+/// Core joins the successful tests before one arm body. MIR specializes
+/// that body under each binding environment. Check each specialization
+/// against the first before representing the arm once in the pairing.
+struct Expansion {
+    body: usize
+    count: usize
+    next: usize
+    start: usize
+    split: usize
+}
+
+fn check_alternative(boundary: (usize, usize, usize, usize), mut stack: List[Expansion], mut out: List[Moved]) -> Result[(), String] {
+    const (_, body, ordinal, count) = boundary
+    if ordinal == 0 {
+        stack.push(Expansion { body, count, next: 1, start: out.len(), split: out.len() })
+        return Ok(())
+    }
+    var group = match stack.pop() {
+        Some(g) => g,
+        None => return Err("missing first binding alternative".to_string()),
+    }
+    if group.body != body || group.next != ordinal || group.count != count {
+        return Err("inconsistent binding alternatives for body {body}")
+    }
+    if ordinal == 1 {
+        group.split = out.len()
+    } else {
+        const width = group.split - group.start
+        if out.len() - group.split != width {
+            return Err("unequal move counts in alternative {ordinal} of body {body}")
+        }
+        for j in 0..width {
+            ref first = out[group.start + j]
+            ref other = out[group.split + j]
+            if !compatible(first, other) || !compatible(other, first) {
+                return Err("move {j} differs in alternative {ordinal} of body {body}")
             }
         }
+        if removal_count(out[group.start..group.split], out[group.split..], width) != 2 * width {
+            return Err("binding alternative removal went unnoticed in body {body}")
+        }
+        out.truncate(group.split)
     }
-    out
+    if ordinal < count {
+        group.next += 1
+        stack.push(take group)
+    }
+    Ok(())
 }
 
 /// A call can move several distinct checked operands at the same PC.
@@ -331,8 +401,8 @@ pub fn no_core_moves() -> CoreMoves {
 /// Damage each directed pair of reached Core edges without changing the
 /// number of moves. Require the original edge to go missing and the other
 /// to have one excess operation.
-pub fn compare_core_moves(c: Candidate, k: usize, rows: [Row], locals: usize, core: [Moved], mut t: CoreMoves) {
-    const graph = graph_moves(c.lowered.program.code[..], rows, c.sites[..], c.operands[..], c.unrun[..], locals)
+pub fn compare_core_moves(c: Candidate, k: usize, rows: [Row], locals: usize, core: [Moved], mut t: CoreMoves) -> Result[(), String] {
+    const graph = graph_moves(c, rows, locals)?
     const pairs = pairing(core, graph[..], None, None)
     const n = pair_count(pairs[..])
     t.same += n
@@ -358,6 +428,7 @@ pub fn compare_core_moves(c: Candidate, k: usize, rows: [Row], locals: usize, co
     for j in 0..pairs.len() {
         if pairs[j] is None { println("MOVE\tgraph-only\t{c.names[k]}\t{graph[j].slot}") }
     }
+    Ok(())
 }
 
 fn one_displaced(k: usize, old: Moved, new: Moved, core: [Moved], graph: [Moved], pairs: [usize?], n: usize) -> bool {

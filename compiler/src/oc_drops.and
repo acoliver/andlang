@@ -26,6 +26,7 @@ import self.oc_check.{BUDGET, Candidate, accepted, candidate, request}
 import self.oc_core_drops.{core_states}
 import self.oc_local_drops.{Before, Retired, core_retired, goes_first, homes_of, pairs}
 import self.oc_moves.{node_moves, Moved, CoreMoves, no_core_moves, compare_core_moves}
+import self.oc_pending.{check_pending, executed}
 import self.oc_site.{site_at, unrun_at}
 import self.oc_stmt.{call_site, choice}
 import self.oc_temp_drops.{core_temps, graph_temps, no_temps, tail_end}
@@ -44,12 +45,14 @@ pub struct Locals {
     /// The body's file and its jumps, in the order `Held.exit` numbers them.
     pub file: u32
     pub jumps: List[Span]
+    pub jump_ids: List[u32]
     /// Whether each jump is a `return` (or a `?`), not of a loop.
     pub returns: List[bool]
     /// Where each local is declared.
     pub decls: List[Span]
     /// The hidden iterators of loops that take their source.
     pub iters: List[u32]
+    holders: List[(usize, usize)]
     /// The match arm values and final expressions of blocks, whose own
     /// temporaries end with them ([own.drop]).
     pub ends: List[Span]
@@ -69,16 +72,81 @@ pub struct Held {
 /// Which scopes a node leaves.
 pub copy enum Leaving { Stay, One, Loop, All }
 
+/// One empty observation, before distinct visits collapse into a state.
+struct EmptyVisit {
+    visit: usize
+    index: usize
+    exit: usize
+    due: List[(usize, u32, usize)]
+    actual: List[(usize, u32, usize)]
+}
+
 pub struct CleanupChecks {
     count: usize
     noticed: usize
+    visits: usize
+    samples: List[EmptyVisit]
+    pairs: usize
+    detected: usize
+}
+
+fn no_checks() -> CleanupChecks {
+    CleanupChecks { count: 0, noticed: 0, visits: 0, samples: List.new(), pairs: 0, detected: 0 }
+}
+
+/// Move the second observation into the first visit without changing its
+/// local, site, route or contents. Both cursors must reject independently.
+fn redistribute(a: EmptyVisit, b: EmptyVisit) -> usize {
+    var first = a.actual.clone()
+    var second = b.actual.clone()
+    const event = second.remove(b.index)
+    first.insert(a.index, event)
+    var caught: usize = 0
+    if !discharged(a.due[..], first[..]) { caught += 1 }
+    if !discharged(b.due[..], second[..]) { caught += 1 }
+    caught
+}
+
+fn observe_empty(mut checks: CleanupChecks, take sample: EmptyVisit) {
+    const event = sample.actual[sample.index]
+    for i in 0..checks.samples.len() {
+        ref other = checks.samples[i]
+        const prev = other.actual[other.index]
+        if other.visit != sample.visit && other.exit == sample.exit && prev.0 == event.0 && prev.1 == event.1 && prev.2 == event.2 {
+            const n = redistribute(other, sample)
+            checks.pairs += 1
+            checks.detected += n
+            break
+        }
+    }
+    checks.samples.push(take sample)
+}
+
+fn omit_empty(checks: CleanupChecks, u: usize, exit: usize) -> bool {
+    for sample in checks.samples {
+        if sample.actual[sample.index].1 as usize == u && sample.exit == exit {
+            var changed = sample.actual.clone()
+            const _ = changed.remove(sample.index)
+            return !discharged(sample.due[..], changed[..])
+        }
+    }
+    false
 }
 
 /// One cursor per reached cleanup, before projecting to sets of facts.
 /// Mutually exclusive visits to the same instructions never add together.
-pub fn check_cleanup(due: [(usize, u32, usize)], actual: [(usize, u32, usize)], mut checks: CleanupChecks) -> Result[(), String] {
+pub fn check_cleanup(due: [(usize, u32, usize)], actual: [(usize, u32, usize)], empty: [(usize, usize)], mut checks: CleanupChecks) -> Result[(), String] {
     if !discharged(due, actual) {
         return Err("cleanup disagrees with registered local obligations".to_string())
+    }
+    checks.visits += 1
+    for (index, exit) in empty {
+        var expected = List[(usize, u32, usize)].new()
+        var events = List[(usize, u32, usize)].new()
+        for e in due { expected.push(e) }
+        for e in actual { events.push(e) }
+        const sample = EmptyVisit { visit: checks.visits, index, exit, due: expected, actual: events }
+        observe_empty(mut checks, take sample)
     }
     for i in 0..actual.len() {
         var changed = List[(usize, u32, usize)].new()
@@ -110,6 +178,8 @@ fn discharged(due: [(usize, u32, usize)], actual: [(usize, u32, usize)]) -> bool
 }
 
 struct Totals {
+    joint: usize
+    omitted: usize
     graph_checks: CleanupChecks
     core_checks: CleanupChecks
     moves: CoreMoves
@@ -154,7 +224,7 @@ pub fn oc_drops_command(o: Options) -> i32 {
         return 3
     }
     const p = lower_program(c.g, c.src, c.bodies[..], c.main, c.order[..], false, None)
-    var t = Totals { graph_checks: CleanupChecks { count: 0, noticed: 0 }, core_checks: CleanupChecks { count: 0, noticed: 0 }, moves: no_core_moves(), same: 0, graph_only: 0, core_only: 0, skipped: 0, temps: 0, temps_graph: 0, temps_core: 0, temp_gaps: 0, order_diffs: 0, locals: 0, locals_graph: 0, locals_core: 0, retired: 0, noticed: 0, tried: 0 }
+    var t = Totals { joint: 0, omitted: 0, graph_checks: no_checks(), core_checks: no_checks(), moves: no_core_moves(), same: 0, graph_only: 0, core_only: 0, skipped: 0, temps: 0, temps_graph: 0, temps_core: 0, temp_gaps: 0, order_diffs: 0, locals: 0, locals_graph: 0, locals_core: 0, retired: 0, noticed: 0, tried: 0 }
     for k in 0..c.order.len() {
         if compare(c, p, k, ev.functions[k][..], mut t) is Err(why) {
             t.skipped += 1
@@ -166,12 +236,18 @@ pub fn oc_drops_command(o: Options) -> i32 {
     const noticed = t.graph_checks.noticed + t.core_checks.noticed
     const tried = 3 * (graph + core)
     println("CLEANUP\t{graph} graph\t{core} core\t{noticed} of {tried} noticed")
+    const g = t.graph_checks.pairs
+    const h = t.core_checks.pairs
+    const detected = t.graph_checks.detected + t.core_checks.detected + t.omitted
+    const controls = 2 * (g + h + t.joint)
+    println("BALANCE\t{g} graph\t{h} core\t{t.joint} joint\t{detected} of {controls} noticed")
     ref m = t.moves
     println("COREMOVES\t{m.same} same\t{m.core_only} core-only\t{m.graph_only} graph-only\t{m.removed} of {m.tried} removed\t{m.relabelled} of {m.edges} relabelled")
     println("RETIRED\t{t.retired} same\t{t.noticed} of {t.tried} noticed")
     println("TEMPS\t{t.temps} same\t{t.temps_graph} graph-only\t{t.temps_core} core-only")
     println("LOCALS\t{t.locals} same\t{t.locals_graph} graph-only\t{t.locals_core} core-only")
     println("DROPS\t{t.same} same\t{t.graph_only} graph-only\t{t.core_only} core-only\t{t.skipped} skipped")
+    if detected != controls || t.joint + t.same != t.retired { return 1 }
     if noticed != tried || graph < t.retired || core < t.retired { return 1 }
     if m.core_only + m.graph_only != 0 || m.removed != m.tried || m.relabelled != m.edges { return 1 }
     if t.noticed == t.tried && t.tried == 4 * t.retired && t.skipped + t.graph_only + t.core_only + t.temps_graph + t.temps_core + t.temp_gaps + t.order_diffs + t.locals_graph + t.locals_core == 0 { 0 } else { 1 }
@@ -196,10 +272,28 @@ fn annotate(mut c: Candidate) {
 fn compare(c: Candidate, p: CoreProgram, k: usize, rows: [Row], mut t: Totals) -> Result[(), String] {
     const i = c.order[k]
     ref d = c.lowered.program.functions[k].0
-    const l = match c.bodies[i] {
+    var l = match c.bodies[i] {
         Some(b) => locals_of(c.g, b, d),
         None => return Err("no body".to_string()),
     }
+    map_holders(c, i, d, mut l)?
+    const _ = check_pending(c.lowered.program, d, rows, l.owned[..])?
+    for r in rows {
+        if c.irrefutable[..].contains(r.pc) {
+            const reached = executed(c.lowered.program, d, rows, c.irrefutable[..])?
+            return compare_reached(c, p, k, reached[..], l, mut t)
+        }
+    }
+    compare_reached(c, p, k, rows, l, mut t)
+}
+
+/// Source checking considers both arms of an irrefutable test. Core has
+/// no failing test in that case. Follow only actual edges for annotations.
+fn compare_reached(c: Candidate, p: CoreProgram, k: usize, rows: [Row], l: Locals, mut t: Totals) -> Result[(), String] {
+    const i = c.order[k]
+    ref d = c.lowered.program.functions[k].0
+    t.graph_checks.samples.clear()
+    t.core_checks.samples.clear()
     var graph = no_states(l)
     graph_states(c, rows, d, l, mut graph, mut t.graph_checks)?
     var core = no_states(l)
@@ -229,7 +323,7 @@ fn compare(c: Candidate, p: CoreProgram, k: usize, rows: [Row], mut t: Totals) -
         const homes = homes_of(b)
         compare_locals(c, k, l, pairs(l, homes, graph_left), pairs(l, homes, core_left), mut t)
     }
-    compare_core_moves(c, k, rows, l.tys.len(), moves[..], mut t.moves)
+    compare_core_moves(c, k, rows, l.tys.len(), moves[..], mut t.moves)?
     compare_states(c, k, l, graph, core, mut t)
     Ok(())
 }
@@ -253,6 +347,12 @@ fn compare_states(c: Candidate, k: usize, l: Locals, graph: List[List[Held]], co
             if has(core[u], s) {
                 if holds(s.facts) {
                     t.same += 1
+                } else {
+                    t.joint += 1
+                    const graph_missing = omit_empty(t.graph_checks, u, s.exit)
+                    const core_missing = omit_empty(t.core_checks, u, s.exit)
+                    if graph_missing { t.omitted += 1 }
+                    if core_missing { t.omitted += 1 }
                 }
                 t.retired += 1
                 println("RETIRE\t{k}\t{u}\t{s.exit}\t{shown(s.facts)}")
@@ -383,8 +483,34 @@ fn local_name(c: Candidate, i: usize, u: usize) -> String {
     }
 }
 
+/// A consuming protocol loop owns its source through the checked iterator.
+/// Core stores the iterator; the graph stores the collection it consumes.
+fn map_holders(c: Candidate, i: usize, d: Descriptor, mut l: Locals) -> Result[(), String] {
+    for (f, u, holder) in c.holders {
+        if f != i { continue }
+        if !l.iters[..].contains(u as! u32) || holder < l.tys.len() || holder >= d.params.len() + d.locals.len() {
+            return Err("invalid iterator holder".to_string())
+        }
+        for h in l.holders {
+            if h.0 == holder { return Err("iterator holder reused".to_string()) }
+        }
+        ref sh = d.locals[holder - d.params.len()]
+        if !(sh is .Int(_)) { return Err("consuming source is not a single ownership leaf".to_string()) }
+        l.shapes[u] = clone_ty(sh)
+        l.holders.push((holder, u))
+    }
+    Ok(())
+}
+
+fn owner_local(l: Locals, slot: usize) -> usize {
+    for h in l.holders {
+        if h.0 == slot { return h.1 }
+    }
+    slot
+}
+
 fn locals_of(g: Globals, b: Body, d: Descriptor) -> Locals {
-    var l = Locals { tys: List.new(), owned: List.new(), shapes: List.new(), file: b.file, jumps: List.new(), returns: List.new(), decls: List.new(), iters: List.new(), ends: List.new(), statement_drops: statement_drops(b) }
+    var l = Locals { tys: List.new(), owned: List.new(), shapes: List.new(), file: b.file, jumps: List.new(), jump_ids: List.new(), returns: List.new(), decls: List.new(), iters: List.new(), holders: List.new(), ends: List.new(), statement_drops: statement_drops(b) }
     for f in b.protocol_fors {
         if f.consuming {
             l.iters.push(f.iter)
@@ -394,6 +520,7 @@ fn locals_of(g: Globals, b: Body, d: Descriptor) -> Locals {
         ref x = b.exprs.get(e)
         if x.kind is .Return(_) || x.kind is .Break(_, _) || x.kind is .Continue(_) {
             l.jumps.push(x.span)
+            l.jump_ids.push(e.index() as! u32)
             l.returns.push(x.kind is .Return(_))
         }
         match x.kind {
@@ -550,6 +677,16 @@ pub fn exit_name(c: Candidate, l: Locals, exit: usize) -> String {
     "the jump at {line}:{col}"
 }
 
+/// Number a checked jump in the same preorder used for diagnostics.
+pub fn checked_exit(l: Locals, expr: u32?) -> usize {
+    if expr is Some(e) {
+        for i in 0..l.jump_ids.len() {
+            if l.jump_ids[i] == e { return i + 1 }
+        }
+    }
+    0
+}
+
 fn no_states(l: Locals) -> List[List[Held]] {
     var out = List[List[Held]].new()
     for _ in 0..l.tys.len() {
@@ -578,7 +715,8 @@ fn graph_states(c: Candidate, rows: [Row], d: Descriptor, l: Locals, mut out: Li
         // A block that ends inside a jump's operand is not left by the
         // jump, which is lowered at its own site.
         const exit = match site_at(c.sites[..], r.pc) {
-            Some(s) => exit_at(l, s.file, s.span, how),
+            Some(s) if how is .One => checked_exit(l, s.expr),
+            Some(s) => checked_exit(l, s.jump),
             None => 0,
         }
         var due = List[(usize, u32, usize)].new()
@@ -590,9 +728,11 @@ fn graph_states(c: Candidate, rows: [Row], d: Descriptor, l: Locals, mut out: Li
             return Err("incomplete retirement replay at PC {r.pc}")
         }
         var actual = List[(usize, u32, usize)].new()
+        var empty = List[(usize, usize)].new()
         for event in trace {
-            const slot = event.0
+            const slot = owner_local(l, event.0)
             if slot < l.owned.len() && l.owned[slot] {
+                if !holds(event.1) { empty.push((actual.len(), local_exit(l, slot, exit))) }
                 append_local(mut actual, slot, exit)
                 record_state(l, slot, exit, event.1, mut out)
             }
@@ -601,12 +741,13 @@ fn graph_states(c: Candidate, rows: [Row], d: Descriptor, l: Locals, mut out: Li
             for u in 0..d.params.len() {
                 if l.owned[u] {
                     append_local(mut due, u, exit)
+                    if !holds(after[u]) { empty.push((actual.len(), exit)) }
                     append_local(mut actual, u, exit)
                     note(l, u, exit, after, mut out)
                 }
             }
         }
-        check_cleanup(due[..], actual[..], mut checks)?
+        check_cleanup(due[..], actual[..], empty[..], mut checks)?
     }
     Ok(())
 }
@@ -624,8 +765,9 @@ fn registered(r: Row, how: Leaving, l: Locals, exit: usize, mut due: List[(usize
         levels += 1
         for j in level.1 {
             match j {
-                .RetireLocal(slot) if slot < l.owned.len() && l.owned[slot] => {
-                    append_local(mut due, slot, exit)
+                .RetireLocal(raw) => {
+                    const slot = owner_local(l, raw)
+                    if slot < l.owned.len() && l.owned[slot] { append_local(mut due, slot, exit) }
                 },
                 .Assign(_, _) => return Err("a deferred assignment".to_string()),
                 _ => {},
@@ -670,12 +812,14 @@ pub fn note(l: Locals, u: usize, exit: usize, facts: List[Tree[bool]], mut out: 
     record_state(l, u, exit, facts[u], mut out)
 }
 
-fn record_state(l: Locals, u: usize, exit: usize, before: Tree[bool], mut out: List[List[Held]]) {
+pub fn record_state(l: Locals, u: usize, exit: usize, before: Tree[bool], mut out: List[List[Held]]) {
+    const h = Held { exit: local_exit(l, u, exit), facts: clone_fact(before) }
+    if !has(out[u], h) { out[u].push(take h) }
+}
+
+pub fn local_exit(l: Locals, u: usize, exit: usize) -> usize {
     const within = exit != 0 && l.jumps[exit - 1].start <= l.decls[u].start && l.decls[u].end <= l.jumps[exit - 1].end
-    const h = Held { exit: if within { 0 } else { exit }, facts: clone_fact(before) }
-    if !has(out[u], h) {
-        out[u].push(take h)
-    }
+    if within { 0 } else { exit }
 }
 
 pub fn holds(t: Tree[bool]) -> bool {

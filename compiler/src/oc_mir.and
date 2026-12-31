@@ -22,6 +22,8 @@ pub copy struct Site {
     pub span: Span
     pub edge: usize
     pub expr: u32?
+    /// Enclosing checked jump, distinct from an operand or outer deferred edge.
+    pub jump: u32?
 }
 
 /// A value an operation consumes: a literal, a copy of an integer leaf,
@@ -162,6 +164,10 @@ pub enum Op {
     /// The branch built next tests whether a value is of this variant. It
     /// emits nothing.
     Tests(u32),
+    /// The branch built next is the synthetic miss edge of an irrefutable pattern.
+    Irrefutable,
+    /// Provenance for one binding-alternative expansion boundary.
+    Alternative(usize, usize, usize),
     /// The next operation ends this expression. At a return the second
     /// field separates its temporaries from those of enclosing scopes.
     EndExpr(u32, usize),

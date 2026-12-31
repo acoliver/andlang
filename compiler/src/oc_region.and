@@ -4,6 +4,7 @@
 
 import self.oc_build.{Cx, add}
 import self.oc_mir.{Op}
+import self.oc_stmt.{block_view}
 
 /// The local a region declared last in place, and the locals to declare
 /// after such a one: (local, the one before it).
@@ -18,7 +19,7 @@ pub struct Follows {
 /// which is then destroyed after it, or where the region begins.
 pub fn declare(mut cx: Cx, u: usize) -> Result[(), String] {
     const n = cx.scopes.len()
-    if cx.views.is_empty() {
+    if !block_view(cx) {
         cx.scopes[n - 1].3.last = Some(u)
         return add(mut cx, Op.Declare(u))
     }

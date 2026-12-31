@@ -17,6 +17,36 @@ fn cleanup_counts(rest: &str) -> (usize, usize, usize, usize) {
     (graph, core, number(noticed), number(tried))
 }
 
+fn balance_counts(rest: &str) -> (usize, usize, usize, usize, usize) {
+    let fields: Vec<_> = rest.split('\t').collect();
+    let number = |s: &str| {
+        assert!(!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()), "{rest}");
+        s.parse::<usize>().unwrap()
+    };
+    assert_eq!(fields.len(), 4, "{rest}");
+    let graph = number(fields[0].strip_suffix(" graph").unwrap());
+    let core = number(fields[1].strip_suffix(" core").unwrap());
+    let joint = number(fields[2].strip_suffix(" joint").unwrap());
+    let counts = fields[3].strip_suffix(" noticed").unwrap();
+    let (noticed, tried) = counts.split_once(" of ").unwrap();
+    (graph, core, joint, number(noticed), number(tried))
+}
+
+fn check_balance(counts: (usize, usize, usize, usize, usize), empty: usize, text: &str) {
+    let (graph, core, joint, noticed, tried) = counts;
+    assert_eq!(joint, empty, "{text}");
+    assert_eq!(noticed, 2 * (graph + core + joint), "{text}");
+    assert_eq!(tried, noticed, "{text}");
+}
+
+fn retired_count(rest: &str) -> usize {
+    let (n, _) = rest.split_once(" same\t").unwrap();
+    let count = n.parse::<usize>().unwrap();
+    let tried = 4 * count;
+    assert_eq!(rest, format!("{count} same\t{tried} of {tried} noticed"));
+    count
+}
+
 fn retirement_fields(rest: &str) -> [&str; 4] {
     let fields: [&str; 4] = rest.split('\t').collect::<Vec<_>>().try_into().unwrap();
     for field in &fields[..3] {
@@ -34,6 +64,7 @@ pub(super) fn retirement_evidence(text: &str) -> String {
     let mut detail_rows = HashSet::new();
     let mut core = 0;
     let mut cleanup = None;
+    let mut balance = None;
     for line in text.lines() {
         if let Some(rest) = line.strip_prefix("RETIRE\t") {
             let fields = retirement_fields(rest);
@@ -46,19 +77,13 @@ pub(super) fn retirement_evidence(text: &str) -> String {
             assert!(line.contains("\t0 core-only\t0 graph-only\t"), "{text}");
         } else if let Some(rest) = line.strip_prefix("RETIRED\t") {
             assert!(count.is_none(), "duplicate RETIRED line: {line}");
-            let fields: Vec<_> = rest.split_whitespace().collect();
-            assert_eq!(fields.len(), 6, "{line}");
-            assert_eq!(fields[1], "same", "{line}");
-            assert_eq!(fields[3], "of", "{line}");
-            assert_eq!(fields[5], "noticed", "{line}");
-            count = Some(fields[0].parse::<usize>().unwrap());
-            assert_eq!(
-                rest,
-                format!("{} same\t{} of {} noticed", count.unwrap(), 4 * count.unwrap(), 4 * count.unwrap())
-            );
+            count = Some(retired_count(rest));
         } else if let Some(rest) = line.strip_prefix("CLEANUP\t") {
             assert!(cleanup.is_none(), "duplicate CLEANUP line: {line}");
             cleanup = Some(cleanup_counts(rest));
+        } else if let Some(rest) = line.strip_prefix("BALANCE\t") {
+            assert!(balance.is_none(), "duplicate BALANCE line: {line}");
+            balance = Some(balance_counts(rest));
         } else {
             remaining.push(line);
         }
@@ -71,6 +96,7 @@ pub(super) fn retirement_evidence(text: &str) -> String {
     assert!(cleanup_core >= count, "{text}");
     assert_eq!(cleanup_noticed, 3 * (graph + cleanup_core), "{text}");
     assert_eq!(cleanup_tried, cleanup_noticed, "{text}");
+    check_balance(balance.expect("missing BALANCE line"), count - held, text);
     let drops = remaining.iter().find_map(|line| {
         line.strip_prefix("DROPS\t")
             .and_then(|rest| rest.split_whitespace().next())
@@ -102,6 +128,7 @@ fn main() {}
         "RETIRE\t0\t3\t0\t1",
         "RETIRED\t4 same\t16 of 16 noticed",
         "CLEANUP\t5 graph\t5 core\t30 of 30 noticed",
+        "BALANCE\t1 graph\t1 core\t2 joint\t8 of 8 noticed",
     ] {
         assert!(text.lines().any(|line| line == expected), "expected {expected}: {text}");
     }
@@ -193,4 +220,29 @@ fn a_guard_binding_is_not_ordered_against_itself() {
     }
 }"#;
     check("guard", body, 0);
+}
+
+#[test]
+fn an_aborted_tuple_initializer_does_not_register_its_bindings() {
+    let source = r#"fn f(flag: bool) -> usize {
+    const (x, y) = if flag { return 0 } else { ("a".to_string(), "b".to_string()) }
+    x.len() + y.len()
+}
+fn main() {}
+"#;
+    let (code, text) = decide("oc-drops", "aborted-tuple-binding", source);
+    assert_eq!(code, Some(0), "{text}");
+    let rest = retirement_evidence(&text);
+    let states: Vec<_> = text.lines().filter(|line| line.starts_with("RETIRE\t")).collect();
+    assert_eq!(states.len(), 2, "{text}");
+    assert!(
+        states.iter().all(|line| {
+            let fields: Vec<_> = line.split('\t').collect();
+            fields[1] == "0" && fields[3] == "0" && fields[4] == "1"
+        }),
+        "expected only held states at normal exit 0: {text}"
+    );
+    assert!(text.contains("RETIRED\t2 same\t8 of 8 noticed\n"), "{text}");
+    assert!(text.contains("LOCALS\t1 same\t0 graph-only\t0 core-only\n"), "{text}");
+    assert!(rest.contains("DROPS\t2 same\t0 graph-only\t0 core-only\t0 skipped\n"), "{rest}");
 }

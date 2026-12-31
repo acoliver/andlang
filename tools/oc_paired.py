@@ -30,6 +30,7 @@ SUMMARY_PATTERNS = {
     "COREMOVES": re.compile(r"COREMOVES\t([0-9]+) same\t([0-9]+) core-only\t([0-9]+) graph-only\t([0-9]+) of ([0-9]+) removed\t([0-9]+) of ([0-9]+) relabelled\Z"),
     "RETIRED": re.compile(r"RETIRED\t([0-9]+) same\t([0-9]+) of ([0-9]+) noticed\Z"),
     "CLEANUP": re.compile(r"CLEANUP\t([0-9]+) graph\t([0-9]+) core\t([0-9]+) of ([0-9]+) noticed\Z"),
+    "BALANCE": re.compile(r"BALANCE\t([0-9]+) graph\t([0-9]+) core\t([0-9]+) joint\t([0-9]+) of ([0-9]+) noticed\Z"),
 }
 RETIRE_PATTERN = re.compile(r"RETIRE\t([0-9]+)\t([0-9]+)\t([0-9]+)\t([01]+)\Z")
 COREEDGE_PATTERN = re.compile(
@@ -38,7 +39,7 @@ COREEDGE_PATTERN = re.compile(
 )
 EXPECTED = {
     "moves": {"CONTROL", "EDGES", "MOVES"},
-    "drops": {"TEMPS", "LOCALS", "DROPS", "COREMOVES", "RETIRED", "CLEANUP"},
+    "drops": {"TEMPS", "LOCALS", "DROPS", "COREMOVES", "RETIRED", "CLEANUP", "BALANCE"},
 }
 DIFFERENCE_PREFIXES = ("MOVE\t", "DROP\t", "TEMP\t", "LOCAL\t", "ORDER\t", "SKIP\t")
 
@@ -73,6 +74,8 @@ def validate_output(mode, output):
         match = SUMMARY_PATTERNS[label].fullmatch(line)
         if match is None:
             raise IncompleteComparison(f"malformed {label} summary: {line}")
+        if label == "BALANCE" and "CLEANUP" not in summaries:
+            raise IncompleteComparison("BALANCE summary must follow CLEANUP")
         summaries[label] = tuple(int(value) for value in match.groups())
 
     if set(summaries) != EXPECTED[mode]:
@@ -151,6 +154,15 @@ def validate_output(mode, output):
             raise IncompleteComparison("cleanup counts do not cover every retired state")
         if cleanup_noticed != cleanup_tried or cleanup_tried != 3 * (graph + core):
             raise IncompleteComparison("cleanup control does not cover three realizations per graph and core visit")
+        balance_graph, balance_core, balance_joint, balance_noticed, balance_tried = summaries["BALANCE"]
+        if balance_graph > graph * (graph - 1) // 2 or balance_core > core * (core - 1) // 2:
+            raise IncompleteComparison("balance transfer count exceeds distinct cleanup visit pairs")
+        empty_retirements = sum(not any(bit == "1" for bit in bits) for _, _, _, bits in retirements)
+        if balance_joint != empty_retirements:
+            raise IncompleteComparison("joint balance count does not match empty retirement states")
+        expected_balance_controls = 2 * (balance_graph + balance_core + balance_joint)
+        if balance_noticed != expected_balance_controls or balance_tried != expected_balance_controls:
+            raise IncompleteComparison("balance control does not cover both producers")
     return True
 
 

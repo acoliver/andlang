@@ -5,8 +5,8 @@ import self.core.{CoreBlock, CoreFn, CoreProgram, Input, Site, Step}
 import self.globals.{Globals}
 import self.ir_types.{decode_variant_field, variant_field}
 import self.oc_check.{BUDGET}
-import self.oc_drops.{CleanupChecks, Held, Leaving, Locals, check_cleanup, exit_at, holds, note, same, statement_drop_expr}
-import self.og_facts.{clone_facts, fact_shape, get, mark, put}
+import self.oc_drops.{CleanupChecks, Held, Leaving, Locals, check_cleanup, checked_exit, local_exit, holds, note, record_state, same, statement_drop_expr}
+import self.og_facts.{clone_fact, clone_facts, fact_shape, get, mark, put}
 import self.og_graph.{Field, Place as GPlace, Tree}
 import self.og_types.{project}
 import self.oc_moves.{Moved}
@@ -18,11 +18,13 @@ import self.oc_mir.{Site as MoveSite}
 struct State {
     block: usize
     facts: List[Tree[bool]]
+    obligations: List[bool]
     known: List[bool?]
     temps: List[Temp]
     /// A defer can branch between two drops on the same jump. Keep the
     /// prefix on this path until the matching terminator is reached.
     pending: List[(u32, usize)]
+    jump_pending: List[(u32, usize, Tree[bool])]
 }
 
 /// A temporary's slot that holds a value, and the parts moved out of it.
@@ -153,7 +155,9 @@ fn clone_state(s: State) -> State {
     for item in s.pending {
         pending.push(item)
     }
-    State { block: s.block, facts: clone_facts(s.facts), known: clone_known(s.known), temps: clone_temps(s.temps), pending }
+    var jump_pending = List[(u32, usize, Tree[bool])].new()
+    for item in s.jump_pending { jump_pending.push((item.0, item.1, clone_fact(item.2))) }
+    State { block: s.block, facts: clone_facts(s.facts), obligations: clone_bools(s.obligations), known: clone_known(s.known), temps: clone_temps(s.temps), pending, jump_pending }
 }
 
 fn clone_temp(x: Temp) -> Temp {
@@ -168,7 +172,7 @@ fn clone_temp(x: Temp) -> Temp {
 /// numbers files in the order it lowers them; `home` is its number for the
 /// body's file.
 pub fn core_exit(l: Locals, home: u32, s: Site) -> usize {
-    if s.file == home { exit_at(l, l.file, s.span, Leaving.Stay) } else { 0 }
+    if s.file == home { checked_exit(l, s.expr) } else { 0 }
 }
 
 /// A normal close cannot start a pending jump, even when its span is
@@ -183,8 +187,8 @@ fn core_temp_exit(l: Locals, home: u32, s: Site) -> (usize, bool) {
 
 /// Publish only the drops of the jump actually taken. A nested jump
 /// inside a deferred block has its own exit and leaves the outer prefix.
-fn finish_jump(l: Locals, home: u32, end: Site, mut s: State, mut visits: List[List[(u32, usize)]]) {
-    if !(end.rule is .Jump) || s.pending.is_empty() {
+fn finish_jump(l: Locals, home: u32, end: Site, mut s: State, mut visits: List[List[(u32, usize)]], mut out: List[List[Held]]) {
+    if !(end.rule is .Jump) {
         return
     }
     const exit = core_exit(l, home, end)
@@ -199,6 +203,15 @@ fn finish_jump(l: Locals, home: u32, end: Site, mut s: State, mut visits: List[L
     }
     if !gone.is_empty() {
         visits.push(take gone)
+    }
+    k = 0
+    while k < s.jump_pending.len() {
+        if s.jump_pending[k].1 == exit {
+            const event = s.jump_pending.remove(k)
+            record_state(l, event.0 as usize, exit, event.2, mut out)
+        } else {
+            k += 1
+        }
     }
 }
 
@@ -220,21 +233,23 @@ pub fn core_states(g: Globals, p: CoreProgram, f: CoreFn, l: Locals, mut out: Li
         at += 1
         ref blk = f.blocks[s.block]
         var actual = List[(usize, u32, usize)].new()
-        for j in 0..blk.ops.len() {
-            if blk.ops[j] is .Drop(slot, path, _) && slot as usize < l.tys.len() && path.is_empty() && !overwrites(blk, j, slot) {
-                actual.push((j, slot, blk.sites[j].edge))
-            }
-        }
-        check_cleanup(blk.due[..], actual[..], mut checks)?
+        var empty = List[(usize, usize)].new()
         // Preserve the order within one visit. A later path through this
         // block observes another cleanup, not more drops in this one.
         var gone = List[(u32, usize)].new()
         const block = s.block
-        const bools = run_block(g, p, blk, l, home, kept[..], vs, mut s, mut out, mut gone, mut moves, mut seen_moves, block)?
+        const bools = run_block(g, p, blk, l, home, kept[..], vs, mut s, mut out, mut gone, mut moves, mut seen_moves, block, mut actual, mut empty)?
+        check_cleanup(blk.due[..], actual[..], empty[..], mut checks)?
         if !gone.is_empty() {
             visits.push(take gone)
         }
-        finish_jump(l, home, blk.sites[blk.ops.len()], mut s, mut visits)
+        finish_jump(l, home, blk.sites[blk.ops.len()], mut s, mut visits, mut out)
+        if blk.term is .Ret(_) {
+            check_return_obligations(s.obligations[..])?
+            if !s.jump_pending.is_empty() {
+                return Err("a jump retirement reaches return without its matching terminator".to_string())
+            }
+        }
         match blk.term {
             .Goto(b) => go(mut states, s, b as usize, read[b as usize][..]),
             .Branch(v, yes, no) => {
@@ -285,6 +300,7 @@ fn literal(blk: CoreBlock, v: u32) -> bool {
 
 fn entry_state(f: CoreFn, l: Locals) -> State {
     var facts = List[Tree[bool]].new()
+    var obligations = List[bool].new()
     for u in 0..l.tys.len() {
         var held = false
         for q in f.params {
@@ -292,13 +308,14 @@ fn entry_state(f: CoreFn, l: Locals) -> State {
                 held = true
             }
         }
+        obligations.push(held)
         facts.push(mark(held, l.shapes[u]))
     }
     var known = List[bool?].new()
     for _ in 0..f.slots {
         known.push(None)
     }
-    State { block: f.entry as usize, facts, known, temps: List.new(), pending: List.new() }
+    State { block: f.entry as usize, facts, obligations, known, temps: List.new(), pending: List.new(), jump_pending: List.new() }
 }
 
 /// Continues at block `b` from `s`, unless that was already seen. Only the
@@ -377,6 +394,9 @@ fn clone_known(xs: List[bool?]) -> List[bool?] {
 }
 
 fn same_state(a: State, b: State) -> bool {
+    if !same_jump_pending(a.jump_pending, b.jump_pending) {
+        return false
+    }
     if a.pending.len() != b.pending.len() {
         return false
     }
@@ -387,6 +407,9 @@ fn same_state(a: State, b: State) -> bool {
     }
     for u in 0..a.facts.len() {
         if !same(a.facts[u], b.facts[u]) {
+            return false
+        }
+        if a.obligations[u] != b.obligations[u] {
             return false
         }
     }
@@ -401,6 +424,23 @@ fn same_state(a: State, b: State) -> bool {
     }
     same_temps(a.temps, b.temps)
 }
+
+fn same_jump_pending(a: List[(u32, usize, Tree[bool])], b: List[(u32, usize, Tree[bool])]) -> bool {
+    if a.len() != b.len() { return false }
+    for k in 0..a.len() {
+        if a[k].0 != b[k].0 || a[k].1 != b[k].1 || !same(a[k].2, b[k].2) {
+            return false
+        }
+    }
+    true
+}
+
+fn clone_bools(xs: List[bool]) -> List[bool] {
+    var out = List[bool].new()
+    for x in xs { out.push(x) }
+    out
+}
+
 
 fn clone_path(a: List[u32]) -> List[u32] {
     var out = List[u32].new()
@@ -622,7 +662,7 @@ fn owed(p: CoreProgram, glue: u32, moved: List[List[u32]], at: List[u32]) -> boo
 pub fn unnamed(l: Locals, slot: u32) -> bool { slot as usize >= l.tys.len() || l.iters[..].contains(slot) }
 
 /// Operation `j` of `blk`, which destroys part `path` of `slot`.
-fn run_drop(g: Globals, p: CoreProgram, blk: CoreBlock, j: usize, l: Locals, home: u32, kept: [bool], vs: Values, slot: u32, path: [Step], glue: u32, mut s: State, mut out: List[List[Held]], mut gone: List[(u32, usize)]) -> Result[(), String] {
+fn run_drop(g: Globals, p: CoreProgram, blk: CoreBlock, j: usize, l: Locals, home: u32, kept: [bool], vs: Values, slot: u32, path: [Step], glue: u32, mut s: State, mut out: List[List[Held]], mut gone: List[(u32, usize)], mut actual: List[(usize, u32, usize)], mut empty: List[(usize, usize)]) -> Result[(), String] {
     if path.is_empty() && kept[slot as usize] {
         const (exit, local) = core_temp_exit(l, home, blk.sites[j])
         if exit != 0 && !overwrites(blk, j, slot) && temp_owed(p, vs, s, slot, glue) {
@@ -636,7 +676,16 @@ fn run_drop(g: Globals, p: CoreProgram, blk: CoreBlock, j: usize, l: Locals, hom
     }
     if path.is_empty() && !overwrites(blk, j, slot) {
         const exit = core_exit(l, home, blk.sites[j])
-        note(l, slot as usize, exit, s.facts, mut out)
+        const u = slot as usize
+        if u < l.tys.len() {
+            if !holds(s.facts[u]) { empty.push((actual.len(), local_exit(l, u, exit))) }
+            actual.push((j, slot, blk.sites[j].edge))
+        }
+        if exit != 0 && u < l.tys.len() && l.owned[u] {
+            s.jump_pending.push((slot, exit, clone_fact(s.facts[u])))
+        } else {
+            note(l, slot as usize, exit, s.facts, mut out)
+        }
         if !unnamed(l, slot) && l.owned[slot as usize] && holds(s.facts[slot as usize]) {
             if exit == 0 {
                 gone.push((slot, exit))
@@ -653,13 +702,54 @@ fn run_drop(g: Globals, p: CoreProgram, blk: CoreBlock, j: usize, l: Locals, hom
     Ok(())
 }
 
+/// Tracks the independent obligation to eventually retire each owned local.
+fn transfer_obligation(blk: CoreBlock, j: usize, l: Locals, mut s: State) -> Result[(), String] {
+    match blk.ops[j] {
+        .Store(slot, _) if blk.sites[j].rule is .Let && (slot as usize) < l.tys.len() && l.owned[slot as usize] => {
+            const u = slot as usize
+            if s.obligations[u] { return Err("an owned let is rebound before its prior value is retired".to_string()) }
+            s.obligations[u] = true
+        },
+        .Drop(slot, path, _) if path.is_empty() && !overwrites(blk, j, slot) && (slot as usize) < l.tys.len() => {
+            s.obligations[slot as usize] = false
+        },
+        _ => {},
+    }
+    Ok(())
+}
+
+fn check_return_obligations(obligations: [bool]) -> Result[(), String] {
+    for outstanding in obligations {
+        if outstanding { return Err("an owned local reaches return without a whole drop".to_string()) }
+    }
+    Ok(())
+}
+
+/// A Copy take transfers availability, not the storage bits. Ordinary
+/// loads and the Get preceding a non-Copy clearing Set are not takes.
+fn take_copy(g: Globals, l: Locals, blk: CoreBlock, block: usize, j: usize, mut s: State, mut moves: List[Moved], mut seen: List[(usize, usize)]) -> Result[(), String] {
+    match blk.ops[j] {
+        .Load(_, slot) => {
+            collect_core_move(g, l, blk.sites[j], slot, [][..], block, j, mut moves, mut seen)?
+            change(g, l, mut s, slot, [][..], false)
+        },
+        .Get(_, slot, path) => {
+            collect_core_move(g, l, blk.sites[j], slot, path[..], block, j, mut moves, mut seen)?
+            change(g, l, mut s, slot, path[..], false)
+        },
+        _ => Err("a Copy take without a Core read".to_string()),
+    }
+}
+
 /// Runs the operations of `blk` on `s`. The `bool` values it defines that
 /// are known.
-fn run_block(g: Globals, p: CoreProgram, blk: CoreBlock, l: Locals, home: u32, kept: [bool], vs: Values, mut s: State, mut out: List[List[Held]], mut gone: List[(u32, usize)], mut moves: List[Moved], mut seen_moves: List[(usize, usize)], block: usize) -> Result[List[(u32, bool)], String] {
+fn run_block(g: Globals, p: CoreProgram, blk: CoreBlock, l: Locals, home: u32, kept: [bool], vs: Values, mut s: State, mut out: List[List[Held]], mut gone: List[(u32, usize)], mut moves: List[Moved], mut seen_moves: List[(usize, usize)], block: usize, mut actual: List[(usize, u32, usize)], mut empty: List[(usize, usize)]) -> Result[List[(u32, bool)], String] {
     const n = l.tys.len()
     var units = List[u32].new()
     var bools = List[(u32, bool)].new()
     for j in 0..blk.ops.len() {
+        transfer_obligation(blk, j, l, mut s)?
+        if blk.sites[j].rule is .TakeCopy { take_copy(g, l, blk, block, j, mut s, mut moves, mut seen_moves)? }
         match blk.ops[j] {
             .Const(v, x) => match p.lits[x as usize] {
                 .Static(.Unit) => units.push(v),
@@ -705,7 +795,7 @@ fn run_block(g: Globals, p: CoreProgram, blk: CoreBlock, l: Locals, home: u32, k
                 change_temp(kept, mut s, slot, path[..], held)?
                 change(g, l, mut s, slot, path[..], held)?
             },
-            .Drop(slot, path, glue) => run_drop(g, p, blk, j, l, home, kept, vs, slot, path[..], glue, mut s, mut out, mut gone)?,
+            .Drop(slot, path, glue) => run_drop(g, p, blk, j, l, home, kept, vs, slot, path[..], glue, mut s, mut out, mut gone, mut actual, mut empty)?,
             _ => {},
         }
     }
@@ -735,7 +825,7 @@ fn collect_core_move(g: Globals, l: Locals, at: Site, slot: u32, steps: [Step], 
             _ => return Err("a Core move has an unsupported projection".to_string()),
         }
     }
-    const site = MoveSite { file: l.file, span: at.span, edge: at.edge, expr: Some(expr) }
+    const site = MoveSite { file: l.file, span: at.span, edge: at.edge, expr: Some(expr), jump: None }
     out.push(Moved { slot: id, path, site: Some(site), expr: Some(expr), edge: Some(at.edge) })
     Ok(())
 }

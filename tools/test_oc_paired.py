@@ -35,6 +35,7 @@ DROPS = (
     "RETIRE\t1\t4\t3\t101\n"
     "RETIRED\t4 same\t16 of 16 noticed\n"
     "CLEANUP\t5 graph\t4 core\t27 of 27 noticed\n"
+    "BALANCE\t1 graph\t1 core\t1 joint\t6 of 6 noticed\n"
 )
 
 
@@ -122,9 +123,28 @@ class PairedParserTests(unittest.TestCase):
             "COREMOVES\t0 same\t0 core-only\t0 graph-only\t0 of 0 removed\t0 of 0 relabelled\n"
             "RETIRED\t0 same\t0 of 0 noticed\n"
             "CLEANUP\t0 graph\t0 core\t0 of 0 noticed\n"
+            "BALANCE\t0 graph\t0 core\t0 joint\t0 of 0 noticed\n"
         )
         self.assertTrue(oc_paired.validate_output("drops", empty))
         self.assertTrue(oc_paired.validate_output("drops", DROPS))
+
+    def test_balance_summary_is_mandatory_and_controls_joint_empty_states(self):
+        valid = DROPS
+        self.assertTrue(oc_paired.validate_output("drops", valid))
+        cases = (
+            valid.replace("BALANCE\t1 graph\t1 core\t1 joint\t6 of 6 noticed\n", ""),
+            valid.replace("BALANCE\t1 graph\t1 core\t1 joint\t6 of 6 noticed", "BALANCE\tone graph\t1 core\t1 joint\t6 of 6 noticed"),
+            valid.replace("BALANCE\t1 graph\t1 core\t1 joint\t6 of 6 noticed", "BALANCE\t1 graph\t1 core\t1 joint\t5 of 6 noticed"),
+            valid.replace("BALANCE\t1 graph\t1 core\t1 joint\t6 of 6 noticed", "BALANCE\t1 graph\t1 core\t1 joint\t6 of 5 noticed"),
+            valid.replace("BALANCE\t1 graph\t1 core\t1 joint\t6 of 6 noticed", "BALANCE\t1 graph\t1 core\t2 joint\t8 of 8 noticed"),
+            valid.replace("BALANCE\t1 graph\t1 core\t1 joint\t6 of 6 noticed", "BALANCE\t1 graph\t1 core\t0 joint\t4 of 4 noticed"),
+            valid.replace("BALANCE\t1 graph\t1 core\t1 joint\t6 of 6 noticed", "BALANCE\t1 graph\t1 core\t1 joint\t7 of 7 noticed"),
+            valid.replace("CLEANUP\t5 graph\t4 core\t27 of 27 noticed\nBALANCE", "BALANCE"),
+        )
+        for output in cases:
+            with self.subTest(output=output):
+                with self.assertRaises(oc_paired.IncompleteComparison):
+                    oc_paired.validate_output("drops", output)
 
     def test_cleanup_summary_requires_complete_integer_realizations(self):
         cases = (

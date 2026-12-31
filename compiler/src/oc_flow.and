@@ -65,7 +65,13 @@ pub fn control(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take 
         },
         .Is(_, _, _) => chain_value(g, src, b, mut cx, e, take dest)?,
         _ => {
-            regions(g, src, b, mut cx, e, take dest)?
+            const outer = cx.sites.jump
+            if x.kind is .Return(_) || x.kind is .Break(_, _) || x.kind is .Continue(_) {
+                cx.sites.jump = Some(e.index() as! u32)
+            }
+            const result = regions(g, src, b, mut cx, e, take dest)
+            cx.sites.jump = outer
+            result?
         },
     }
     // The source's flow is dead after an expression of type `Never`, and

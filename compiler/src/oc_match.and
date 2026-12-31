@@ -138,23 +138,24 @@ pub fn match_expr(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], ar
             const rv = match_text(g, src, b, mut cx, s)?
             add(mut cx, Op.Assign(Dest.To(owner(t)), take rv))?
         }
-        // Failing a test tries the next alternative; failing a guard
-        // skips the rest of this source arm, preserving the guard's effects.
+        // A failed test tries the next alternative; a failed guard skips the arm.
         const guard = match arm.guard {
             Some(e) => Some((e, label(mut cx))),
             None => None,
         }
         // Alternatives that bind are an arm each, binding its own parts.
         if arm.pat is .Or(alts) && binds(arm.pat) {
-            // Without a guard each is an arm of its own, and moves its own
-            // parts. Parts bound for a guard that may fail are not built.
+            // Each moves its own parts; guarded parts are not built if the guard may fail.
             if how is .Owned && guard is Some(_) && keeps(g, src, b, arm.pat) {
                 return Err("oc: alternative patterns moving their bindings (not yet)".to_string())
             }
             for j in 0..alts.len() {
                 const end = last && j + 1 == alts.len()
+                cx.ops.push(Op.Alternative(arm.body.index(), j, alts.len()))
                 one_arm(g, src, b, mut cx, clone_access(base), how, alts[j], guard, arm.body, end, clone_dest(dest), after, arm_end(b, early, view, arm, end))?
             }
+            // The final arm has jumped. Its closing marker is still needed.
+            cx.ops.push(Op.Alternative(arm.body.index(), alts.len(), alts.len()))
         } else {
             one_arm(g, src, b, mut cx, clone_access(base), how, arm.pat, guard, arm.body, last, clone_dest(dest), after, arm_end(b, early, view, arm, last))?
         }

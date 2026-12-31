@@ -35,13 +35,6 @@ pub struct Frame {
     pub temps: List[(Held, Ty)]
 }
 
-/// One step of leaving frames.
-enum Cleanup {
-    Defer(Id[Block]),
-    LocalGroup(usize),
-    Destroy(Held, Ty),
-}
-
 fn frame(kind: FrameKind) -> Frame {
     Frame { kind, locals: List.new(), defers: List.new(), temps: List.new() }
 }
@@ -160,54 +153,44 @@ impl Lower {
     /// jump leaves them on one path only). False if a deferred block
     /// never completes.
     pub fn cleanup(mut self, g: Globals, src: Sources, b: Body, from: usize, span: Span) -> Result[bool, Unsupported] {
-        var steps = List[Cleanup].new()
+        const edge = self.fb.origin.edge
         var k = self.frames.len()
         while k > from {
             k -= 1
-            ref f = self.frames[k]
-            var d = f.defers.len()
+            // Defers may split the current block. Keep the obligation
+            // from frame entry but attach it at the resumed cursor.
+            const due = self.frames[k].locals.clone()
+            var d = self.frames[k].defers.len()
             while d > 0 {
                 d -= 1
-                steps.push(Cleanup.Defer(f.defers[d]))
+                const blk = self.frames[k].defers[d]
+                if self.block(g, src, b, blk)? is .Never {
+                    return Ok(false)
+                }
             }
-            if !f.locals.is_empty() {
-                steps.push(Cleanup.LocalGroup(k))
+            if !due.is_empty() {
+                self.fb.due_locals(due[..], edge)
             }
-            var l = f.locals.len()
+            var l = self.frames[k].locals.len()
             while l > 0 {
                 l -= 1
-                steps.push(Cleanup.Destroy(Held.Slot(f.locals[l]), b.locals[f.locals[l] as usize].ty))
+                const slot = self.frames[k].locals[l]
+                self.destroy(g, src, slot, List.new(), b.locals[slot as usize].ty, span)
             }
-            var t = f.temps.len()
+            var t = self.frames[k].temps.len()
             while t > 0 {
                 t -= 1
-                steps.push(Cleanup.Destroy(f.temps[t].0, f.temps[t].1))
-            }
-        }
-        for s in steps {
-            match s {
-                .Defer(blk) => {
-                    if self.block(g, src, b, blk)? is .Never {
-                        return Ok(false)
-                    }
-                },
-                .LocalGroup(frame) => {
-                    const locals = self.frames[frame].locals.clone()
-                    const edge = self.fb.origin.edge
-                    self.fb.due_locals(locals[..], edge)
-                },
-                .Destroy(h, t) => {
-                    const slot = match h {
-                        .Slot(s) => s,
-                        .Operand(v) => {
-                            const s = self.fb.slot()
-                            const x = self.fb.here(v, span)
-                            self.store(s, x, span, Rule.Temp)
-                            s
-                        },
-                    }
-                    self.destroy(g, src, slot, List.new(), t, span)
-                },
+                const (h, ty) = self.frames[k].temps[t]
+                const slot = match h {
+                    .Slot(s) => s,
+                    .Operand(v) => {
+                        const s = self.fb.slot()
+                        const x = self.fb.here(v, span)
+                        self.store(s, x, span, Rule.Temp)
+                        s
+                    },
+                }
+                self.destroy(g, src, slot, List.new(), ty, span)
             }
         }
         Ok(true)

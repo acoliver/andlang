@@ -573,9 +573,29 @@ fn main() {
 /// The other two have ended or moved out by then.
 #[test]
 fn a_jump_destroys_the_same_temporaries() {
-    let (code, text) = drops("temporaries", JUMP_TEMPORARIES);
+    let (code, text) = decide("oc-drops", "temporaries", JUMP_TEMPORARIES);
     assert_eq!(code, Some(0), "{text}");
-    assert!(text.starts_with("TEMPS\t3 same\t0 graph-only\t0 core-only\n"), "{text}");
+    assert!(text.contains("TEMPS\t3 same\t0 graph-only\t0 core-only\n"), "{text}");
+    let mut retirements: Vec<_> = text.lines().filter(|line| line.starts_with("RETIRE\t2\t")).collect();
+    retirements.sort_unstable();
+    assert_eq!(
+        retirements,
+        [
+            "RETIRE\t2\t0\t0\t0",
+            "RETIRE\t2\t0\t1\t0",
+            "RETIRE\t2\t1\t0\t1",
+            "RETIRE\t2\t1\t1\t1",
+            "RETIRE\t2\t2\t1\t1",
+        ],
+        "{text}"
+    );
+    assert!(
+        text.lines().any(|line| line
+            == "COREMOVES\t5 same\t0 core-only\t0 graph-only\t10 of 10 removed\t0 of 0 relabelled"),
+        "{text}"
+    );
+    let checked = local_order::retirement_evidence(&text);
+    assert!(checked.ends_with("DROPS\t5 same\t0 graph-only\t0 core-only\t0 skipped\n"), "{checked}");
 }
 
 #[test]

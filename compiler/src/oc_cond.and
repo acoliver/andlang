@@ -27,7 +27,7 @@ import self.oc_region.{open_scope, close_scope, declare}
 import self.oc_index.{is_indexed}
 import self.oc_flow.{label, contents, region, condition, left_operand, clone_dest}
 import self.oc_match.{Source, copy_scrutinee, binds, select, Selection}
-import self.oc_pat.{test, commit}
+import self.oc_pat.{test, commit, unstage}
 import self.oc_unwritten.{unwritten_before}
 import self.oc_bind.{owned_copies, scoped_scrutinee, scoped_branch, binds_in, arm_test, arm_commit}
 import self.oc_guard.{bound_locals, viewless}
@@ -178,9 +178,11 @@ pub fn fresh(g: Globals, src: Sources, b: Body, cx: Cx, s: Id[Expr], p: Pat) -> 
 /// what the test leads to runs ([own.drop]); the bindings are declared
 /// outside it.
 pub fn own_region(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], moves: bool, p: Pat, yes: usize, no: usize?) -> Result[(), String] {
-    var us = List[u32].new()
-    const _ = bound_locals(p, mut us)
-    declare_parts(mut cx, us[..])?
+    if no is Some(_) {
+        var us = List[u32].new()
+        const _ = bound_locals(p, mut us)
+        declare_parts(mut cx, us[..])?
+    }
     own_test(g, src, b, mut cx, s, moves, p, yes, no, None)
 }
 
@@ -207,8 +209,21 @@ fn own_test(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], moves: b
         synth(mut cx, Op.Fall(n))
         synth(mut cx, Op.Label(hit))
     }
-    commit_out(g, src, b, mut cx, base, how, p, open)?
+    // A destructuring declaration has no failed test. Its parts are
+    // staged outside the scrutinee region, then bound on the normal edge.
+    const stage = no is None
+    cx.staging = stage
+    const result = commit_out(g, src, b, mut cx, base, how, p, open)
+    cx.staging = false
+    result?
     close_scope(mut cx)
+    if stage {
+        const ready = label(mut cx)
+        synth(mut cx, Op.Fall(ready))
+        synth(mut cx, Op.Label(ready))
+        unstage(mut cx)?
+        return goto(mut cx, yes)
+    }
     if end is Some(e) { synth(mut cx, Op.EndExpr(e.index() as! u32, 0)) }
     synth(mut cx, Op.Fall(yes))
     Ok(())

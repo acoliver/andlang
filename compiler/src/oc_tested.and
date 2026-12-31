@@ -9,6 +9,7 @@ import self.oc_check.{BUDGET, Candidate}
 import self.oc_drops.{holds, Locals}
 import self.oc_temp_drops.{joined, node_slot, continues_jump}
 import self.oc_site.{depth_at}
+import self.oc_pending.{synthetic_miss}
 import self.og_check.{node8}
 import self.og_evidence.{give_of}
 import self.og_graph.{Descriptor, Expression, Field, Program, Row}
@@ -83,6 +84,7 @@ pub fn tagged_rows(c: Candidate, i: usize, d: Descriptor, rows: [Row], l: Locals
         }
         const told = tag_test(c, rows[n].pc)?
         for j in 0..needs.len() {
+            if synthetic_miss(c.lowered.program, c.irrefutable[..], rows[n].pc, needs[j].pc)? { continue }
             const Some(tests) = carried(c.lowered.program, rows[n], needs[j], told, j == 0, out[k].tests, owned) else { continue }
             const to = match row_at(rows, at[needs[j].pc - low], needs[j]) {
                 Some(to) => to,

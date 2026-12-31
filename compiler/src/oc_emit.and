@@ -519,7 +519,7 @@ fn one_leaf(d: Descriptor, a: Access) -> bool {
 fn node_count(op: Op, vias: [usize]) -> usize {
     match op {
         .Use(n) if vias.contains(n) => 1,
-        .Label(_) | .Use(_) | .At(_) | .Tests(_) | .EndExpr(_, _) | .Unrun(_) | .Resume(_) | .Aside(_) => 0,
+        .Label(_) | .Use(_) | .At(_) | .Tests(_) | .Irrefutable | .Alternative(_, _, _) | .EndExpr(_, _) | .Unrun(_) | .Resume(_) | .Aside(_) => 0,
         .Release(_) | .Exit(_) | .Leave(_) => 2,
         _ => 1,
     }
@@ -528,7 +528,7 @@ fn node_count(op: Op, vias: [usize]) -> usize {
 fn emit_op(op: Op, base: usize, hand: bool, labels: [usize], vias: [usize], mut open: List[usize], mut code: List[Node], mut recv: List[(usize, Access, usize)]) -> Result[(), String] {
     const next = code.len() + 1
     match op {
-        .Label(_) | .At(_) | .Tests(_) | .EndExpr(_, _) | .Unrun(_) | .Resume(_) | .Aside(_) => {},
+        .Label(_) | .At(_) | .Tests(_) | .Irrefutable | .Alternative(_, _, _) | .EndExpr(_, _) | .Unrun(_) | .Resume(_) | .Aside(_) => {},
         .Widen(_, _) => return Err("oc: a view left to widen".to_string()),
         .Open(r) => match r {
             .Block => code.push(Node.Open(Boundary.Block, next)),
@@ -695,7 +695,7 @@ pub fn mir_text(g: Globals, src: Sources, m: MFn) -> String {
     const idx = m.index
     var out = "fn {idx} {name}\n".to_string()
     for op in m.ops {
-        if op is .At(_) || op is .Tests(_) || op is .EndExpr(_, _) || op is .Unrun(_) || op is .Resume(_) || op is .Aside(_) {
+        if op is .At(_) || op is .Tests(_) || op is .Irrefutable || op is .Alternative(_, _, _) || op is .EndExpr(_, _) || op is .Unrun(_) || op is .Resume(_) || op is .Aside(_) {
             continue
         }
         const line = op_text(op)
@@ -758,7 +758,7 @@ fn op_text(op: Op) -> String {
             "branch {t} L{yes} L{no}".to_string()
         },
         .Label(l) => "L{l}:".to_string(),
-        .At(_) | .Tests(_) | .EndExpr(_, _) | .Unrun(_) | .Resume(_) | .Aside(_) => String.new(),
+        .At(_) | .Tests(_) | .Irrefutable | .Alternative(_, _, _) | .EndExpr(_, _) | .Unrun(_) | .Resume(_) | .Aside(_) => String.new(),
         .Assign(d, rv) => {
             const to = dest_text(d)
             const what = rv_text(rv)
