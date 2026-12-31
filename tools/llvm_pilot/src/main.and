@@ -29,6 +29,7 @@ extern "C" {
     fn LLVMBuildStore(builder: *mut u8, value: *mut u8, ptr: *mut u8) -> *mut u8
     fn LLVMBuildLoad2(builder: *mut u8, ty: *mut u8, ptr: *mut u8, name: *u8) -> *mut u8
     fn LLVMBuildAdd(builder: *mut u8, left: *mut u8, right: *mut u8, name: *u8) -> *mut u8
+    fn LLVMBuildSub(builder: *mut u8, left: *mut u8, right: *mut u8, name: *u8) -> *mut u8
     fn LLVMBuildXor(builder: *mut u8, left: *mut u8, right: *mut u8, name: *u8) -> *mut u8
     fn LLVMBuildAnd(builder: *mut u8, left: *mut u8, right: *mut u8, name: *u8) -> *mut u8
     fn LLVMBuildGlobalStringPtr(builder: *mut u8, value: *u8, name: *u8) -> *mut u8
@@ -79,7 +80,7 @@ fn core_term_name(term: CoreTerm) -> str {
     }
 }
 
-fn panic_if_overflow(context: *mut u8, module: *mut u8, builder: *mut u8, i64_ty: *mut u8, condition: *mut u8, site: Site, p: CoreProgram) {
+fn panic_if_overflow(context: *mut u8, module: *mut u8, builder: *mut u8, i64_ty: *mut u8, condition: *mut u8, operation: str, site: Site, p: CoreProgram) {
     const block = unsafe { LLVMGetInsertBlock(builder) }
     const parent = unsafe { LLVMGetBasicBlockParent(block) }
     const trap = unsafe { LLVMAppendBasicBlockInContext(context, parent, c"overflow".as_ptr()) }
@@ -89,7 +90,7 @@ fn panic_if_overflow(context: *mut u8, module: *mut u8, builder: *mut u8, i64_ty
     const void_ty = unsafe { LLVMVoidTypeInContext(context) }
     const (line, col) = line_col(p.files[site.file as usize].text.as_str(), site.span.start)
     const file = p.files[site.file as usize].name.as_str()
-    var diagnostic = "panic: attempt to add with overflow\n  at {file}:{line}:{col}\n"
+    var diagnostic = "panic: attempt to {operation} with overflow\n  at {file}:{line}:{col}\n"
     const length = diagnostic.len() as u64
     diagnostic.push('\0')
     const message = unsafe { LLVMBuildGlobalStringPtr(builder, diagnostic.as_ptr(), c"panic.message".as_ptr()) }
@@ -115,15 +116,23 @@ fn emit_exit(module: *mut u8, builder: *mut u8, void_ty: *mut u8, i32_ty: *mut u
     unsafe { LLVMBuildUnreachable(builder) }
 }
 
-fn checked_add(context: *mut u8, module: *mut u8, builder: *mut u8, i64_ty: *mut u8, left: *mut u8, right: *mut u8, omit_check: bool, site: Site, p: CoreProgram) -> *mut u8 {
-    const sum = unsafe { LLVMBuildAdd(builder, left, right, c"sum".as_ptr()) }
-    const lxor = unsafe { LLVMBuildXor(builder, left, sum, c"left.overflow".as_ptr()) }
-    const rxor = unsafe { LLVMBuildXor(builder, right, sum, c"right.overflow".as_ptr()) }
-    const both = unsafe { LLVMBuildAnd(builder, lxor, rxor, c"overflow.bits".as_ptr()) }
+fn checked_arith(context: *mut u8, module: *mut u8, builder: *mut u8, i64_ty: *mut u8, left: *mut u8, right: *mut u8, subtract: bool, omit_add_check: bool, site: Site, p: CoreProgram) -> *mut u8 {
+    const result = if subtract {
+        unsafe { LLVMBuildSub(builder, left, right, c"difference".as_ptr()) }
+    } else {
+        unsafe { LLVMBuildAdd(builder, left, right, c"sum".as_ptr()) }
+    }
+    if !subtract && omit_add_check { return result }
+    // Both overflows flip the left sign. Subtraction also needs opposite
+    // operand signs; addition needs the result to differ from the right.
+    const left_bits = unsafe { LLVMBuildXor(builder, left, result, c"left.overflow".as_ptr()) }
+    const right_bits = unsafe { LLVMBuildXor(builder, right, if subtract { left } else { result }, c"right.overflow".as_ptr()) }
+    const both = unsafe { LLVMBuildAnd(builder, left_bits, right_bits, c"overflow.bits".as_ptr()) }
     const zero = unsafe { LLVMConstInt(i64_ty, 0, false) }
     const overflow = unsafe { LLVMBuildICmp(builder, 40, both, zero, c"overflow".as_ptr()) }
-    if !omit_check { panic_if_overflow(context, module, builder, i64_ty, overflow, site, p) }
-    sum
+    const operation = if subtract { "subtract" } else { "add" }
+    panic_if_overflow(context, module, builder, i64_ty, overflow, operation, site, p)
+    result
 }
 
 fn checked_narrow(context: *mut u8, module: *mut u8, builder: *mut u8, i64_ty: *mut u8, i32_ty: *mut u8, value: *mut u8) -> *mut u8 {
@@ -223,7 +232,13 @@ fn lower_function(p: CoreProgram, index: usize, decls: [Decl], context: *mut u8,
                 .Store(s, .Copy(v)) => { unsafe { LLVMBuildStore(builder, num_ptr(values[v as usize]), num_ptr(slots[s as usize])) }; },
                 .Compute(Some(id), .Arith(.Add, .I64), inputs) if inputs.len() == 2 => {
                     match (inputs[0], inputs[1]) {
-                        (.Copy(a), .Copy(b)) => { values[id as usize] = ptr_num(checked_add(context, module, builder, i64_ty, num_ptr(values[a as usize]), num_ptr(values[b as usize]), omit_add_check, block.sites[op_index], p)) },
+                        (.Copy(a), .Copy(b)) => { values[id as usize] = ptr_num(checked_arith(context, module, builder, i64_ty, num_ptr(values[a as usize]), num_ptr(values[b as usize]), false, omit_add_check, block.sites[op_index], p)) },
+                        _ => return refuse("Compute", "Loan input"),
+                    }
+                },
+                .Compute(Some(id), .Arith(.Sub, .I64), inputs) if inputs.len() == 2 => {
+                    match (inputs[0], inputs[1]) {
+                        (.Copy(a), .Copy(b)) => { values[id as usize] = ptr_num(checked_arith(context, module, builder, i64_ty, num_ptr(values[a as usize]), num_ptr(values[b as usize]), true, false, block.sites[op_index], p)) },
                         _ => return refuse("Compute", "Loan input"),
                     }
                 },

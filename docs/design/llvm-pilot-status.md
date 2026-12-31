@@ -4,7 +4,7 @@
 
 The opt-in pilot declares the functions of a checked `CoreProgram` before lowering their bodies. Direct calls pass copied integers in parameter order. Each callee stores them in the slots named by Core and returns either an integer or unit. A host `main` returns 0 when the Core entry returns normally.
 
-The pilot also lowers `Goto`, `Branch`, integer `Const`/`Load`/`Store`, checked i64 `Add`, wrapping conversion to i32 and `Exit`. It uses the addition's Core site to format the file, line and column, writes the panic to standard error and exits with status 101.
+The pilot also lowers `Goto`, `Branch`, integer `Const`/`Load`/`Store`, checked i64 `Add` and `Sub`, wrapping conversion to i32 and `Exit`. Both arithmetic operations use ordinary LLVM add/sub instructions and explicit signed-overflow checks. The Core site supplies the diagnostic file, line and column; the panic goes to standard error and exits with status 101.
 
 The internal calling convention uses i64 slots. Indirect calls, closures, library functions, aggregate and ownership operations, non-integer literals and other arithmetic remain unsupported. The pilot refuses unsupported operations before object emission. Recursion and loops are untested. LLVM API failures in target selection, verification or object emission still return failure without the LLVM message.
 
@@ -19,9 +19,9 @@ panic: attempt to add with overflow
   at overflow-add.and:3:23
 ```
 
-The nested calls returned 12, the argument-order fixture returned 23 and the unit call returned 0. Overflow in the callee reported `call-overflow.and:2:5` with status 101 on all three paths.
+The subtraction callee returned 2 for its in-range input. Both signed overflow directions in a direct callee returned 101, with empty stdout and matching C/interpreter diagnostics at `call-sub-overflow-positive.and:2:5` and `call-sub-overflow-negative.and:2:5`. The nested calls returned 12, the argument-order fixture returned 23 and the unit call returned 0. Overflow in the addition callee reported `call-overflow.and:2:5` with status 101 on all three paths.
 
-The harness also requires the damaged `--omit-add-check` executable to return 0 without output and an unsupported subtraction in a callee to refuse with status 4 without producing an object. These fixtures do not establish general backend parity.
+The harness also requires the damaged `--omit-add-check` executable to return 0 without output. Unsupported multiplication in a callee refuses with status 4 and emits no object. These fixtures do not establish general backend parity.
 
 ## D022 blockers
 
