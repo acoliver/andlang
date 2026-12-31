@@ -1,0 +1,32 @@
+drop 1
+after 1
+defer statement
+drop 2
+defer tail
+drop 4
+drop 3
+defer chain
+drop 5
+after 5
+defer condition
+drop 10
+defer iteration 0
+drop 11
+defer iteration 1
+body
+drop 20
+defer inner
+drop 21
+after closure
+drop 30
+defer early
+drop 30
+late
+defer early
+30 0
+defer borrowed
+drop 40
+declared
+defer declared 50 51
+drop 51
+drop 50

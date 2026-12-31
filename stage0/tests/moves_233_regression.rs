@@ -43,12 +43,20 @@ fn assert_move_counts(
 ) {
     let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("moves-233-{name}.and"));
     std::fs::write(&file, source).unwrap();
-    let out = Command::new(compiler()).args(["oc-moves", file.to_str().unwrap()]).output().unwrap();
+    let out = Command::new(compiler())
+        .current_dir(fixtures::root())
+        .args(["oc-moves", file.to_str().unwrap()])
+        .output()
+        .unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{text}{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(text, expected);
 
-    let out = Command::new(compiler()).args(["oc-drops", file.to_str().unwrap()]).output().unwrap();
+    let out = Command::new(compiler())
+        .current_dir(fixtures::root())
+        .args(["oc-drops", file.to_str().unwrap()])
+        .output()
+        .unwrap();
     let drops_text = String::from_utf8_lossy(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{drops_text}{}", String::from_utf8_lossy(&out.stderr));
     let drops: Vec<_> = drops_text.lines().filter(|line| line.starts_with("DROPS\t")).collect();
@@ -179,6 +187,7 @@ fn main() {
     let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join("moves-233-copy-reuse.and");
     std::fs::write(&file, source.replace("take first", "take p.n")).unwrap();
     let out = Command::new(compiler())
+        .current_dir(fixtures::root())
         .args(["check", "--error-format=short", file.to_str().unwrap()])
         .output()
         .unwrap();
