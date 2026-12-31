@@ -83,6 +83,13 @@ pub fn literal(b: Body, bound: Id[Expr]?) -> bool {
     }
 }
 
+/// The base of slice `e`, if its bounds are literals: evaluating them does
+/// nothing, and the slice views a part of what its base does.
+pub fn literal_slice(b: Body, e: Id[Expr]) -> Id[Expr]? {
+    const (base, lo, hi) = parts(b, e)?
+    if literal(b, lo) && literal(b, hi) { Some(base) } else { None }
+}
+
 /// Whether evaluating slice `e` does nothing before its view is used:
 /// its bounds are literals and its base is a place no index computes.
 pub fn slice_inert(b: Body, e: Id[Expr]) -> bool {
