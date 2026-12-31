@@ -1,0 +1,11 @@
+fn debit(balance: i64, withdrawal: i64, fee: i64) -> i64
+    requires balance >= 0 && withdrawal > 0 && withdrawal <= balance
+    requires fee >= 0 && fee <= balance - withdrawal
+    ensures result >= 0 && result == balance - withdrawal - fee
+{
+    balance - withdrawal - fee
+}
+
+fn main() {
+    println("{debit(100, 30, 2)}")
+}

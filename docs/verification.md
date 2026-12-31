@@ -123,6 +123,8 @@ functions in the standard library. You can run preconditions, postconditions
 and struct invariants. The interpreter can replay selected witnesses as above.
 The [lexer pilot](../formal/pilot/Report.md) connects three real functions to
 hand-written Rocq proofs. Its report names the assumptions behind each result.
+
+The [application debit example](verification-application-debit.md) records a checked-input run, a weak contract with a fee-waiving implementation, the hand-written Rocq model, and the obligations a future independent replay must reconstruct. Its model is not derived from emitted Core, and its Rocq file is not yet kernel-checked.
 There is no general `andlang verify` command yet.
 
 **Planned workflow.** Write contracts, requirements and proof-only
