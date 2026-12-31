@@ -9,7 +9,7 @@ import self.body.{Body}
 import self.core_place.{place_in}
 import self.globals.{Globals, SigParam, Sources, fn_decl}
 import self.ir.{CallArg, Expr, Place}
-import self.oc_select.{result_apart}
+import self.oc_select.{result_apart, branching, lend_branch}
 import self.oc_bind.{grant_hold, grant_shape}
 import self.oc_build.{Cx, add, deliver, owner, place_access, temp_at, temp_of, view_part}
 import self.oc_mutview.{mut_view}
@@ -706,6 +706,9 @@ fn lent_text(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps:
     }
     if names(b, e) is Some(u) {
         return lend(g, src, b, mut cx, u, mut ps, mut earlier)
+    }
+    if branching(b, e) {
+        return lend_branch(g, src, b, mut cx, e, mut ps)
     }
     if part_access(g, src, b, mut cx, e)? is Some(a) {
         ps.push((Passing.ByBorrow, Tree.Int(())))

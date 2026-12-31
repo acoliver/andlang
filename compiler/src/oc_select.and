@@ -7,9 +7,11 @@
 import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Tree, Passing}
-import self.oc_mir.{Op, Arg}
+import self.ir.{Expr}
+import self.oc_mir.{Op, Arg, Dest}
 import self.oc_build.{Cx, add, owner}
 import self.oc_args.{Pend, Consumer}
+import self.oc_flow.{control, is_control}
 import self.oc_hand.{returns_scoped}
 import self.oc_leaf.{viewing}
 import self.oc_static.{text_slot}
@@ -43,6 +45,35 @@ pub fn lend_selected(b: Body, mut cx: Cx, u: u32, mut ps: List[(Passing, Tree[()
     const t = text_slot(mut cx)
     ps.push((Passing.ByBorrow, Tree.Int(())))
     Ok(Pend.Ready(Arg.Lend(owner(t))))
+}
+
+/// Whether `e` computes a `str` or slice by branching.
+pub fn branching(b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    (x.ty is .Str || x.ty is .Slice(_)) && is_control(x.kind)
+}
+
+/// Lends the view `e` (`branching`) computes: each path binds a name of
+/// its own to the place it views, which lasts until the call has run.
+pub fn lend_branch(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps: List[(Passing, Tree[()])]) -> Result[Pend, String] {
+    const n = cx.names
+    cx.names += 1
+    const depth = cx.scopes.len()
+    cx.selected.push((n, depth))
+    control(g, src, b, mut cx, e, Dest.Name(n))?
+    const t = text_slot(mut cx)
+    ps.push((Passing.ByBorrow, Tree.Int(())))
+    Ok(Pend.Ready(Arg.Lend(owner(t))))
+}
+
+/// The region depth of the call that selected view `n` is lent to.
+pub fn selected_depth(cx: Cx, n: usize) -> usize? {
+    for s in cx.selected {
+        if s.0 == n {
+            return Some(s.1)
+        }
+    }
+    None
 }
 
 /// Refuses a call lent a selected view (one past `before`) that its result

@@ -629,7 +629,10 @@ fn deliver_at(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take d
     }
     // A returned value ends the path, so the views are used before it.
     if dest is .Return && cx.selected.len() > selected {
-        return Err("oc: a call lent one of several places, returned (not yet)".to_string())
+        const t = temp_of(mut cx, shape(g, src, x.ty)?, x.ty)
+        finish(g, src, mut cx, x.ty, Dest.Init(owner(t)), take rv, before)?
+        end_selected(mut cx, selected)?
+        return add(mut cx, Op.Assign(take dest, Rv.Use(Value.Move(owner(t)))))
     }
     finish(g, src, mut cx, x.ty, take dest, take rv, before)?
     end_selected(mut cx, selected)
