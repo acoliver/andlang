@@ -15,6 +15,7 @@
 // So is a source operation no path reaches (`add`): the graph checks only
 // what is reachable, while the source checks all of it.
 
+import self.oc_select.{end_selected, finish_selected}
 import self.oc_unwind.{opened}
 import self.oc_slice.{is_slice, slice_element}
 import self.oc_builtins.{known_builtin}
@@ -95,6 +96,9 @@ pub struct Cx {
     pub first_temp: usize
     pub holds: usize
     pub open: List[usize]
+    /// The names watching selected views lent to calls not yet run, and
+    /// the scope depth of each (oc_select).
+    pub selected: List[(usize, usize)]
     /// For each loan, the scope depth it was opened at, and whether a jump
     /// to a loop ends it by itself (oc_unwind.opened).
     pub levels: List[(usize, bool, GPlace?)]
@@ -359,6 +363,9 @@ fn build_once(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[MFn, Stri
     }
     seal(mut cx)
     moved_whole(g, b, mut cx)?
+    if !cx.selected.is_empty() {
+        return Err("oc: one of several places lent to this kind of call (not yet)".to_string())
+    }
     const ops = end_names(std.mem.replace(mut cx.ops, List.new()), cx.names)
     // Its callers end their paths at its calls (`never`).
     if g.sigs[cx.i].ret is .Never && returns(ops[..]) {
@@ -612,14 +619,15 @@ fn deliver_at(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take d
         return build_struct(g, src, b, mut cx, e, take dest)
     }
     const before = cx.open.len()
+    const selected = cx.selected.len()
     var rv = value(g, src, b, mut cx, e)?
     // A call that never returns has no value to put anywhere.
     if x.ty is .Never {
         finish(g, src, mut cx, x.ty, Dest.Discard, take rv, before)?
+        end_selected(mut cx, selected)?
         return never(g, b, mut cx, e)
     }
-    finish(g, src, mut cx, x.ty, take dest, take rv, before)?
-    Ok(())
+    finish_selected(g, src, mut cx, x.ty, take dest, take rv, before, selected)
 }
 
 /// Whether some operation returns from the function.
@@ -647,7 +655,7 @@ pub fn unit_to(mut cx: Cx, take dest: Dest) -> Result[(), String] {
 /// Assigns `rv` to `dest`, then releases the holds its evaluation opened
 /// beyond `before`. A value stored while they are open goes through a
 /// temporary first, so the store never meets the call's own loans.
-fn finish(g: Globals, src: Sources, mut cx: Cx, ty: Ty, take dest: Dest, take rv: Rv, before: usize) -> Result[(), String] {
+pub fn finish(g: Globals, src: Sources, mut cx: Cx, ty: Ty, take dest: Dest, take rv: Rv, before: usize) -> Result[(), String] {
     if cx.open.len() == before {
         add(mut cx, Op.Assign(take dest, take rv))?
         return Ok(())
