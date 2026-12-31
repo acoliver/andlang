@@ -226,3 +226,22 @@ fn main() {}"#,
         false,
     );
 }
+
+#[test]
+fn a_take_under_a_projection_is_a_move() {
+    let one = "CONTROL\tmove removed\t2 of 2 noticed\nEDGES\t0 of 0 noticed\nMOVES\t1 same\t0 flow-only\t0 graph-only\t0 skipped\n";
+    let core = "COREMOVES\t1 same\t0 core-only\t0 graph-only\t2 of 2 removed\t0 of 0 relabelled";
+    for (name, place) in [("projected-take", "(take f).n"), ("projected-take-nested", "(take f).p.n")] {
+        let source = format!(
+            r#"struct P {{ n: i64 }}
+struct F {{ text: String, n: i64, p: P }}
+fn main() {{
+    const f = F {{ text: "red".to_string(), n: 5, p: P {{ n: 6 }} }}
+    const n = {place}
+    println("{{n}}")
+}}
+"#
+        );
+        assert_move_counts(name, &source, one, core, 0, false);
+    }
+}

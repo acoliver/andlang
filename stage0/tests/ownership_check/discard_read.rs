@@ -13,7 +13,7 @@ fn read_only(name: &str, source: &str) {
     assert_eq!(status, Some(0), "{name}: {text}");
     let (status, text) = decide("oc-moves", name, source);
     assert_eq!(status, Some(0), "{name}: {text}");
-    assert!(text.ends_with("MOVES\t0 same\t0 flow-only\t0 graph-only\n"), "{name}: {text}");
+    assert!(text.ends_with("MOVES\t0 same\t0 flow-only\t0 graph-only\t0 skipped\n"), "{name}: {text}");
     let (status, text) = drops(name, source);
     assert_eq!(status, Some(0), "{name}: {text}");
     assert_eq!(
@@ -110,7 +110,7 @@ fn discard_reads_only_the_selected_sibling() {
     assert_eq!(status, Some(0), "{text}");
     let (status, text) = decide("oc-moves", name, &source);
     assert_eq!(status, Some(0), "{text}");
-    assert!(text.ends_with("MOVES\t2 same\t0 flow-only\t0 graph-only\n"), "{text}");
+    assert!(text.ends_with("MOVES\t2 same\t0 flow-only\t0 graph-only\t0 skipped\n"), "{text}");
     let (status, text) = drops(name, &source);
     assert_eq!(status, Some(0), "{text}");
     assert!(text.ends_with("DROPS\t2 same\t0 graph-only\t0 core-only\t0 skipped\n"), "{text}");

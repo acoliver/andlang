@@ -184,14 +184,27 @@ impl Globals {
         }
     }
 
-    /// An expression, consumed (its value is used) or only read.
-    pub fn flow_expr(mut self, src: Sources, e: Id[Expr], mut s: FlowState, consume: bool) {
-        ref candidate = self.body.exprs.get(self.move_mark(e))
-        const moving_is = candidate.kind is .Is(_, _, true)
-        const marked_move = candidate.kind is .Move(_) || candidate.kind is .Take(_) || moving_is
-        if s.live && self.flow.quiet == 0 && !self.flow.checking_only && marked_move {
+    /// Records `e` if it is already a move and this visit executes it.
+    /// Whether it was one.
+    fn record_move(mut self, e: Id[Expr], s: FlowState) -> bool {
+        ref x = self.body.exprs.get(self.move_mark(e))
+        const moves = x.kind is .Move(_) || x.kind is .Take(_) || x.kind is .Is(_, _, true)
+        if moves && s.live && self.flow.quiet == 0 && !self.flow.checking_only {
             self.flow.occurrences.push((e, self.flow.edge))
         }
+        moves
+    }
+
+    /// What a projection selects from. It is not visited as an expression
+    /// of its own, but `(take f).n` still moves `f`.
+    fn flow_base(mut self, src: Sources, e: Id[Expr], mut s: FlowState, consume: bool) {
+        const _ = self.record_move(e, s)
+        self.flow_kind(src, e, mut s, consume)
+    }
+
+    /// An expression, consumed (its value is used) or only read.
+    pub fn flow_expr(mut self, src: Sources, e: Id[Expr], mut s: FlowState, consume: bool) {
+        const marked_move = self.record_move(e, s)
         var p = self.place_of(e)
         if p is Some(place) {
             self.flow_expr_indices(src, e, mut s)
@@ -422,16 +435,16 @@ impl Globals {
                 ref bx = self.body.exprs.get(base)
                 const part = bx.kind is .Index(_, _) || bx.kind is .Deref(_)
                 if part {
-                    self.flow_kind(src, base, mut s, false)
+                    self.flow_base(src, base, mut s, false)
                     self.temp_part_move(src, consume, ety, span, "a part of a temporary")
                 } else {
-                    self.flow_kind(src, base, mut s, true)
+                    self.flow_base(src, base, mut s, true)
                 }
             },
             // An element of a temporary (`make()[i]`): the temporary is
             // consumed, the index read.
             .Index(base, idx) => {
-                self.flow_kind(src, base, mut s, true)
+                self.flow_base(src, base, mut s, true)
                 self.flow_expr(src, idx, mut s, false)
                 self.temp_part_move(src, consume, ety, span, "an element of a temporary array")
             },
@@ -444,7 +457,7 @@ impl Globals {
                 } else {
                     "the contents of a temporary `Box`"
                 }
-                self.flow_kind(src, base, mut s, true)
+                self.flow_base(src, base, mut s, true)
                 self.temp_part_move(src, consume, ety, span, what)
             },
             _ => {},

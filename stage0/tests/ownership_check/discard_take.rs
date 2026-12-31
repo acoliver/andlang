@@ -12,7 +12,7 @@ fn discarded_take_preserves_moves_and_cleanup() {
     assert!(text.ends_with("DROPS\t4 same\t0 graph-only\t0 core-only\t0 skipped\n"), "{text}");
     let (code, text) = decide("oc-moves", "discard_take_original", source);
     assert_eq!(code, Some(0), "{text}");
-    assert!(text.ends_with("MOVES\t11 same\t0 flow-only\t0 graph-only\n"), "{text}");
+    assert!(text.ends_with("MOVES\t11 same\t0 flow-only\t0 graph-only\t0 skipped\n"), "{text}");
 }
 
 const LOUD: &str = r#"struct Loud { n: usize }
@@ -34,15 +34,18 @@ fn the_statement_retires_the_moved_value_before_the_next_call() {
     // move initializes a fresh slot in the block that ends before after().
     let main = mir.split_once(" main\n").unwrap().1.split("\nfn ").next().unwrap();
     assert_eq!(main.matches(" = move ").count(), 1, "{main}");
-    let (before, statement) = main.rsplit_once("open block\n").unwrap();
-    let owner = before.lines().find_map(|l| l.trim().split_once(" = call ")).unwrap().0;
+    let owner = main.lines().find_map(|l| l.trim().split_once(" = call ")).unwrap().0;
+    let (before, _) = main.split_once(" = move ").unwrap();
+    let start = before.rfind("open block\n").unwrap() + "open block\n".len();
+    let statement = &main[start..];
     let mut lines = statement.lines().map(str::trim);
     let temp = lines.next().unwrap().strip_prefix("declare ").unwrap();
     assert_ne!(temp, owner, "{main}");
     assert_eq!(lines.next().unwrap(), format!("{temp} = move {owner}"), "{main}");
     let exit = lines.next().unwrap().strip_prefix("fall ").unwrap();
     assert_eq!(lines.next().unwrap(), format!("{exit}:"), "{main}");
-    assert!(lines.next().unwrap().starts_with("return = call "), "{main}");
+    assert_eq!(lines.next().unwrap(), "open block", "{main}");
+    assert!(lines.next().unwrap().starts_with("_ = call "), "{main}");
 }
 
 fn conflict(name: &str, source: &str, site: &str) {

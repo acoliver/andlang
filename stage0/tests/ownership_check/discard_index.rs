@@ -39,7 +39,7 @@ fn indices_run_once_in_order_before_reuse() {
         assert_eq!(calls, ["f0()", "f1()", "f2()", "f3()"], "{mir}");
         let (status, moves) = decide("oc-moves", name, &source);
         assert_eq!(status, Some(0), "{moves}");
-        assert!(moves.ends_with("MOVES\t0 same\t0 flow-only\t0 graph-only\n"), "{moves}");
+        assert!(moves.ends_with("MOVES\t0 same\t0 flow-only\t0 graph-only\t0 skipped\n"), "{moves}");
         let (status, text) = drops(name, &source);
         assert_eq!(status, Some(0), "{text}");
         assert!(text.ends_with("DROPS\t1 same\t0 graph-only\t0 core-only\t0 skipped\n"), "{text}");
