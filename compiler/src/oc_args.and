@@ -9,6 +9,7 @@ import self.body.{Body}
 import self.core_place.{place_in}
 import self.globals.{Globals, SigParam, Sources, fn_decl}
 import self.ir.{CallArg, Expr, Place}
+import self.oc_select.{result_apart, branching, lend_branch}
 import self.oc_bind.{grant_hold, grant_shape}
 import self.oc_build.{Cx, add, deliver, owner, place_access, temp_at, temp_of, view_part}
 import self.oc_mutview.{mut_view}
@@ -18,7 +19,7 @@ import self.oc_fixed.{fixed_arg, fixed_lent, held_texts, held_variant}
 import self.oc_fixlocal.{fixed_element, fixed_input}
 import self.oc_index.{element_lent, indexed, inside_owner, is_indexed, literal_indices}
 import self.oc_leaf.{leafy}
-import self.oc_lent.{exposed, lent_copy, viewable}
+import self.oc_lent.{exposed, lent_copy, lent_through, viewable}
 import self.oc_match.{extend, shared_access}
 import self.oc_mir.{Arg, Dest, Op, Rv, Site, Value}
 import self.oc_site.{site_of}
@@ -77,6 +78,7 @@ pub fn arguments(g: Globals, src: Sources, b: Body, mut cx: Cx, args: List[CallA
     // An in-place built-in locates its receiver before its other
     // arguments run, so the receiver is reserved while they do.
     const deferred = method && !(consumer is .InPlace) && fixed_receiver(args[..])
+    const selected = cx.selected.len()
     var pend = List[Pend].new()
     var ps = List[(Passing, Tree[()])].new()
     for i in 0..args.len() {
@@ -119,6 +121,7 @@ pub fn arguments(g: Globals, src: Sources, b: Body, mut cx: Cx, args: List[CallA
         }
         pend.push(take p)
     }
+    result_apart(g, src, cx, consumer, selected)?
     const out = finish_args(mut cx, mut pend)?
     Ok((out, ps))
 }
@@ -704,6 +707,9 @@ fn lent_text(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps:
     if names(b, e) is Some(u) {
         return lend(g, src, b, mut cx, u, mut ps, mut earlier)
     }
+    if branching(b, e) {
+        return lend_branch(g, src, b, mut cx, e, mut ps)
+    }
     if part_access(g, src, b, mut cx, e)? is Some(a) {
         ps.push((Passing.ByBorrow, Tree.Int(())))
         return Ok(Pend.Lend(a, Mode.Shared))
@@ -712,12 +718,7 @@ fn lent_text(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps:
         return slice_lent(g, src, b, mut cx, e, mut ps, mut earlier)
     }
     if through_call(b, e) && !g.ir_is_copy(src, referent(g, b.exprs.get(e).ty)) {
-        // Part of the view a call returns, lent through its loan, which
-        // the call this argument is for ends.
-        const (acc, ty) = view_part(g, src, b, mut cx, e)?
-        const s = if leafy(cx, acc) { Tree.Int(()) } else { shape(g, src, ty)? }
-        ps.push((Passing.ByBorrow, s))
-        return Ok(Pend.Ready(Arg.Lend(acc)))
+        return lent_through(g, src, b, mut cx, e, mut ps)
     }
     if fixed_element(g, src, b, cx, e) is Some(p) {
         const (acc, _) = if is_indexed(g, b, p) { indexed(g, src, b, mut cx, p, true)? } else { shared_access(g, src, b, mut cx, p)? }

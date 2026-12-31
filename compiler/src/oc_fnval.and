@@ -12,6 +12,7 @@ import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.borrow_shape.{copy_arg}
 import self.og_slots.{stored_fn}
+import self.og_types.{returns_static}
 import self.oc_mir.{Rv, Dest, Op}
 import self.oc_build.{Cx, add, deliver, operation, owner}
 import self.oc_args.{Consumer}
@@ -39,6 +40,40 @@ pub fn indirect(b: Body, callee: Id[Expr]) -> bool {
     x.kind is .Local(u) && stored_fn(b, u)
 }
 
+/// The named function that `const` local `u` is set from, if any.
+fn set_from(b: Body, u: u32) -> u32? {
+    if !(b.locals[u as usize].kind is .Const) {
+        return None
+    }
+    for (_, blk) in b.blocks {
+        for st in blk.stmts {
+            if st is .Let(v, Some(e)) && v == u {
+                ref x = b.exprs.get(e)
+                return match x.kind {
+                    .FnRef(f) => Some(f),
+                    .Local(w) => if w != u { set_from(b, w) } else { None },
+                    _ => None,
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Whether `callee` can name only one function, which returns static text.
+/// The type alone does not say so: a closure behind a parameter may return
+/// a view of what it captures.
+pub fn names_static(g: Globals, src: Sources, b: Body, cx: Cx, callee: Id[Expr]) -> bool {
+    ref x = b.exprs.get(callee)
+    match x.kind {
+        .Local(u) => match set_from(b, u) {
+            Some(f) => cx.index[f as usize] is Some(_) && returns_static(g, src, f as usize),
+            None => false,
+        },
+        _ => false,
+    }
+}
+
 /// A call of function value `callee`, whose result has type `ty`.
 pub fn call_value(g: Globals, src: Sources, b: Body, mut cx: Cx, callee: Id[Expr], args: List[CallArg], ty: Ty) -> Result[Rv, String] {
     const t = match b.exprs.get(callee).ty {
@@ -50,7 +85,8 @@ pub fn call_value(g: Globals, src: Sources, b: Body, mut cx: Cx, callee: Id[Expr
         return Err("oc: a call that does not match its function value's type".to_string())
     }
     // The type does not say which argument such a result borrows from.
-    if ty is .Fn(_) || g.holds_ref(ty) || g.is_scoped_in(src, ty) || g.bw_scoped(src, ty) {
+    const fixed = names_static(g, src, b, cx, callee)
+    if !fixed && (ty is .Fn(_) || g.holds_ref(ty) || g.is_scoped_in(src, ty) || g.bw_scoped(src, ty)) {
         return Err("oc: a call of a function value whose result may borrow (not yet)".to_string())
     }
     var all = List[CallArg].new()
@@ -72,7 +108,9 @@ pub fn call_value(g: Globals, src: Sources, b: Body, mut cx: Cx, callee: Id[Expr
         all.push(copy_arg(args[i]))
     }
     // A result of type `Never` has no shape, and nothing reads it.
-    operation(g, src, b, mut cx, Consumer.Builtin, all, if ty is .Never { Ty.Unit } else { ty })
+    // Static text is a scalar, as a direct call returns it.
+    const result = if ty is .Never { Ty.Unit } else if fixed { Ty.Bool } else { ty }
+    operation(g, src, b, mut cx, Consumer.Builtin, all, result)
 }
 
 /// After a call of type `Never`: the path ends (`Stop`), as it does in

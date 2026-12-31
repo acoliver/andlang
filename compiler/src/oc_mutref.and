@@ -24,6 +24,7 @@ import self.oc_args.{hold}
 import self.oc_index.{is_indexed, indexed}
 import self.oc_elem.{collapsed}
 import self.oc_leaf.{leafy, held_leaf}
+import self.oc_view.{Origin, note}
 
 /// Binds `mut ref u = p`; `p` must be a part of storage the function may
 /// change (`mutable_part`).
@@ -65,6 +66,34 @@ fn exclusive(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, p: Place, ex
     cx.depths[u as usize] = cx.scopes.len()
     cx.views.push((h, u))
     Ok(h)
+}
+
+/// Binds `const u: mut ref T = p`: the loan `mut ref u = p` opens, which
+/// `u` reaches by dereferencing it, as it does a view a call returned
+/// (`through`).
+pub fn mut_addr(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, p: Place) -> Result[(), String] {
+    if !mutable_part(b, p) {
+        return Err("oc: a `mut ref` local of this kind of place (not yet)".to_string())
+    }
+    if cx.depths[u as usize] != cx.scopes.len() {
+        return Err("oc: a `mut ref` local bound in an inner region (not yet)".to_string())
+    }
+    const whole = is_indexed(g, b, p)
+    const (a, ty) = if whole { indexed(g, src, b, mut cx, p, false)? } else { place_access(g, src, b, cx, p)? }
+    const same = b.locals[u as usize].ty is .Ref(r) && g.tables.refs[r as usize].0 == ty
+    if !same || g.is_scoped_in(src, ty) {
+        return Err("oc: a `mut ref` local of a view or a different type (not yet)".to_string())
+    }
+    const _ = shape(g, src, ty)?
+    const leaf = whole || collapsed(cx, p) || leafy(cx, a)
+    const h = hold(mut cx, Mode.Exclusive, take a, false)?
+    cx.writers.push(h)
+    if leaf {
+        cx.leafy.push(h)
+    }
+    cx.views.push((h, u))
+    note(mut cx, u as usize, Origin.Grant(h))
+    Ok(())
 }
 
 /// Whether `p` is a part of a `var`, of a parameter passed `mut` or `take`,

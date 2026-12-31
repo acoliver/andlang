@@ -7,21 +7,37 @@ import self.ir.{Expr, Place}
 import self.types.{Ty}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Tree, Access, Field}
-import self.og_types.{project}
+import self.og_types.{project, returns_static}
 import self.oc_mir.{Value, Rv, Dest, Op}
 import self.oc_build.{Cx, add, temp, owner, deliver, temp_at}
 import self.oc_args.{plain_place}
 import self.oc_elem.{collapsed}
+import self.oc_fnval.{names_static}
 import self.oc_index.{is_indexed, indexed, index}
 import self.oc_slice.{bounds}
 import self.oc_match.{shared_access}
 import self.oc_view.{Origin, names, is_name}
 import self.core_place.{place_in}
 
+/// Whether `e` is a call that returns only static text.
+fn static_call(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Call(f, _) => cx.index[f as usize] is Some(_) && returns_static(g, src, f as usize),
+        .CallValue(callee, _) => names_static(g, src, b, cx, callee),
+        _ => false,
+    }
+}
+
 /// Whether `e` reads a `ref(static) str` field of a struct place, which
 /// E0611 keeps static, or text in a static; if so it is read now, where
 /// it is, so a moved or unset owner is still caught and the indices run.
+/// A call that returns static text runs now, and its result is dropped.
 pub fn static_read(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[bool, String] {
+    if static_call(g, src, b, cx, e) {
+        deliver(g, src, b, mut cx, e, Dest.Discard)?
+        return Ok(true)
+    }
     if b.exprs.get(e).ty is .Str && place_in(b, e) is Some(p) && p.root is .Static(_) {
         const _ = if is_indexed(g, b, p) { indexed(g, src, b, mut cx, p, true)? } else { shared_access(g, src, b, mut cx, p)? }
         return Ok(true)
@@ -50,7 +66,7 @@ pub fn field_into(g: Globals, src: Sources, b: Body, mut cx: Cx, static_ref: boo
 }
 
 /// Whether `e` reads a fixed name every view of which is static text.
-fn only_text(b: Body, cx: Cx, e: Id[Expr]) -> bool {
+pub fn only_text(b: Body, cx: Cx, e: Id[Expr]) -> bool {
     const u = match names(b, e) {
         Some(u) => u,
         None => return false,

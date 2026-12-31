@@ -24,11 +24,12 @@ import self.core_place.{place_in}
 import self.og_graph.{Access, Tree, Descriptor, Passing, Returns}
 import self.oc_mir.{Op, Dest, Rv, Value, Arg, Callee}
 import self.oc_build.{Cx, add, owner, deliver, temp, stand}
-import self.oc_args.{static_text}
+import self.oc_args.{static_text, viewed}
 import self.oc_flow.{control, is_control}
 import self.oc_index.{index}
 import self.oc_view.{Origin, is_name, names, untrimmed, of_place, check_depth, touch}
-import self.oc_slice.{slice_inert}
+import self.oc_select.{selected_depth}
+import self.oc_slice.{slice_inert, literal_slice}
 import self.oc_static.{text_slot}
 
 /// A `var` text array: its local, how many loops enclose its declaration,
@@ -340,7 +341,15 @@ pub fn bind_element(g: Globals, src: Sources, b: Body, mut cx: Cx, n: usize, e: 
         return bind_copy(b, mut cx, n, w)
     }
     match x.kind {
-        .Slice(base, _, _, _) if slice_inert(b, e) => bind_element(g, src, b, mut cx, n, base),
+        .Slice(base, _, _, _) if slice_inert(b, e) => {
+            if selected_depth(cx, n) is Some(_) && names(b, base) is None {
+                const o = of_place(g, src, b, mut cx, base)?
+                return watch_origin(mut cx, n, o)
+            }
+            bind_element(g, src, b, mut cx, n, base)
+        },
+        // `s.as_str()[lo..hi]` views `s`, as `s.as_str()` does.
+        .Slice(base, _, _, _) if literal_slice(b, e) is Some(_) && viewed(b, base).index() != base.index() => bind_element(g, src, b, mut cx, n, base),
         .Intrinsic(name, args) if name == "StringAsStr" && args.len() == 1 && args[0] is .Borrow(_) => {
             if args[0] is .Borrow(z) {
                 const o = of_place(g, src, b, mut cx, z)?
@@ -367,6 +376,11 @@ fn bind_copy(b: Body, mut cx: Cx, n: usize, w: u32) -> Result[(), String] {
         const t = text_slot(mut cx)
         return add(mut cx, Op.Watch(n, owner(t)))
     }
+    if cx.origins[u][0] is .Param(_) && selected_depth(cx, n) is Some(_) {
+        // A shared parameter's text is fixed for the whole call.
+        const t = text_slot(mut cx)
+        return add(mut cx, Op.Watch(n, owner(t)))
+    }
     Err("oc: a text array element copied from a name of this kind (not yet)".to_string())
 }
 
@@ -378,11 +392,18 @@ fn watch_origin(mut cx: Cx, n: usize, o: Origin) -> Result[(), String] {
     Err("oc: a text array element viewing a parameter (not yet)".to_string())
 }
 
-/// What name `n` views must not end before the array it is in (E0614).
+/// What name `n` views must not end before the array it is in, or the
+/// call it is lent to (E0614).
 fn outlived(cx: Cx, n: usize, a: Access) -> Result[(), String] {
     if cx.repeat_view is Some((name, depth)) && name == n {
         if a is .Owner(p) && cx.depths[p.slot] > depth {
             return Err("oc: a text repeat operand viewing a local of its own (not yet)".to_string())
+        }
+        return Ok(())
+    }
+    if selected_depth(cx, n) is Some(depth) {
+        if a is .Owner(p) && cx.depths[p.slot] > depth {
+            return Err("oc: a view of a local that ends before the call it is lent to".to_string())
         }
         return Ok(())
     }
