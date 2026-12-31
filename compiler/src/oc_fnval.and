@@ -1,0 +1,104 @@
+// Function values in the ownership MIR. A stored one (a parameter, or a
+// local set from a named function or another stored value) is an opaque
+// leaf: it owns nothing, and what a closure behind a parameter captures is
+// the caller's to keep. A call through one is a stand-in made from the
+// arguments, with the function value itself read first. Every function a
+// value can name has a graph of its own, which checks its body. A closure
+// a local names is not stored: oc_closure builds its body at each call.
+
+import self.types.{Ty}
+import self.ir.{Expr, CallArg}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.borrow_shape.{copy_arg}
+import self.og_slots.{stored_fn}
+import self.oc_mir.{Rv, Dest, Op}
+import self.oc_build.{Cx, add, deliver, operation, owner}
+import self.oc_args.{Consumer}
+import self.oc_region.{declare}
+
+/// Local `u`, a stored function value, declared with value `init`.
+pub fn let_fn(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, init: Id[Expr]) -> Result[(), String] {
+    declare(mut cx, u as usize)?
+    deliver(g, src, b, mut cx, init, Dest.Init(owner(u as usize)))
+}
+
+/// Function `f` named as a value of type `ty`. One without a graph is
+/// refused: a foreign function has premises that only a direct call
+/// records, and a library function stands in only for a direct call.
+pub fn named_fn(g: Globals, src: Sources, b: Body, mut cx: Cx, f: u32, ty: Ty) -> Result[Rv, String] {
+    if cx.index[f as usize] is None {
+        return Err("oc: a function outside the graph used as a value (not yet)".to_string())
+    }
+    operation(g, src, b, mut cx, Consumer.Builtin, List.new(), ty)
+}
+
+/// Whether `callee` is a stored function value, not a closure's name.
+pub fn indirect(b: Body, callee: Id[Expr]) -> bool {
+    ref x = b.exprs.get(callee)
+    x.kind is .Local(u) && stored_fn(b, u)
+}
+
+/// A call of function value `callee`, whose result has type `ty`.
+pub fn call_value(g: Globals, src: Sources, b: Body, mut cx: Cx, callee: Id[Expr], args: List[CallArg], ty: Ty) -> Result[Rv, String] {
+    const t = match b.exprs.get(callee).ty {
+        .Fn(t) => t,
+        _ => return Err("oc: a call of other than a function value".to_string()),
+    }
+    ref f = g.tables.fn_types[t as usize]
+    if f.params.len() != args.len() || f.ret != ty {
+        return Err("oc: a call that does not match its function value's type".to_string())
+    }
+    // The type does not say which argument such a result borrows from.
+    if ty is .Fn(_) || g.holds_ref(ty) || g.is_scoped_in(src, ty) || g.bw_scoped(src, ty) {
+        return Err("oc: a call of a function value whose result may borrow (not yet)".to_string())
+    }
+    var all = List[CallArg].new()
+    all.push(CallArg.Take(callee))
+    for i in 0..args.len() {
+        const p = f.params[i]
+        const same = match args[i] {
+            .Borrow(_) => p.mode is .Borrow,
+            .Mut(_, _) | .MutView(_, _, _) => p.mode is .Mut,
+            .Take(_) => p.mode is .Take,
+        }
+        if !same {
+            return Err("oc: a call that does not match its function value's type".to_string())
+        }
+        // The function called could put another function value there.
+        if p.ty is .Fn(_) && !(p.mode is .Borrow) {
+            return Err("oc: a function value passed `mut` or `take` (not yet)".to_string())
+        }
+        all.push(copy_arg(args[i]))
+    }
+    // A result of type `Never` has no shape, and nothing reads it.
+    operation(g, src, b, mut cx, Consumer.Builtin, all, if ty is .Never { Ty.Unit } else { ty })
+}
+
+/// After a call of type `Never`: the path ends (`Stop`), as it does in
+/// the source, which checks nothing after it. That is the call's meaning
+/// only where the function called is itself declared to return `Never`,
+/// so that it is built with no path that returns (`build_fn`) or is the
+/// library's. A function value's type says the same of every function it
+/// can name. An implementation returns `Never` exactly where its trait's
+/// method does (E0716).
+pub fn never(g: Globals, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(), String] {
+    ref x = b.exprs.get(e)
+    const declared = match x.kind {
+        .Call(callee, _) => g.sigs[callee as usize].ret is .Never,
+        .CallValue(callee, _) => never_returns(g, b, callee),
+        _ => false,
+    }
+    if !declared {
+        return Err("oc: a `Never` value from other than a call of a function declared to return it (not yet)".to_string())
+    }
+    add(mut cx, Op.Stop)
+}
+
+/// Whether a call of `callee` never returns, by its type.
+fn never_returns(g: Globals, b: Body, callee: Id[Expr]) -> bool {
+    match b.exprs.get(callee).ty {
+        .Fn(t) => g.tables.fn_types[t as usize].ret is .Never,
+        _ => false,
+    }
+}

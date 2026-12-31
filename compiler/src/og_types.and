@@ -27,11 +27,15 @@ import self.ir_types.{decode_variant_field}
 import self.og_frozen.{inert_index}
 import self.og_box.{open_box}
 import self.og_scoped.{str_scoped, views_kept}
-import self.og_slots.{scoped_slot, slot_shape, named_kind, fixed_const, mir_binding}
+import self.og_slots.{scoped_slot, slot_shape, named_kind, fixed_const, mir_binding, stored_fn}
 import self.og_views_ok.{selectable, origin_indices, valid_originb}
 
 /// The shape of a value of type `t`.
 pub fn shape(g: Globals, src: Sources, t: Ty) -> Result[Tree[()], String] {
+    // A function value by itself. One inside another value is refused.
+    if t is .Fn(_) {
+        return Ok(Tree.Int(()))
+    }
     var seen = List[Ty].new()
     shape_in(g, src, t, mut seen)
 }
@@ -277,6 +281,10 @@ pub fn field_path(g: Globals, s: u32, i: u32, mut path: List[Field]) {
 /// A parameter's passing and shape. A `str` parameter borrows the text
 /// it views, an opaque leaf; the caller lends the place the view is of.
 pub fn param_shape(g: Globals, src: Sources, m: ParamMode, t: Ty) -> Result[(Passing, Tree[()]), String] {
+    // A trusted library function runs no code of the program (og_trust).
+    if t is .Fn(_) {
+        return Err("a function value given to a library function".to_string())
+    }
     // A slice parameter borrows the list or array it is of, a leaf.
     if t is .Str || t is .Slice(_) {
         // One passed `mut` may write the elements, which must then own
@@ -315,6 +323,9 @@ pub fn passing(m: ParamMode) -> Passing {
 /// leaf (og_scoped); stand-ins for library functions use `param_shape`,
 /// which refuses it.
 fn graph_param(g: Globals, src: Sources, m: ParamMode, t: Ty) -> Result[(Passing, Tree[()]), String] {
+    if t is .Fn(_) {
+        return if m is .Borrow { Ok((Passing.ByBorrow, Tree.Int(()))) } else { Err("a function value passed `mut` or `take`".to_string()) }
+    }
     if str_scoped(g, src, m, t) && t is .Struct(s) {
         var seen = List[Ty].new()
         return Ok((passing(m), fields_shape(g, src, s, 0, mut seen)?))
@@ -492,6 +503,9 @@ fn local_shape(g: Globals, src: Sources, b: Body, k: usize, mir: bool) -> Result
     ref l = b.locals[k]
     const named = l.ty is .Str || (mir && (l.ty is .Slice(_) || text_array(g, l.ty)))
     const binding = if mir { mir_binding(b, k) } else { is_view(g, src, b, k as! u32) }
+    if mir && stored_fn(b, k as! u32) {
+        return Ok(Tree.Int(()))
+    }
     if named || l.ty is .Fn(_) || l.ty is .Ref(_) || binding || held(g, l.ty) || (mir && valueless(g, l.ty)) {
         return Ok(Tree.Unit(()))
     }
@@ -524,6 +538,9 @@ pub fn described(g: Globals, src: Sources, i: usize, b: Body, mir: bool) -> Resu
     for k in 0..sig.params.len() {
         ref p = sig.params[k]
         // Only the MIR checks that the view itself is not replaced.
+        if !mir && p.ty is .Fn(_) {
+            return Err("a function value parameter".to_string())
+        }
         if !mir && p.ty is .Slice(_) && p.mode is .Mut {
             return Err("a `mut` slice parameter".to_string())
         }
@@ -562,7 +579,7 @@ fn stored_root(g: Globals, b: Body, p: Place) -> Result[u32, String] {
         .Local(l) => l,
         .Static(_) => return Err("a static".to_string()),
     }
-    if b.locals[id as usize].ty is .Fn(_) {
+    if b.locals[id as usize].ty is .Fn(_) && !stored_fn(b, id) {
         return Err("a closure used other than by calling it".to_string())
     }
     if held(g, b.locals[id as usize].ty) {
@@ -667,6 +684,10 @@ fn held(g: Globals, t: Ty) -> bool {
 /// which the callee's ReturnView and the caller's binding are checked
 /// against like a shared one. The old lowering keeps refusing it.
 pub fn mir_result(g: Globals, src: Sources, t: Ty, method: bool) -> Result[Returns, String] {
+    // What a closure captures must not outlive the call it was lent to.
+    if t is .Fn(_) {
+        return Err("a function returning a function value".to_string())
+    }
     if t is .Ref(r) {
         const (inner, mutable) = g.tables.refs[r as usize]
         if mutable {
