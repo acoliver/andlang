@@ -90,6 +90,23 @@ pub fn literal_slice(b: Body, e: Id[Expr]) -> Id[Expr]? {
     if literal(b, lo) && literal(b, hi) { Some(base) } else { None }
 }
 
+/// A further literal slice of `s.as_str()[lo..hi]` watches the same
+/// string. A binding alias may need its parent watched through cleanup.
+/// For a `const ref`, the origin remembers only the underlying place.
+/// Depth one keeps the reference alive for every copy and excludes
+/// functions returning views, whose body starts at depth two (oc_state).
+pub fn text_subslice(b: Body, cx: Cx, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    if x.kind is .Slice(base, lo, hi, _) && literal(b, lo) && literal(b, hi) {
+        const s = viewed(b, base)
+        if b.exprs.get(s).ty is .String && place_in(b, s) is Some(p) && p.root is .Local(r) {
+            const k = r as usize
+            return literal_indices(b, p) && (cx.aliases[k] is None || (cx.stills[k] && cx.depths[k] == 1))
+        }
+    }
+    false
+}
+
 /// Whether evaluating slice `e` does nothing before its view is used:
 /// its bounds are literals and its base is a place no index computes.
 pub fn slice_inert(b: Body, e: Id[Expr]) -> bool {

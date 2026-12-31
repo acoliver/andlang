@@ -621,14 +621,32 @@ fn chained_text_cannot_outlive_an_intermediate_reference() {
 }
 "#;
     let copied = program.replace("r.as_str()[1..][1..]", "const tmp = r.as_str()[1..][1..]\n        tmp");
-    let alias = CHAINED_TEXT.replace("const source: ref Data =", "ref source =");
-    for (name, source) in [
-        ("chain_escape", program),
-        ("chain_copy_escape", copied.as_str()),
-        ("chain_binding_alias", alias.as_str()),
-    ] {
+    for (name, source) in [("chain_escape", program), ("chain_copy_escape", copied.as_str())] {
         let out = pin::run("oc", name, source);
         assert!(matches!(pin::verdict(name, &out), "refused" | "false"), "{name}");
+    }
+}
+
+/// The view borrows only `data.text`, so a write to `data.other` after the
+/// alias's last use is legal ([own.excl]), and one to `data.text` is not.
+#[test]
+fn chained_text_through_a_binding_alias_borrows_one_field() {
+    let alias = CHAINED_TEXT.replace("const source: ref Data =", "ref source =");
+    assert_ne!(alias, CHAINED_TEXT);
+    let out = pin::run("oc", "chain_binding_alias", &alias);
+    assert_eq!(pin::verdict("chain_binding_alias", &out), "true");
+
+    let cleanup = alias.replace("defer { data.other =", "defer { data.text =");
+    let live = alias.replace("    println", "    data.text = String.from(\"change\")\n    println");
+    for (name, source, site) in [("chain_alias_defer", cleanup, ":9:29"), ("chain_alias_live", live, ":12:17")] {
+        let out = pin::run("oc-check", name, &source);
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(out.status.code(), Some(1), "{name}: {text}");
+        let last = text.lines().last().unwrap_or_default();
+        assert!(
+            last.starts_with("GATE3\treject\tPC ") && last.ends_with(&format!("{site}\tE0603")),
+            "{name}: {text}"
+        );
     }
 }
 

@@ -44,7 +44,7 @@ import self.oc_bind.{own_hold, unbind}
 import self.oc_match.{shared_access, bind_addr}
 import self.oc_mutref.{box_contents, box_loan, mut_addr}
 import self.oc_var.{bind_leaf, touch_all}
-import self.oc_slice.{slice_inert, viewable, bounds, slice_bounds, literal, literal_slice, is_slice}
+import self.oc_slice.{slice_inert, viewable, bounds, slice_bounds, literal, literal_slice, is_slice, text_subslice}
 import self.oc_bind.{grant_shape}
 import self.oc_release.{views_through}
 import self.oc_payload.{payload, touch_payload}
@@ -152,23 +152,6 @@ fn bind_text(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr
         .CallValue(callee, args) if x.ty is .Slice(_) => bind_slice(g, src, b, mut cx, u, callee, args),
         _ => Err("oc: a view from this kind of expression (not yet)".to_string()),
     }
-}
-
-/// A further literal slice of `s.as_str()[lo..hi]` watches the same
-/// string. A binding alias may need its parent watched through cleanup.
-/// For a `const ref`, the origin remembers only the underlying place.
-/// Depth one keeps the reference alive for every copy and excludes
-/// functions returning views, whose body starts at depth two (oc_state).
-fn text_subslice(b: Body, cx: Cx, e: Id[Expr]) -> bool {
-    ref x = b.exprs.get(e)
-    if x.kind is .Slice(base, lo, hi, _) && literal(b, lo) && literal(b, hi) {
-        const s = viewed(b, base)
-        if b.exprs.get(s).ty is .String && place_in(b, s) is Some(p) && p.root is .Local(r) {
-            const k = r as usize
-            return literal_indices(b, p) && (cx.aliases[k] is None || (cx.stills[k] && cx.depths[k] == 1))
-        }
-    }
-    false
 }
 
 /// A returned element's one origin and read path. A test may instead

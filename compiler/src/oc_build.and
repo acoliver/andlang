@@ -582,16 +582,12 @@ fn deliver_at(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take d
     const before = cx.open.len()
     const selected = cx.selected.len()
     var rv = value(g, src, b, mut cx, e)?
-    if x.kind is .Call(_, args) && lent_variable(b, args[..]) {
-        finish(g, src, mut cx, x.ty, Dest.Discard, take rv, before)?
-        end_selected(mut cx, selected)?
-        return watch_again(b, mut cx, args[..], take dest)
-    }
+    const lent = if x.kind is .Call(_, args) { lent_variable(b, args[..]) } else { false }
     // A call that never returns has no value to put anywhere.
-    if x.ty is .Never {
+    if lent || x.ty is .Never {
         finish(g, src, mut cx, x.ty, Dest.Discard, take rv, before)?
         end_selected(mut cx, selected)?
-        return never(g, b, mut cx, e)
+        return if x.kind is .Call(_, args) && lent { watch_again(b, mut cx, args[..], take dest) } else { never(g, b, mut cx, e) }
     }
     finish_selected(g, src, mut cx, x.ty, take dest, take rv, before, selected)
 }
