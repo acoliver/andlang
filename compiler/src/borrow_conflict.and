@@ -7,6 +7,7 @@ import self.ast.{Span}
 import self.ir.{Place, Proj, Expr, CallArg, copy_place}
 import self.globals.{Globals, Sources}
 import self.borrow_types.{LiveUse}
+import self.borrow_flow.{Loan}
 import self.borrow_ir.{place_indices}
 import self.diag.{BorrowNote, borrow_extra}
 
@@ -89,7 +90,7 @@ impl Globals {
                 }
                 // Overwriting a copy value frees nothing a view could read.
                 // A type parameter may own storage, and is not copy.
-                Some(self.any_overlaps(self.bw.lent_places[id as usize][..], target) && !self.ir_is_copy(src, self.place_ty(target)))
+                Some(self.loans_overlap(self.bw.loans[id as usize][..], target) && !self.ir_is_copy(src, self.place_ty(target)))
             },
             .Argument(s, c, _, _) | .FormattedView(s, c, _, _) | .AggregateMember(s, c, _, _) if c == owner => self.captured_overlaps(s, target),
             .StringSlice(s, c, _, _) | .IndexedSlice(s, c, _, _) | .ArraySubview(s, c, _, _) if c == owner => self.captured_overlaps(s, target),
@@ -109,6 +110,15 @@ impl Globals {
     fn any_overlaps(self, places: [Place], target: Place) -> bool {
         for p in places {
             if self.place_overlaps(p, target) {
+                return true
+            }
+        }
+        false
+    }
+
+    fn loans_overlap(self, loans: [Loan], target: Place) -> bool {
+        for loan in loans {
+            if self.place_overlaps(loan.place, target) {
                 return true
             }
         }

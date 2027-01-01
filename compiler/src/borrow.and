@@ -17,6 +17,7 @@ import self.ir.{Place, Root, Proj, Expr, ExprKind, CallArg, LocalKind, Block}
 import self.globals.{Globals, Sources}
 import self.diag.{Extra, no_extra}
 import self.borrow_types.{Origin, o_static, o_param, o_local, o_temp, o_add, o_union, new_borrow_ctx}
+import self.borrow_flow.{no_paths}
 
 impl Globals {
     /// The borrow check of function `i`, whose body is `self.body`
@@ -47,7 +48,9 @@ impl Globals {
         }
         self.bw.report = true
         self.bw.temp_count = 0
+        self.bw.now.reached = true
         self.bw_block(src, root, 1)
+        self.bw.now = no_paths()
         if self.body.blocks.get(root).tail is Some(t) {
             self.bw_check_return(src, t, self.body.exprs.get(t).span)
         }
