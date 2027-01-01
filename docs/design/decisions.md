@@ -832,3 +832,18 @@ on an issue or in the interpreter's design note.
   Both checkers must accept it without diagnostics. This decision changes
   neither the gates nor the production checker. Revisit it if the language
   changes which contexts discard a value.
+
+## D034. Ownership checks follow reachable paths (#346)
+
+- **Decision:** code that no path reaches breaks no ownership or borrowing
+  rule, and it neither moves a value nor gives a place one ([own.check]).
+  Examples are a statement after a `return`, an operand after one that never
+  finishes, and the body of an arm whose guard never finishes. A path exists
+  or not by the form and types of the code: `if false { ... }` is checked.
+- **Why:** the specification did not say. The two checkers already accept a
+  second move after a `return`, but report a loan conflict there, such as a
+  change of a `String` followed by a read of its view. Neither can happen in
+  a run, so one rule covers both.
+- **Scope:** the ownership graph follows this rule. The checkers still reject
+  some of these programs with E0601 or E0603, and this decision does not
+  change them. Names, types and every other check still apply to such code.

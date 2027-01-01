@@ -1,8 +1,9 @@
 // Code no path reaches, in the ownership MIR (oc_build). The graph has no
-// node for it, but the source checks it: a change of an owner followed by
-// a read of its view is an error there too. Such code is left out of the
-// graph only where it does nothing but read, which the source accepts in
-// any state; anything else is refused.
+// node for it, and it asks nothing of the values it names, so it is left
+// out: the rest of a block (oc_flow.block_value), the operands and arms
+// after an operand that never finishes (`cut_short`), and the body of an
+// arm whose guard is never true (oc_match.guarded). What is built where no
+// path reaches all the same is refused (oc_build.add).
 
 import self.body.{Body}
 import self.core_place.{place_in}
@@ -13,10 +14,11 @@ import self.oc_args.{Pend, box_address, evaluated, fixed_receiver, flush, inert,
 import self.oc_build.{Cx, deliver, release_to}
 import self.oc_index.{before_jump, first_opaque, literal_indices}
 import self.oc_leaf.{returned_array}
-import self.oc_mir.{Dest, Op}
-import self.oc_slice.{is_slice, slice_source}
+import self.oc_mir.{Dest}
+import self.oc_slice.{is_slice, slice_lent, slice_source}
 import self.oc_stmt.{begin_stmt, end_stmt, begin_last, end_last}
 import self.og_graph.{Passing, Tree}
+import self.og_live.{expr_uses, stmt_uses}
 import self.types.{Ty}
 
 /// Whether evaluating `e` only reads: it changes, moves, lends `mut` and
@@ -55,7 +57,7 @@ fn kids_read(g: Globals, src: Sources, b: Body, k: ExprKind, lent: bool, bare: b
 }
 
 /// Whether each argument is lent shared or is a copy.
-pub fn args_read(g: Globals, src: Sources, b: Body, args: [CallArg], bare: bool) -> bool {
+fn args_read(g: Globals, src: Sources, b: Body, args: [CallArg], bare: bool) -> bool {
     for a in args {
         const reads = match a {
             .Borrow(e) => only_reads(g, src, b, e, true, bare),
@@ -72,7 +74,7 @@ pub fn args_read(g: Globals, src: Sources, b: Body, args: [CallArg], bare: bool)
 /// Whether the statements of `blk` from `start` on, and its tail, only
 /// read. A `defer` among them may name no local: the source would run it
 /// with the defers registered before it, which may change one.
-pub fn block_reads(g: Globals, src: Sources, b: Body, blk: Id[Block], start: usize, bare: bool) -> bool {
+fn block_reads(g: Globals, src: Sources, b: Body, blk: Id[Block], start: usize, bare: bool) -> bool {
     ref bl = b.blocks.get(blk)
     for k in start..bl.stmts.len() {
         const reads = match bl.stmts[k] {
@@ -95,6 +97,79 @@ pub fn block_reads(g: Globals, src: Sources, b: Body, blk: Id[Block], start: usi
 /// an operand it always evaluates.
 pub fn stops(b: Body, e: Id[Expr]) -> bool {
     b.exprs.get(e).ty is .Never || stopping(b, e, inputs(b, e)[..]) is Some(_)
+}
+
+/// The names `e` may read on some path (og_live.expr_uses): what follows
+/// an operand that never finishes reads none.
+pub fn reached_uses(b: Body, e: Id[Expr], mut set: List[u32]) {
+    if !stops(b, e) {
+        return expr_uses(b, e, mut set)
+    }
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Block(blk) => return reached_block(b, blk, 0, mut set),
+        .If(c, t, els) => {
+            reached_uses(b, c, mut set)
+            if !stops(b, c) {
+                reached_block(b, t, 0, mut set)
+                if els is Some(y) {
+                    reached_block(b, y, 0, mut set)
+                }
+            }
+            return
+        },
+        .Match(c, arms, _) => {
+            reached_uses(b, c, mut set)
+            if !stops(b, c) {
+                for a in arms {
+                    if a.guard is Some(y) {
+                        reached_uses(b, y, mut set)
+                        if stops(b, y) {
+                            continue
+                        }
+                    }
+                    reached_uses(b, a.body, mut set)
+                }
+            }
+            return
+        },
+        _ => {},
+    }
+    const args = inputs(b, e)
+    const n = match stopping(b, e, args[..]) {
+        Some(n) => n,
+        None => return expr_uses(b, e, mut set),
+    }
+    for k in 0..n + 1 {
+        match args[k] {
+            .Borrow(y) | .Take(y) => reached_uses(b, y, mut set),
+            // A place lent `mut` has no expression of its own here.
+            .Mut(_, _) | .MutView(_, _, _) => return expr_uses(b, e, mut set),
+        }
+    }
+    // A place's earlier steps are not among its operands.
+    if x.kind is .Index(y, _) {
+        expr_uses(b, y, mut set)
+    }
+}
+
+/// The names the statements of `blk` from `start` on, and its tail, may
+/// read on some path.
+pub fn reached_block(b: Body, blk: Id[Block], start: usize, mut set: List[u32]) {
+    ref bl = b.blocks.get(blk)
+    for k in start..bl.stmts.len() {
+        const e = match bl.stmts[k] {
+            .Let(_, Some(e)) | .Expr(e) | .Assign(_, e) | .CompoundAssign(_, _, e, _) => Some(e),
+            _ => None,
+        }
+        if e is Some(y) && stops(b, y) {
+            return reached_uses(b, y, mut set)
+        }
+        stmt_uses(b, bl.stmts[k], mut set)
+    }
+    if bl.tail is Some(t) && start <= bl.stmts.len() {
+        reached_uses(b, t, mut set)
+    }
 }
 
 /// The operands `e` always evaluates, in order, passed as its lowering
@@ -124,6 +199,15 @@ fn inputs(b: Body, e: Id[Expr]) -> List[CallArg] {
             out.push(CallArg.Take(i))
         },
         .If(c, _, _) | .Match(c, _, _) => out.push(passed(b, c)),
+        .Slice(y, lo, hi, _) => {
+            out.push(CallArg.Borrow(y))
+            if lo is Some(i) {
+                out.push(CallArg.Take(i))
+            }
+            if hi is Some(i) {
+                out.push(CallArg.Take(i))
+            }
+        },
         .Binary(op, _, _) if op is .And || op is .Or => {},
         .Unary(_, _) | .Convert(_, _) | .Binary(_, _, _) | .FloatCall(_, _) | .StrCall(_, _) | .Tuple(_) | .Array(_) | .Struct(_, _) | .Variant(_, _, _)
             | .Repeat(_, _) | .Tag(_, _) | .FromTag(_, _) | .PtrCast(_)
@@ -190,7 +274,7 @@ fn stopping(b: Body, e: Id[Expr], args: [CallArg]) -> usize? {
 
 /// Builds `e` where one of its operands never finishes: the operands
 /// before it are held while it runs, then the path ends. False if none
-/// does. What follows is in no path, so it may only read.
+/// does. What follows is in no path, and is left out.
 pub fn cut_short(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[bool, String] {
     const args = inputs(b, e)
     const n = match stopping(b, e, args[..]) {
@@ -208,11 +292,8 @@ pub fn cut_short(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> 
             return computed_index(g, src, b, mut cx, expr, base, i)
         }
     }
-    if !arms_read(g, src, b, e) {
-        return Err("oc: an arm after a selector that never finishes, other than a read (not yet)".to_string())
-    }
-    if !args_read(g, src, b, args[n + 1..], false) {
-        return Err("oc: an operand after one that never finishes, other than a read (not yet)".to_string())
+    if expr.kind is .Slice(_, _, _, _) && n > 0 {
+        return stopped_slice(g, src, b, mut cx, e)
     }
     var method = false
     for c in b.two_phase {
@@ -251,6 +332,17 @@ pub fn cut_short(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> 
     Ok(true)
 }
 
+/// Slice `e`, a bound of which never finishes. Its base stays lent while
+/// the bounds run, as for a slice that is used.
+fn stopped_slice(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[bool, String] {
+    const open = cx.open.len()
+    var lent = List[(Passing, Tree[()])].new()
+    var earlier = List[Pend].new()
+    const _ = slice_lent(g, src, b, mut cx, e, mut lent, mut earlier)?
+    finish_cut(mut cx, open)?
+    Ok(true)
+}
+
 /// A completed base has already selected storage before its first index.
 /// Unlike an unused call operand, its loan must survive the jump operand.
 fn computed_index(g: Globals, src: Sources, b: Body, mut cx: Cx, expr: Expr, base: Id[Expr], i: Id[Expr]) -> Result[bool, String] {
@@ -285,30 +377,7 @@ fn finish_cut(mut cx: Cx, open: usize) -> Result[(), String] {
     if cx.live {
         return Err("oc: an operand that never finishes but whose lowering does (not yet)".to_string())
     }
-    // The path's end unwinds the operands' loans. They are released here
-    // for the operations after it in order, which no longer see them held.
-    while cx.open.len() > open {
-        const h = cx.open.remove(cx.open.len() - 1)
-        cx.ops.push(Op.Release(h))
-    }
-    Ok(())
-}
-
-/// Whether the arms of `e`, if it is an `if` or a `match`, only read.
-fn arms_read(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> bool {
-    ref x = b.exprs.get(e)
-    match x.kind {
-        .If(_, t, els) => block_reads(g, src, b, t, 0, false) && (els is None || els is Some(z) && block_reads(g, src, b, z, 0, false)),
-        .Match(_, arms, _) => {
-            for a in arms {
-                if a.guard is Some(q) && !only_reads(g, src, b, q, false, false) || !only_reads(g, src, b, a.body, false, false) {
-                    return false
-                }
-            }
-            true
-        },
-        _ => true,
-    }
+    release_to(mut cx, open)
 }
 
 /// Statement `st`, if its value or an index of its binding never finishes.
@@ -351,11 +420,6 @@ fn stopped_index(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, bindin
             }
             if !(jump.kind is .Break(_, _) || jump.kind is .Continue(_)) {
                 return Ok(false)
-            }
-        }
-        for j in k + 1..p.path.len() {
-            if p.path[j] is .Index(i, _) && !only_reads(g, src, b, i, false, false) {
-                return Err("oc: an index after one that never finishes, other than a read (not yet)".to_string())
             }
         }
         const end = if binding is Some(_) { Some(begin_stmt(mut cx)) } else { None }

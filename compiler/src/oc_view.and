@@ -38,7 +38,8 @@ import self.oc_static.{static_read}
 import self.oc_lent.{param_part, ended_view}
 import self.oc_named.{bound_result, named_grant, named_local}
 import self.oc_index.{is_indexed, indexed, literal_indices, selection}
-import self.og_live.{stmt_uses, expr_uses}
+import self.og_live.{expr_uses}
+import self.oc_dead.{reached_block, reached_uses}
 import self.oc_defer.{deferred}
 import self.oc_flow.{is_control, control}
 import self.oc_bind.{check_hold, own_hold, unbind}
@@ -522,10 +523,10 @@ pub fn reads_view(b: Body, cx: Cx, e: Id[Expr]) -> bool {
     false
 }
 
-/// Whether expression `e` mentions name `u`.
+/// Whether a path through expression `e` mentions name `u`.
 pub fn uses_name(b: Body, e: Id[Expr], u: u32) -> bool {
     var set = List[u32].new()
-    expr_uses(b, e, mut set)
+    reached_uses(b, e, mut set)
     for w in set {
         if w == u {
             return true
@@ -593,15 +594,10 @@ pub fn close_views(mut cx: Cx) {
     }
 }
 
+/// Whether a path through `blk` from statement `next` on mentions `u`.
 pub fn mentioned(b: Body, blk: Id[Block], next: usize, u: u32) -> bool {
-    ref bl = b.blocks.get(blk)
     var set = List[u32].new()
-    for k in next..bl.stmts.len() {
-        stmt_uses(b, bl.stmts[k], mut set)
-    }
-    if bl.tail is Some(t) && next <= bl.stmts.len() {
-        expr_uses(b, t, mut set)
-    }
+    reached_block(b, blk, next, mut set)
     for x in set {
         if x == u {
             return true

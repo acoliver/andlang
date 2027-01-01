@@ -82,8 +82,7 @@ fn defer_unreached_end_pairs() {
 /// `match`). `check` rejects only those in `REJECTED`.
 #[test]
 fn defer_unbuilt_checks_are_refused() {
-    const REJECTED: [&str; 4] =
-        ["defer_jump_guard_bad", "defer_ref_clo_loop", "defer_ref_clo_never", "defer_ref_dead_defer"];
+    const REJECTED: [&str; 3] = ["defer_jump_guard_bad", "defer_ref_clo_loop", "defer_ref_clo_never"];
     for (name, source) in [
         ("defer_unended_panic_registered_unset", "fn eat(take s: String) {}\nfn see(s: String) {}\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn f(c: bool) -> i64 {\n    var s: String\n    defer { see(s) }\n    s = \"b\".to_string()\n    panic(\"stop\")\n}\nfn main() { println(\"{f(true)}\") }\n"),
         ("defer_unended_panic_registered_moved", "fn eat(take s: String) {}\nfn see(s: String) {}\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn f(c: bool) -> i64 {\n    var s = \"a\".to_string()\n    eat(take s)\n    defer { see(s) }\n    panic(\"stop\")\n}\nfn main() { println(\"{f(true)}\") }\n"),
@@ -92,7 +91,6 @@ fn defer_unbuilt_checks_are_refused() {
         ("defer_ref_and_return", "fn test(c: bool) {\n    var n: i64\n    defer { println(\"{n}\") }\n    n = 1\n    if c && { return } {} else { return };\n}\nfn main() { test(false) }\n"),
         ("defer_ref_clo_loop", "fn main() {\n    var s = \"a\".to_string()\n    defer { println(s) }\n    const f: fn() = () => loop {}\n    if true { const y = s; f(); }\n}\n"),
         ("defer_ref_clo_never", "fn stop() -> Never { loop {} }\nfn main() {\n    var n: i64\n    defer { println(\"{n}\") }\n    const f: fn() = () => stop()\n    if true { f(); return; } else { n = 1 }\n}\n"),
-        ("defer_ref_dead_defer", "fn eat(take s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    const f = () => { eat(take s) }\n    return\n    defer { f() }\n}\n"),
         ("defer_ref_defer_loop", "fn main() {\n    var s: String\n    defer { println(s) }\n    defer { loop {} }\n}\n"),
         ("defer_ref_empty_match", "enum Void {}\n\nfn f(x: Void) {\n    var n: i64\n    defer { println(\"{n}\") }\n    n = 1\n    match x {};\n}\n\nfn main() {}\n"),
         ("defer_ref_empty_match_defer", "enum Void {}\n\nfn f(x: Void) {\n    var n: i64\n    defer { println(\"{n}\") }\n    defer { n = 1; match x {}; }\n}\n\nfn main() {}\n"),

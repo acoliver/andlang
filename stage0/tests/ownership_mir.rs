@@ -927,13 +927,13 @@ fn condition_jumps_keep_the_outer_moves() {
     }
 }
 
-/// Source code no path reaches, which the graph would never check, is
-/// refused (status 3). The self-hosted `check` rejects the program.
+/// Source code no path reaches breaks no ownership rule ([own.check],
+/// D034). The self-hosted `check` still rejects the program.
 #[test]
-fn unreached_code_is_refused() {
+fn unreached_code_is_accepted() {
     let name = "dead_bad";
     let out = oc(name, "fn see(s: String, b: bool) {}\nfn reset(mut s: String) -> bool { true }\nfn main() {\n    var s = \"a\".to_string()\n    return\n    see(s, reset(mut s))\n}\n");
-    assert_eq!(out.status.code(), Some(3), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(verdict(&out), "true", "{}", String::from_utf8_lossy(&out.stderr));
     assert!(!check(name).status.success(), "check accepts it");
 }
 

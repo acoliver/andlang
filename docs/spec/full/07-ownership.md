@@ -303,6 +303,11 @@ the function's body and the signatures it calls. No check depends on another
 function's body. There are no run-time borrow checks except in explicit
 library types (`RefCell`, `Shared`).
 
+The checks follow the paths through the body. Code that no path reaches, such
+as a statement after a `return`, breaks no ownership or borrowing rule, and it
+neither moves a value nor gives a place one. Whether a path exists depends on
+the form of the code and its types, never on the value of a condition.
+
 ## 7.7 Scoped types [own.scoped] [core]
 
 ```andlang

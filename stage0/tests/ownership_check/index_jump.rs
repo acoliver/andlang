@@ -105,15 +105,14 @@ fn a_box_dereference_selects_storage_before_the_first_index() {
         assert!(!mir.contains(unreachable), "{mir}");
     }
     assert_eq!(mir.matches("  break L").count(), 1, "{mir}");
+    // A write in the index after the one that breaks is in no path (D034).
+    let dead_write = clean
+        .replace("Box.new([1, 2])", "[Box.new([1, 2])]")
+        .replace("b[break 5usize]", "b[break 2usize].get()[break { b = [Box.new([3, 4])]; 5usize }]");
+    accepted("ij_box_dead_write", &dead_write);
     for (name, unsupported) in [
         ("mut", clean.replace("b[break", "b.get_mut()[break")),
         ("move", clean.replace("[1, 2]", "[String.from(\"a\")]").replace("b[break", "b.get()[break")),
-        (
-            "dead_write",
-            clean
-                .replace("Box.new([1, 2])", "[Box.new([1, 2])]")
-                .replace("b[break 5usize]", "b[break 2usize].get()[break { b = [Box.new([3, 4])]; 5usize }]"),
-        ),
     ] {
         let label = format!("ij_box_refuse_{name}");
         let (code, verdict) = check(&label, &unsupported);

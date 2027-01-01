@@ -28,7 +28,7 @@ import self.oc_proto.{protocol_loop, protocol}
 import self.oc_bind.{single_ref_bind, owned_copies, owned_copies_only, bound_value, binds_in, scoped_scrutinee}
 import self.oc_named.{name_open}
 import self.oc_narrow.{before, after, close, quiet}
-import self.oc_dead.{block_reads, stops}
+import self.oc_dead.{stops}
 import self.oc_defer.{ended, registered}
 import self.oc_unwind.{leaving, leave_loop, run_out, run_end, past_binds, aside, resume}
 import self.oc_hand.{handing}
@@ -277,7 +277,7 @@ fn block_value(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block], st
     const site = cx.sites.now
     const reached = cx.live
     for k in start..end {
-        if reached && !cx.live && block_reads(g, src, b, blk, k, false) {
+        if reached && !cx.live {
             break
         }
         enter_stmt(b, mut cx, bl.stmts[k])
@@ -317,13 +317,13 @@ fn block_value(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block], st
         end_views(b, mut cx, blk, k + 1)
     }
     leave(mut cx, site)
-    if reached && !cx.live && block_reads(g, src, b, blk, bl.stmts.len(), false) {
+    if reached && !cx.live {
         return unreached_end(mut cx, mark, wide)
     }
     finish_block(g, src, b, mut cx, blk, mark, wide, tail, take dest)
 }
 
-/// The end of a block no path reaches, nor its tail, which only reads.
+/// The end of a block no path reaches, nor its tail (oc_dead).
 fn unreached_end(mut cx: Cx, mark: usize, wide: usize) -> Result[(), String] {
     if cx.defers.len() != mark {
         const _ = ended(mut cx, mark)?

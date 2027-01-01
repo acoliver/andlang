@@ -316,6 +316,10 @@ pub fn store_text(g: Globals, src: Sources, b: Body, mut cx: Cx, k: usize, x: Id
     const n = site(cx, k, e)?
     deliver(g, src, b, mut cx, e, Dest.Name(n))?
     index(g, src, b, mut cx, x)?
+    // An index that never finishes ends the path before the store.
+    if !cx.live {
+        return Ok(())
+    }
     add(mut cx, Op.Touch(n))
 }
 

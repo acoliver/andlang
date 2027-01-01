@@ -173,7 +173,8 @@ fn tail(g: Globals, src: Sources, b: Body, cx: Cx, blk: Id[Block], mut places: L
     ref bl = b.blocks.get(blk)
     match bl.tail {
         Some(t) => leaves(g, src, b, cx, t, mut places, mut params, mut deps, mut err),
-        None => fail(mut err, "oc: a `var` view from a block without a value (not yet)"),
+        // A block that gives no view never finishes.
+        None => {},
     }
 }
 

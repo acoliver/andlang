@@ -173,7 +173,7 @@ pub fn slice_source(g: Globals, src: Sources, b: Body, mut cx: Cx, slice: Id[Exp
 /// its parent to form the address, but a subview already has it.
 pub fn slice_bounds(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Id[Expr], lo: Id[Expr]?, hi: Id[Expr]?) -> Result[(), String] {
     bounds(g, src, b, mut cx, lo, hi)?
-    if b.exprs.get(base).ty is .Array(_) && place_in(b, base) is Some(p) && p.root is .Local(r) && cx.aliases[r as usize] is Some(_) {
+    if cx.live && b.exprs.get(base).ty is .Array(_) && place_in(b, base) is Some(p) && p.root is .Local(r) && cx.aliases[r as usize] is Some(_) {
         add(mut cx, Op.Use(r as usize))?
     }
     Ok(())
@@ -187,7 +187,7 @@ pub fn bounds(g: Globals, src: Sources, b: Body, mut cx: Cx, lo: Id[Expr]?, hi: 
 }
 
 fn bound(g: Globals, src: Sources, b: Body, mut cx: Cx, limit: Id[Expr]?) -> Result[(), String] {
-    if limit is Some(x) && !literal(b, limit) {
+    if cx.live && limit is Some(x) && !literal(b, limit) {
         const t = temp(mut cx, Tree.Int(()))
         deliver(g, src, b, mut cx, x, Dest.Init(owner(t)))?
     }

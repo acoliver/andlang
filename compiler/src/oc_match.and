@@ -47,7 +47,6 @@ import self.oc_slice.{slice_access}
 import self.oc_static.{static_access}
 import self.oc_index.{is_indexed, indexed}
 import self.oc_elem.{collapsed, leaf_copy}
-import self.oc_dead.{only_reads}
 import self.oc_guard.{guard_binds_ok, guard_test}
 import self.oc_bind.{single_ref_bind, grant_hold, through_grant, scoped_scrutinee, bind_scrutinee, unbind, arm_test, arm_commit, granted_part, grant_deref, ArmEnd, Ended, end_in_arm, reopen, binds_in, own_hold, arm_start}
 import self.oc_proto.{protocol_binds}
@@ -686,17 +685,7 @@ fn guarded(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], next: usi
     synth(mut cx, Op.Label(fail))
     synth(mut cx, Op.Fall(next))
     synth(mut cx, Op.Label(ok))
-    if cx.live {
-        return Ok(true)
-    }
-    const reads = match body {
-        .Value(v) => only_reads(g, src, b, v, false, false),
-        _ => false,
-    }
-    if !reads {
-        return Err("oc: an arm after a guard that is never true, other than a read (not yet)".to_string())
-    }
-    Ok(false)
+    Ok(cx.live)
 }
 
 /// A guarded binding still needs its arguments if the guard jumps.

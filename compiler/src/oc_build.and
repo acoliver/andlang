@@ -249,11 +249,11 @@ pub struct Loop {
     pub head: usize
 }
 
-/// A source operation: refused where no path reaches it, as the graph
-/// would never check it there while the source still does. Bookkeeping
-/// the lowering adds (`synth`), including the store of a unit value no
-/// source expression computes, is dropped there instead: it checks
-/// nothing a reachable path needs.
+/// A source operation. The lowering leaves out code no path reaches
+/// (oc_dead), so one built there is a form it does not yet cut short, and
+/// is refused. Bookkeeping the lowering adds (`synth`), including the store
+/// of a unit value no source expression computes, is dropped there instead:
+/// it checks nothing a reachable path needs.
 pub fn add(mut cx: Cx, take op: Op) -> Result[(), String] {
     if !cx.live {
         return Err("oc: code after a `return`, `break` or `continue` (not yet)".to_string())
@@ -654,7 +654,13 @@ pub fn finish(g: Globals, src: Sources, mut cx: Cx, ty: Ty, take dest: Dest, tak
 pub fn release_to(mut cx: Cx, before: usize) -> Result[(), String] {
     while cx.open.len() > before {
         const h = cx.open.remove(cx.open.len() - 1)
-        add(mut cx, Op.Release(h))?
+        if cx.live {
+            add(mut cx, Op.Release(h))?
+        } else {
+            // The path's end unwinds the loan. It is released here for the
+            // operations after it in order, which no longer see it held.
+            cx.ops.push(Op.Release(h))
+        }
     }
     Ok(())
 }

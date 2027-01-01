@@ -66,17 +66,45 @@ fn a_dead_view_read_in_an_operand_is_rejected() {
     }
 }
 
-/// The source checks code no path reaches, and the graph has no node for
-/// it, so any of it that does more than read is refused (status 3).
+/// Code no path reaches asks nothing of the values it names ([own.check]),
+/// so each is accepted. `check` still rejects some of them.
 #[test]
-fn unreached_changes_are_refused() {
+fn unreached_changes_are_accepted() {
     for (name, source) in [
         ("never_dead_grow", "fn grow(mut s: String) { s.push_str(\"!\") }\nfn two(a: usize, b: i64) {}\nfn eat(take a: String, b: i64) {}\nfn yes(b: bool) -> bool { b }\nstruct P { a: usize, b: i64 }\nfn f(c: bool, n: i64) {\n    var s = \"abc\".to_string()\n    const v = s.as_str()\n    println(v)\n    return\n    grow(mut s)\n    println(v)\n}\nfn main() { f(true, 1) }\n"),
         ("never_dead_arm", "fn grow(mut s: String) { s.push_str(\"!\") }\nfn two(a: usize, b: i64) {}\nfn eat(take a: String, b: i64) {}\nfn yes(b: bool) -> bool { b }\nstruct P { a: usize, b: i64 }\nfn f(c: bool, n: i64) {\n    var s = \"abc\".to_string()\n    const v = s.as_str()\n    println(v)\n    if { return } { grow(mut s); println(v) }\n}\nfn main() { f(true, 1) }\n"),
         ("never_dead_guard_arm", "fn grow(mut s: String) { s.push_str(\"!\") }\nfn two(a: usize, b: i64) {}\nfn eat(take a: String, b: i64) {}\nfn yes(b: bool) -> bool { b }\nstruct P { a: usize, b: i64 }\nfn f(c: bool, n: i64) {\n    var s = \"abc\".to_string()\n    const v = s.as_str()\n    println(v)\n    match n { 0 if (return) => { grow(mut s); println(v) }, _ => {} }\n}\nfn main() { f(true, 1) }\n"),
         ("never_dead_operand", "fn grow(mut s: String) { s.push_str(\"!\") }\nfn two(a: usize, b: i64) {}\nfn eat(take a: String, b: i64) {}\nfn yes(b: bool) -> bool { b }\nstruct P { a: usize, b: i64 }\nfn f(c: bool, n: i64) {\n    var s = \"abc\".to_string()\n    const v = s.as_str()\n    println(v)\n    two({ return }, { grow(mut s); println(v); 1 })\n}\nfn main() { f(true, 1) }\n"),
+        ("dead_move_twice", "fn grow(mut s: String) { s.push_str(\"!\") }\nfn eat(take s: String) {}\nfn two(a: usize, b: usize) {}\nfn f() {\n    var s = \"abc\".to_string()\n    eat(take s)\n    return\n    eat(take s)\n}\nfn main() { f() }\n"),
+        ("dead_tail", "fn grow(mut s: String) { s.push_str(\"!\") }\nfn eat(take s: String) {}\nfn two(a: usize, b: usize) {}\nfn f(c: bool) -> usize {\n    var s = \"abc\".to_string()\n    const v = s.as_str()\n    if c { return v.len(); { grow(mut s); v.len() } } else { v.len() }\n}\nfn main() { println(\"{f(true)}\") }\n"),
+        ("dead_after_both", "fn grow(mut s: String) { s.push_str(\"!\") }\nfn eat(take s: String) {}\nfn two(a: usize, b: usize) {}\nfn f(c: bool) {\n    var s = \"abc\".to_string()\n    const v = s.as_str()\n    if c { return } else { return }\n    grow(mut s)\n    println(v)\n}\nfn main() { f(true) }\n"),
+        ("dead_defer", "fn grow(mut s: String) { s.push_str(\"!\") }\nfn eat(take s: String) {}\nfn two(a: usize, b: usize) {}\nfn f() {\n    var s = \"abc\".to_string()\n    const v = s.as_str()\n    println(v)\n    return\n    defer { grow(mut s) }\n    println(v)\n}\nfn main() { f() }\n"),
+        ("dead_last_use", "fn grow(mut s: String) { s.push_str(\"!\") }\nfn eat(take s: String) {}\nfn two(a: usize, b: usize) {}\nfn total(s: String, v: str) -> usize { s.len() + v.len() }\nfn f() {\n    const s = \"a\".to_string()\n    var t = \"b\".to_string()\n    mut ref m = t\n    const n = total(s, t.as_str()[0..{ return }]) + m.len()\n    println(\"{n}\")\n}\nfn main() { f() }\n"),
+        ("dead_text_index", "fn grow(mut s: String) { s.push_str(\"!\") }\nfn eat(take s: String) {}\nfn two(a: usize, b: usize) {}\nfn total(s: String, v: str) -> usize { s.len() + v.len() }\nfn f() {\n    var xs = [\"a\", \"b\"]\n    xs[{ return }] = \"c\"\n    println(xs[0])\n}\nfn main() { f() }\n"),
+        ("defer_ref_dead_defer", "fn eat(take s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    const f = () => { eat(take s) }\n    return\n    defer { f() }\n}\n"),
     ] {
         let out = oc(name, source);
-        assert_eq!(out.status.code(), Some(3), "{name}: {}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(verdict(&out), "true", "{name}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+}
+
+/// Code that follows unreached code but has a path of its own is checked,
+/// and what no path runs neither gives a place a value nor restores one.
+#[test]
+fn code_beside_unreached_code_is_checked() {
+    for (name, source) in [
+        ("dead_arm_then_live", "fn grow(mut s: String) { s.push_str(\"!\") }\nfn eat(take s: String) {}\nfn two(a: usize, b: usize) {}\nfn f(c: bool) {\n    var s = \"abc\".to_string()\n    const v = s.as_str()\n    if c { return; grow(mut s) }\n    grow(mut s)\n    println(v)\n}\nfn main() { f(false) }\n"),
+        ("dead_after_break_then_live", "fn grow(mut s: String) { s.push_str(\"!\") }\nfn eat(take s: String) {}\nfn two(a: usize, b: usize) {}\nfn f() {\n    var s = \"abc\".to_string()\n    const v = s.as_str()\n    loop {\n        break\n        grow(mut s)\n    }\n    grow(mut s)\n    println(v)\n}\nfn main() { f() }\n"),
+        ("dead_one_way_only", "fn grow(mut s: String) { s.push_str(\"!\") }\nfn eat(take s: String) {}\nfn two(a: usize, b: usize) {}\nfn f(c: bool) {\n    var s = \"abc\".to_string()\n    const v = s.as_str()\n    if c { return } else {}\n    grow(mut s)\n    println(v)\n}\nfn main() { f(false) }\n"),
+        ("dead_store_restores_nothing", "fn grow(mut s: String) { s.push_str(\"!\") }\nfn eat(take s: String) {}\nfn two(a: usize, b: usize) {}\nfn f() {\n    var s = \"abc\".to_string()\n    for i in 0..2 {\n        eat(take s)\n        continue\n        s = \"new\".to_string()\n    }\n}\nfn main() { f() }\n"),
+        ("dead_store_sets_nothing", "fn grow(mut s: String) { s.push_str(\"!\") }\nfn eat(take s: String) {}\nfn two(a: usize, b: usize) {}\nfn f() {\n    var n: usize\n    loop {\n        break\n        n = 1\n    }\n    println(\"{n}\")\n}\nfn main() { f() }\n"),
+        ("dead_operand_one_way", "fn grow(mut s: String) { s.push_str(\"!\") }\nfn eat(take s: String) {}\nfn two(a: usize, b: usize) {}\nfn f(c: bool) {\n    var s = \"abc\".to_string()\n    const v = s.as_str()\n    two({ if c { return }; 1 }, { grow(mut s); println(v); 1 })\n}\nfn main() { f(false) }\n"),
+        ("dead_guard_next_arm", "fn grow(mut s: String) { s.push_str(\"!\") }\nfn eat(take s: String) {}\nfn two(a: usize, b: usize) {}\nfn f(n: usize) {\n    var s = \"abc\".to_string()\n    const v = s.as_str()\n    match n { 0 if (return) => { grow(mut s) }, _ => { grow(mut s); println(v) } }\n}\nfn main() { f(1) }\n"),
+        ("dead_guard_one_way", "fn grow(mut s: String) { s.push_str(\"!\") }\nfn eat(take s: String) {}\nfn two(a: usize, b: usize) {}\nfn f(n: usize, c: bool) {\n    var s = \"abc\".to_string()\n    const v = s.as_str()\n    match n { 0 if { if c { return }; true } => { grow(mut s); println(v) }, _ => {} }\n}\nfn main() { f(0, false) }\n"),
+        ("dead_bound_one_way", "fn grow(mut s: String) { s.push_str(\"!\") }\nfn eat(take s: String) {}\nfn two(a: usize, b: usize) {}\nfn total(s: String, v: str) -> usize { s.len() + v.len() }\nfn f(c: bool) {\n    const s = \"a\".to_string()\n    var t = \"b\".to_string()\n    mut ref m = t\n    const n = total(s, t.as_str()[0..{ if c { return }; 1 }]) + m.len()\n    println(\"{n}\")\n}\nfn main() { f(false) }\n"),
+    ] {
+        let out = oc(name, source);
+        assert_eq!(verdict(&out), "false", "{name}: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(!check(name).status.success(), "{name}: check disagrees");
     }
 }

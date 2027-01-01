@@ -176,7 +176,7 @@ fn inner_indices(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, k: usi
     hold(mut cx, Mode.Shared, take selected, false)?
     remaining(g, src, b, mut cx, p, k + 1, p.path.len())?
     // Keep an alias's grant through the final index, not just the selected list.
-    if p.root is .Local(u) && cx.aliases[u as usize] is Some(_) {
+    if cx.live && p.root is .Local(u) && cx.aliases[u as usize] is Some(_) {
         add(mut cx, Op.Use(u as usize))?
     }
     release_to(mut cx, before)
@@ -226,9 +226,9 @@ fn element(g: Globals, t: Ty) -> Result[Ty, String] {
 }
 
 /// Index `x`, evaluated into a temporary the graph never looks at again;
-/// a literal does nothing.
+/// a literal does nothing, nor does one after an index that never finishes.
 pub fn index(g: Globals, src: Sources, b: Body, mut cx: Cx, x: Id[Expr]) -> Result[(), String] {
-    if literal(b, x) {
+    if literal(b, x) || !cx.live {
         return Ok(())
     }
     const t = temp(mut cx, Tree.Int(()))
