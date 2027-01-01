@@ -352,6 +352,8 @@ pub struct Globals {
     /// The instances of generic functions made so far: template, types,
     /// instance.
     pub fn_instances: List[(u32, List[Ty], u32)]
+    /// Unit expectations established in a template, by function and closure span.
+    pub unit_closures: Set[(usize, usize, usize)]
     /// The generic structs with a `Drop` impl: struct, its `drop`, the
     /// impl's `Self` type and parameters.
     pub generic_drops: List[(u32, u32, Ty, List[u32])]
@@ -413,6 +415,7 @@ pub fn new_globals(src: Sources) -> Globals {
         list_tpl: None,
         fns: List.new(),
         fn_instances: List.new(),
+        unit_closures: Set.new(),
         generic_drops: List.new(),
         consts: List.new(),
         structs: List.new(),

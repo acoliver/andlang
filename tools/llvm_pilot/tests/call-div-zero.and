@@ -1,0 +1,6 @@
+fn quotient(x: i64, y: i64) -> i64 {
+    x / y
+}
+fn main() {
+    std.process.exit(quotient(7, 0) as! i32)
+}

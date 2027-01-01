@@ -43,6 +43,22 @@ impl<'a> FnEmitter<'a> {
             return Val::Unit;
         }
         let depth = self.push_temps();
+        // Bindings made while evaluating a discarded expression end with
+        // that full expression. Moving destructures and `const ... else`
+        // deliberately keep their bindings in the surrounding scope.
+        if let Stmt::Expr(e) = s {
+            let binding = match &e.kind {
+                ExprKind::Is(_, _, true) => true,
+                ExprKind::If(cond, _, None) => matches!(
+                    &cond.kind, ExprKind::Unary(UnOp::Not, test)
+                        if matches!(test.kind, ExprKind::Is(_, _, true))
+                ),
+                _ => false,
+            };
+            if !binding {
+                self.push_scope();
+            }
+        }
         let v = self.stmt_inner(s);
         if !matches!(v, Val::Never) {
             self.close(depth);
@@ -54,10 +70,8 @@ impl<'a> FnEmitter<'a> {
     /// One statement other than `defer` ([expr.block]).
     pub(super) fn stmt_inner(&mut self, s: &Stmt) -> Val {
         match s {
-            // A destructuring binding: the pattern always matches.
-            Stmt::Expr(Expr { kind: ExprKind::Is(x, pat, moves), loc, .. }) => {
-                self.destructure(x, pat, *moves, *loc)
-            }
+            // Only a moving binding must match. A discarded `is` can be false.
+            Stmt::Expr(Expr { kind: ExprKind::Is(x, pat, true), loc, .. }) => self.destructure(x, pat, *loc),
             Stmt::Expr(e) => match self.expr(e) {
                 Val::Never => Val::Never,
                 _ => Val::Unit,
@@ -69,6 +83,8 @@ impl<'a> FnEmitter<'a> {
                     let ptr = lv!(self.pointer(p));
                     let name = self.local_name(*id);
                     self.line(&format!("{} *{} = {};", ct, name, ptr));
+                } else if !self.eval_erased_place(p) {
+                    return Val::Never;
                 }
                 Val::Unit
             }
@@ -88,10 +104,9 @@ impl<'a> FnEmitter<'a> {
     /// A destructuring binding (`const (a, b) = t`): the pattern always
     /// matches, so a failed test is an internal error. The bound parts
     /// move out of the scrutinee; the rest of a temporary is dropped.
-    fn destructure(&mut self, x: &Expr, pat: &Pat, moves: bool, loc: crate::ir::Loc) -> Val {
-        let Some((val, ty, place)) = self.scrutinee(x, moves) else { return Val::Never };
-        let owned = place.is_none() || moves;
-        let binds = if owned { self.owned_binds(pat) } else { Vec::new() };
+    fn destructure(&mut self, x: &Expr, pat: &Pat, loc: crate::ir::Loc) -> Val {
+        let Some((val, ty, place)) = self.scrutinee(x, true) else { return Val::Never };
+        let binds = self.owned_binds(pat);
         let fail = self.label();
         self.line("{");
         self.indent += 1;

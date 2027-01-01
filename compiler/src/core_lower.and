@@ -402,7 +402,15 @@ impl Lower {
 
     pub fn stmt(mut self, g: Globals, src: Sources, b: Body, s: Stmt) -> Result[Out, Unsupported] {
         match s {
-            .Expr(e) => Ok(if self.expr(g, src, b, e)? is .Never { Out.Never } else { Out.Unit }),
+            .Expr(e) => {
+                // The bindings of a discarded test end with the statement;
+                // those of a destructuring belong to the block.
+                ref x = b.exprs.get(e)
+                if !(x.kind is .Is(_, _, true)) && !b.binding_else(e) {
+                    const _ = self.push_scope()
+                }
+                Ok(if self.expr(g, src, b, e)? is .Never { Out.Never } else { Out.Unit })
+            },
             .Let(id, init) => {
                 if init is Some(e) {
                     const saved = self.enter_expr(b, e)

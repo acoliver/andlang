@@ -123,8 +123,12 @@ impl<'a> FnEmitter<'a> {
                     lt, ht, len, has_lo, has_hi, la
                 ));
                 let ct = c_type(self.prog, e.ty).unwrap();
-                let et = c_type(self.prog, self.elem_ty(e.ty)).unwrap();
-                self.bind(e.ty, &format!("({}){{ ({} *){} + {}, {} - {} }}", ct, et, ptr, lt, ht, lt))
+                match c_type(self.prog, self.elem_ty(e.ty)) {
+                    Some(et) => {
+                        self.bind(e.ty, &format!("({}){{ ({} *){} + {}, {} - {} }}", ct, et, ptr, lt, ht, lt))
+                    }
+                    None => self.bind(e.ty, &format!("({}){{ .len = {} - {} }}", ct, ht, lt)),
+                }
             }
             _ => unreachable!(),
         }
@@ -206,6 +210,9 @@ impl<'a> FnEmitter<'a> {
             _ => {
                 let CallArg::Borrow(x) = &args[1] else { unreachable!() };
                 let v = v!(self.expr(x));
+                if c_type(self.prog, x.ty).is_none() {
+                    return self.bind(e.ty, &format!("({} != 0)", len));
+                }
                 let (r, i) = (self.temp(), self.temp());
                 let eq = match x.ty {
                     Ty::Str => format!("and_str_eq({}[{}], {})", ptr, i, v),
@@ -227,10 +234,18 @@ impl<'a> FnEmitter<'a> {
         let CallArg::Mut(p, _) = &args[0] else { unreachable!() };
         let (lv, t) = lv!(self.lvalue(p));
         let (ptr, len) = self.seq_parts(&lv, t);
-        let et = c_type(self.prog, self.elem_ty(t)).unwrap();
         let rest: Vec<String> = match args[1..].iter().map(|a| self.arg(a)).collect::<Option<Vec<_>>>() {
             Some(v) => v,
             None => return Val::Never,
+        };
+        let Some(et) = c_type(self.prog, self.elem_ty(t)) else {
+            // Erased elements have nothing to store, but swaps still check both indices.
+            if f == In::SliceSwap {
+                for i in rest {
+                    self.line(&format!("and_index({}, {}, {});", i, len, la));
+                }
+            }
+            return Val::Unit;
         };
         let (pt, n) = (self.temp(), self.temp());
         self.line(&format!("{} *{} = {};", et, pt, ptr));

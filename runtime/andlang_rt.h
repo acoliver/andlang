@@ -1035,6 +1035,7 @@ int32_t and_rt_command_run_ex(uint8_t *program, size_t program_length, and_strin
 #include <dirent.h>
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <time.h>
 
 /* Sets `result` to that of `call`, which is 0 on success, making the call
  * again while a signal interrupts it. */
@@ -1239,6 +1240,13 @@ int32_t and_rt_fs_read_dir(uint8_t *path, size_t length, and_string *out) {
 }
 
 uint32_t and_rt_process_id(void) { return (uint32_t)getpid(); }
+
+/* Nanoseconds on a clock that never goes back, from an arbitrary start. */
+uint64_t and_rt_monotonic_ns(void) {
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) and_panic("cannot read the monotonic clock", (and_panic_site){0});
+    return (uint64_t)now.tv_sec * 1000000000u + (uint64_t)now.tv_nsec;
+}
 
 /* std.process: starts `program` with `args` without waiting for it, sharing
  * this process's streams, except that its stderr goes to the file at
@@ -2397,6 +2405,13 @@ size_t and_rt_cpu_count(void) {
     return info.dwNumberOfProcessors;
 }
 uint32_t and_rt_process_id(void) { return GetCurrentProcessId(); }
+uint64_t and_rt_monotonic_ns(void) {
+    LARGE_INTEGER now, rate;
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&rate);
+    uint64_t t = (uint64_t)now.QuadPart, f = (uint64_t)rate.QuadPart;
+    return t / f * 1000000000u + t % f * 1000000000u / f;
+}
 
 /* Quote a single argument for the Microsoft C startup parser. A run of
  * backslashes is doubled just before a quote, including the closing one. */

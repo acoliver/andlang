@@ -118,7 +118,8 @@ usage errors (status 2) when selecting a model.
 and borrow checks, but does not emit C, invoke `CC`, or touch the build cache.
 A library package ([pkg.manifest]) is checked from `src/lib.and` and needs
 no `main`; `check` and `test` are the commands that take one.
-`--syntax-only` stops after lexing and parsing the user file. `check` writes
+`--syntax-only` stops after lexing and parsing the user file, or every
+module of a package; only `check` takes it. `check` writes
 nothing to stdout; it exits 0 on success (including warnings), 1 on a
 compiler or I/O error, and 2 for invalid CLI usage.
 

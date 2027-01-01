@@ -17,7 +17,12 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
-/// The self-hosted compiler, built once by stage0 with `--release`.
+/// The compiler under test, which runs the compiled programs.
+fn chosen() -> PathBuf {
+    fixtures::compiler::selected().exe
+}
+
+/// The self-hosted compiler, which has the interpreter.
 fn self_hosted() -> &'static Path {
     static EXE: OnceLock<PathBuf> = OnceLock::new();
     EXE.get_or_init(|| fixtures::build_stage1("andlang-formal-cases-stage1"))
@@ -73,11 +78,10 @@ fn ownership_pairs_self_hosted() {
 }
 
 /// One weak clause admits both 68 and 70 on the same call, and the exact
-/// clause fails the body that omits the fee: interpreted, and compiled by
-/// both compilers.
+/// clause fails the body that omits the fee: interpreted and compiled.
 #[test]
 fn the_adequacy_witness_replays() {
-    for (compiler, engine) in [(self_hosted(), "interp"), (self_hosted(), "run"), (stage0(), "run")] {
+    for (compiler, engine) in [(self_hosted(), "interp"), (chosen().as_path(), "run")] {
         let (code, text) = runner("adequacy/replay.py", compiler, &["--engine", engine]);
         assert_eq!(code, Some(0), "{} with {engine}:\n{text}", compiler.display());
         assert!(
@@ -89,10 +93,10 @@ fn the_adequacy_witness_replays() {
 }
 
 /// The reference transfer rules are outside normal program acceptance.
-/// Exercise the finite oracle through all three existing execution paths.
+/// Exercise the finite oracle interpreted and compiled.
 #[test]
 fn refinement_transfers_agree() {
-    for (compiler, engine) in [(stage0(), "run"), (self_hosted(), "run"), (self_hosted(), "interp")] {
+    for (compiler, engine) in [(chosen().as_path(), "run"), (self_hosted(), "interp")] {
         let out = Command::new(compiler)
             .args([engine, "--error-format=short", "formal/cases/refinement"])
             .current_dir(fixtures::root())
@@ -104,7 +108,7 @@ fn refinement_transfers_agree() {
 }
 
 mod services {
-    use super::{fixtures, self_hosted, stage0};
+    use super::{chosen, fixtures, self_hosted};
     use std::path::Path;
     use std::process::Command;
 
@@ -140,7 +144,7 @@ mod services {
         let fixture = PROVIDERS.replace("Memory { fee: 2 }", "Memory { fee: 5 }");
         let changed = "fee 4\nbefore 100\nat 96\nafter 96\nmissing true\nskipped 100\nindependent 101\n";
         let shifted = "fee 6\nbefore 100\nat 94\nafter 94\nmissing true\nskipped 100\nindependent 101\n";
-        for (compiler, engine) in [(stage0(), "run"), (self_hosted(), "run"), (self_hosted(), "interp")] {
+        for (compiler, engine) in [(chosen().as_path(), "run"), (self_hosted(), "interp")] {
             for (src, expected) in
                 [(PROVIDERS, BASE), (&body, changed), (&fixture, shifted), (PROVIDERS, BASE)]
             {
@@ -153,7 +157,7 @@ mod services {
     fn disabling_contracts_preserves_window_checks() {
         let overflow = WINDOW.replace("usize.MAX - 1", "usize.MAX");
         let endpoint = WINDOW.replace("element(data[..], 1)", "element(data[..], 2)");
-        for (compiler, engine) in [(stage0(), "run"), (self_hosted(), "run"), (self_hosted(), "interp")] {
+        for (compiler, engine) in [(chosen().as_path(), "run"), (self_hosted(), "interp")] {
             let run = |src: &str, reason| evaluate(compiler, engine, "window", src, reason);
             assert_eq!(run(WINDOW, None), "window ok\n");
             assert_eq!(run(&overflow, Some("attempt to add with overflow")), "");
