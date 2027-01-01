@@ -108,6 +108,7 @@ import self.borrow_views
 import self.borrow_capture
 import self.borrow_places
 import self.borrow_escape
+import self.borrow_temps
 import self.borrow_live
 import self.borrow_shape
 import self.borrow_guard

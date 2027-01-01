@@ -1,0 +1,53 @@
+// spec: own.drop, own.ref.where, expr.is
+// since: v0.09
+// stdout-file: condition_temporary_controls.out
+// Views of temporaries that end in time: a name read only inside its
+// condition, a `match` scrutinee that lives through the arms, and names
+// that view something other than the condition's temporary (#364).
+fn make() -> String { "a string long enough to be on the heap".to_string() }
+fn some(v: str) -> str? { Some(v) }
+fn yes() -> bool { true }
+
+struct Table { name: String }
+
+impl Table {
+    fn find(self, key: str) -> str? {
+        if key.is_empty() { None } else { Some(self.name.as_str()) }
+    }
+}
+
+fn main() {
+    match some(make().as_str()) {
+        Some(text) => println(text),
+        None => {},
+    }
+    match some(make().as_str()) {
+        Some(text) => {
+            if yes() && some(text) is Some(again) && again.len() > 3 {
+                println(again)
+            }
+        },
+        None => {},
+    }
+    const held = make()
+    if some(held.as_str()) is Some(text) {
+        println(text)
+    }
+    while some(held.as_str()) is Some(text) && text.len() > 3 {
+        println(text)
+        break
+    }
+    if some(make().as_str()) is Some(text) && text.starts_with("a string") {
+        println("read in its condition")
+    }
+    const matched = some(make().as_str()) is Some(text) && text.len() > 3
+    println("{matched}")
+    if Some(make()) is Some(text) {
+        println(text)
+    }
+    // The result borrows from the table, not from the key.
+    const table = Table { name: "the table's name".to_string() }
+    if table.find(make().as_str()) is Some(text) {
+        println(text)
+    }
+}
