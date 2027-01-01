@@ -79,9 +79,8 @@ fn a_view_of_what_may_change_is_a_loan() {
     }
 }
 
-/// Refused, never approximated: a move out of what a `ref` views, a view
-/// of a temporary, a still `ref` or a view of one returned, and a view of
-/// one carried out of its block.
+/// Refused, never approximated: a view of a temporary, a still `ref` or a
+/// view of one returned, and a view of one carried out of its block.
 #[test]
 fn still_boundaries() {
     for (name, source, expected) in [
@@ -92,13 +91,36 @@ fn still_boundaries() {
         ("esc_if_value", "enum Kind { Num(i64), Word(String), End }\nstruct Node { kind: Kind, name: String, n: i64, kids: List[i64] }\nstruct Tree { nodes: Arena[Node], head: Node, count: i64 }\nfn pick(t: Tree, k: i64) -> ref Node { t.head }\nfn show(s: str) {}\nfn n(xs: [i64]) -> usize { xs.len() }\nfn f(t: Tree, id: Id[Node], c: bool) {\n    const s = if c {\n        ref x = t.nodes.get(id)\n        x.name.as_str()\n    } else {\n        \"none\"\n    }\n    show(s)\n}\nfn main() {}\n", IllegalUnbuilt),
         ("esc_loop_carry", "enum Kind { Num(i64), Word(String), End }\nstruct Node { kind: Kind, name: String, n: i64, kids: List[i64] }\nstruct Tree { nodes: Arena[Node], head: Node, count: i64 }\nfn pick(t: Tree, k: i64) -> ref Node { t.head }\nfn show(s: str) {}\nfn n(xs: [i64]) -> usize { xs.len() }\nfn f(t: Tree, ids: List[Id[Node]]) {\n    var s = \"none\"\n    for id in ids {\n        show(s)\n        ref x = t.nodes.get(id)\n        s = x.name.as_str()\n    }\n    show(s)\n}\nfn main() {}\n", IllegalUnbuilt),
         ("esc_var_view", "enum Kind { Num(i64), Word(String), End }\nstruct Node { kind: Kind, name: String, n: i64, kids: List[i64] }\nstruct Tree { nodes: Arena[Node], head: Node, count: i64 }\nfn pick(t: Tree, k: i64) -> ref Node { t.head }\nfn show(s: str) {}\nfn n(xs: [i64]) -> usize { xs.len() }\nfn f(t: Tree, id: Id[Node]) {\n    var s = \"none\"\n    {\n        ref x = t.nodes.get(id)\n        s = x.name.as_str()\n    }\n    show(s)\n}\nfn main() {}\n", IllegalUnbuilt),
-        ("ref_move_out", "enum Kind { Num(i64), Word(String), End }\nstruct Node { kind: Kind, name: String, n: i64, kids: List[i64] }\nstruct Tree { nodes: Arena[Node], head: Node, count: i64 }\nfn pick(t: Tree, k: i64) -> ref Node { t.head }\nfn weigh(n: Node) -> i64 { n.n }\nfn show(s: String) {}\nfn eat(take n: Node) {}\nfn bump(mut n: Node) { n.n = n.n + 1 }\nfn f(t: Tree, id: Id[Node]) {\n    ref x = t.nodes.get(id)\n    show(take x.name)\n}\nfn main() {}\n", IllegalUnbuilt),
-        ("ref_take_whole", "enum Kind { Num(i64), Word(String), End }\nstruct Node { kind: Kind, name: String, n: i64, kids: List[i64] }\nstruct Tree { nodes: Arena[Node], head: Node, count: i64 }\nfn pick(t: Tree, k: i64) -> ref Node { t.head }\nfn weigh(n: Node) -> i64 { n.n }\nfn show(s: String) {}\nfn eat(take n: Node) {}\nfn bump(mut n: Node) { n.n = n.n + 1 }\nfn f(t: Tree) {\n    ref x = pick(t, 0)\n    eat(take x)\n}\nfn main() {}\n", IllegalUnbuilt),
         ("still_part_returned", "enum Kind { Num(i64), Word(String), End }\nstruct Node { kind: Kind, name: String, n: i64, kids: List[i64] }\nstruct Tree { nodes: Arena[Node], head: Node, count: i64 }\nfn pick(t: Tree, k: i64) -> ref Node { t.head }\nfn either(a: Tree, b: Tree) -> ref Node { a.head }\nfn weigh(n: Node) -> i64 { n.n }\nfn show(s: String) {}\nfn eat_tree(take t: Tree) {}\nfn mk() -> Tree { Tree { nodes: Arena[Node].new(), head: Node { kind: Kind.End, name: \"a\".to_string(), n: 1, kids: List[i64].new() }, count: 0 } }\nfn f(t: Tree, id: Id[Node]) -> str {\n    ref x = t.nodes.get(id)\n    x.name.as_str()\n}\nfn main() {}\n", IllegalUnbuilt),
         ("temp_origin", "enum Kind { Num(i64), Word(String), End }\nstruct Node { kind: Kind, name: String, n: i64, kids: List[i64] }\nstruct Tree { nodes: Arena[Node], head: Node, count: i64 }\nfn pick(t: Tree, k: i64) -> ref Node { t.head }\nfn weigh(n: Node) -> i64 { n.n }\nfn show(s: String) {}\nfn eat(take n: Node) {}\nfn bump(mut n: Node) { n.n = n.n + 1 }\nfn mk() -> Tree { Tree { nodes: Arena[Node].new(), head: Node { kind: Kind.End, name: \"a\".to_string(), n: 1, kids: List[i64].new() }, count: 0 } }\nfn main() {\n    ref x = pick(mk(), 0)\n    show(x.name)\n}\n", IllegalUnbuilt),
         ("still_returned", "enum Kind { Num(i64), Word(String), End }\nstruct Node { kind: Kind, name: String, n: i64, kids: List[i64] }\nstruct Tree { nodes: Arena[Node], head: Node, count: i64 }\nfn pick(t: Tree, k: i64) -> ref Node { t.head }\nfn either(a: Tree, b: Tree) -> ref Node { a.head }\nfn weigh(n: Node) -> i64 { n.n }\nfn show(s: String) {}\nfn eat_tree(take t: Tree) {}\nfn mk() -> Tree { Tree { nodes: Arena[Node].new(), head: Node { kind: Kind.End, name: \"a\".to_string(), n: 1, kids: List[i64].new() }, count: 0 } }\nfn f(t: Tree, id: Id[Node]) -> ref Node {\n    ref x = t.nodes.get(id)\n    x\n}\nfn main() {}\n", LegalPending),
     ] {
         pin(name, source, expected);
+    }
+}
+
+/// A `ref` binding of a returned view owns nothing to move
+/// ([own.move.explicit]). The type checker reports it, so `oc` builds no
+/// graph.
+#[test]
+fn moves_out_of_a_still_ref_are_rejected() {
+    for (name, source) in [
+        ("ref_move_out", "enum Kind { Num(i64), Word(String), End }\nstruct Node { kind: Kind, name: String, n: i64, kids: List[i64] }\nstruct Tree { nodes: Arena[Node], head: Node, count: i64 }\nfn pick(t: Tree, k: i64) -> ref Node { t.head }\nfn weigh(n: Node) -> i64 { n.n }\nfn show(s: String) {}\nfn eat(take n: Node) {}\nfn bump(mut n: Node) { n.n = n.n + 1 }\nfn f(t: Tree, id: Id[Node]) {\n    ref x = t.nodes.get(id)\n    show(take x.name)\n}\nfn main() {}\n"),
+        ("ref_take_whole", "enum Kind { Num(i64), Word(String), End }\nstruct Node { kind: Kind, name: String, n: i64, kids: List[i64] }\nstruct Tree { nodes: Arena[Node], head: Node, count: i64 }\nfn pick(t: Tree, k: i64) -> ref Node { t.head }\nfn weigh(n: Node) -> i64 { n.n }\nfn show(s: String) {}\nfn eat(take n: Node) {}\nfn bump(mut n: Node) { n.n = n.n + 1 }\nfn f(t: Tree) {\n    ref x = pick(t, 0)\n    eat(take x)\n}\nfn main() {}\n"),
+    ] {
+        let file = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("still_{name}.and"));
+        std::fs::write(&file, source).unwrap();
+        let stage0 = std::process::Command::new(env!("CARGO_BIN_EXE_andlang"))
+            .args(["check", "--error-format=short"])
+            .arg(&file)
+            .current_dir(fixtures::root())
+            .output()
+            .unwrap();
+        for (by, out) in [("stage0", stage0), ("check", run("check", name, source)), ("oc", run("oc", name, source))] {
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(out.status.code(), Some(1), "{name}: {by}: {err}");
+            assert!(err.contains("error[E0530]"), "{name}: {by}: {err}");
+        }
     }
 }
 
