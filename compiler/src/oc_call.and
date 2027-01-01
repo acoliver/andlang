@@ -41,7 +41,7 @@ pub fn view_call(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> 
     match x.kind {
         .Call(callee, args) => {
             const ret = g.sigs[callee as usize].ret
-            if !(ret is .Ref(_) || ret is .Str || ret is .Slice(_)) || (cx.index[callee as usize] is None && !cx.trusted[callee as usize]) {
+            if !(ret is .Ref(_) || ret is .Str || ret is .Slice(_)) || (cx.index[callee as usize] is None && !stands(g, src, cx, callee)) {
                 return Err("oc: a view from a function outside the graph (not yet)".to_string())
             }
             // The validator goes on after a bound view once for each part
@@ -56,6 +56,14 @@ pub fn view_call(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> 
         },
         _ => Err("oc: a view from this kind of call (not yet)".to_string()),
     }
+}
+
+/// Whether a call of `callee`, outside the graph, is checked by its
+/// signature: a trusted library function, or a bound's method at an
+/// opaque type, whose every impl has that signature (E0716). The method
+/// may run code of the program, so it is not in `cx.trusted`.
+fn stands(g: Globals, src: Sources, cx: Cx, callee: u32) -> bool {
+    cx.trusted[callee as usize] || g.bound_method(src, callee as usize)
 }
 
 pub fn call_of(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], callee: u32, args: List[CallArg]) -> Result[Rv, String] {
@@ -96,8 +104,8 @@ pub fn call_of(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], calle
     const target = match cx.index[callee as usize] {
         Some(k) => adapted(g, src, b, mut cx, callee, k, args[..], ps[..])?,
         // Trusted library stand-in (og_trust).
-        None if cx.trusted[callee as usize] && (viewing(g, sig.ret) || returns_scoped(g, src, callee as usize)) => Callee.Stand(library_view(g, src, b, mut cx, callee, args[..], ps[..])?),
-        None if cx.trusted[callee as usize] => Callee.Stand(library(g, src, b, mut cx, sig.params[..], sig.ret, args[..], ps[..])?),
+        None if stands(g, src, cx, callee) && (viewing(g, sig.ret) || returns_scoped(g, src, callee as usize)) => Callee.Stand(library_view(g, src, b, mut cx, callee, args[..], ps[..])?),
+        None if stands(g, src, cx, callee) => Callee.Stand(library(g, src, b, mut cx, sig.params[..], sig.ret, args[..], ps[..])?),
         None if cx.foreign[callee as usize] => {
             cx.premises.push((cx.i, e, callee))
             Callee.Stand(library(g, src, b, mut cx, sig.params[..], sig.ret, args[..], ps[..])?)

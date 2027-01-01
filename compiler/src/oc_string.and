@@ -1,5 +1,6 @@
-// The instances at `String` that check generic definitions
-// (oc_emit.string_instance) and that the program does not make itself.
+// The instances that check generic definitions (oc_emit.string_instance)
+// and that the program does not make itself: at `String`, or at opaque
+// types where `String` does not meet the definition's bounds.
 // They are functions of the candidate's graph only: the program's code
 // never calls them, and `check` does not make them.
 
@@ -14,14 +15,15 @@ import self.types.{Ty}
 const DEEPEST: usize = 8
 
 /// Adds the instance at `String` of each generic definition nothing else
-/// checks, with every instance those call, and their bodies. A definition
-/// with a bound `String` does not meet is left as it is, and refused by
-/// `oc_program`. The error says why an instance has no body to check.
+/// checks, with every instance those call, and their bodies. Where `String`
+/// does not meet a bound, the instance is at opaque types that do. A
+/// definition with neither is refused by `oc_program`. The error says why
+/// an instance has no body to check.
 pub fn add_string_instances(mut g: Globals, src: Sources, mut bodies: List[Body?]) -> Result[(), String] {
     const problems = g.problems.len()
     for i in 0..bodies.len() {
         if generic_definition(g, bodies, i) && undecided(g, bodies, i) {
-            const _ = g.instance_at_string(src, i as! u32)
+            const _ = g.instance_at_string(src, i as! u32) || g.instance_at_opaque(src, i as! u32)
         }
     }
     var next_struct: usize = 0
@@ -38,12 +40,12 @@ pub fn add_string_instances(mut g: Globals, src: Sources, mut bodies: List[Body?
                 }
             }
         }
-        if g.is_stub(src, i) {
+        if g.is_stub(src, i) || g.bound_method(src, i) {
             bodies.push(None)
             continue
         }
         if !g.check_fn(src, i) || g.problems.len() > problems {
-            return Err("oc: a generic definition whose instance at `String` does not check (function {i}) (not yet)")
+            return Err("oc: a generic definition whose checking instance does not check (function {i}) (not yet)")
         }
         bodies.push(Some(std.mem.replace(mut g.body, new_body(0, Ty.Unit, None))))
     }

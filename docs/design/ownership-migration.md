@@ -308,9 +308,16 @@ These choices fix the shape of the candidate.
   Where the program has no such instance, the candidate makes it
   (`oc_string`), with the instances it calls; the program's own code does
   not change. A template that holds no value of a type parameter is
-  checked by any instance of it. Refused: a template with a bound
-  `String` does not meet, such as a trait of the program's own, and one
-  that calls itself at ever larger types, whose instances have no end.
+  checked by any instance of it. Where `String` does not meet a bound,
+  such as a trait of the program's own, the instance is at opaque types
+  made for that template (`check_bounds.instance_at_opaque`), one for
+  each type parameter, associated types included. Each is an owned
+  struct of one leaf that implements the parameter's bounds and nothing
+  else. A type of the program would not do, since its associated types
+  may be copy types, which hide a second use. A call of a bound's method
+  is checked by the trait's signature, which every impl has. Refused: a
+  template whose bounds name a type it does not give, and one that calls
+  itself at ever larger types, whose instances have no end.
   This trusts the library to keep its
   signatures, and the library is checked separately. A stand-in must run
   no code of the program, which the graph leaves out (`og_trust`): every

@@ -6,7 +6,7 @@
 
 import self.ast.{Span}
 import self.types.{Ty}
-import self.globals.{Globals, Sources, Bound, Generic, FnInfo, fn_decl, copy_ids}
+import self.globals.{Globals, Sources, Bound, DeclRef, FieldInfo, Generic, FnInfo, ImplInfo, fn_decl, struct_decl, struct_info, copy_ids}
 
 impl Globals {
     /// The `@lang` role of trait `tid`, if it is a standard trait.
@@ -268,7 +268,7 @@ impl Globals {
                 },
                 None => {},
             }
-            if no_body {
+            if no_body && !self.is_opaque(tys[0]) {
                 self.unported("E0200 for a trait method with nothing to call")
                 return None
             }
@@ -325,6 +325,89 @@ impl Globals {
         }
         const _ = self.new_instance(src, f, tys[..])
         true
+    }
+
+    /// Makes the instance of generic function `f` with a new opaque type
+    /// for every type parameter, associated types left open included. Each
+    /// is an owned struct of one leaf that implements what the parameter's
+    /// bounds say and nothing else, so the instance knows no more of it
+    /// than the definition does. A bound that names a type the definition
+    /// does not give leaves `f` without an instance.
+    pub fn instance_at_opaque(mut self, src: Sources, f: u32) -> bool {
+        const generics = copy_ids(self.fns[f as usize].generics[..])
+        const like = match self.opaque_decl(src) {
+            Some(d) => d,
+            None => return false,
+        }
+        var binds = List[(u32, Ty)].new()
+        var tys = List[Ty].new()
+        for p in generics {
+            const t = self.new_opaque(like, f)
+            binds.push((p, t))
+            tys.push(t)
+        }
+        for k in 0..generics.len() {
+            const p = generics[k] as usize
+            var all = List[Bound].new()
+            for j in 0..self.params[p].bounds.len() {
+                const b = self.params[p].bounds[j].clone()
+                const at = self.subst_bound(src, b, binds[..])
+                self.bound_closure(src, tys[k], at, mut all)
+            }
+            for b in all {
+                var known = b.args.len() == self.traits[b.trait_id as usize].params.len()
+                for a in b.args {
+                    known = known && !self.has_params(a)
+                }
+                if !known {
+                    return false
+                }
+                self.impls.push(ImplInfo { params: List.new(), bound: Some(b.clone()), self_ty: tys[k], methods: List.new(), span: Span { start: 0, end: 0 }, file: like.file, assoc_spans: List.new() })
+            }
+        }
+        if !self.params_satisfied(src, generics[..], binds[..]) {
+            return false
+        }
+        const _ = self.new_instance(src, f, tys[..])
+        true
+    }
+
+    /// A declaration for opaque types: any library struct that is neither
+    /// generic, `copy` nor scoped. Only those properties of it are read.
+    fn opaque_decl(self, src: Sources) -> DeclRef? {
+        for s in self.structs {
+            if s.params.is_empty() && s.generic is None && self.is_std(s.decl.file) {
+                ref d = struct_decl(src, s.decl)
+                if !d.is_copy && !d.scoped {
+                    return Some(s.decl)
+                }
+            }
+        }
+        None
+    }
+
+    fn new_opaque(mut self, like: DeclRef, f: u32) -> Ty {
+        var info = struct_info(like, List.new(), None, 2)
+        info.fields.push(FieldInfo { name: "value".to_string(), ty: Ty.String, static_ref: false, span: Span { start: 0, end: 0 }, default: None })
+        const id = self.structs.len() as! u32
+        self.structs.push(take info)
+        self.opaques.push((id, f))
+        Ty.Struct(id)
+    }
+
+    pub fn is_opaque(self, t: Ty) -> bool {
+        for o in self.opaques {
+            if t == Ty.Struct(o.0) {
+                return true
+            }
+        }
+        false
+    }
+
+    /// Whether function `i` is a trait's method with no body, at an opaque
+    /// type: only its signature is known.
+    pub fn bound_method(self, src: Sources, i: usize) -> bool {
+        self.fns[i].inst is Some(inst) && self.is_stub(src, inst.0 as usize)
     }
 
     /// The arguments of `t`'s impl of `b`'s trait (with `b`'s declared
