@@ -479,26 +479,37 @@ fn generic_callers_close_over_definition_checks() {
 }
 
 /// A copy instance can pass even when a second use of T is invalid.
-/// If the bound excludes String there is no definition check at all.
 #[test]
-fn a_rejected_or_missing_definition_check_keeps_the_caller_open() {
+fn a_rejected_definition_check_keeps_the_caller_open() {
     let invalid = "fn dup[T](take x: T) -> (T, T) { (x, x) }\nfn main() { const p = dup(1) }\n";
-    let unavailable = "trait Shape { fn area(self) -> i64 }\nstruct Q { n: i64 }\nimpl Shape for Q { fn area(self) -> i64 { self.n } }\nfn total[T: Shape](a: T) -> i64 { a.area() }\nfn main() { const n = total(Q { n: 2 }); println(\"{n}\") }\n";
-    for (name, source, rejected) in [("dup", invalid, 1), ("total", unavailable, 0)] {
-        let out = census(name, source);
-        assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
-        let text = String::from_utf8_lossy(&out.stdout);
-        let instances: Vec<_> = text.lines().filter(|l| l.ends_with(&format!(":{name}\tinstance"))).collect();
-        assert_eq!(instances.len(), 1 + rejected, "{text}");
-        assert_eq!(
-            instances.iter().filter(|l| l.starts_with("CENSUS\trejected\t")).count(),
-            rejected,
-            "{text}"
-        );
-        let open = |l: &str| l.starts_with("CENSUS\tvalid\t") && l.contains("\topen\t");
-        assert!(instances.iter().any(|l| open(l)), "{text}");
-        assert!(text.lines().any(|l| open(l) && l.ends_with(":main\tnormal")), "{text}");
-    }
+    let out = census("dup", invalid);
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    let text = String::from_utf8_lossy(&out.stdout);
+    let instances: Vec<_> = text.lines().filter(|l| l.ends_with(":dup\tinstance")).collect();
+    assert_eq!(instances.len(), 2, "{text}");
+    assert_eq!(instances.iter().filter(|l| l.starts_with("CENSUS\trejected\t")).count(), 1, "{text}");
+    let open = |l: &str| l.starts_with("CENSUS\tvalid\t") && l.contains("\topen\t");
+    assert!(instances.iter().any(|l| open(l)), "{text}");
+    assert!(text.lines().any(|l| open(l) && l.ends_with(":main\tnormal")), "{text}");
+}
+
+/// A bound that excludes String is checked at an opaque type instead, and
+/// that instance closes the caller.
+#[test]
+fn a_definition_checked_at_an_opaque_type_closes_its_caller() {
+    let source = "trait Shape { fn area(self) -> i64 }\nstruct Q { n: i64 }\nimpl Shape for Q { fn area(self) -> i64 { self.n } }\nfn total[T: Shape](a: T) -> i64 { a.area() }\nfn main() { const n = total(Q { n: 2 }); println(\"{n}\") }\n";
+    let out = census("total", source);
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    let text = String::from_utf8_lossy(&out.stdout);
+    let closed = |end: &str| {
+        text.lines()
+            .filter(|l| {
+                l.starts_with("CENSUS\tvalid\t") && l.split('\t').nth(3) == Some("") && l.ends_with(end)
+            })
+            .count()
+    };
+    assert_eq!(closed(":total\tinstance"), 2, "{text}");
+    assert_eq!(closed(":main\tnormal"), 1, "{text}");
 }
 
 /// The borrowed argument is the whole Store. Only its tokens field

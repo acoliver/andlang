@@ -39,27 +39,25 @@ fn a_definition_is_checked_however_it_is_called() {
     }
 }
 
-/// What the instance at `String` cannot stand for is refused (status 3):
-/// a bound `String` does not meet, and a definition whose instances never
-/// end, since each calls itself at a larger type.
+/// A bound `String` does not meet: the instance is at an opaque type.
 #[test]
-fn a_definition_with_no_instance_to_check_is_refused() {
-    for (name, source, why) in [
-        (
-            "generic_own_trait",
-            "trait Shape { fn area(self) -> i64 }\nstruct Q { n: i64 }\nimpl Shape for Q { fn area(self) -> i64 { self.n } }\nfn total[T: Shape](a: T) -> i64 { a.area() }\nfn main() { const n = total(Q { n: 2 }); println(\"{n}\") }\n",
-            "a generic definition (in function",
-        ),
-        (
-            "generic_larger_type",
-            "fn grow[T](n: i64, take x: T) -> i64 {\n    if n == 0 { return 0 }\n    var xs = List[T].new()\n    xs.push(take x)\n    grow(n - 1, take xs)\n}\nfn main() { println(\"a\") }\n",
-            "calls itself at ever larger types",
-        ),
-    ] {
-        let out = oc(name, source);
-        let err = String::from_utf8_lossy(&out.stderr);
-        assert_eq!(out.status.code(), Some(3), "{name}: {err}");
-        assert!(err.contains(why), "{name}: {err}");
-        assert!(check(name).status.success(), "{name}: check rejects it");
-    }
+fn a_definition_with_a_trait_of_the_program_is_checked() {
+    let name = "generic_own_trait";
+    let source = "trait Shape { fn area(self) -> i64 }\nstruct Q { n: i64 }\nimpl Shape for Q { fn area(self) -> i64 { self.n } }\nfn total[T: Shape](a: T) -> i64 { a.area() }\nfn main() { const n = total(Q { n: 2 }); println(\"{n}\") }\n";
+    let out = oc(name, source);
+    assert_eq!(verdict(&out), "true", "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(check(name).status.success(), "check rejects it");
+}
+
+/// A definition that calls itself at a larger type has instances that
+/// never end, so none can be made to check it (status 3).
+#[test]
+fn a_definition_with_no_last_instance_is_refused() {
+    let name = "generic_larger_type";
+    let source = "fn grow[T](n: i64, take x: T) -> i64 {\n    if n == 0 { return 0 }\n    var xs = List[T].new()\n    xs.push(take x)\n    grow(n - 1, take xs)\n}\nfn main() { println(\"a\") }\n";
+    let out = oc(name, source);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(3), "{err}");
+    assert!(err.contains("calls itself at ever larger types"), "{err}");
+    assert!(check(name).status.success(), "check rejects it");
 }
