@@ -332,6 +332,9 @@ struct LocalInfo {
     /// A temporary the checker introduced (a borrow held across an
     /// assignment, a method call or a match); not a name the user wrote.
     hidden: bool,
+    /// A temporary bound by `ref` or `mut ref`: stored like a `const` or a
+    /// `var`, but it owns nothing to move ([own.move.explicit]).
+    ref_temporary: bool,
 }
 
 struct LoopCtx {
