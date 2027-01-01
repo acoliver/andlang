@@ -36,6 +36,37 @@ fn check_rust(args: &[&str], path: &PathBuf) -> (String, i32) {
 }
 
 #[test]
+fn an_unknown_method_receiver_points_at_the_name() {
+    let path = scratch("receiver.and", r#"fn main() { const n = missing.len(); println("{n}") }"#);
+    let args = &["--format=json"];
+    for (json, status) in [check_rust(args, &path), check(args, &path)] {
+        assert_eq!(status, 1, "{json}");
+        assert_eq!(json.lines().count(), 1, "{json}");
+        assert!(json.contains(r#""code":"E0305","message":"unknown name `missing`""#), "{json}");
+        assert!(json.contains(r#""span":{"start":22,"end":29,"line":1,"column":23}"#), "{json}");
+    }
+}
+
+#[test]
+fn module_and_type_paths_are_not_method_receivers() {
+    let path = scratch(
+        "paths.and",
+        r#"import std.path
+struct S { n: i64 }
+impl S { fn new() -> S { S { n: 1 } } }
+fn main() {
+    const p = path.join("a", "b")
+    const s = S.new()
+    const t = String.from("hi")
+    println("{p} {s.n} {t.len()}")
+}
+"#,
+    );
+    assert_eq!(check_rust(&[], &path), (String::new(), 0));
+    assert_eq!(check(&[], &path), (String::new(), 0));
+}
+
+#[test]
 fn a_use_after_move_points_at_the_move() {
     let path = scratch(
         "moved.and",
