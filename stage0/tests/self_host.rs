@@ -116,14 +116,14 @@ fn lexer_matches_stage0() {
     });
 }
 
-/// The package in `source` (a copy of `compiler/`) built by stage0 with
-/// every contract checked, as `name` in the temporary directory.
+/// The package in `source` (a copy of `compiler/`) built by the compiler
+/// under test with every contract checked, as `name` in the temporary dir.
 fn build_with_contracts(source: &Path, name: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
     let exe = dir.join(name);
     let cache = dir.join(format!("{name}-cache"));
     let _ = std::fs::remove_dir_all(&cache);
-    let out = Command::new(env!("CARGO_BIN_EXE_andlang"))
+    let out = fixtures::compiler::selected_command()
         .args(["build", "--contracts=all", "--error-format=short"])
         .arg(source)
         .arg("-o")

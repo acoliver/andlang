@@ -347,9 +347,8 @@ pub fn self_hosted_command() -> Command {
     command_for(&self_hosted_selection(exe.clone()))
 }
 
-/// The Rust stage0 binary, always. Tests that assert stage0-specific
-/// behaviour (panic source frames, determinism) stay pinned to it even
-/// when the conformance harness selects the self-hosted compiler.
+/// The Rust stage0 binary under every selection, for tests that check
+/// both compilers.
 pub fn stage0() -> Command {
     command_for(&rust_selection())
 }

@@ -59,6 +59,10 @@ pub struct Options {
     /// files take their package's manifest instead.
     pub angle: bool
     pub version_seen: bool
+    /// `check --syntax-only`: stop after lexing and parsing.
+    pub syntax_only: bool
+    /// `--timings`: report each stage's wall time on stderr.
+    pub timings: bool
 }
 
 pub copy enum TestFormat { Text, Json, Junit }
@@ -74,15 +78,16 @@ const COMMANDS: [str; 17] = ["run", "build", "check", "emit-c", "test", "ir", "d
 
 /// The options in `args` (after the program name), or the usage error.
 pub fn parse_options(args: [String]) -> Result[Options, String] {
-    var o = Options { command: String.new(), model: None, file: String.new(), out: None, observe: None, alternative: None, release: false, contracts: None, format: Format.Human, run_args: List.new(), lib: None, fix: false, facts_at: None, facts_source: None, function: None, blockers: false, shard: None, units: false, test: false, test_interp: false, test_format: TestFormat.Text, package_dirs: List.new(), angle: false, version_seen: false }
+    var o = Options { command: String.new(), model: None, file: String.new(), out: None, observe: None, alternative: None, release: false, contracts: None, format: Format.Human, run_args: List.new(), lib: None, fix: false, facts_at: None, facts_source: None, function: None, blockers: false, shard: None, units: false, test: false, test_interp: false, test_format: TestFormat.Text, package_dirs: List.new(), angle: false, version_seen: false, syntax_only: false, timings: false }
     var have_file = false
     var k: usize = 0
     while k < args.len() {
         const a = args[k].as_str()
         k += 1
-        if a == "--release" {
-            o.release = true
-        } else if a.starts_with("--contracts=") {
+        if switch_option(mut o, a) {
+            continue
+        }
+        if a.starts_with("--contracts=") {
             contracts_option(mut o, a)?
         } else if a == "-o" {
             output_option(mut o, args, mut k)?
@@ -96,18 +101,10 @@ pub fn parse_options(args: [String]) -> Result[Options, String] {
             o.lib = Some(LibKind.Static)
         } else if a == "--lib=shared" {
             o.lib = Some(LibKind.Shared)
-        } else if a == "--fix" {
-            o.fix = true
         } else if a.starts_with("--test-format=") {
             test_format_option(mut o, a)?
-        } else if a == "--interp" {
-            o.test_interp = true
-        } else if a == "--units" {
-            o.units = true
         } else if a == "--package-dir" {
             package_dir_option(mut o, args, mut k)?
-        } else if a == "--test" {
-            o.test = true
         } else if a == "--model" || a.starts_with("--model=") {
             model_option(mut o, a)?
         } else if a.starts_with("--language-version") {
@@ -131,6 +128,21 @@ pub fn parse_options(args: [String]) -> Result[Options, String] {
         Some(msg) => Err(msg),
         None => Ok(o),
     }
+}
+
+/// Sets the option `a` names if it is one that takes no value.
+fn switch_option(mut o: Options, a: str) -> bool {
+    match a {
+        "--release" => { o.release = true }
+        "--fix" => { o.fix = true }
+        "--syntax-only" => { o.syntax_only = true }
+        "--timings" => { o.timings = true }
+        "--interp" => { o.test_interp = true }
+        "--units" => { o.units = true }
+        "--test" => { o.test = true }
+        _ => return false,
+    }
+    true
 }
 
 fn run_args_option(mut o: Options, args: [String], mut k: usize) -> Result[(), String] {
@@ -361,6 +373,23 @@ fn query_usage_problem(o: Options, c: str) -> String? {
     None
 }
 
+/// What is wrong with `--syntax-only` and `--timings`.
+fn stage_usage_problem(o: Options, c: str) -> String? {
+    if o.syntax_only && c != "check" {
+        return Some("`--syntax-only` applies to check, not `{c}`")
+    }
+    if !o.timings {
+        return None
+    }
+    if c != "check" && c != "emit-c" && c != "build" && c != "run" && (c != "test" || o.test_interp) {
+        return Some("`--timings` applies to check, emit-c, build, run and compiled tests".to_string())
+    }
+    if o.format is .Json {
+        return Some("cannot combine `--timings` with JSON diagnostics".to_string())
+    }
+    None
+}
+
 /// What is wrong with the options as a whole, if anything.
 fn usage_problem(o: Options, have_file: bool) -> String? {
     if o.command.is_empty() {
@@ -395,6 +424,9 @@ fn usage_problem(o: Options, have_file: bool) -> String? {
     }
     if o.fix && c != "check" {
         return Some("`--fix` applies to check, not `{c}`")
+    }
+    if stage_usage_problem(o, c) is Some(msg) {
+        return Some(msg)
     }
     if o.test && c != "emit-c" && c != "check" && c != "interp" && c != "facts" {
         return Some("`--test` applies to emit-c and check, and to facts, not `{c}`")

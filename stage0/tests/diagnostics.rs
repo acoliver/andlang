@@ -2,12 +2,13 @@
 //! and `fixes`, in human output as `note:` and `fix:` lines, and
 //! `andlang check --fix`, which applies the machine-applicable fixes.
 //!
-//! The diagnostic-shape and `check --fix` application cases run on the
-//! shared test compiler, so both compilers apply the fixes.
+//! The cases run on the shared test compiler, and the method receiver
+//! cases also on stage0. `module_parity.rs` compares the fixes with
+//! stage0's.
 
 mod fixtures;
 
-use fixtures::compiler::{command_for, selected};
+use fixtures::compiler::{selected_command, stage0};
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -19,20 +20,17 @@ fn scratch(name: &str, text: &str) -> PathBuf {
     path
 }
 
-fn check(args: &[&str], path: &PathBuf) -> (String, i32) {
-    let sel = selected();
-    let out = command_for(&sel).arg("check").args(args).arg(path).output().expect("runs andlang");
+fn check_with(mut compiler: Command, args: &[&str], path: &PathBuf) -> (String, i32) {
+    let out = compiler.arg("check").args(args).arg(path).output().expect("runs andlang");
     (String::from_utf8(out.stderr).unwrap(), out.status.code().unwrap_or(-1))
 }
 
+fn check(args: &[&str], path: &PathBuf) -> (String, i32) {
+    check_with(selected_command(), args, path)
+}
+
 fn check_rust(args: &[&str], path: &PathBuf) -> (String, i32) {
-    let out = Command::new(env!("CARGO_BIN_EXE_andlang"))
-        .arg("check")
-        .args(args)
-        .arg(path)
-        .output()
-        .expect("runs andlang");
-    (String::from_utf8(out.stderr).unwrap(), out.status.code().unwrap_or(-1))
+    check_with(stage0(), args, path)
 }
 
 #[test]
@@ -103,14 +101,6 @@ fn let_has_a_machine_applicable_fix() {
     let fixed = std::fs::read_to_string(&path).unwrap();
     assert_eq!(fixed, "fn main() {\n    const x = 1\n    var y = 2\n    y += x\n}\n");
     assert_eq!(check(&[], &path), (String::new(), 0));
-    // The Rust oracle applies the same fixes and then checks clean.
-    let rust_path = scratch("let-rust-oracle.and", text);
-    assert_eq!(check_rust(&["--fix"], &rust_path).1, 1);
-    assert_eq!(
-        std::fs::read_to_string(&rust_path).unwrap(),
-        "fn main() {\n    const x = 1\n    var y = 2\n    y += x\n}\n"
-    );
-    assert_eq!(check_rust(&[], &rust_path), (String::new(), 0));
 }
 
 #[test]
@@ -124,9 +114,6 @@ fn a_fix_inside_an_interpolation_is_applied_there() {
     assert_eq!(code, 1);
     let fixed = std::fs::read_to_string(&path).unwrap();
     assert_eq!(fixed, "fn main() {\n    println(\"{const}\")\n}\n");
-    let rust_path = scratch("let_interpolated-rust-oracle.and", text);
-    assert_eq!(check_rust(&["--fix"], &rust_path).1, 1);
-    assert_eq!(std::fs::read_to_string(&rust_path).unwrap(), "fn main() {\n    println(\"{const}\")\n}\n");
 }
 
 #[test]
@@ -139,16 +126,12 @@ fn a_fix_inside_a_multiline_string_is_not_offered() {
     let (_, code) = check(&["--fix"], &path);
     assert_eq!(code, 1);
     assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
-    let rust_path = scratch("let_multiline-rust-oracle.and", text);
-    assert_eq!(check_rust(&["--fix"], &rust_path).1, 1);
-    assert_eq!(std::fs::read_to_string(&rust_path).unwrap(), text);
 }
 
 #[test]
 fn fix_is_only_for_check() {
     let path = scratch("hello.and", "fn main() {}\n");
-    let sel = selected();
-    let out = command_for(&sel).args(["run", "--fix"]).arg(&path).output().unwrap();
+    let out = selected_command().args(["run", "--fix"]).arg(&path).output().unwrap();
     assert_eq!(out.status.code(), Some(2));
 }
 
