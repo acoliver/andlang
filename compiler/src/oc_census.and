@@ -50,6 +50,7 @@ import self.globals.{Globals, Sources}
 import self.og_graph.{Tree, Atom, Expression, Sink, Node, Program, Descriptor, Access, Returns}
 import self.og_types.{signature}
 import self.og_trust.{library_closed, trusted_fns, foreign_fns}
+import self.oc_store.{BOTH_MOVES}
 import self.og_evidence.{Built, frame_alone}
 import self.oc_dump.{dump}
 import self.oc_emit.{context, function, stand_ins, symbol, add_symbol, receive_table, RAW_POINTER, generic_definition, unchecked_instance, definition_check, oc_included}
@@ -75,6 +76,8 @@ copy enum Found {
     Budget,
     Escapes,
     Refused,
+    /// Rejected at a loan whose rejection decides nothing (`Op.Unsure`).
+    Unsure,
     Unknown(usize),
 }
 
@@ -101,18 +104,19 @@ pub fn oc_census(g: Globals, src: Sources, bodies: List[Body?], function: String
     }
     var fates = List[Fate].new()
     var own = List[List[String]].new()
-    const p = built(g, src, bodies, take index, take trusted, order[..], function, shard, mut fates, mut own)
+    var unsure = List[usize].new()
+    const p = built(g, src, bodies, take index, take trusted, order[..], function, shard, mut fates, mut own, mut unsure)
     if function is Some(names) {
-        dumps(g, src, p, order[..], fates[..], names.as_str())
+        dumps(g, src, p, order[..], fates[..], unsure[..], names.as_str())
         return Ok(())
     }
     if shard is Some((si, sn)) {
-        shard_report(g, src, bodies, p, order[..], fates[..], own[..], si, sn)
+        shard_report(g, src, bodies, p, order[..], fates[..], unsure[..], own[..], si, sn)
         return Ok(())
     }
     var found = List[Found].new()
     for k in 0..order.len() {
-        found.push(find(p, order[..], fates[..], k))
+        found.push(find(p, order[..], fates[..], unsure[..], k))
     }
     // An instance says nothing of the definition it was made from.
     var settled = List[bool].new()
@@ -232,10 +236,10 @@ fn reached(fates: [Fate], k: usize) -> List[bool] {
 
 /// `--function NAMES`: the graph of each named function, with what became
 /// of it.
-fn dumps(g: Globals, src: Sources, p: Program, order: [usize], fates: [Fate], names: str) {
+fn dumps(g: Globals, src: Sources, p: Program, order: [usize], fates: [Fate], unsure: [usize], names: str) {
     for k in 0..order.len() {
         if named(g.clause_owner(src, order[k]).as_str(), names) {
-            const found = find(p, order, fates, k)
+            const found = find(p, order, fates, unsure, k)
             ref f = fates[k]
             const (fate, end) = match f {
                 .Built(_, e) => (fate_text(found), e),
@@ -251,13 +255,13 @@ fn dumps(g: Globals, src: Sources, p: Program, order: [usize], fates: [Fate], na
 /// per function (status, index, detail, key, kind, unchecked, callee
 /// indices, its own foreign symbols)
 /// so shards merge to the exact same census + closure + blockers.
-fn shard_report(g: Globals, src: Sources, bodies: List[Body?], p: Program, order: [usize], fates: [Fate], own: [List[String]], si: usize, sn: usize) {
+fn shard_report(g: Globals, src: Sources, bodies: List[Body?], p: Program, order: [usize], fates: [Fate], unsure: [usize], own: [List[String]], si: usize, sn: usize) {
     for k in 0..order.len() {
         if k % sn != si {
             continue
         }
         const i = order[k]
-        const found = find(p, order, fates, k)
+        const found = find(p, order, fates, unsure, k)
         const (what, detail) = shard_fate(fates[..], k, found)
         const unchecked = unchecked_instance(g, bodies, i)
         var cs = String.new()
@@ -303,6 +307,7 @@ fn shard_fate(fates: [Fate], k: usize, found: Found) -> (String, String) {
                 _ => ("refused".to_string(), String.new()),
             }
         },
+        .Unsure => ("refused".to_string(), BOTH_MOVES.to_string()),
         .Unknown(j) => ("unknown".to_string(), "calls function {j}, whose signature has no shape"),
     }
 }
@@ -327,12 +332,13 @@ fn fate_text(f: Found) -> String {
         .Budget => "budget".to_string(),
         .Escapes => "escapes".to_string(),
         .Refused => "refused".to_string(),
+        .Unsure => "refused: {BOTH_MOVES}",
         .Unknown(j) => "unknown: calls function {j}",
     }
 }
 
 /// What the validator makes of graph function `k`.
-fn find(p: Program, order: [usize], fates: [Fate], k: usize) -> Found {
+fn find(p: Program, order: [usize], fates: [Fate], unsure: [usize], k: usize) -> Found {
     ref f = fates[k]
     var end = 0
     match f {
@@ -355,6 +361,7 @@ fn find(p: Program, order: [usize], fates: [Fate], k: usize) -> Found {
         return Found.Valid
     }
     match how {
+        .Rejected(pc) if unsure.contains(pc) => Found.Unsure,
         .Rejected(pc) => Found.Rejected(pc, p.functions[k].1),
         .Budget => Found.Budget,
         // The table was built whole and the check still refused it.
@@ -430,6 +437,10 @@ fn report(g: Globals, src: Sources, order: [usize], fates: [Fate], found: [Found
                 }
                 refused += 1
             },
+            .Unsure => {
+                line(g, src, "refused", i, BOTH_MOVES)
+                refused += 1
+            },
             .Unknown(j) => {
                 line(g, src, "unknown", i, "calls function {j}, whose signature has no shape".as_str())
                 unknown += 1
@@ -458,7 +469,7 @@ fn library(g: Globals, order: [usize]) -> usize {
 
 /// The graph of the functions `order`, each built on its own (`fates`).
 /// Node 0 is where every stub enters; no frame checked here reaches it.
-fn built(g: Globals, src: Sources, bodies: List[Body?], take index: List[usize?], take trusted: List[bool], order: [usize], only: String?, shard: (usize, usize)?, mut fates: List[Fate], mut own: List[List[String]]) -> Program {
+fn built(g: Globals, src: Sources, bodies: List[Body?], take index: List[usize?], take trusted: List[bool], order: [usize], only: String?, shard: (usize, usize)?, mut fates: List[Fate], mut own: List[List[String]], mut unsure: List[usize]) -> Program {
     const queries = tag_queries(g, src, bodies, trusted[..])
     var cx = context(take index, order, take trusted, foreign_fns(g, src), take queries)
     var code = List[Node].new()
@@ -483,6 +494,7 @@ fn built(g: Globals, src: Sources, bodies: List[Body?], take index: List[usize?]
             }
             const at = code.len()
             const kept = recv.len()
+            const doubts = cx.sites.unsure.len()
             var text = String.new()
             cx.i = i
             var d = function(g, src, bodies, b, mut cx, base, mut code, mut recv, mut text, mut calls)
@@ -500,6 +512,7 @@ fn built(g: Globals, src: Sources, bodies: List[Body?], take index: List[usize?]
                     // What it emitted before it was refused is dropped.
                     code.truncate(at)
                     recv.truncate(kept)
+                    cx.sites.unsure.truncate(doubts)
                     var cs = source_calls(b, mut cx)
                     reach_definition(g, bodies, cx, i, mut cs)
                     stub(g, src, i, take why, take cs, mut functions, mut fates)
@@ -509,6 +522,7 @@ fn built(g: Globals, src: Sources, bodies: List[Body?], take index: List[usize?]
     }
     own_symbols(g, src, order, cx.premises[..], cx.raw[..], mut own)
     stand_ins(mut cx, mut functions, mut code)
+    unsure = std.mem.replace(mut cx.sites.unsure, List.new())
     const receive = receive_table(code.len(), take recv)
     Program { functions, code, receive }
 }

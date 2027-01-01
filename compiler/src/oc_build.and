@@ -57,7 +57,7 @@ import self.oc_give.{give_view}
 import self.oc_aggregate.{build_struct}
 import self.oc_format.{format_parts, formatted, text, compare_text}
 import self.oc_live.{end_names}
-import self.oc_store.{settle_stores}
+import self.oc_store.{Readied, settle_stores}
 import self.oc_whole.{moved_whole}
 import self.og_box.{opaque_step}
 import self.oc_match.{shared_access, bind_ref, binds, destructures, destructure, extend}
@@ -215,9 +215,8 @@ pub struct Cx {
     pub unran: List[usize]
     pub rebuilt: bool
     pub unrun: usize
-    /// The moments' loans before stores into parts: each loan, the place
-    /// it lends, the place stored and whether it lends siblings (oc_store).
-    pub readied: List[(usize, GPlace, GPlace, bool)]
+    /// The moments' loans before stores into parts.
+    pub readied: List[Readied]
     /// The scoped locals of this function and the holds of them (oc_touch).
     pub slots: Slots
     /// The source being lowered (oc_site).
@@ -371,7 +370,7 @@ fn build_once(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[MFn, Stri
         synth(mut cx, Op.Label(after))
     }
     seal(mut cx)
-    settle_stores(b, mut cx)?
+    settle_stores(b, mut cx)
     moved_whole(g, b, mut cx)?
     if !cx.selected.is_empty() {
         return Err("oc: one of several places lent to this kind of call (not yet)".to_string())

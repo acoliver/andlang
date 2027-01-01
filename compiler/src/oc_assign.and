@@ -51,7 +51,7 @@ pub fn assign(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, e: Id[Exp
     operand_done(g, src, b, mut cx, e, true)
     if !p.path.is_empty() {
         const parts = stepwise(g, src, b, cx, p)
-        whole_ready(mut cx, a, parts)?
+        whole_ready(mut cx, a, p, parts)?
     }
     add(mut cx, Op.Assign(Dest.To(a), Rv.Use(Value.Move(owner(t)))))
 }
@@ -77,7 +77,7 @@ pub fn compound(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, e: Id[E
     }
     if !p.path.is_empty() && !is_indexed(g, b, p) {
         const parts = stepwise(g, src, b, cx, p)
-        whole_ready(mut cx, a, parts)?
+        whole_ready(mut cx, a, p, parts)?
     }
     const old = temp(mut cx, Tree.Int(()))
     add(mut cx, Op.Assign(Dest.Init(owner(old)), Rv.Use(Value.Copy(clone_access(a)))))?
