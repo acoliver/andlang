@@ -97,7 +97,7 @@ fn direct_method(b: Body, cx: Cx, e: Id[Expr]) -> bool {
 
 /// The variable holds a view, not storage for its elements. The only
 /// non-dynamic slice variables here are single-origin ranges (oc_var).
-fn variable(b: Body, a: CallArg) -> u32? {
+pub fn variable(b: Body, a: CallArg) -> u32? {
     if a is .Mut(p, _) && p.path.is_empty() && p.root is .Local(u) {
         ref l = b.locals[u as usize]
         if l.kind is .Var && l.ty is .Slice(_) {

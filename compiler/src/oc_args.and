@@ -90,10 +90,9 @@ pub fn arguments(g: Globals, src: Sources, b: Body, mut cx: Cx, args: List[CallA
         if !inert(g, src, b, a) {
             flush(mut cx, mut pend, method && !deferred, deferred, plain_read(g, src, b, a))?
         }
-        const start = cx.ops.len()
+        apart(g, src, b, mut cx, args[..], i)?
         const p = argument(g, src, b, mut cx, args[..], i, consumer, predicate, mut ps, mut pend)?
         pend.push(take p)
-        apart(g, src, b, mut cx, args[..], i, start)?
     }
     result_apart(g, src, cx, consumer, selected)?
     const out = finish_args(mut cx, mut pend)?
