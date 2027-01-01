@@ -39,12 +39,14 @@ impl Globals {
         // in reverse dependency order can require one pass per link.
         while true {
             self.bw.changed = false
+            self.bw.temp_count = 0
             self.bw_block(src, root, 1)
             if !self.bw.changed {
                 break
             }
         }
         self.bw.report = true
+        self.bw.temp_count = 0
         self.bw_block(src, root, 1)
         if self.body.blocks.get(root).tail is Some(t) {
             self.bw_check_return(src, t, self.body.exprs.get(t).span)
@@ -161,7 +163,7 @@ impl Globals {
             .Temp(y) => self.bw_borrow_of(src, y),
             _ => {
                 var o = List[Origin].new()
-                o.push(o_temp())
+                o.push(o_temp(self.bw_temp_scope()))
                 o
             },
         }

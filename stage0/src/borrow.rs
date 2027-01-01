@@ -19,7 +19,7 @@
 
 use crate::diag::{Diagnostic, Diagnostics};
 use crate::ir::{
-    place_of, Block, CallArg, Expr, ExprKind, Function, IterSrc, LocalId, LocalKind, ParamMode, Place,
+    place_of, BinOp, Block, CallArg, Expr, ExprKind, Function, IterSrc, LocalId, LocalKind, ParamMode, Place,
     Program, Proj, Root, Stmt, Ty,
 };
 use crate::source::Span;
@@ -29,13 +29,15 @@ use std::collections::{BTreeMap, BTreeSet};
 mod escape;
 mod live;
 mod pattern;
+mod temporaries;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Origin {
     Static,
     Param(LocalId),
     Local(LocalId),
-    Temp,
+    /// A temporary, by the scope that destroys it.
+    Temp(u32),
 }
 
 type Origins = BTreeSet<Origin>;
@@ -73,6 +75,7 @@ pub fn check(p: &Program) -> Diagnostics {
             lent_places: vec![Vec::new(); f.locals.len()],
             direct_ref_places: vec![None; f.locals.len()],
             escape: None,
+            temps: temporaries::Temporaries::new(f.locals.len()),
         };
         for &id in &f.params {
             a.origins[id].insert(Origin::Param(id));
@@ -81,12 +84,14 @@ pub fn check(p: &Program) -> Diagnostics {
         // in reverse dependency order can require one pass per link.
         loop {
             a.changed = false;
+            a.temps.entered = 0;
             a.block(&f.body, 1);
             if !a.changed {
                 break;
             }
         }
         a.report = true;
+        a.temps.entered = 0;
         a.block(&f.body, 1);
         if let Some(t) = &f.body.tail {
             a.check_return(t, t.loc.span);
@@ -140,6 +145,7 @@ struct Analyzer<'a> {
     direct_ref_places: Vec<Option<Place>>,
     /// A local whose view left the local's scope in this statement.
     escape: Option<(LocalId, Span)>,
+    temps: temporaries::Temporaries,
 }
 
 impl Analyzer<'_> {
@@ -212,7 +218,7 @@ impl Analyzer<'_> {
         }
         match &e.kind {
             ExprKind::Temp(x) => self.borrow_of(x),
-            _ => [Origin::Temp].into_iter().collect(),
+            _ => [Origin::Temp(self.temp_scope())].into_iter().collect(),
         }
     }
 
@@ -360,7 +366,7 @@ impl Analyzer<'_> {
             self.stmt(s, depth);
         }
         if let Some(t) = &b.tail {
-            self.expr(t, depth);
+            self.with_temps(|a| a.expr(t, depth));
             // The function's own result is checked as a return.
             if depth > 1 {
                 self.leaves_scope(t, |a, id| a.depth[id] >= depth);
@@ -369,7 +375,7 @@ impl Analyzer<'_> {
     }
 
     fn stmt(&mut self, s: &Stmt, depth: u32) {
-        self.stmt_borrows(s, depth);
+        self.with_temps(|a| a.stmt_borrows(s, depth));
         self.report_escape();
     }
 
@@ -388,6 +394,7 @@ impl Analyzer<'_> {
                 }
             }
             Stmt::LetRef(id, p) => {
+                self.check_temp_place(p);
                 self.depth[*id] = depth;
                 self.alias[*id] = true;
                 let place = self.owned_alias_place(p);
@@ -435,7 +442,7 @@ impl Analyzer<'_> {
 
     /// A borrow with origins `o` is stored in local `target`.
     fn stored(&mut self, o: &Origins, target: LocalId, span: Span) {
-        if o.contains(&Origin::Temp) {
+        if o.iter().any(|x| matches!(x, Origin::Temp(_))) {
             self.error(
                 "E0614",
                 span,
@@ -575,7 +582,7 @@ impl Analyzer<'_> {
                     )
                 })
             }
-            Origin::Temp => Some((
+            Origin::Temp(_) => Some((
                 "this returns a borrow of a temporary value".into(),
                 "the temporary is destroyed when the function returns; return an owned value".into(),
             )),
@@ -593,7 +600,7 @@ impl Analyzer<'_> {
                 Origin::Local(l) if l >= start && !matches!(self.f.locals[l].kind, LocalKind::Param(_)) => {
                     format!("this closure returns a borrow of its local `{}`", self.f.locals[l].name)
                 }
-                Origin::Temp => "this closure returns a borrow of a temporary value".to_string(),
+                Origin::Temp(_) => "this closure returns a borrow of a temporary value".to_string(),
                 _ => continue,
             };
             let span = match &v.kind {
@@ -764,6 +771,7 @@ impl Analyzer<'_> {
     /// The borrows an expression creates and the rules on them; `depth`
     /// is the block nesting, for borrows that may not outlive a block.
     fn expr(&mut self, e: &Expr, depth: u32) {
+        self.check_temp_reads(e);
         match &e.kind {
             ExprKind::Return(Some(v)) => return self.return_borrows(v, depth),
             ExprKind::Call(_, args)
@@ -798,7 +806,7 @@ impl Analyzer<'_> {
                 for a in arms {
                     self.bind_pat(scrutinee, &a.pat, *moves, depth + 1);
                     if let Some(g) = &a.guard {
-                        self.expr(g, depth);
+                        self.condition(g, depth);
                     }
                     self.expr(&a.body, depth);
                     self.leaves_scope(&a.body, |a, id| a.depth[id] > depth);
@@ -808,8 +816,12 @@ impl Analyzer<'_> {
             ExprKind::ForEach { var, index, src, body, .. } => {
                 return self.for_each_borrows(*var, *index, src, body, depth)
             }
+            ExprKind::Binary(BinOp::And | BinOp::Or, l, r) => {
+                self.expr(l, depth);
+                return self.condition(r, depth);
+            }
             ExprKind::If(c, t, el) => {
-                self.expr(c, depth);
+                self.condition(c, depth);
                 self.block(t, depth + 1);
                 self.leaves_branch(c, t);
                 if let Some(el) = el {
@@ -824,7 +836,7 @@ impl Analyzer<'_> {
                 return;
             }
             ExprKind::While(_, c, b) => {
-                self.expr(c, depth);
+                self.condition(c, depth);
                 self.block(b, depth + 1);
                 return;
             }
