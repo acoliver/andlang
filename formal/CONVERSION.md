@@ -6,7 +6,9 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Historical backfill: partial result (compiler-3, #268)
 
-Status on 2026-12-23: **partial**. #268 stays open. The backfill is
+Status on 2026-12-23: **partial**. #268 stays open. The counts for
+2027-01-01 are in the [next section](#counts-on-2027-01-01). Later
+sections keep the counts of their own dates. The backfill is
 not complete through any SHA. This section covers historical work
 through `7454445e`. The converter's synchronization record and
 earlier history follow it unchanged.
@@ -28,6 +30,51 @@ evidence files as they were at `db92072f`. The next commit,
 `dbb60420`, corrects the inventory tooling. The candidate results
 below do not include that correction or the later
 [follow-up](#follow-up-on-4d858d67).
+
+### Counts on 2027-01-01
+
+`port.py --require-all` now exits 0. Every audit command and member has
+a Lean target. The backfill is still partial, because 2,583 Rocq
+declarations have no recorded pair.
+
+| Inventory measure | Count |
+| --- | --- |
+| `Print Assumptions` commands, mapped; pending | 110; 0 |
+| Audit members, mapped; unmapped | 756; 0 |
+| Claim occurrences, mapped (of 835) | 835 |
+| Rocq declaration rows, explicitly paired (of 6,171) | 3,588 |
+| Rocq declaration rows without a pair | 2,583 |
+| Required replay names | 3,161 |
+| Replay names without any mapping, unclassified | 34 |
+
+The inventory and `debit_delta.py --pins-only` ran after the merge of
+`88c5c82c`. The `lean`, `solver` and `compare` modes ran before it, on
+the proof and runner files committed in `a3063fc7`. That merge added the
+debit pilots, their replay script, a workflow and a ledger section. It
+changed no compiler source and no file those three modes had checked.
+
+| Check | Result |
+| --- | --- |
+| `verify-conversion.sh inventory` | exit 0; 179 tests and the baseline |
+| `verify-conversion.sh lean` | exit 0; 19,013 declarations and 8,261 theorem constants replayed; all negative controls rejected |
+| `verify-conversion.sh solver` | exit 0; bounded diagnostics, no proof credit |
+| `verify-conversion.sh compare` | exit 0; 330 MIR verdicts replayed (158 accepted, 172 refused), 66 exports without graphs |
+| `debit_delta.py --pins-only` | exit 0; 26 blob identities |
+
+`angle`, `pins` and the other separate modes were not run for these
+counts.
+
+The MIR manifest has the same 396 sources and the same expected graph
+verdicts as before. 54 cases changed in location, operation or source
+verdict. The source checker's answer changed in 14 of them:
+
+- Nine `for` loops that free the list they read are now refused, after
+  `7aa8859a`.
+- Three guard programs are now accepted, after `e03fd657`, and two view
+  programs, after `4fafa1e1`.
+
+`check` accepts eight programs whose graphs the validator refuses. The
+source tests list the five new ones as legal and pending.
 
 ### What the candidate adds
 
