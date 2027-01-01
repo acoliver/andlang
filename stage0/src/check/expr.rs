@@ -322,6 +322,11 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         };
         let name = self.locals[local].name.clone();
         let (code, msg, help) = match self.locals[local].kind {
+            _ if self.locals[local].ref_temporary => (
+                "E0530",
+                format!("cannot move out of `{}`, which is a `ref` binding", name),
+                "bind the value with `const` or `var` to own it".to_string(),
+            ),
             // Any binding that owns its value can be moved out of (D027);
             // only assigning to it again needs `var`.
             LocalKind::Var | LocalKind::Const | LocalKind::Param(ParamMode::Take) => {
