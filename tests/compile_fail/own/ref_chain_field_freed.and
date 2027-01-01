@@ -1,0 +1,119 @@
+// spec: own.excl, own.ref
+// since: v0.09
+// expect-error: E0601 at 31:5
+// expect-error: E0601 at 41:5
+// expect-error: E0601 at 50:5
+// expect-error: E0601 at 59:5
+// expect-error: E0601 at 68:5
+// expect-error: E0601 at 77:5
+// expect-error: E0603 at 86:11
+// expect-error: E0601 at 95:5
+// expect-error: E0601 at 105:5
+// no-other-diagnostics
+// A view of a field reached through several references still borrows that
+// field (#371). A reference returned by a call, or chosen by a condition,
+// may point at any part of what it was given.
+struct Data { text: String, other: String }
+struct Outer { d: Data, n: i64 }
+struct Top { o: Outer }
+
+fn make() -> Outer {
+    Outer { d: Data { text: "deep".to_string(), other: "side".to_string() }, n: 1 }
+}
+
+fn inner(o: ref Outer) -> ref Data { o.d }
+
+fn two_refs() {
+    var o = make()
+    const q: ref Outer = o
+    const r: ref Data = q.d
+    const v = r.text.as_str()
+    o.d.text.push_str("z")
+    println(v)
+}
+
+fn three_refs() {
+    var t = Top { o: make() }
+    const a: ref Top = t
+    const b: ref Outer = a.o
+    const c: ref Data = b.d
+    const v = (c.text.as_str(), 2)
+    t.o.d.text.push_str("z")
+    println(v.0)
+}
+
+fn mut_refs() {
+    var o = make()
+    const q: mut ref Outer = o
+    const r: mut ref Data = q.d
+    const v = r.text.as_str()
+    o.d.text.push_str("z")
+    println(v)
+}
+
+fn alias_of_ref() {
+    var o = make()
+    const q: ref Outer = o
+    ref r = q.d
+    const v = r.text.as_str()
+    o.d.text.push_str("z")
+    println(v)
+}
+
+fn ref_of_alias() {
+    var o = make()
+    ref q = o
+    const r: ref Data = q.d
+    const v = r.text.as_str()
+    o.d.text.push_str("z")
+    println(v)
+}
+
+fn copied_ref() {
+    var o = make()
+    const q: ref Data = o.d
+    const r = q
+    const v = r.text.as_str()
+    o.d.text.push_str("z")
+    println(v)
+}
+
+fn parent() {
+    var o = make()
+    const q: ref Outer = o
+    const r: ref Data = q.d
+    const v = r.text.as_str()
+    o.d = Data { text: "a".to_string(), other: "b".to_string() }
+    println(v)
+}
+
+fn returned_ref() {
+    var o = make()
+    const q: ref Outer = o
+    const r: ref Data = inner(q)
+    const v = r.text.as_str()
+    o.d.text.push_str("z")
+    println(v)
+}
+
+fn chosen_ref(first: bool) {
+    var o = make()
+    var p = make()
+    const q: ref Outer = if first { o } else { p }
+    const r: ref Data = q.d
+    const v = r.text.as_str()
+    p.d.text.push_str("z")
+    println(v)
+}
+
+fn main() {
+    two_refs()
+    three_refs()
+    mut_refs()
+    alias_of_ref()
+    ref_of_alias()
+    copied_ref()
+    parent()
+    returned_ref()
+    chosen_ref(true)
+}

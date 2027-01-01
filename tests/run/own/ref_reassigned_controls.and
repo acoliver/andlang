@@ -1,0 +1,105 @@
+// spec: own.excl, own.ref
+// since: v0.09
+// stdout-file: ref_reassigned_controls.out
+// A `var` reference that is assigned again borrows only what it refers to
+// now, and a view through it borrows only its own field. Other places can
+// change while the view is live (#217).
+struct Data { text: String, other: String }
+struct Outer { d: Data, n: i64 }
+
+fn make() -> Outer {
+    Outer { d: Data { text: "deep".to_string(), other: "side".to_string() }, n: 1 }
+}
+
+fn old_target() {
+    var o = make()
+    var p = make()
+    var q: ref Outer = o
+    q = p
+    const r: ref Data = q.d
+    const v = r.text.as_str()
+    o.d.text.push_str(" old")
+    println("{v} {o.d.text}")
+}
+
+fn sibling_of_new_target() {
+    var o = make()
+    var p = make()
+    var q: ref Outer = o
+    q = p
+    const r: ref Data = q.d
+    const v = r.text.as_str()
+    p.d.other.push_str(" new")
+    p.n = 3
+    println("{v} {p.d.other} {p.n}")
+}
+
+fn view_before_assignment() {
+    var o = make()
+    var p = make()
+    var q: ref Outer = o
+    const v = q.d.text.as_str()
+    q = p
+    p.d.text.push_str(" later")
+    println("{v} {p.d.text}")
+}
+
+fn view_is_dead() {
+    var o = make()
+    var p = make()
+    var q: ref Outer = o
+    q = p
+    const v = q.d.text.as_str()
+    println(v)
+    p.d.text.push_str(" dead")
+    println(p.d.text)
+}
+
+fn sibling_after_branch() {
+    var o = make()
+    var p = make()
+    var q: ref Outer = o
+    if o.n == 1 {
+        q = p
+    }
+    const v = q.d.text.as_str()
+    o.d.other.push_str(" one")
+    p.d.other.push_str(" two")
+    println("{v} {o.d.other} {p.d.other}")
+}
+
+fn branch_that_returns() {
+    var o = make()
+    var p = make()
+    var q: ref Outer = o
+    if o.n == 2 {
+        q = p
+        println(q.d.text)
+        return
+    }
+    const v = q.d.text.as_str()
+    p.d.text.push_str(" unused")
+    println("{v} {p.d.text}")
+}
+
+fn sibling_in_loop() {
+    var o = make()
+    var p = make()
+    var q: ref Outer = o
+    for i in 0..2 {
+        const v = q.d.text.as_str()
+        p.d.other.push_str(" pass")
+        println("{v} {p.d.other}")
+        q = p
+    }
+}
+
+fn main() {
+    old_target()
+    sibling_of_new_target()
+    view_before_assignment()
+    view_is_dead()
+    sibling_after_branch()
+    branch_that_returns()
+    sibling_in_loop()
+}
