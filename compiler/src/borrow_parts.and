@@ -220,7 +220,24 @@ impl Globals {
         }
     }
 
-    pub fn is_sole_borrowing_field(self, src: Sources, t: Ty, field: usize) -> bool {
+    /// The binding that holds the views stored in `p`. A live use names a
+    /// whole binding, so each field must be the only one that can borrow.
+    pub fn sole_view_local(self, src: Sources, p: Place) -> u32? {
+        const id = self.stored_view_local(src, p)?
+        if !(p.root is .Local(root) && root == id) {
+            return None
+        }
+        var t = self.bw_local_ty(id)
+        for pr in p.path {
+            if pr is .Field(f) && !self.is_sole_borrowing_field(src, t, f as usize) {
+                return None
+            }
+            t = self.proj_ty(t, pr)
+        }
+        Some(id)
+    }
+
+    fn is_sole_borrowing_field(self, src: Sources, t: Ty, field: usize) -> bool {
         var borrowed = List[usize].new()
         match t {
             .Struct(s) => {

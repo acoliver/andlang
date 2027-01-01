@@ -1,0 +1,163 @@
+// spec: own.excl
+// since: v0.2
+// expect-error: E0601 at 41:20
+// expect-error: E0601 at 48:20
+// expect-error: E0601 at 55:20
+// expect-error: E0601 at 62:20
+// expect-error: E0601 at 69:24
+// expect-error: E0601 at 76:22
+// expect-error: E0601 at 84:20
+// expect-error: E0601 at 92:24
+// expect-error: E0601 at 100:20
+// expect-error: E0601 at 107:23
+// expect-error: E0601 at 114:23
+// expect-error: E0601 at 121:23
+// expect-error: E0601 at 128:20
+// expect-error: E0601 at 136:18
+// expect-error: E0601 at 144:20
+// no-other-diagnostics
+// A view read from a field of a tuple or struct borrows what was stored in that
+// field, so that owner cannot change in the same call (#217).
+scoped struct Two { a: str, b: str }
+scoped struct One { t: str, n: i64 }
+scoped struct Outer { two: Two, n: i64 }
+
+fn both1(x: str, mut s: String) {
+    s = "zzzzzzzzzzzzzzzzzzzzzzzz".to_string()
+    println(x)
+}
+
+fn both(xs: [str], mut s: String) {
+    s = "zzzzzzzzzzzzzzzzzzzzzzzz".to_string()
+    for x in xs {
+        println(x)
+    }
+}
+
+fn first_of_pair() {
+    var s = "a long enough text to be on the heap".to_string()
+    var t = "another text long enough for the heap".to_string()
+    const w = (s.as_str(), t.as_str())
+    both1(w.0, mut s)
+}
+
+fn second_of_pair() {
+    var s = "a long enough text to be on the heap".to_string()
+    var t = "another text long enough for the heap".to_string()
+    const w = (s.as_str(), t.as_str())
+    both1(w.1, mut t)
+}
+
+fn struct_field() {
+    var s = "a long enough text to be on the heap".to_string()
+    var t = "another text long enough for the heap".to_string()
+    const w = Two { a: s.as_str(), b: t.as_str() }
+    both1(w.a, mut s)
+}
+
+fn fields_out_of_order() {
+    var s = "a long enough text to be on the heap".to_string()
+    var t = "another text long enough for the heap".to_string()
+    const w = Two { b: t.as_str(), a: s.as_str() }
+    both1(w.b, mut t)
+}
+
+fn nested_struct_field() {
+    var s = "a long enough text to be on the heap".to_string()
+    var t = "another text long enough for the heap".to_string()
+    const w = Outer { two: Two { a: s.as_str(), b: t.as_str() }, n: 1 }
+    both1(w.two.a, mut s)
+}
+
+fn nested_tuple_field() {
+    var s = "a long enough text to be on the heap".to_string()
+    var t = "another text long enough for the heap".to_string()
+    const w = ((s.as_str(), t.as_str()), "x")
+    both1(w.0.1, mut t)
+}
+
+fn copied_pair() {
+    var s = "a long enough text to be on the heap".to_string()
+    var t = "another text long enough for the heap".to_string()
+    const p = (s.as_str(), t.as_str())
+    const w = p
+    both1(w.0, mut s)
+}
+
+fn pair_in_struct() {
+    var s = "a long enough text to be on the heap".to_string()
+    var t = "another text long enough for the heap".to_string()
+    const p = Two { a: s.as_str(), b: t.as_str() }
+    const w = Outer { two: p, n: 1 }
+    both1(w.two.b, mut t)
+}
+
+fn part_of_nested() {
+    var s = "a long enough text to be on the heap".to_string()
+    var t = "another text long enough for the heap".to_string()
+    const p = ((s.as_str(), t.as_str()), "x")
+    const w = p.0
+    both1(w.1, mut t)
+}
+
+fn array_in_pair() {
+    var s = "a long enough text to be on the heap".to_string()
+    var t = "another text long enough for the heap".to_string()
+    const w = ([s.as_str(), "x"], t.as_str())
+    both1(w.0[1], mut s)
+}
+
+fn slice_of_array_in_pair() {
+    var s = "a long enough text to be on the heap".to_string()
+    var t = "another text long enough for the heap".to_string()
+    const w = ([s.as_str(), "x"], t.as_str())
+    both(w.0[..], mut s)
+}
+
+fn pair_in_array() {
+    var s = "a long enough text to be on the heap".to_string()
+    var t = "another text long enough for the heap".to_string()
+    const w = [(s.as_str(), t.as_str())]
+    both1(w[0].0, mut s)
+}
+
+fn pair_from_branch() {
+    var s = "a long enough text to be on the heap".to_string()
+    var t = "another text long enough for the heap".to_string()
+    const w = if s.len() > 3 { (s.as_str(), "x") } else { ("y", t.as_str()) }
+    both1(w.0, mut s)
+}
+
+fn alias_of_field() {
+    var s = "a long enough text to be on the heap".to_string()
+    var t = "another text long enough for the heap".to_string()
+    const w = (s.as_str(), t.as_str())
+    ref r = w.1
+    both1(r, mut t)
+}
+
+fn field_of_alias() {
+    var s = "a long enough text to be on the heap".to_string()
+    var t = "another text long enough for the heap".to_string()
+    const w = (s.as_str(), t.as_str())
+    ref r = w
+    both1(r.1, mut t)
+}
+
+fn main() {
+    first_of_pair()
+    second_of_pair()
+    struct_field()
+    fields_out_of_order()
+    nested_struct_field()
+    nested_tuple_field()
+    copied_pair()
+    pair_in_struct()
+    part_of_nested()
+    array_in_pair()
+    slice_of_array_in_pair()
+    pair_in_array()
+    pair_from_branch()
+    alias_of_field()
+    field_of_alias()
+}

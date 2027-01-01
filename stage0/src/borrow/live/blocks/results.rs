@@ -317,7 +317,22 @@ impl Analyzer<'_> {
         Some(id)
     }
 
-    pub(in crate::borrow) fn is_sole_borrowing_field(&self, ty: Ty, field: usize) -> bool {
+    /// The binding that holds the views stored in `place`. A live use names a
+    /// whole binding, so each field must be the only one that can borrow.
+    pub(in crate::borrow) fn sole_view_local(&self, place: &Place) -> Option<LocalId> {
+        let id = self.stored_view_local(place).filter(|&id| place.root == Root::Local(id))?;
+        let mut ty = self.f.locals[id].ty;
+        for projection in &place.path {
+            if matches!(projection, Proj::Field(field) if !self.is_sole_borrowing_field(ty, *field as usize))
+            {
+                return None;
+            }
+            ty = self.p.proj_ty(ty, projection);
+        }
+        Some(id)
+    }
+
+    fn is_sole_borrowing_field(&self, ty: Ty, field: usize) -> bool {
         match ty {
             Ty::Struct(record) => {
                 let fields = &self.p.structs[record as usize].fields;

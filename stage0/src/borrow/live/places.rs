@@ -135,7 +135,7 @@ impl Analyzer<'_> {
         let inline = self.inline_prefix(place);
         let whole = inline.path.len() == place.path.len();
         if let Some(place) = self.owned_alias_place(&inline) {
-            return vec![Loan { place, exact: whole }];
+            return vec![Loan::of_whole(place, whole)];
         }
         let Root::Local(id) = inline.root else { return Vec::new() };
         let rest = match (self.f.locals[id].ty, inline.path.as_slice()) {
@@ -145,13 +145,14 @@ impl Analyzer<'_> {
         };
         let mut loans = Vec::new();
         for loan in self.local_loans(id) {
+            let Some(held) = loan.held_within(&inline.path) else { continue };
             let part = rest.filter(|_| loan.exact).and_then(|rest| {
                 let mut part = loan.place.clone();
                 part.path.extend(rest.iter().cloned());
                 self.owned_storage_root(&part).map(|_| part)
             });
             let exact = whole && part.is_some();
-            lend(&mut loans, Loan { place: part.unwrap_or_else(|| loan.place.clone()), exact });
+            lend(&mut loans, Loan { held, place: part.unwrap_or_else(|| loan.place.clone()), exact });
         }
         loans
     }
@@ -162,9 +163,58 @@ impl Analyzer<'_> {
         if matches!(value.ty, Ty::Ref(_) | Ty::Fn(_)) {
             self.collect_reference_loans(value, &mut loans);
         } else {
-            self.collect_inexact_loans(value, &mut loans);
+            self.collect_field_loans(value, &mut loans);
         }
         loans
+    }
+
+    /// What `value` borrows, each loan held by the field of a tuple or struct
+    /// that stores it.
+    fn collect_field_loans(&self, value: &Expr, loans: &mut Vec<Loan>) {
+        if !matches!(value.ty, Ty::Struct(_) | Ty::Tuple(_)) {
+            return self.collect_inexact_loans(value, loans);
+        }
+        if self.value(value).iter().all(|origin| *origin == Origin::Static) {
+            return;
+        }
+        let tail = |block: &Block, loans: &mut Vec<Loan>| {
+            if let Some(tail) = &block.tail {
+                self.collect_field_loans(tail, loans);
+            }
+        };
+        let field = |field: u32, x: &Expr, loans: &mut Vec<Loan>| {
+            let mut part = Vec::new();
+            self.collect_field_loans(x, &mut part);
+            for mut loan in part {
+                loan.held.insert(0, field);
+                lend(loans, loan);
+            }
+        };
+        let stored = match &value.kind {
+            ExprKind::Move(place) | ExprKind::Take(place) => Some(place.clone()),
+            _ => place_of(value),
+        };
+        if let Some(place) = stored {
+            self.place_loans(&place).into_iter().for_each(|loan| lend(loans, Loan { exact: false, ..loan }));
+            return;
+        }
+        match &value.kind {
+            ExprKind::Struct(_, fields) => fields.iter().for_each(|(i, x)| field(*i, x, loans)),
+            ExprKind::Tuple(xs) => (0..).zip(xs).for_each(|(i, x)| field(i, x, loans)),
+            ExprKind::Temp(x) => self.collect_field_loans(x, loans),
+            ExprKind::Block(block) => tail(block, loans),
+            ExprKind::If(_, then, otherwise) => {
+                tail(then, loans);
+                otherwise.iter().for_each(|block| tail(block, loans));
+            }
+            ExprKind::Match { arms, .. } => {
+                arms.iter().for_each(|arm| self.collect_field_loans(&arm.body, loans));
+            }
+            ExprKind::Loop(id, block) => {
+                block.for_each_break_value(*id, &mut |x| self.collect_field_loans(x, loans));
+            }
+            _ => self.collect_inexact_loans(value, loans),
+        }
     }
 
     fn collect_reference_loans(&self, value: &Expr, loans: &mut Vec<Loan>) {
@@ -175,7 +225,10 @@ impl Analyzer<'_> {
         };
         match &value.kind {
             ExprKind::AddrOf(place, _) => {
-                self.place_loans(place).into_iter().for_each(|loan| lend(loans, loan));
+                // A reference does not say which field of its target is read.
+                for loan in self.place_loans(place) {
+                    lend(loans, Loan::of_whole(loan.place, loan.exact));
+                }
             }
             ExprKind::Local(id) => self.local_loans(*id).iter().for_each(|loan| lend(loans, loan.clone())),
             ExprKind::Closure { body, captures, .. } => for_each_capture(body, captures, &mut |place| {
@@ -183,7 +236,7 @@ impl Analyzer<'_> {
                 let owned = matches!(place.root, Root::Local(id)
                     if !self.alias[id] && !self.scoped(self.f.locals[id].ty));
                 for loan in self.place_loans(place) {
-                    lend(loans, Loan { exact: loan.exact || owned, ..loan });
+                    lend(loans, Loan::of_whole(loan.place, loan.exact || owned));
                 }
             }),
             ExprKind::Block(block) => tail(block, loans),
@@ -201,7 +254,7 @@ impl Analyzer<'_> {
     fn collect_inexact_loans(&self, value: &Expr, loans: &mut Vec<Loan>) {
         let mut places = Vec::new();
         self.collect_value_places(value, &mut places);
-        places.into_iter().for_each(|place| lend(loans, Loan { place, exact: false }));
+        places.into_iter().for_each(|place| lend(loans, Loan::of_whole(place, false)));
     }
 
     /// What `ref name = place` names. An alias of a reference shares its

@@ -1,0 +1,139 @@
+// spec: own.excl
+// since: v0.2
+// stdout-file: field_views.out
+// Only the owner of the view in the field that is read must stay unchanged. A
+// number field borrows nothing, and a replaced field borrows nothing old (#217).
+scoped struct Two { a: str, b: str }
+scoped struct One { t: str, n: i64 }
+scoped struct Outer { two: Two, n: i64 }
+
+fn both1(x: str, mut s: String) {
+    s = "zzzzzzzzzzzzzzzzzzzzzzzz".to_string()
+    println(x)
+}
+
+fn both(xs: [str], mut s: String) {
+    s = "zzzzzzzzzzzzzzzzzzzzzzzz".to_string()
+    for x in xs {
+        println(x)
+    }
+}
+
+fn bothn(n: i64, mut s: String) {
+    s.clear()
+    println("{n}")
+}
+
+fn other_field() {
+    var s = "a long enough text to be on the heap".to_string()
+    var t = "another text long enough for the heap".to_string()
+    const w = (s.as_str(), t.as_str())
+    both1(w.0, mut t)
+}
+
+fn other_struct_field() {
+    var s = "a long enough text to be on the heap".to_string()
+    var t = "another text long enough for the heap".to_string()
+    const w = Two { a: s.as_str(), b: t.as_str() }
+    both1(w.b, mut s)
+}
+
+fn other_nested_field() {
+    var s = "a long enough text to be on the heap".to_string()
+    var t = "another text long enough for the heap".to_string()
+    const w = Outer { two: Two { a: s.as_str(), b: t.as_str() }, n: 1 }
+    both1(w.two.a, mut t)
+}
+
+fn copied_pair() {
+    var s = "a long enough text to be on the heap".to_string()
+    var t = "another text long enough for the heap".to_string()
+    const p = (s.as_str(), t.as_str())
+    const w = p
+    both1(w.1, mut s)
+}
+
+fn literal_field() {
+    var s = "a long enough text to be on the heap".to_string()
+    const w = (s.as_str(), "kept")
+    both1(w.1, mut s)
+}
+
+fn array_in_pair() {
+    var s = "a long enough text to be on the heap".to_string()
+    var t = "another text long enough for the heap".to_string()
+    const w = ([s.as_str(), "x"], t.as_str())
+    both1(w.0[0], mut t)
+}
+
+fn number_field() {
+    var s = "a long enough text to be on the heap".to_string()
+    const w = One { t: s.as_str(), n: 7 }
+    println("{w.t}")
+    bothn(w.n, mut s)
+}
+
+fn number_of_pair() {
+    var s = "a long enough text to be on the heap".to_string()
+    var t = "another text long enough for the heap".to_string()
+    const w = (s.as_str(), t.as_str(), 8)
+    bothn(w.2, mut s)
+}
+
+fn field_replaced() {
+    var s = "first".to_string()
+    var w = One { t: s.as_str(), n: 1 }
+    println(w.t)
+    w.t = "new"
+    s = "other".to_string()
+    println("{w.t} {s}")
+}
+
+fn number_after_change() {
+    var s = "first".to_string()
+    var w = One { t: s.as_str(), n: 2 }
+    println(w.t)
+    s.clear()
+    println("{w.n} {s.len()}")
+}
+
+fn other_field_after_change() {
+    var s = "first".to_string()
+    const t = "second".to_string()
+    var w = (s.as_str(), t.as_str())
+    println(w.0)
+    s.clear()
+    println("{w.1} {s.len()}")
+}
+
+fn alias_of_other_field() {
+    var s = "a long enough text to be on the heap".to_string()
+    var t = "another text long enough for the heap".to_string()
+    const w = (s.as_str(), t.as_str())
+    ref r = w.1
+    both1(r, mut s)
+}
+
+fn other_field_of_alias() {
+    var s = "a long enough text to be on the heap".to_string()
+    var t = "another text long enough for the heap".to_string()
+    const w = (s.as_str(), t.as_str())
+    ref r = w
+    both1(r.1, mut s)
+}
+
+fn main() {
+    other_field()
+    other_struct_field()
+    other_nested_field()
+    copied_pair()
+    literal_field()
+    array_in_pair()
+    number_field()
+    number_of_pair()
+    field_replaced()
+    number_after_change()
+    other_field_after_change()
+    alias_of_other_field()
+    other_field_of_alias()
+}

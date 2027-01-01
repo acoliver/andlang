@@ -655,8 +655,8 @@ impl Analyzer<'_> {
         }
     }
 
-    // Origins describe whole locals, not field paths. Use them here only
-    // for a whole owner and a view or alias already bound before the call.
+    // Only for a whole owner, and a view or alias already bound before the
+    // call. Origins describe whole locals: loans tell its fields apart.
     fn check_bound_view_args(&mut self, args: &[CallArg]) {
         if !self.report || self.reported {
             return;
@@ -831,7 +831,7 @@ impl Analyzer<'_> {
                 _ => {}
             }
             for place in places {
-                flow::lend(&mut self.loans[var], flow::Loan { place, exact: false });
+                flow::lend(&mut self.loans[var], flow::Loan::of_whole(place, false));
             }
             let mut places = self.iterator_places.remove(&id).unwrap_or_default();
             self.collect_iterator_places(src, &mut places);

@@ -8,10 +8,9 @@ import self.ir.{Place, Root, Proj, Expr, ExprKind, CallArg, LocalKind, local_pla
 import self.globals.{Globals, Sources}
 import self.borrow_ir.{copy_proj}
 import self.borrow_types.{Origin, o_local, o_param, o_has, o_union}
+import self.borrow_flow.{Loan}
 
 impl Globals {
-    // Origins describe whole locals, not field paths. Use them here only
-    // for a whole owner and a view or alias already bound before the call.
     /// A `ref(static) str` field passed `mut` may be given any other
     /// argument's text (`std.mem.replace`), so every other argument must
     /// be static (E0611).
@@ -31,6 +30,8 @@ impl Globals {
         }
     }
 
+    // Only for a whole owner, and a view or alias already bound before the
+    // call. Origins describe whole locals: loans tell its fields apart.
     pub fn check_bound_view_args(mut self, src: Sources, args: [CallArg]) {
         if !self.bw.report || self.bw.reported {
             return
@@ -115,7 +116,43 @@ impl Globals {
         o_has(o, o_local(owner)) || o_has(o, o_param(owner))
     }
 
+    /// Whether the views stored in `p`, a part of `view`, borrow `owner`.
+    /// Where no loan of `view` names the owner its origins do, the loans do
+    /// not say which field holds that borrow.
+    fn part_borrows_owner(self, src: Sources, view: u32, p: Place, owner: u32) -> bool {
+        if !self.borrows_owner(src, view, owner) {
+            return false
+        }
+        const part = self.place_loans(src, p)
+        const all = self.local_loans(view)
+        lent_from(part[..], owner) || !lent_from(all[..], owner)
+    }
+
+    /// The part of a binding that `arg` reads views from, or slices.
+    fn stored_view_arg(self, src: Sources, arg: CallArg) -> (u32, Place)? {
+        var value = match arg {
+            .Borrow(v) | .Take(v) => v,
+            _ => return None,
+        }
+        loop {
+            ref x = self.body.exprs.get(value)
+            value = match x.kind {
+                .Slice(base, _, _, _) => base,
+                _ => break,
+            }
+        }
+        const p = self.place_of(value)?
+        if p.path.is_empty() && !(p.root is .Local(root) && self.bw.alias[root as usize]) {
+            return None
+        }
+        const id = self.stored_view_local(src, p)?
+        Some((id, copy_place(p)))
+    }
+
     pub fn bound_view_of(self, src: Sources, arg: CallArg, owner: u32) -> u32? {
+        if self.stored_view_arg(src, arg) is Some(part) {
+            return if self.part_borrows_owner(src, part.0, part.1, owner) { Some(part.0) } else { None }
+        }
         const view = match arg {
             .Mut(p, _) => self.bound_place_source(src, p)?,
             .MutView(_, p, _) => or_else(self.inline_alias_root(src, p), self.stable_ref_projection(src, p))?,
@@ -200,8 +237,7 @@ impl Globals {
     }
 
     /// The binding that holds the views stored in `p`, a part of an array, a
-    /// list, a tuple or a struct. Its origins cover every view it holds, so
-    /// a field must be the only one that can borrow.
+    /// list, a tuple or a struct. An alias stands for the binding it names.
     pub fn stored_view_local(self, src: Sources, p: Place) -> u32? {
         const id = match p.root {
             .Local(id) => id,
@@ -210,7 +246,7 @@ impl Globals {
         var ty = self.bw_local_ty(id)
         for pr in p.path {
             const stored = match pr {
-                .Field(f) => self.is_sole_borrowing_field(src, ty, f as usize),
+                .Field(_) => true,
                 .Index(_, _) => ty is .Array(_) || ty is .Slice(_) || self.borrow_list(src, ty),
                 .Deref => false,
             }
@@ -219,8 +255,9 @@ impl Globals {
             }
             ty = self.proj_ty(ty, pr)
         }
-        const holds = self.bw_local_kind(id) is .Const || self.var_borrower(src, id)
-        if holds && !self.bw.alias[id as usize] && self.bw_scoped(src, ty) { Some(id) } else { None }
+        const holder = if self.bw.alias[id as usize] { self.bw.alias_storage[id as usize]? } else { id }
+        const holds = self.bw_local_kind(holder) is .Const || self.var_borrower(src, holder)
+        if holds && self.bw_scoped(src, ty) { Some(holder) } else { None }
     }
 
     pub fn retained_view_binding(self, src: Sources, arg: CallArg) -> u32? {
@@ -249,10 +286,7 @@ impl Globals {
                 .Static(_) => return None,
             },
             .AddrOf(p, _) => (self.bound_place_source(src, p)?, true),
-            .Field(_, _) | .Index(_, _) => {
-                const place = self.place_of(value)?
-                (or_else(self.inline_alias_root(src, place), self.stored_view_local(src, place))?, false)
-            },
+            .Field(_, _) | .Index(_, _) => (self.inline_alias_root(src, self.place_of(value)?)?, false),
             _ => return None,
         }
         const retains = match self.bw_local_kind(view) {
@@ -342,7 +376,7 @@ impl Globals {
         const id = match x.kind {
             .Local(id) if !(x.ty is .Fn(_)) => id,
             // A part of a binding that holds borrows is one of those borrows.
-            .Index(_, _) | .Field(_, _) => return self.stored_view_local(src, self.place_of(value)?),
+            .Index(_, _) | .Field(_, _) => return self.sole_view_local(src, self.place_of(value)?),
             .Move(p) | .Take(p) if p.path.is_empty() => match p.root {
                 .Local(id) => id,
                 .Static(_) => return None,
@@ -359,13 +393,13 @@ impl Globals {
             const bt = self.body.exprs.get(base).ty
             if bt is .Array(_) {
                 const place = self.place_of(base)?
-                return or_else(self.reborrow_local(src, place), self.stored_view_local(src, place))
+                return or_else(self.reborrow_local(src, place), self.sole_view_local(src, place))
             }
             if bt == Ty.String {
                 return self.borrowed_place_local(src, self.place_of(base)?)
             }
             if !(bt is .Str || bt is .Slice(_)) {
-                return self.stored_view_local(src, self.place_of(base)?)
+                return self.sole_view_local(src, self.place_of(base)?)
             }
             view = base
         }
@@ -453,6 +487,15 @@ impl Globals {
         }
         false
     }
+}
+
+fn lent_from(loans: [Loan], owner: u32) -> bool {
+    for loan in loans {
+        if loan.place.root is .Local(root) && root == owner {
+            return true
+        }
+    }
+    false
 }
 
 pub fn root_eq(a: Root, b: Root) -> bool {
