@@ -6,18 +6,18 @@
 use super::*;
 
 impl Analyzer<'_> {
-    /// The value `e` leaves a scope that destroys the locals `dies` selects.
+    /// The value `e` leaves a scope that destroys its temporaries and the
+    /// locals `dies` selects.
     pub(super) fn leaves_scope(&mut self, e: &Expr, dies: impl Fn(&Self, LocalId) -> bool) {
         if !self.report || self.escape.is_some() {
             return;
         }
-        self.escape = self.value(e).into_iter().find_map(|origin| match origin {
+        let dead = self.value_after_scope(e).into_iter().find(|origin| match origin {
             // A reference owns nothing that dies with it.
-            Origin::Local(id) if dies(self, id) && !matches!(self.f.locals[id].ty, Ty::Ref(_)) => {
-                Some((id, e.loc.span))
-            }
-            _ => None,
+            Origin::Local(id) => dies(self, *id) && !matches!(self.f.locals[*id].ty, Ty::Ref(_)),
+            _ => self.temp_ended(origin),
         });
+        self.escape = dead.map(|origin| (origin, e.loc.span));
     }
 
     /// The names an `if` condition moved out of its operands die with the
@@ -30,14 +30,19 @@ impl Analyzer<'_> {
     }
 
     pub(super) fn report_escape(&mut self) {
-        let Some((id, span)) = self.escape.take() else { return };
-        let name = &self.f.locals[id].name;
-        self.error(
-            "E0614",
-            span,
-            format!("this borrows from `{name}`, which is destroyed before the value is used"),
-            "declare the borrowed value before the block, or produce an owned value",
-        );
+        let Some((origin, span)) = self.escape.take() else { return };
+        let (source, help) = match origin {
+            Origin::Local(id) => (
+                format!("from `{}`", self.f.locals[id].name),
+                "declare the borrowed value before the block, or produce an owned value",
+            ),
+            _ => (
+                "a temporary value".to_string(),
+                "store the value in a binding before the block, or produce an owned value",
+            ),
+        };
+        let message = format!("this borrows {source}, which is destroyed before the value is used");
+        self.error("E0614", span, message, help);
     }
 }
 

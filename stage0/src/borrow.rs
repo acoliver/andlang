@@ -143,8 +143,8 @@ struct Analyzer<'a> {
     lent_places: Vec<Vec<Place>>,
     /// Definite targets, not the possibly incomplete set of backing places.
     direct_ref_places: Vec<Option<Place>>,
-    /// A local whose view left the local's scope in this statement.
-    escape: Option<(LocalId, Span)>,
+    /// What a view that left its scope in this statement borrows from.
+    escape: Option<(Origin, Span)>,
     temps: temporaries::Temporaries,
 }
 
@@ -808,7 +808,7 @@ impl Analyzer<'_> {
                     if let Some(g) = &a.guard {
                         self.condition(g, depth);
                     }
-                    self.expr(&a.body, depth);
+                    self.with_temps(|w| w.expr(&a.body, depth));
                     self.leaves_scope(&a.body, |a, id| a.depth[id] > depth);
                 }
                 return;
