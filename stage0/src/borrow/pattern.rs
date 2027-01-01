@@ -19,6 +19,9 @@ impl Analyzer<'_> {
         }
         let mut statics = Vec::new();
         static_binds(self.p, pat, &mut statics);
+        for (id, ..) in &binds {
+            self.forget_loans(*id);
+        }
         for (id, path, through) in binds {
             self.depth[id] = depth;
             self.temps.matched_at[id] = Some(x.loc.span);
@@ -53,9 +56,8 @@ impl Analyzer<'_> {
             part.path.extend(path.iter().map(|&field| Proj::Field(field)));
             self.collect_place_backing(&part, &mut lent);
         }
-        for place in lent {
-            flow::lend(&mut self.loans[id], flow::Loan { place, exact: false });
-        }
+        let loans = lent.into_iter().map(|place| flow::Loan { place, exact: false }).collect();
+        self.bind_loans(id, loans);
     }
 }
 

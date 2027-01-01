@@ -12,7 +12,10 @@ impl Analyzer<'_> {
         let mut places = Vec::new();
         self.collect_initializer_places(value, &mut places);
         self.binding_places[id] = places;
-        self.loans[id] = self.reference_loans(value);
+        // A `defer` block is walked at each exit it runs at.
+        for loan in self.reference_loans(value) {
+            crate::borrow::flow::lend(&mut self.loans[id], loan);
+        }
         self.direct_ref_places[id] = match &value.kind {
             ExprKind::AddrOf(place, _) if self.owned_storage_root(place).is_some() => Some(place.clone()),
             _ => None,

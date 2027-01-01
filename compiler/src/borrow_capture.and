@@ -10,6 +10,7 @@ import self.types.{Ty}
 import self.ir.{Place, Root, Proj, Expr, ExprKind, CallArg, LocalKind, local_place, copy_place}
 import self.globals.{Globals, Sources}
 import self.borrow_ir.{copy_proj}
+import self.borrow_flow.{lend_all}
 
 /// A view formed directly from an owned place: its owner, the place, the
 /// view, and the view it was sliced from, if it is a subview.
@@ -37,7 +38,9 @@ impl Globals {
         var places = List[Place].new()
         self.collect_initializer_places(src, value, mut places)
         self.bw.binding_places[id as usize] = places
-        self.bw.loans[id as usize] = self.reference_loans(src, value)
+        // A `defer` block is walked at each exit it runs at.
+        const loans = self.reference_loans(src, value)
+        lend_all(mut self.bw.loans[id as usize], loans[..])
         ref vx = self.body.exprs.get(value)
         self.bw.direct_ref_places[id as usize] = match vx.kind {
             .AddrOf(p, _) if self.owned_storage_root(src, p) is Some(_) => Some(copy_place(p)),

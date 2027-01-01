@@ -103,7 +103,7 @@ impl Analyzer<'_> {
     }
 
     /// What the value of local `id` borrows here.
-    fn local_loans(&self, id: LocalId) -> &[Loan] {
+    pub(in crate::borrow) fn local_loans(&self, id: LocalId) -> &[Loan] {
         self.flow.loans(id).unwrap_or(&self.loans[id])
     }
 

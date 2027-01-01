@@ -371,6 +371,7 @@ impl Analyzer<'_> {
     // ------------------------------------------------------------- walk
 
     fn block(&mut self, b: &Block, depth: u32) {
+        let outer = self.defers();
         for s in &b.stmts {
             self.stmt(s, depth);
         }
@@ -381,6 +382,7 @@ impl Analyzer<'_> {
                 self.leaves_scope(t, |a, id| a.depth[id] >= depth);
             }
         }
+        self.end_defers(outer, b.tail.as_deref());
     }
 
     fn stmt(&mut self, s: &Stmt, depth: u32) {
@@ -425,7 +427,9 @@ impl Analyzer<'_> {
                     .filter(|_| !p.path.is_empty())
                     .or_else(|| self.inline_alias_root(p).and_then(|root| self.alias_borrow_source[root]));
                 if self.report && self.alias_places[*id].is_none() {
-                    self.loans[*id] = self.alias_loans(p);
+                    for loan in self.alias_loans(p) {
+                        flow::lend(&mut self.loans[*id], loan);
+                    }
                 }
                 let o = self.place_origins(p);
                 self.add(*id, &o);
@@ -445,7 +449,7 @@ impl Analyzer<'_> {
                 self.assign_loans(p, e);
             }
             Stmt::Expr(e) => self.expr(e, depth),
-            Stmt::Defer(b) => self.optional(|a| a.block(b, depth + 1)),
+            Stmt::Defer(b) => self.defer_borrows(b, depth + 1),
         }
     }
 
@@ -910,8 +914,10 @@ impl Analyzer<'_> {
                 IterSrc::Lines(x) | IterSrc::Split(x, _) => self.collect_value_places(x, &mut places),
                 _ => {}
             }
-            self.loans[var] = places.into_iter().map(|place| flow::Loan { place, exact: false }).collect();
-            let mut places = Vec::new();
+            for place in places {
+                flow::lend(&mut self.loans[var], flow::Loan { place, exact: false });
+            }
+            let mut places = self.iterator_places.remove(&id).unwrap_or_default();
             self.collect_iterator_places(src, &mut places);
             self.iterator_places.insert(id, places);
         }
@@ -933,7 +939,9 @@ impl Analyzer<'_> {
         }
         self.stored(o, id, span);
         // Through a `mut ref` the named place holds it, not the binding.
-        if !self.alias[id] {
+        if self.alias[id] {
+            self.add_through_alias(id, o);
+        } else {
             self.add(id, o);
         }
     }

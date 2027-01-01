@@ -8,7 +8,7 @@ import self.ir.{Place, Proj, Expr, ExprKind, Arm, Block, LocalKind, IterSrc, Pat
 import self.globals.{Globals, Sources}
 import self.borrow_types.{Origin, o_static, o_param, o_union}
 import self.borrow_ir.{iter_src_exprs}
-import self.borrow_flow.{copy_paths, join, lend, no_paths}
+import self.borrow_flow.{Loan, copy_paths, join, lend, no_paths}
 
 impl Globals {
     /// The borrows an expression creates and the rules on them; `depth`
@@ -23,7 +23,7 @@ impl Globals {
                 self.bw_expr(src, c, depth)
             }
         }
-        self.flow_after(e)
+        self.flow_after(src, e)
     }
 
     /// A `ref(static) str` field of a struct literal or a variant built
@@ -123,7 +123,7 @@ impl Globals {
         while true {
             const head = self.flow_enter(Some(id))
             self.bw_block(src, b, depth + 1)
-            if !self.flow_repeats(take head, entered) {
+            if !self.flow_repeats(take head, entered, depth) {
                 break
             }
         }
@@ -136,7 +136,7 @@ impl Globals {
             self.bw_condition(src, c, depth)
             self.flow_may_leave()
             self.bw_block(src, b, depth + 1)
-            if !self.flow_repeats(take head, entered) {
+            if !self.flow_repeats(take head, entered, depth) {
                 break
             }
         }
@@ -149,22 +149,27 @@ impl Globals {
             const head = self.flow_enter(Some(id))
             self.flow_may_leave()
             self.bw_block(src, body, depth + 1)
-            if !self.flow_repeats(take head, entered) {
+            if !self.flow_repeats(take head, entered, depth) {
                 break
             }
         }
     }
 
+    /// The body runs where the closure is called, any number of times. Until
+    /// then what it captures cannot change, so it starts with what each
+    /// `var` holds here.
     fn bw_closure_body(mut self, src: Sources, body: Id[Expr], depth: u32) {
+        const before = copy_paths(self.bw.now)
+        self.bw.assigned.push(List.new())
         const entered = self.bw.temp_count
         while true {
             const head = self.flow_enter(None)
-            self.flow_may_leave()
             self.bw_expr(src, body, depth)
-            if !self.flow_repeats(take head, entered) {
+            if !self.flow_repeats(take head, entered, depth) {
                 break
             }
         }
+        self.flow_closure_made(take before)
     }
 
     fn bw_leaves_loop(mut self, src: Sources, id: u32, b: Id[Block], depth: u32) {
@@ -300,22 +305,24 @@ impl Globals {
                 .Lines(x) | .Split(x, _) => self.collect_value_places(src, x, mut places),
                 _ => {},
             }
-            self.bw.loans[elem as usize] = List.new()
             self.lend_to_binding(elem, places[..])
             self.record_iterator_places(src, id, it)
         }
     }
 
     fn record_iterator_places(mut self, src: Sources, id: u32, it: IterSrc) {
-        var places = List[Place].new()
-        self.collect_iterator_places(src, it, mut places)
+        var at = self.bw.iterator_places.len()
         for k in 0..self.bw.iterator_places.len() {
             if self.bw.iterator_places[k].0 == id {
-                self.bw.iterator_places[k].1 = places
-                return
+                at = k
             }
         }
-        self.bw.iterator_places.push((id, places))
+        if at == self.bw.iterator_places.len() {
+            self.bw.iterator_places.push((id, List.new()))
+        }
+        var places = std.mem.replace(mut self.bw.iterator_places[at].1, List.new())
+        self.collect_iterator_places(src, it, mut places)
+        self.bw.iterator_places[at].1 = places
     }
 
     /// A borrow with origins `o` assigned into local `id` (or a part of it).
@@ -332,7 +339,9 @@ impl Globals {
         }
         self.bw_stored(o, id, span)
         // Through a `mut ref` the named place holds it, not the binding.
-        if !self.bw.alias[id as usize] {
+        if self.bw.alias[id as usize] {
+            self.add_through_alias(id, o)
+        } else {
             self.bw_add(id, o)
         }
     }
@@ -354,6 +363,9 @@ impl Globals {
         }
         var statics = List[u32].new()
         self.static_binds(pat, mut statics)
+        for b in binds {
+            self.forget_loans(b.0)
+        }
         for b in binds {
             const id = b.0
             self.bw.depth[id as usize] = depth
@@ -434,9 +446,11 @@ impl Globals {
     }
 
     fn lend_to_binding(mut self, id: u32, places: [Place]) {
+        var loans = List[Loan].new()
         for p in places {
-            const _ = lend(mut self.bw.loans[id as usize], p, false)
+            const _ = lend(mut loans, p, false)
         }
+        self.bind_loans(id, loans[..])
     }
 
     /// `id` may read the part of the matched place it names. Alternative
