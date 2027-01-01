@@ -649,3 +649,22 @@ fn leaf_view_review_cases() {
         pin(name, source, expected);
     }
 }
+
+/// A loop over a list inside what a scoped call result views: the grant
+/// lends the whole origin, so the iterator borrows that, not the list.
+/// The origin stays borrowed while the loop may run again.
+#[test]
+fn loops_through_a_scoped_grant() {
+    const ENUM: &str = "enum J { N, L(List[i64]) }\nfn get(v: J) -> ref J? { Some(v) }\n";
+    const PAIR: &str = "struct S { xs: List[i64], n: i64 }\nfn get(v: S) -> ref S? { Some(v) }\n";
+    for (name, head, body, expected) in [
+        ("sg_payload", ENUM, "var d = J.L(List[i64].new()); if get(d) is Some(t) { if t is .L(ts) { for x in ts { println(\"{x}\") } } }", Legal),
+        ("sg_nested", ENUM, "var d = J.L(List[i64].new()); if get(d) is Some(.L(ts)) { for x in ts { println(\"{x}\") } }", Legal),
+        ("sg_write_after", ENUM, "var d = J.L(List[i64].new()); if get(d) is Some(t) { if t is .L(ts) { for x in ts { println(\"{x}\") } }; d = J.N }", Legal),
+        ("sg_write_in_body", ENUM, "var d = J.L(List[i64].new()); if get(d) is Some(t) { if t is .L(ts) { for x in ts { d = J.N; println(\"{x}\") } } }", IllegalHole),
+        ("sg_field", PAIR, "var s = S { xs: List[i64].new(), n: 1 }; if get(s) is Some(t) { for x in t.xs { println(\"{x}\") } }", Legal),
+        ("sg_field_push", PAIR, "var s = S { xs: List[i64].new(), n: 1 }; if get(s) is Some(t) { for x in t.xs { s.xs.push(x) } }", IllegalHole),
+    ] {
+        pin(name, &format!("{head}fn main() {{ {body} }}\n"), expected);
+    }
+}

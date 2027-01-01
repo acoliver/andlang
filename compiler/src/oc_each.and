@@ -414,7 +414,9 @@ pub fn elements(g: Globals, src: Sources, b: Body, mut cx: Cx, id: u32, idx: u32
         return iterate(g, src, b, mut cx, id, idx, v, take a, leaf_shape(g, src, ty)?, Binding.Alias(true), List[usize].new()[..], body)
     }
     const (list, how, ty) = matched_place(g, src, b, mut cx, p, false)?
-    iterate(g, src, b, mut cx, id, idx, v, take list, leaf_shape(g, src, ty)?, Binding.Alias(watched(how)), List[usize].new()[..], body)
+    // A scoped binding's grant lends its whole origin, not the list in it.
+    const sh = if how is .Granted(h) { grant_shape(cx, h) } else { leaf_shape(g, src, ty)? }
+    iterate(g, src, b, mut cx, id, idx, v, take list, take sh, Binding.Alias(watched(how)), List[usize].new()[..], body)
 }
 
 /// `for v in mut p`: the source lends the list `mut` from the loop's
