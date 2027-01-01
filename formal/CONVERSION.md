@@ -679,6 +679,74 @@ the converter. These observations do not add historical proof credit.
 
 ## Current evidence
 
+### Chained and reassigned reference loans (2027-01-01)
+
+Upstream `6cf51717238ea03c517026f17e669532ca3f4cd2` since
+`410666195c85c0e4a5d79cf52083715cf72a109e` (nine new commits, 29 paths,
+[#372](https://github.com/acoliver/andlang/pull/372),
+[#374](https://github.com/acoliver/andlang/pull/374)). Pure merge
+[a93808b3](https://github.com/acoliver/andlang/commit/a93808b3a986074a684c9628279a8daa6602a58e),
+conversion first and upstream second parent. Independent Git merge-tree
+`8a2256535107bf74ccab6831fd7108c47d93d94e` agrees with the GitHub tree.
+Every upstream path is disjoint from changes on conversion since the
+merge base. No new upstream Rocq source, audit member or generated
+formal graph is present; no historical mapping is changed.
+
+The new checker tracks exact owned places through reference chains,
+retains an opaque backing place when an exact extension is not justified,
+and merges exactness conservatively for identical places. Whole direct
+reference assignment replaces that variable's loans; other stores can
+add loans. Reachable joins retain both alternatives, while a returned
+path must not flow into its successor. Loop/closure fixed points widen
+growing field paths; deferred actions apply at scope exits, reachable
+closure assignments at calls. Pattern binding, swap, replace and
+assignment via mutable references participate in the flow. The three
+new compile-fail files specify 27 diagnostic locations; three new
+accepted control files have exact expected output. Source diagnostics
+from both compilers, actual interpreter replay of accepted cases, native
+runs, C-byte parity and Core observations are separate checks.
+
+[RefLoanFlowDelta.lean](lean/transfer/RefLoanFlowDelta.lean) introduces
+14 candidate reference lemmas: exact chained extension, opaque and
+unowned fallback, partial extension, coverage of a widened prefix,
+pointwise may-join and inexactness, whole assignment, preservation of
+other variables and old loans for conservative stores, and identity of
+unreachable paths. The model is a field-only abstract map; its
+owned-storage check is supplied, not proved. It does not prove the
+compiler's IR/path resolution or place-overlap checker, normalized
+map representation, fixed-point termination or soundness, liveness,
+defer/closure scheduling, alias/exchange transfer or exporter
+correspondence. These remain new-delta proof obligations. Frozen
+statements, independent kernel replay, permitted assumptions and two
+reversed-statement negative controls are required. The 14 candidates
+are pending kernel replay, not proof parity.
+
+[ref_loan_flow_delta.py](lean/transfer/ref_loan_flow_delta.py) pins all
+29 upstream blobs plus the two unchanged #385 fixture blobs. It checks
+the exact 27 declared diagnostics (rejected programs are never run),
+real self-hosted interpreter and native execution, stage0 native
+execution and C bytes for the accepted cases, and attempts ordinary
+`og`/`oc` on each case with independently replayed Rocq and Lean
+verdicts. Refusals or disagreement remain pending, not proof credit.
+[Research CI](../.github/workflows/conversion-ref-loan-flow.yml) runs
+the inventory, coverage baseline and focused checks. Local Python
+syntax, YAML and Git tree identity checks passed; kernel, runtime and
+graph verification are queued. No solver is needed and none receives
+proof credit.
+
+**Retry #385.** The [prior exact delta CI](https://github.com/acoliver/andlang/actions/runs/53183312510)
+passed its five kernel roots, frozen statements, coverage baseline and
+self-hosted check/interpreter/native execution. The runtime harness
+incorrectly requested a stage0 `interp` command that does not exist;
+the [independent Ubuntu suite](https://github.com/acoliver/andlang/actions/runs/53183312397/job/164691769225)
+subsequently passed 852 tests, including the fixture-expanded
+interpreter, C parity and stage2 native gates. The new harness only
+requests `interp` from self-hosted, and retries stage0 native and Core
+observation against the unchanged #385 fixture (with the current
+upstream test-gate hashes). Both ordinary graph exporters previously
+refused the destructor-bearing fixture, status 3; retry is pending.
+The historical backfill remains compiler-3's assignment.
+
 ### Abrupt operand emission (2027-01-01)
 
 Upstream `410666195c85c0e4a5d79cf52083715cf72a109e` from
