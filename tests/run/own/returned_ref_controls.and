@@ -137,6 +137,24 @@ fn type_parameter[T: Get](take a: T) {
     drop_it(take a)
 }
 
+struct Row { cell: P, mark: i64 }
+struct Grid { rows: List[Row], mark: i64 }
+fn cell(g: Grid, i: usize) -> ref P { g.rows[i].cell }
+fn cell_of(other: Grid, g: Grid) -> ref P { g.rows[0].cell }
+
+// No `P` contains the numbers written here.
+fn number_outside() {
+    var g = Grid { rows: List.new(), mark: 0 }
+    g.rows.push(Row { cell: p(27), mark: 0 })
+    var other = Grid { rows: List.new(), mark: 0 }
+    const v = cell(g, 0)
+    const w = cell_of(other, g)
+    g.mark = 28
+    g.rows[0].mark = 29
+    other.mark = 30
+    println("{v.n} {w.n} {g.mark} {g.rows[0].mark} {other.mark}")
+}
+
 fn main() {
     last_use()
     copied_out()
@@ -153,4 +171,5 @@ fn main() {
     text_of_result()
     text_of_other_field()
     type_parameter(d(26))
+    number_outside()
 }

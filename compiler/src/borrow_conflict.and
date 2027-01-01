@@ -119,7 +119,7 @@ impl Globals {
     /// parameter may own storage, and is not copy.
     fn loans_overlap(self, src: Sources, id: u32, loans: [Loan], target: Place) -> bool {
         const written = self.place_ty(target)
-        const any = !self.ir_is_copy(src, written) || self.refers_to(id, written)
+        const any = !self.ir_is_copy(src, written) || self.refers_to(id, target)
         for loan in loans {
             if (any || loan.exact) && self.place_overlaps(loan.place, target) {
                 return true
@@ -128,11 +128,19 @@ impl Globals {
         false
     }
 
-    /// Whether a reference that binding `id` holds may refer to a value of
-    /// type `written`, or to one that overlaps it.
-    fn refers_to(self, id: u32, written: Ty) -> bool {
-        for t in self.referents(self.bw_local_ty(id)) {
-            if self.owned_parts(t).contains(written) || self.owned_parts(written).contains(t) {
+    /// Whether a reference that binding `id` holds may refer to `target`, to
+    /// a value that `target` is a part of, or to a part of `target`.
+    fn refers_to(self, id: u32, target: Place) -> bool {
+        var t = self.root_ty(target.root)
+        var around = List[Ty].new()
+        around.push(t)
+        for pr in target.path {
+            t = self.proj_ty(t, pr)
+            around.push(t)
+        }
+        const within = self.owned_parts(t)
+        for r in self.referents(self.bw_local_ty(id)) {
+            if around.contains(r) || within.contains(r) {
                 return true
             }
         }

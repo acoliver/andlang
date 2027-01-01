@@ -234,16 +234,21 @@ impl Analyzer<'_> {
     /// parameter may own storage, and is not copy.
     fn loans_overlap(&self, id: LocalId, loans: &[Loan], target: &Place) -> bool {
         let written = self.p.place_ty(self.f, target);
-        let any = !self.p.is_copy(written) || self.refers_to(id, written);
+        let any = !self.p.is_copy(written) || self.refers_to(id, target);
         loans.iter().any(|loan| (any || loan.exact) && loan.place.overlaps(target))
     }
 
-    /// Whether a reference that binding `id` holds may refer to a value of
-    /// type `written`, or to one that overlaps it.
-    fn refers_to(&self, id: LocalId, written: Ty) -> bool {
-        referents(self.p, self.f.locals[id].ty)
-            .iter()
-            .any(|&t| owned_parts(self.p, t).contains(&written) || owned_parts(self.p, written).contains(&t))
+    /// Whether a reference that binding `id` holds may refer to `target`, to
+    /// a value that `target` is a part of, or to a part of `target`.
+    fn refers_to(&self, id: LocalId, target: &Place) -> bool {
+        let mut place = Place { root: target.root, path: Vec::new() };
+        let mut around = vec![self.p.place_ty(self.f, &place)];
+        for projection in &target.path {
+            place.path.push(projection.clone());
+            around.push(self.p.place_ty(self.f, &place));
+        }
+        let within = owned_parts(self.p, self.p.place_ty(self.f, target));
+        referents(self.p, self.f.locals[id].ty).iter().any(|t| around.contains(t) || within.contains(t))
     }
 
     fn report_live_conflict(
