@@ -47,14 +47,15 @@ impl Analyzer<'_> {
     /// `id` may read `places`, and the part of the matched place it names.
     /// Alternative patterns may bind one name to more than one part.
     fn lend_to_binding(&mut self, id: LocalId, places: &[Place], matched: Option<&Place>, path: &[u32]) {
-        let mut lent = std::mem::take(&mut self.lent_places[id]);
-        lent.extend(places.iter().filter(|place| !lent.contains(place)).cloned().collect::<Vec<_>>());
+        let mut lent = places.to_vec();
         if let Some(matched) = matched {
             let mut part = matched.clone();
             part.path.extend(path.iter().map(|&field| Proj::Field(field)));
             self.collect_place_backing(&part, &mut lent);
         }
-        self.lent_places[id] = lent;
+        for place in lent {
+            flow::lend(&mut self.loans[id], flow::Loan { place, exact: false });
+        }
     }
 }
 

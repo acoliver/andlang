@@ -1,0 +1,256 @@
+// What each `var` borrows at the point the walk has reached
+// (stage0/src/borrow/flow.rs). A `const` or `ref` binding borrows the same
+// places for as long as it exists. A `var` borrows what its last assignment
+// stored, so its loans follow control flow: an assignment replaces them,
+// and paths that meet join them.
+
+import self.types.{Ty}
+import self.ir.{Place, Expr, ExprKind, copy_place}
+import self.globals.{Globals, Sources}
+import self.borrow_views.{root_eq, same_place, same_step}
+
+/// An owned place that a binding borrows.
+pub struct Loan {
+    pub place: Place
+    /// The binding refers to `place` itself, so a field of the binding is
+    /// that field of `place`. Otherwise it may read any part of `place`.
+    pub exact: bool
+}
+
+/// The loans of an assigned `var`.
+pub struct VarLoans {
+    pub local: u32
+    pub loans: List[Loan]
+}
+
+/// The loans where paths meet. Not `reached` where the walk cannot be
+/// reached, and outside the reporting walk.
+pub struct Paths {
+    pub reached: bool
+    pub vars: List[VarLoans]
+}
+
+/// A loop, or a closure body, which may also run any number of times.
+pub struct FlowFrame {
+    /// None for a closure.
+    pub id: u32?
+    /// Joined where the body starts again.
+    pub again: Paths
+    /// Joined where the code after it starts.
+    pub exit: Paths
+}
+
+pub fn no_paths() -> Paths { Paths { reached: false, vars: List.new() } }
+
+/// Adds a loan of `place`, which is exact only if it is on every path.
+/// True if that changed `loans`.
+pub fn lend(mut loans: List[Loan], place: Place, exact: bool) -> bool {
+    for k in 0..loans.len() {
+        if same_place(loans[k].place, place) {
+            const weaker = loans[k].exact && !exact
+            if weaker {
+                loans[k].exact = false
+            }
+            return weaker
+        }
+    }
+    loans.push(Loan { place: copy_place(place), exact })
+    true
+}
+
+pub fn lend_all(mut loans: List[Loan], from: [Loan]) {
+    for loan in from {
+        const _ = lend(mut loans, loan.place, loan.exact)
+    }
+}
+
+pub fn copy_loans(from: [Loan]) -> List[Loan] {
+    var out = List[Loan].new()
+    for loan in from {
+        out.push(Loan { place: copy_place(loan.place), exact: loan.exact })
+    }
+    out
+}
+
+pub fn copy_paths(from: Paths) -> Paths {
+    var vars = List[VarLoans].new()
+    for v in from.vars {
+        vars.push(VarLoans { local: v.local, loans: copy_loans(v.loans[..]) })
+    }
+    Paths { reached: from.reached, vars }
+}
+
+/// The index of the loans of `local`, added if it has none.
+fn var_index(mut vars: List[VarLoans], local: u32) -> usize {
+    for k in 0..vars.len() {
+        if vars[k].local == local {
+            return k
+        }
+    }
+    vars.push(VarLoans { local, loans: List.new() })
+    vars.len() - 1
+}
+
+pub fn join(mut into: Paths, from: Paths) {
+    if !from.reached {
+        return
+    }
+    if !into.reached {
+        into = copy_paths(from)
+        return
+    }
+    for v in from.vars {
+        const k = var_index(mut into.vars, v.local)
+        lend_all(mut into.vars[k].loans, v.loans[..])
+    }
+}
+
+/// `join` for the start of a loop; true if the loans there grew. A step
+/// such as `node = node.next` would add a longer place on every pass, so a
+/// place inside one already lent widens that loan instead.
+fn join_again(mut head: Paths, again: Paths) -> bool {
+    if !again.reached || !head.reached {
+        return false
+    }
+    var grew = false
+    for v in again.vars {
+        const k = var_index(mut head.vars, v.local)
+        for loan in v.loans {
+            if lend_again(mut head.vars[k].loans, loan) {
+                grew = true
+            }
+        }
+    }
+    grew
+}
+
+fn lend_again(mut loans: List[Loan], loan: Loan) -> bool {
+    for k in 0..loans.len() {
+        if is_inside(loan.place, loans[k].place) {
+            const weaker = loans[k].exact
+            loans[k].exact = false
+            return weaker
+        }
+    }
+    lend(mut loans, loan.place, loan.exact)
+}
+
+/// Whether `p` is a proper part of `outer`.
+fn is_inside(p: Place, outer: Place) -> bool {
+    if !root_eq(p.root, outer.root) || outer.path.len() >= p.path.len() {
+        return false
+    }
+    for k in 0..outer.path.len() {
+        if !same_step(outer.path[k], p.path[k]) {
+            return false
+        }
+    }
+    true
+}
+
+impl Globals {
+    /// What the value of local `id` borrows here.
+    pub fn local_loans(self, id: u32) -> List[Loan] {
+        if self.bw.now.reached {
+            for v in self.bw.now.vars {
+                if v.local == id {
+                    return copy_loans(v.loans[..])
+                }
+            }
+        }
+        copy_loans(self.bw.loans[id as usize][..])
+    }
+
+    /// `value` is stored in `p`.
+    pub fn assign_loans(mut self, src: Sources, p: Place, value: Id[Expr]) {
+        const id = match p.root {
+            .Local(id) => id,
+            .Static(_) => return,
+        }
+        const aliased = self.bw.alias[id as usize]
+        const target = if aliased {
+            match self.bw.alias_storage[id as usize] {
+                Some(t) => t,
+                None => return,
+            }
+        } else {
+            id
+        }
+        if !self.bw.now.reached || !(self.bw_local_kind(target) is .Var) {
+            return
+        }
+        const whole = p.path.is_empty()
+        const loans = self.reference_loans(src, value)
+        const k = var_index(mut self.bw.now.vars, target)
+        if whole && !aliased {
+            self.bw.now.vars[k].loans.clear()
+        }
+        for loan in loans {
+            const _ = lend(mut self.bw.now.vars[k].loans, loan.place, whole && loan.exact)
+        }
+    }
+
+    /// Where control goes after `e`.
+    pub fn flow_after(mut self, e: Id[Expr]) {
+        if !self.bw.now.reached {
+            return
+        }
+        ref x = self.body.exprs.get(e)
+        const never = x.ty == Ty.Never
+        var left = true
+        match x.kind {
+            .Break(id, _) => self.flow_jump(Some(id), false),
+            .Continue(id) => self.flow_jump(Some(id), true),
+            .Return(_) => self.flow_jump(None, true),
+            _ => { left = never },
+        }
+        if left {
+            self.bw.now = no_paths()
+        }
+    }
+
+    /// Control goes to the end of loop `id`, or to its start if `again`.
+    fn flow_jump(mut self, id: u32?, again: bool) {
+        var k = self.bw.frames.len()
+        while k > 0 {
+            k -= 1
+            if self.bw.frames[k].id == id {
+                if again {
+                    join(mut self.bw.frames[k].again, self.bw.now)
+                } else {
+                    join(mut self.bw.frames[k].exit, self.bw.now)
+                }
+                return
+            }
+        }
+    }
+
+    /// The innermost loop may end here.
+    pub fn flow_may_leave(mut self) {
+        const k = self.bw.frames.len() - 1
+        join(mut self.bw.frames[k].exit, self.bw.now)
+    }
+
+    /// Starts a walk of a body that may run again with what it assigned.
+    /// The result is for `flow_repeats`.
+    pub fn flow_enter(mut self, id: u32?) -> Paths {
+        self.bw.frames.push(FlowFrame { id, again: no_paths(), exit: no_paths() })
+        copy_paths(self.bw.now)
+    }
+
+    /// Ends that walk. True if the loans at its start, `head`, grew, so the
+    /// body must be walked again. `entered` is the number of scopes of
+    /// temporaries before it: each walk numbers them the same way.
+    pub fn flow_repeats(mut self, take head: Paths, entered: u32) -> bool {
+        var frame = self.bw.frames.pop().unwrap()
+        join(mut frame.again, self.bw.now)
+        var next = take head
+        if join_again(mut next, frame.again) {
+            self.bw.now = next
+            self.bw.temp_count = entered
+            return true
+        }
+        self.bw.now = frame.exit
+        false
+    }
+}

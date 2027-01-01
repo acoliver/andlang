@@ -12,10 +12,7 @@ impl Analyzer<'_> {
         let mut places = Vec::new();
         self.collect_initializer_places(value, &mut places);
         self.binding_places[id] = places;
-        let mut lent = Vec::new();
-        self.collect_value_places(value, &mut lent);
-        self.lent_places[id] = lent;
-        self.ref_targets[id] = self.reference_target(value);
+        self.loans[id] = self.reference_loans(value);
         self.direct_ref_places[id] = match &value.kind {
             ExprKind::AddrOf(place, _) if self.owned_storage_root(place).is_some() => Some(place.clone()),
             _ => None,
@@ -198,7 +195,7 @@ impl Analyzer<'_> {
                         Some(place) if !chain.any(|parent| parent == id) => place.overlaps(&target),
                         _ => {
                             self.binding_places[id].iter().any(|place| place.overlaps(&target))
-                                || frees && self.lent_places[id].iter().any(|place| place.overlaps(&target))
+                                || frees && self.loans[id].iter().any(|loan| loan.place.overlaps(&target))
                         }
                     }
                 }

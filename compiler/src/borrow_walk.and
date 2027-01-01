@@ -8,10 +8,11 @@
 
 import self.ast.{Span}
 import self.types.{Ty}
-import self.ir.{Place, Root, Proj, Expr, ExprKind, Block, Stmt, LocalKind, IterSrc, Pat}
+import self.ir.{Place, Root, Proj, Expr, ExprKind, Block, Stmt, LocalKind, IterSrc, Pat, local_place}
 import self.globals.{Globals, Sources}
 import self.borrow_types.{Origin, o_static, o_param, o_union, has_temp, is_param, is_local, is_temp, o_id}
 import self.borrow_ir.{place_indices, iter_src_exprs}
+import self.borrow_flow.{copy_paths, join}
 
 impl Globals {
     pub fn bw_block(mut self, src: Sources, b: Id[Block], depth: u32) {
@@ -51,6 +52,7 @@ impl Globals {
                         const o = self.bw_value(src, e)
                         self.bw_stored(o[..], id, self.body.exprs.get(e).span)
                         self.bw_add(id, o[..])
+                        self.assign_loans(src, local_place(id), e)
                     }
                 }
             },
@@ -72,9 +74,14 @@ impl Globals {
                 if p.root is .Local(id) {
                     self.bw_assign_local(id, o[..], span)
                 }
+                self.assign_loans(src, p, e)
             },
             .Expr(e) => self.bw_expr(src, e, depth),
-            .Defer(b) => self.bw_block(src, b, depth + 1),
+            .Defer(b) => {
+                const skipped = copy_paths(self.bw.now)
+                self.bw_block(src, b, depth + 1)
+                join(mut self.bw.now, skipped)
+            },
         }
     }
 
@@ -105,10 +112,7 @@ impl Globals {
             },
         }
         if self.bw.report && self.bw.alias_places[i] is None {
-            var places = List[Place].new()
-            self.collect_place_backing(src, p, mut places)
-            self.bw.lent_places[i] = places
-            self.bw.ref_targets[i] = self.alias_target(src, p)
+            self.bw.loans[i] = self.alias_loans(src, p)
         }
         const o = self.bw_place_origins(src, p)
         self.bw_add(id, o[..])

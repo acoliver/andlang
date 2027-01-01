@@ -2,6 +2,7 @@
 //! Freeing one of them while the view is live is a conflict.
 
 use super::*;
+use crate::borrow::flow::{lend, Loan};
 
 impl Analyzer<'_> {
     // Each recorded place is a possible backing store. An unresolved part
@@ -52,7 +53,7 @@ impl Analyzer<'_> {
         }
     }
 
-    pub(super) fn collect_iterator_places(&self, src: &IterSrc, places: &mut Vec<Place>) {
+    pub(in crate::borrow) fn collect_iterator_places(&self, src: &IterSrc, places: &mut Vec<Place>) {
         match src {
             IterSrc::Elems(place, ..) => self.collect_place_backing(place, places),
             IterSrc::Split(text, separator) => {
@@ -94,54 +95,92 @@ impl Analyzer<'_> {
 
     /// The owned storage behind `place`, or what its root's view borrows.
     pub(in crate::borrow) fn collect_place_backing(&self, place: &Place, places: &mut Vec<Place>) {
-        let place = self.inline_prefix(place);
-        let owned = self.named_place(&place);
-        let found = match (&owned, place.root) {
-            (Some(place), _) => std::slice::from_ref(place),
-            (None, Root::Local(id)) => self.lent_places[id].as_slice(),
-            (None, Root::Static(_)) => return,
-        };
-        for place in found {
-            if !places.contains(place) {
-                places.push(place.clone());
+        for loan in self.place_loans(place) {
+            if !places.contains(&loan.place) {
+                places.push(loan.place);
             }
         }
     }
 
-    /// The one owned place that `place` names, through any references.
-    fn named_place(&self, place: &Place) -> Option<Place> {
-        if let Some(owned) = self.owned_alias_place(place) {
-            return Some(owned);
-        }
-        let Root::Local(id) = place.root else { return None };
-        let rest = match (self.f.locals[id].ty, place.path.as_slice()) {
-            (Ty::Ref(_), [Proj::Deref, rest @ ..]) => rest,
-            (Ty::Ref(_), _) => return None,
-            (_, path) => path,
-        };
-        let mut target = self.ref_targets[id].clone()?;
-        target.path.extend(rest.iter().cloned());
-        self.owned_storage_root(&target)?;
-        Some(target)
+    /// What the value of local `id` borrows here.
+    fn local_loans(&self, id: LocalId) -> &[Loan] {
+        self.flow.loans(id).unwrap_or(&self.loans[id])
     }
 
-    /// The place a reference made by `value` refers to.
-    pub(super) fn reference_target(&self, value: &Expr) -> Option<Place> {
-        match &value.kind {
-            ExprKind::AddrOf(place, _) => self.named_place(place),
-            ExprKind::Local(id) if matches!(value.ty, Ty::Ref(_)) => self.ref_targets[*id].clone(),
-            _ => None,
+    /// The owned places that `place` may name, through any references.
+    fn place_loans(&self, place: &Place) -> Vec<Loan> {
+        let inline = self.inline_prefix(place);
+        let whole = inline.path.len() == place.path.len();
+        if let Some(place) = self.owned_alias_place(&inline) {
+            return vec![Loan { place, exact: whole }];
         }
+        let Root::Local(id) = inline.root else { return Vec::new() };
+        let rest = match (self.f.locals[id].ty, inline.path.as_slice()) {
+            (Ty::Ref(_), [Proj::Deref, rest @ ..]) => Some(rest),
+            (Ty::Ref(_), _) => None,
+            (_, path) => Some(path),
+        };
+        let mut loans = Vec::new();
+        for loan in self.local_loans(id) {
+            let part = rest.filter(|_| loan.exact).and_then(|rest| {
+                let mut part = loan.place.clone();
+                part.path.extend(rest.iter().cloned());
+                self.owned_storage_root(&part).map(|_| part)
+            });
+            let exact = whole && part.is_some();
+            lend(&mut loans, Loan { place: part.unwrap_or_else(|| loan.place.clone()), exact });
+        }
+        loans
+    }
+
+    /// What a binding initialized with `value` borrows.
+    pub(in crate::borrow) fn reference_loans(&self, value: &Expr) -> Vec<Loan> {
+        let mut loans = Vec::new();
+        if matches!(value.ty, Ty::Ref(_)) {
+            self.collect_reference_loans(value, &mut loans);
+        } else {
+            self.collect_inexact_loans(value, &mut loans);
+        }
+        loans
+    }
+
+    fn collect_reference_loans(&self, value: &Expr, loans: &mut Vec<Loan>) {
+        let tail = |block: &Block, loans: &mut Vec<Loan>| {
+            if let Some(tail) = &block.tail {
+                self.collect_reference_loans(tail, loans);
+            }
+        };
+        match &value.kind {
+            ExprKind::AddrOf(place, _) => {
+                self.place_loans(place).into_iter().for_each(|loan| lend(loans, loan));
+            }
+            ExprKind::Local(id) => self.local_loans(*id).iter().for_each(|loan| lend(loans, loan.clone())),
+            ExprKind::Block(block) => tail(block, loans),
+            ExprKind::If(_, then, Some(otherwise)) => {
+                tail(then, loans);
+                tail(otherwise, loans);
+            }
+            ExprKind::Match { arms, .. } => {
+                arms.iter().for_each(|arm| self.collect_reference_loans(&arm.body, loans));
+            }
+            _ => self.collect_inexact_loans(value, loans),
+        }
+    }
+
+    fn collect_inexact_loans(&self, value: &Expr, loans: &mut Vec<Loan>) {
+        let mut places = Vec::new();
+        self.collect_value_places(value, &mut places);
+        places.into_iter().for_each(|place| lend(loans, Loan { place, exact: false }));
     }
 
     /// What `ref name = place` names. An alias of a reference shares its
-    /// target.
-    pub(in crate::borrow) fn alias_target(&self, place: &Place) -> Option<Place> {
+    /// loans.
+    pub(in crate::borrow) fn alias_loans(&self, place: &Place) -> Vec<Loan> {
         match (place.root, place.path.as_slice()) {
             (Root::Local(id), []) if matches!(self.f.locals[id].ty, Ty::Ref(_)) => {
-                self.ref_targets[id].clone()
+                self.local_loans(id).to_vec()
             }
-            _ => self.named_place(place),
+            _ => self.place_loans(place),
         }
     }
 
