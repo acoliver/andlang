@@ -1,0 +1,162 @@
+// spec: own.excl, own.ref
+// since: v0.09
+// expect-error: E0601 at 35:5
+// expect-error: E0601 at 50:5
+// expect-error: E0601 at 64:5
+// expect-error: E0601 at 77:5
+// expect-error: E0601 at 90:5
+// expect-error: E0601 at 103:5
+// expect-error: E0601 at 115:5
+// expect-error: E0601 at 126:5
+// expect-error: E0601 at 136:5
+// expect-error: E0601 at 147:5
+// no-other-diagnostics
+// What a `var` reference borrows follows every way it can be assigned: a
+// pattern binds it, a `defer` block assigns it at the end of its scope, a
+// closure assigns it when called, and `std.mem.swap`, `std.mem.replace` or a
+// `mut ref` stores in it (#217).
+struct Data { text: String, other: String }
+struct Outer { d: Data, n: i64 }
+
+fn make() -> Outer {
+    Outer { d: Data { text: "deep".to_string(), other: "side".to_string() }, n: 1 }
+}
+
+fn pattern_kept_by_branch(second: bool) {
+    var o = make()
+    var p = make()
+    const ro: ref Outer = o
+    const rp: ref Outer = p
+    var (q, n) = (ro, 1)
+    if second {
+        q = rp
+    }
+    const v = q.d.text.as_str()
+    o.d.text.push_str(" and enough more text to move the buffer somewhere else")
+    println(v)
+}
+
+fn pattern_kept_by_arm(k: i64) {
+    var o = make()
+    var p = make()
+    const ro: ref Outer = o
+    const rp: ref Outer = p
+    var (q, n) = (ro, 1)
+    match k {
+        0 => { q = rp },
+        _ => {},
+    }
+    const v = q.d.text.as_str()
+    o.d.text.push_str(" and enough more text to move the buffer somewhere else")
+    println(v)
+}
+
+fn pattern_kept_by_loop(k: i64) {
+    var o = make()
+    var p = make()
+    const ro: ref Outer = o
+    const rp: ref Outer = p
+    var (q, n) = (ro, 1)
+    for i in 0..k {
+        q = rp
+    }
+    const v = q.d.text.as_str()
+    o.d.text.push_str(" and enough more text to move the buffer somewhere else")
+    println(v)
+}
+
+fn pattern_kept_by_closure() {
+    var o = make()
+    var p = make()
+    const ro: ref Outer = o
+    const rp: ref Outer = p
+    var (q, n) = (ro, 1)
+    var set = () => { q = rp }
+    set()
+    const v = q.d.text.as_str()
+    o.d.text.push_str(" and enough more text to move the buffer somewhere else")
+    println(v)
+}
+
+fn assigned_by_defer() {
+    var o = make()
+    var p = make()
+    var q: ref Outer = o
+    {
+        defer { q = p }
+        q = o
+    }
+    const v = q.d.text.as_str()
+    p.d.text.push_str(" and enough more text to move the buffer somewhere else")
+    println(v)
+}
+
+fn assigned_by_defer_at_break() {
+    var o = make()
+    var p = make()
+    var q: ref Outer = o
+    loop {
+        defer { q = p }
+        break
+    }
+    const v = q.d.text.as_str()
+    p.d.text.push_str(" and enough more text to move the buffer somewhere else")
+    println(v)
+}
+
+fn assigned_by_call() {
+    var o = make()
+    var p = make()
+    var q: ref Outer = o
+    var set = () => { q = p }
+    q = o
+    set()
+    const v = q.d.text.as_str()
+    p.d.text.push_str(" and enough more text to move the buffer somewhere else")
+    println(v)
+}
+
+fn assigned_by_swap() {
+    var o = make()
+    var p = make()
+    var q: ref Outer = o
+    var r: ref Outer = p
+    std.mem.swap(mut q, mut r)
+    const v = q.d.text.as_str()
+    p.d.text.push_str(" and enough more text to move the buffer somewhere else")
+    println(v)
+}
+
+fn assigned_by_replace() {
+    var o = make()
+    var p = make()
+    var q: ref Outer = o
+    const old = std.mem.replace(mut q, p)
+    const v = q.d.text.as_str()
+    p.d.text.push_str(" and enough more text to move the buffer somewhere else")
+    println(v)
+}
+
+fn assigned_through_mut_ref() {
+    var o = make()
+    var p = make()
+    var q: ref Outer = o
+    mut ref a = q
+    a = p
+    const v = q.d.text.as_str()
+    p.d.text.push_str(" and enough more text to move the buffer somewhere else")
+    println(v)
+}
+
+fn main() {
+    pattern_kept_by_branch(true)
+    pattern_kept_by_arm(1)
+    pattern_kept_by_loop(0)
+    pattern_kept_by_closure()
+    assigned_by_defer()
+    assigned_by_defer_at_break()
+    assigned_by_call()
+    assigned_by_swap()
+    assigned_by_replace()
+    assigned_through_mut_ref()
+}

@@ -7,6 +7,7 @@
 import self.ast.{Span}
 import self.ir.{Place, Block}
 import self.types.{Ty}
+import self.borrow_flow.{Loan, Paths, FlowFrame, Deferred, VarLoans, no_paths}
 
 /// What a borrow may borrow from, as an ordered key: the static data,
 /// then the parameters, the locals, and the temporaries, each by id (stage0's
@@ -303,8 +304,18 @@ pub struct BorrowCtx {
     pub pending_view_uses: List[(u32, Span)]
     pub binding_captures: List[(u32, Span)?]
     pub binding_places: List[List[Place]]
-    /// Every owned place the binding's value may read, however it was made.
-    pub lent_places: List[List[Place]]
+    /// Every owned place the value of a `const` or `ref` binding may read,
+    /// however it was made. Those of a `var` are in `now`.
+    pub loans: List[List[Loan]]
+    /// The loans of each `var` at the point the walk has reached.
+    pub now: Paths
+    pub frames: List[FlowFrame]
+    /// The `defer` blocks of the blocks the walk is in, innermost last.
+    pub defers: List[Deferred]
+    /// What each closure the walk is in assigns, innermost last.
+    pub assigned: List[List[VarLoans]]
+    /// The owned places each `for` loop reads its elements from.
+    pub iterator_places: List[(u32, List[Place])]
     /// Definite targets, not the possibly incomplete set of backing places.
     pub direct_ref_places: List[Place?]
     /// What a view that left its scope in this statement borrows from.
@@ -328,7 +339,8 @@ pub fn new_borrow_ctx(n: usize) -> BorrowCtx {
         live_loops: List.new(), enclosing_defers: List.new(), loop_input_defer_base: 0,
         prepared_split: List.new(), capture_slots: 0, owned_capture_places: List.new(),
         aggregate_limit: None, pending_view_uses: List.new(), binding_captures: List.new(),
-        binding_places: List.new(), lent_places: List.new(), direct_ref_places: List.new(), escape: None,
+        binding_places: List.new(), loans: List.new(), direct_ref_places: List.new(), escape: None,
+        now: no_paths(), frames: List.new(), defers: List.new(), assigned: List.new(), iterator_places: List.new(),
         temp_count: 0, temp_scopes: List.new(), matched_at: List.new(),
     }
     for _ in 0..n {
@@ -342,7 +354,7 @@ pub fn new_borrow_ctx(n: usize) -> BorrowCtx {
         c.depth.push(0)
         c.binding_captures.push(None)
         c.binding_places.push(List.new())
-        c.lent_places.push(List.new())
+        c.loans.push(List.new())
         c.direct_ref_places.push(None)
         c.matched_at.push(None)
     }

@@ -8,13 +8,15 @@
 
 import self.ast.{Span}
 import self.types.{Ty}
-import self.ir.{Place, Root, Proj, Expr, ExprKind, Block, Stmt, LocalKind, IterSrc, Pat}
+import self.ir.{Place, Root, Proj, Expr, ExprKind, Block, Stmt, LocalKind, IterSrc, Pat, local_place}
 import self.globals.{Globals, Sources}
 import self.borrow_types.{Origin, o_static, o_param, o_union, has_temp, is_param, is_local, is_temp, o_id}
 import self.borrow_ir.{place_indices, iter_src_exprs}
+import self.borrow_flow.{lend_all}
 
 impl Globals {
     pub fn bw_block(mut self, src: Sources, b: Id[Block], depth: u32) {
+        const outer = self.bw.defers.len()
         var stmts = self.take_stmts(b)
         for s in stmts {
             self.bw_enter_temps()
@@ -30,6 +32,7 @@ impl Globals {
                 self.bw_leaves_scope(src, t, depth)
             }
         }
+        self.flow_end_defers(src, outer, self.body.blocks.get(b).tail)
     }
 
     pub fn bw_indices(mut self, src: Sources, p: Place, depth: u32) {
@@ -51,6 +54,7 @@ impl Globals {
                         const o = self.bw_value(src, e)
                         self.bw_stored(o[..], id, self.body.exprs.get(e).span)
                         self.bw_add(id, o[..])
+                        self.assign_loans(src, local_place(id), e)
                     }
                 }
             },
@@ -72,9 +76,10 @@ impl Globals {
                 if p.root is .Local(id) {
                     self.bw_assign_local(id, o[..], span)
                 }
+                self.assign_loans(src, p, e)
             },
             .Expr(e) => self.bw_expr(src, e, depth),
-            .Defer(b) => self.bw_block(src, b, depth + 1),
+            .Defer(b) => self.flow_defer(src, b, depth + 1),
         }
     }
 
@@ -105,9 +110,8 @@ impl Globals {
             },
         }
         if self.bw.report && self.bw.alias_places[i] is None {
-            var places = List[Place].new()
-            self.collect_place_backing(src, p, mut places)
-            self.bw.lent_places[i] = places
+            const loans = self.alias_loans(src, p)
+            lend_all(mut self.bw.loans[i], loans[..])
         }
         const o = self.bw_place_origins(src, p)
         self.bw_add(id, o[..])

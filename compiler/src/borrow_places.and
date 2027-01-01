@@ -4,6 +4,8 @@
 
 import self.ir.{Place, Root, Expr, ExprKind, Block, CallArg, IterSrc, copy_place}
 import self.globals.{Globals, Sources}
+import self.borrow_ir.{copy_proj}
+import self.borrow_flow.{Loan, lend, lend_all}
 
 impl Globals {
     // Each recorded place is a possible backing store. An unresolved part
@@ -95,24 +97,94 @@ impl Globals {
 
     /// The owned storage behind `p`, or what its root's view borrows.
     pub fn collect_place_backing(self, src: Sources, p: Place, mut places: List[Place]) {
-        const prefix = self.inline_prefix(src, p)
-        const owned = match self.owned_alias_place(src, prefix) {
-            Some(q) => Some(copy_place(q)),
-            None => self.direct_ref_target(src, prefix),
-        }
-        if owned is Some(q) {
-            if !self.places_contain(places[..], q) {
-                places.push(copy_place(q))
+        for loan in self.place_loans(src, p) {
+            if !self.places_contain(places[..], loan.place) {
+                places.push(copy_place(loan.place))
             }
-            return
         }
-        if prefix.root is .Local(id) {
-            for q in self.bw.lent_places[id as usize] {
-                if !self.places_contain(places[..], q) {
-                    places.push(copy_place(q))
+    }
+
+    /// The owned places that `p` may name, through any references.
+    fn place_loans(self, src: Sources, p: Place) -> List[Loan] {
+        var loans = List[Loan].new()
+        const inline = self.inline_prefix(src, p)
+        const whole = inline.path.len() == p.path.len()
+        if self.owned_alias_place(src, inline) is Some(q) {
+            const _ = lend(mut loans, q, whole)
+            return loans
+        }
+        const id = match inline.root {
+            .Local(id) => id,
+            .Static(_) => return loans,
+        }
+        // A reference's own target starts after its `Deref`.
+        const is_ref = self.bw_local_ty(id) is .Ref(_)
+        const named = !is_ref || (!inline.path.is_empty() && inline.path[0] is .Deref)
+        const skip: usize = if is_ref { 1 } else { 0 }
+        for loan in self.local_loans(id) {
+            if named && loan.exact {
+                var part = copy_place(loan.place)
+                for k in skip..inline.path.len() {
+                    part.path.push(copy_proj(inline.path[k]))
+                }
+                if self.owned_storage_root(src, part) is Some(_) {
+                    const _ = lend(mut loans, part, whole)
+                    continue
                 }
             }
+            const _ = lend(mut loans, loan.place, false)
         }
+        loans
+    }
+
+    /// What a binding initialized with `value` borrows.
+    pub fn reference_loans(self, src: Sources, value: Id[Expr]) -> List[Loan] {
+        var loans = List[Loan].new()
+        if self.body.exprs.get(value).ty is .Ref(_) {
+            self.collect_reference_loans(src, value, mut loans)
+        } else {
+            self.collect_inexact_loans(src, value, mut loans)
+        }
+        loans
+    }
+
+    fn collect_reference_loans(self, src: Sources, value: Id[Expr], mut loans: List[Loan]) {
+        ref x = self.body.exprs.get(value)
+        match x.kind {
+            .AddrOf(p, _) => lend_all(mut loans, self.place_loans(src, p)[..]),
+            .Local(id) => lend_all(mut loans, self.local_loans(id)[..]),
+            .Block(b) => self.collect_tail_loans(src, b, mut loans),
+            .If(_, t, Some(el)) => {
+                self.collect_tail_loans(src, t, mut loans)
+                self.collect_tail_loans(src, el, mut loans)
+            },
+            .Match(_, arms, _) => for a in arms {
+                self.collect_reference_loans(src, a.body, mut loans)
+            },
+            _ => self.collect_inexact_loans(src, value, mut loans),
+        }
+    }
+
+    fn collect_tail_loans(self, src: Sources, b: Id[Block], mut loans: List[Loan]) {
+        if self.body.blocks.get(b).tail is Some(t) {
+            self.collect_reference_loans(src, t, mut loans)
+        }
+    }
+
+    fn collect_inexact_loans(self, src: Sources, value: Id[Expr], mut loans: List[Loan]) {
+        var places = List[Place].new()
+        self.collect_value_places(src, value, mut places)
+        for p in places {
+            const _ = lend(mut loans, p, false)
+        }
+    }
+
+    /// What `ref name = p` names. An alias of a reference shares its loans.
+    pub fn alias_loans(self, src: Sources, p: Place) -> List[Loan] {
+        if p.path.is_empty() && p.root is .Local(id) && self.bw_local_ty(id) is .Ref(_) {
+            return self.local_loans(id)
+        }
+        self.place_loans(src, p)
     }
 
     /// `p` up to its first step into a list's buffer: changing the list
