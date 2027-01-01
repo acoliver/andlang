@@ -18,6 +18,67 @@ def branch (yes no b : Int) (nonzero zero : Bool) : Program :=
     .perform (put_int via no) 6, edge zero, .perform (put_int parent b) 8,
     .eval (read parent) .give] : List Node).get?, fun _ => none⟩
 
+-- Named states keep each step small. Both arms share the tail after the release.
+private def callerStack (yes no b : Int) : List Saved :=
+  [⟨(CallGraph.start 0).here, receiver yes no b, gs, .give⟩]
+private def calleeScope := Core2.calleeScope Core2.emptyScope gs
+private def childFrame (yes no b : Int) : Activation :=
+  ⟨Core2.calleeLayout 1 (receiver yes no b),
+    Core2.extend calleeScope (Core1.lendGrant .Exclusive x [0]),
+    [⟨.block, calleeScope, []⟩], Live.empty⟩
+private def releasedFrame (yes no b : Int) : Activation :=
+  rescope (childFrame yes no b) (hideChild calleeScope)
+
+private theorem nextPre {g : Program} {n : Nat} {k j : Control} {F : Facts}
+    (e : decode g k = .next j) (h : Effects.pre intResult (decode g) n j F) :
+    Effects.pre intResult (decode g) (n+1) k F := by
+  rw [Effects.pre, e]; exact h
+
+private theorem joinReturn (yes no b : Int) (n : Nat) :
+    Effects.pre intResult (decode (branch yes no b true true)) (n+20)
+      ⟨releasedFrame yes no b, callerStack yes no b, .atPc 7⟩ (full ++ [.int false]) := by
+  refine ⟨full, [.int false], intTy, [.int false], rfl, rfl, ⟨rfl, .literal⟩, ?_⟩
+  intro w _ hw
+  change w = .int b at hw
+  subst w
+  refine ⟨full, [.int false], [.int false], rfl, rfl, ⟨⟨x, [0], rfl⟩,
+    .via (p := x) (via := [0]) rfl ⟨.int true, rfl, rfl, rfl⟩⟩, ?_⟩
+  refine ⟨full, [.int false], intTy, [.int false], rfl, rfl,
+    ⟨rfl, .copy (p := x) (via := [0]) rfl rfl⟩, ?_⟩
+  intro r hr _
+  obtain ⟨_, rfl⟩ := Modules.intForm r hr
+  exact ⟨Nat.le_succ 1, rfl, rfl⟩
+
+private theorem nonzeroArm (yes no b : Int) (n : Nat) :
+    Effects.pre intResult (decode (branch yes no b true true)) (n+30)
+      ⟨childFrame yes no b, callerStack yes no b, .atPc 3⟩ (full ++ [.int false]) := by
+  refine ⟨full, [.int false], intTy, [.int false], rfl, rfl, ⟨rfl, .literal⟩, ?_⟩
+  intro u _ hu
+  change u = .int yes at hu
+  subst u
+  refine ⟨full, [.int false], [.int false], rfl, rfl, ⟨⟨x, [1,0], rfl⟩,
+    .via (p := x) (via := [1,0]) rfl ⟨.int true, rfl, rfl, rfl⟩⟩, ?_⟩
+  change Effects.pre intResult (decode (branch yes no b true true)) (n+27)
+    ⟨childFrame yes no b, callerStack yes no b, .jobs [] [] (.atPc 4)⟩ (full ++ [.int false])
+  refine nextPre (j := ⟨childFrame yes no b, callerStack yes no b, .atPc 4⟩) rfl ?_
+  refine nextPre (j := ⟨releasedFrame yes no b, callerStack yes no b, .atPc 7⟩) rfl ?_
+  exact joinReturn yes no b (n+5)
+
+private theorem zeroArm (yes no b : Int) (n : Nat) :
+    Effects.pre intResult (decode (branch yes no b true true)) (n+30)
+      ⟨childFrame yes no b, callerStack yes no b, .atPc 5⟩ (full ++ [.int false]) := by
+  refine ⟨full, [.int false], intTy, [.int false], rfl, rfl, ⟨rfl, .literal⟩, ?_⟩
+  intro u _ hu
+  change u = .int no at hu
+  subst u
+  refine ⟨full, [.int false], [.int false], rfl, rfl, ⟨⟨x, [1,0], rfl⟩,
+    .via (p := x) (via := [1,0]) rfl ⟨.int true, rfl, rfl, rfl⟩⟩, ?_⟩
+  change Effects.pre intResult (decode (branch yes no b true true)) (n+27)
+    ⟨childFrame yes no b, callerStack yes no b, .jobs [] [] (.atPc 6)⟩ (full ++ [.int false])
+  refine nextPre (j := ⟨childFrame yes no b, callerStack yes no b, .atPc 6⟩) rfl ?_
+  refine nextPre (j := ⟨releasedFrame yes no b, callerStack yes no b, .atPc 7⟩) rfl ?_
+  exact joinReturn yes no b (n+5)
+
 theorem branch_certified (yes no b : Int) : certified (branch yes no b true true) intResult 0 full := by
   apply finiteEntry _ _ _ _ 64
   refine ⟨viewInputs, viewInputs, trivial, All₂.cons (.int (by intro h; cases h)) .nil,
@@ -27,24 +88,28 @@ theorem branch_certified (yes no b : Int) : certified (branch yes no b true true
   intro v hv unused
   obtain ⟨z, rfl⟩ := Modules.intForm v hv
   cases z <;> rename_i n <;> cases n
-  all_goals
-    refine ⟨full, [.int false], intTy, [.int false], rfl, rfl, ⟨rfl, .literal⟩, ?_⟩
-    intro u _ hu
-    first | change u = .int no at hu | change u = .int yes at hu
-    subst u
-    refine ⟨full, [.int false], [.int false], rfl, rfl, ⟨⟨x, [1,0], rfl⟩,
-      .via (p := x) (via := [1,0]) rfl ⟨.int true, rfl, rfl, rfl⟩⟩, ?_⟩
-    refine ⟨full, [.int false], intTy, [.int false], rfl, rfl, ⟨rfl, .literal⟩, ?_⟩
-    intro w _ hw
-    change w = .int b at hw
-    subst w
-    refine ⟨full, [.int false], [.int false], rfl, rfl, ⟨⟨x, [0], rfl⟩,
-      .via (p := x) (via := [0]) rfl ⟨.int true, rfl, rfl, rfl⟩⟩, ?_⟩
-    refine ⟨full, [.int false], intTy, [.int false], rfl, rfl,
-      ⟨rfl, .copy (p := x) (via := [0]) rfl rfl⟩, ?_⟩
-    intro r hr _
-    obtain ⟨_, rfl⟩ := Modules.intForm r hr
-    exact ⟨Nat.le_succ 1, rfl, rfl⟩
+  · change Effects.pre intResult (decode (branch yes no b true true)) 57
+      ⟨childFrame yes no b, callerStack yes no b, .deliver (.int (.ofNat 0)) (.test 3 5)⟩
+      (full ++ [.int false])
+    refine nextPre (j := ⟨childFrame yes no b, callerStack yes no b, .atPc 5⟩) rfl ?_
+    exact zeroArm yes no b 26
+  · rename_i m
+    change Effects.pre intResult (decode (branch yes no b true true)) 57
+      ⟨childFrame yes no b, callerStack yes no b, .deliver (.int (.ofNat (m+1))) (.test 3 5)⟩
+      (full ++ [.int false])
+    refine nextPre (j := ⟨childFrame yes no b, callerStack yes no b, .atPc 3⟩) rfl ?_
+    exact nonzeroArm yes no b 26
+  · change Effects.pre intResult (decode (branch yes no b true true)) 57
+      ⟨childFrame yes no b, callerStack yes no b, .deliver (.int (.negSucc 0)) (.test 3 5)⟩
+      (full ++ [.int false])
+    refine nextPre (j := ⟨childFrame yes no b, callerStack yes no b, .atPc 3⟩) rfl ?_
+    exact nonzeroArm yes no b 26
+  · rename_i m
+    change Effects.pre intResult (decode (branch yes no b true true)) 57
+      ⟨childFrame yes no b, callerStack yes no b, .deliver (.int (.negSucc (m+1))) (.test 3 5)⟩
+      (full ++ [.int false])
+    refine nextPre (j := ⟨childFrame yes no b, callerStack yes no b, .atPc 3⟩) rfl ?_
+    exact nonzeroArm yes no b 26
 
 theorem outcomes (yes no b : Int) (nonzero zero : Bool) (z : Int) (fails : Nat → Bool) :
     let M := [occupied (.int z)]

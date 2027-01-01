@@ -2,7 +2,7 @@
 # Exercise failure paths in a scratch copy. Run after check.sh.
 set -eu
 cd "$(dirname "$0")"
-tmp=$(mktemp -d)
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/andlang-formal.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 trap 'exit 1' HUP INT TERM
 mkdir -p "$tmp/lean/Pilot" "$tmp/pilot" "$tmp/theories"
@@ -138,7 +138,10 @@ for change in owner binder missing; do
       missing)
         # Suppress both lifted lambdas without removing the kernel definition.
         sed 's/^def recursive :/noncomputable def recursive :/' Pilot/BackfillModulesProofs.lean > changed
-        mv changed Pilot/BackfillModulesProofs.lean ;;
+        mv changed Pilot/BackfillModulesProofs.lean
+        # This definition runs recursive, so it must lose its code too.
+        sed 's/^def missing_body :/noncomputable def missing_body :/' Pilot/BackfillMissingBody.lean > changed
+        mv changed Pilot/BackfillMissingBody.lean ;;
     esac
     lake build Pilot
     if lake env lean --run Replay.lean > "$tmp/log" 2>&1; then exit 1; fi
@@ -226,7 +229,8 @@ for core in 0 1 2; do
   weak="$tmp/weak$core"
   mkdir "$weak"
   cp -R . "$weak/lean"
-  cp -R ../theories ../pilot "$weak/"
+  # check.sh verifies the hash of port.py before it builds anything.
+  cp -R ../theories ../pilot ../port.py "$weak/"
   module="Pilot.BackfillCore${core}Soundness"
   if [ "$core" = 0 ]; then module=Pilot.Safety; fi
   proof="$weak/lean/Pilot/${module#Pilot.}.lean"

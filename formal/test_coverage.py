@@ -513,6 +513,12 @@ class Omissions(unittest.TestCase):
         self.tree.write("theories/Loose.v", "Definition a := 1.\n")
         self.assert_drift("unmanifested Rocq source.*Loose")
 
+    def test_standalone_rocq_is_named_and_hashed(self):
+        self.tree.write("cases/adequacy/ApplicationDebit.v", "Definition a := 1.\n")
+        self.assert_drift("file added: cases/adequacy/ApplicationDebit.v")
+        self.tree.write("cases/adequacy/Other.v", "Definition a := 1.\n")
+        self.assert_drift("unmanifested Rocq source: cases/adequacy/Other.v")
+
     def test_removed_and_commented_replay_roots(self):
         replay = self.tree.FILES["lean/Replay.lean"]
         for replacement in ("", "/- `Origins.extra -/"):

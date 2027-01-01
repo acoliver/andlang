@@ -54,6 +54,13 @@ GENERATED_IMPORTS = {
     "lean/Pilot/Generated.lean": ("Pilot.Machine",),
     "lean/Pilot/Observed.lean": ("Pilot.Generated",),
 }
+# Kept out of _CoqProject on purpose. lean/transfer/application_debit_delta.py
+# pins and checks these, and the baseline holds their hashes. Their declarations
+# are not in the map.
+STANDALONE = frozenset((
+    "cases/adequacy/ApplicationDebit.v",
+    "cases/adequacy/ApplicationDebitAssumptions.v",
+))
 RETIRED = [
     {"path": path, **_RETIREMENT}
     for path in ("theories/OgRefUnreachedBad.v", "oracle/og_ref_unreached_bad.and")
@@ -698,7 +705,7 @@ def build_coverage(root, rocq_globs=None, lean_refs=None, require_linked=False):
     _check_retirements(root, RETIRED)
     manifests = port.manifest(root)
     files = listed_files(root)
-    loose = sorted(p for p in set(files) - set(manifests) if p.endswith(".v"))
+    loose = sorted(p for p in set(files) - set(manifests) - STANDALONE if p.endswith(".v"))
     if loose:
         raise ValueError(f"unmanifested Rocq source: {', '.join(loose)}")
     for record in RETIRED:

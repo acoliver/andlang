@@ -11,6 +11,10 @@ the replay root names, the audit members per audit file, every resolved
 audit claim with its identity chain and Lean target list, the retirement
 records and, for each declaration pair, the Lean target name with one
 digest over both declarations and their premises. It leaves itself out.
+Two standalone Rocq files outside `_CoqProject` are named in
+`port_coverage.STANDALONE`. The baseline holds their hashes, but their
+declarations and audits are not in the map; `application_debit_delta.py`
+checks them. Any other unlisted `.v` file fails the build.
 The file list is tracked files plus untracked files that the repository's
 `.gitignore` files do not ignore, so build products do not enter it and a
 commit does not change it. The focused external input `../compiler/src/lexer.and`
@@ -69,15 +73,15 @@ tuple holds are refused as keys. A written member that names a tuple becomes
 `mapped-audit`, with no target of its own, only when every claim behind it has
 one. An entry whose declaration has left every tuple is stale and fails.
 
-`LEAVES` is empty. The current tree has 83 imported occurrences of 75
-declarations, all `Example`s without a declaration pair, and all stay pending.
-A test maps them to placeholder names to show the format can cover them. That
-test is not proof evidence. The checks cannot tell whether a target states the
+`LEAVES` has an entry for each of the 75 declarations behind the tree's 83
+imported occurrences, and each also has a declaration pair. A test maps them to
+placeholder names to check the format. That test is not proof evidence. The
+checks cannot tell whether a target states the
 same claim. The alias check reads a `:=` body only. A proof script that just
 applies another declaration, a typed theorem whose body applies one, or a
 definition that stands for another proposition is still a claim of its own.
 
-While `LEAVES` is empty, `port.py` without `--require-all` does not expand
+If `LEAVES` were empty, `port.py` without `--require-all` would not expand
 tuples or run the checks above. With entries it expands them and checks the
 keys and roots. Target kind, declaration pairs and shared targets are checked
 only by the map build. `port.py --require-all` exits 1 while a command is

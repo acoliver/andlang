@@ -273,14 +273,14 @@ class Inventory(unittest.TestCase):
         self.assertEqual(status["origin_safety"],
                          ("mapped-audit", ["Origins.originSafety"]))
 
-    def test_require_all_reports_actual_source_gaps(self):
+    def test_require_all_finds_no_source_gaps(self):
         result = subprocess.run(
             [sys.executable, str(Path(port.__file__).resolve()), "--require-all"],
             cwd=Path(port.__file__).resolve().parent.parent,
             capture_output=True, text=True, check=False)
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("pending", result.stdout)
-        self.assertIn("unmapped", result.stdout)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(result.stdout, r"\b0 pending\b")
+        self.assertRegex(result.stdout, r"\b0 unmapped\b")
         self.assertNotIn("unused mapping", result.stderr)
         self.assertNotIn("Traceback", result.stderr)
 
