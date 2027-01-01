@@ -697,6 +697,10 @@ pub struct ReceiverMove {
 pub struct Function {
     pub kind: FnKind,
     pub name: String,
+    /// For a method of a trait impl, its index in the program: other impls
+    /// may give the type a method of the same name. `None` for an instance,
+    /// whose name already has its index.
+    pub impl_method: Option<usize>,
     /// Declaring package and module, never the module or alias at a use site.
     pub module: crate::source::ModuleId,
     pub source: crate::source::SourceId,

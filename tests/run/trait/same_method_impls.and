@@ -1,0 +1,74 @@
+// spec: trait.impl, expr.method
+// since: v0.09
+// stdout-file: same_method_impls.out
+// Impls that give a type, or instances of one generic type, methods of the
+// same name: beside an inherent method, for a primitive, for two concrete
+// instances, and generic (#47).
+trait Area {
+    fn size(self) -> i64
+}
+
+trait Mass {
+    fn size(self) -> i64
+}
+
+struct Square { side: i64 }
+
+impl Square {
+    fn size(self) -> i64 { self.side }
+}
+
+impl Area for Square {
+    fn size(self) -> i64 { self.side * self.side }
+}
+
+impl Area for i64 {
+    fn size(self) -> i64 { self }
+}
+
+impl Mass for i64 {
+    fn size(self) -> i64 { self + 1 }
+}
+
+// One trait, for two instances of a generic type.
+struct Tagged[T] { tag: T, n: i64 }
+
+impl Area for Tagged[bool] {
+    fn size(self) -> i64 { self.n }
+}
+
+impl Area for Tagged[i64] {
+    fn size(self) -> i64 { self.n + self.tag }
+}
+
+struct Pair[T] { a: T, n: i64 }
+
+impl[T] Pair[T] {
+    fn size(self) -> i64 { self.n }
+}
+
+impl[T] Area for Pair[T] {
+    fn size(self) -> i64 { self.n * self.n }
+}
+
+impl[T] Mass for Pair[T] {
+    fn size(self) -> i64 { self.n + 1 }
+}
+
+fn both[T: Area + Mass](x: T) -> i64 {
+    Area.size(x) * 100 + Mass.size(x)
+}
+
+fn main() {
+    const s = Square { side: 3 }
+    println("{s.size()} {Area.size(s)}")
+    const x: i64 = 3
+    println("{Area.size(x)} {Mass.size(x)} {both(x)}")
+    const t: Tagged[bool] = Tagged { tag: true, n: 3 }
+    const u: Tagged[i64] = Tagged { tag: 10, n: 3 }
+    println("{t.size()} {u.size()}")
+    const p: Pair[bool] = Pair { a: true, n: 3 }
+    const q: Pair[String] = Pair { a: "x".to_string(), n: 4 }
+    println("{p.size()} {Area.size(p)} {Mass.size(p)} {both(p)}")
+    println("{q.size()} {Area.size(q)} {Mass.size(q)} {both(q)}")
+}

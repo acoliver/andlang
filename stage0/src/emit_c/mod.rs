@@ -49,6 +49,8 @@ pub fn sanitize(name: &str) -> String {
 /// Free functions are `and_<pkg>_<module>_<name>`. Methods (`Type.m`) are
 /// `and_<pkg>_<module>_<len><Type>_<m>`: the length prefix starts with a
 /// digit, which no free function name does, so the two never collide.
+/// Several impls may give one type a method of the same name, so a method of
+/// a trait impl is numbered: `0i<n>_<len><Type>_<m>`. No length starts with 0.
 fn mangle(p: &Program, f: &Function) -> String {
     let name = &f.name;
     // A foreign function ([ffi.extern]). The C allocator goes through the
@@ -63,6 +65,10 @@ fn mangle(p: &Program, f: &Function) -> String {
     let local = match name.split_once('.') {
         Some((ty, m)) => format!("{}{}_{}", ty.len(), sanitize(ty), sanitize(m)),
         None => sanitize(name),
+    };
+    let local = match f.impl_method {
+        Some(n) => format!("0i{n}_{local}"),
+        None => local,
     };
     qualified(p, &f.module, &local)
 }
