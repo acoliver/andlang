@@ -465,6 +465,7 @@ theories/OgViewBranchBad.v
 theories/OgPairReturned.v
 theories/OgPairReturnedBad.v
 theories/OgRuns.v
+theories/OgJoinGraphs.v
 theories/OgNoTable.v
 theories/OgNoTableAssumptions.v
 theories/OgRejected.v
