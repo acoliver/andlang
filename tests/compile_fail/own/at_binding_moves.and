@@ -1,0 +1,46 @@
+// spec: own.move, pat.bind
+// since: v0.05
+// expect-error: E0505 at 21:18
+// expect-error: E0505 at 25:18
+// expect-error: E0505 at 28:42
+// expect-error: E0505 at 31:15
+// expect-error: E0505 at 33:16
+// expect-error: E0505 at 35:22
+// expect-error: E0505 at 38:19
+// expect-error: E0505 at 44:15
+// no-other-diagnostics
+// With an owned value each plain binding moves its part, so `a @ b` would
+// give one part two owners.
+struct Pair { left: String, right: String }
+enum Msg { Text(String), Both(String, String), Num(i64) }
+fn text(s: str) -> String { s.to_string() }
+
+fn main() {
+    const x: String? = Some(text("abc"))
+    match take x {
+        Some(a @ b) => println("{a} {b}"),
+        None => {},
+    }
+    match Some(text("abc")) {
+        Some(a @ b) => println("{a} {b}"),
+        None => {},
+    }
+    if Some(text("abc")) is Some(whole @ again) {
+        println("{whole} {again}")
+    }
+    const c @ d = text("abc")
+    println("{c} {d}")
+    const e @ (f, _) = (text("x"), text("y"))
+    println("{e.1} {f}")
+    const g @ Pair { left, .. } = Pair { left: text("x"), right: text("y") }
+    println("{g.right} {left}")
+    match Msg.Text(text("m")) {
+        .Text(h @ i) | .Both(h @ i, _) => println("{h} {i}"),
+        .Num(_) => {},
+    }
+    const p = text("abc")
+    println(p)
+    // The same rule for a named place.
+    const j @ k = p
+    println("{j} {k}")
+}

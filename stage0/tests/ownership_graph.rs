@@ -561,12 +561,6 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "an `is` test of this kind of pattern",
         ),
         (
-            // A binding with a subpattern in a moving arm: two owners of one part.
-            "moving_at_binding",
-            "fn main() {\n    const x: String? = Some(\"abc\".to_string())\n    match take x {\n        Some(a @ b) => println(a),\n        None => {},\n    }\n}\n",
-            "this kind of pattern",
-        ),
-        (
             // The source destroys the formatted temporary at the end of the
             // statement, the graph at the end of the block.
             "format_temp_view",
