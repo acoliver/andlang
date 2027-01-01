@@ -1,0 +1,50 @@
+// spec: own.move.explicit, own.move, stmt.ref
+// since: v0.09
+// expect-error: E0530 at 22:15
+// expect-error: E0530 at 27:15
+// expect-error: E0530 at 32:5
+// expect-error: E0530 at 37:15
+// expect-error: E0530 at 42:15
+// expect-error: E0530 at 47:16
+// no-other-diagnostics
+// A move without `take` out of a `ref` binding that was initialized from a
+// temporary (#373).
+struct Name { text: String }
+
+impl Name {
+    fn into_text(take self) -> String { take self.text }
+}
+
+fn make() -> Name { Name { text: "a".to_string() } }
+
+fn bound() {
+    ref r = make()
+    const x = r
+}
+
+fn exclusive() {
+    mut ref r = make()
+    const x = r
+}
+
+fn returned() -> Name {
+    ref r = make()
+    r
+}
+
+fn part() {
+    ref r = make()
+    const x = r.text
+}
+
+fn receiver() {
+    ref r = make()
+    const x = r.into_text()
+}
+
+fn stored() {
+    ref r = make()
+    const x = [r]
+}
+
+fn main() {}

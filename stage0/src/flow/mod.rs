@@ -432,7 +432,8 @@ impl Analyzer<'_> {
             return Some(self.move_through_projection(place, span));
         }
         let kind = self.f.locals[id].kind;
-        if let LocalKind::Ref(_) = kind {
+        let temporary = self.f.locals[id].ref_temporary;
+        if temporary || matches!(kind, LocalKind::Ref(_)) {
             let name = self.show_place(place);
             let local = self.f.locals[id].name.clone();
             let d = Diagnostic::error(
@@ -440,7 +441,11 @@ impl Analyzer<'_> {
                 span,
                 format!("cannot move out of `{}`: `{}` is a `ref` binding", name, local),
             )
-            .with_help("a `ref` binding borrows its place; move out of the place itself, or copy the value");
+            .with_help(if temporary {
+                "bind the value with `const` or `var` to own it, or copy the value"
+            } else {
+                "a `ref` binding borrows its place; move out of the place itself, or copy the value"
+            });
             return Some(d);
         }
         if let Some((part, take)) = self.borrowed[id].clone() {
