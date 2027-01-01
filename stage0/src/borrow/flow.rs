@@ -277,6 +277,23 @@ impl Analyzer<'_> {
         }
     }
 
+    /// A call may keep a consumed borrow in a value it is given as `mut`:
+    /// `views.push(s.as_str())`. A borrowed parameter cannot be stored
+    /// ([own.param]).
+    fn store_arguments(&mut self, args: &[CallArg]) {
+        for (i, arg) in args.iter().enumerate() {
+            let CallArg::Mut(place, _) = arg else { continue };
+            for (j, other) in args.iter().enumerate() {
+                let CallArg::Take(value) = other else { continue };
+                if j != i && self.scoped(value.ty) {
+                    let (origins, mut loans) = (self.value(value), self.reference_loans(value));
+                    loans.iter_mut().for_each(|loan| loan.exact = false);
+                    self.exchange_into(place, (origins, loans));
+                }
+            }
+        }
+    }
+
     /// A call may run any closure it can reach, and so assign what that
     /// closure assigns.
     fn run_closures(&mut self, callee: Option<&Expr>, args: &[CallArg]) {
@@ -437,6 +454,7 @@ impl Analyzer<'_> {
             }
             ExprKind::CallValue(callee, args) => self.run_closures(Some(callee), args),
             ExprKind::Call(_, args) | ExprKind::GenericCall(_, _, args) | ExprKind::Intrinsic(_, args) => {
+                self.store_arguments(args);
                 self.run_closures(None, args);
             }
             _ => {}

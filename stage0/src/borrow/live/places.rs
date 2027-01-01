@@ -217,7 +217,7 @@ impl Analyzer<'_> {
 
     /// The local owning the list that `place` is an element of, or a part of
     /// an element. A borrow of an element covers the list ([own.excl]).
-    pub(super) fn list_element_owner(&self, place: &Place) -> Option<LocalId> {
+    pub(in crate::borrow) fn list_element_owner(&self, place: &Place) -> Option<LocalId> {
         let Root::Local(id) = place.root else { return None };
         let mut ty = self.f.locals[id].ty;
         let mut element = false;

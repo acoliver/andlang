@@ -463,6 +463,33 @@ impl Globals {
         }
     }
 
+    /// A call may keep a consumed borrow in a value it is given as `mut`:
+    /// `views.push(s.as_str())`. A borrowed parameter cannot be stored
+    /// ([own.param]).
+    fn store_arguments(mut self, src: Sources, args: [CallArg]) {
+        for i in 0..args.len() {
+            const p = match args[i] {
+                .Mut(p, _) => copy_place(p),
+                _ => continue,
+            }
+            for j in 0..args.len() {
+                const value = match args[j] {
+                    .Take(v) if j != i => v,
+                    _ => continue,
+                }
+                if !self.bw_scoped(src, self.body.exprs.get(value).ty) {
+                    continue
+                }
+                const o = self.bw_value(src, value)
+                var loans = List[Loan].new()
+                for loan in self.reference_loans(src, value) {
+                    const _ = lend(mut loans, loan.place, false)
+                }
+                self.exchange_into(src, p, o[..], loans[..])
+            }
+        }
+    }
+
     /// A call may run any closure it can reach, and so assign what that
     /// closure assigns.
     fn run_closures(mut self, src: Sources, callee: Id[Expr]?, args: [CallArg]) {
@@ -602,11 +629,15 @@ impl Globals {
                 if n == "MemSwap" || n == "MemReplace" {
                     self.exchange_loans(src, args[..])
                 } else {
+                    self.store_arguments(src, args[..])
                     self.run_closures(src, None, args[..])
                 }
             },
             .CallValue(c, args) => self.run_closures(src, Some(c), args[..]),
-            .Call(_, args) | .GenericCall(_, _, args) => self.run_closures(src, None, args[..]),
+            .Call(_, args) | .GenericCall(_, _, args) => {
+                self.store_arguments(src, args[..])
+                self.run_closures(src, None, args[..])
+            },
             _ => {},
         }
         self.put_kind(e, take k)

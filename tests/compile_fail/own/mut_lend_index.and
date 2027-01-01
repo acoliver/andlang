@@ -1,0 +1,53 @@
+// spec: own.excl
+// since: v0.2
+// expect-error: E0601 at 24:16
+// expect-error: E0601 at 31:32
+// expect-error: E0601 at 38:22
+// expect-error: E0601 at 44:37
+// no-other-diagnostics
+// An index in a `mut` argument reads its variables, so the same call cannot
+// also lend one of them as `mut` (#198). `std.mem.swap` and
+// `std.mem.replace` follow the same rule.
+fn update(mut n: usize, mut value: i64) {
+    n = 0
+    value = 42
+}
+
+fn update_last(mut value: i64, mut n: usize) {
+    n = 0
+    value = 42
+}
+
+fn index_reads_lent() {
+    var xs = [1, 2]
+    var n: usize = 1
+    update(mut n, mut xs[n])
+    println("{xs[0]}")
+}
+
+fn index_reads_lent_later() {
+    var xs = [1, 2]
+    var n: usize = 1
+    update_last(mut xs[n], mut n)
+    println("{xs[0]}")
+}
+
+fn swap_reads_lent() {
+    var xs: [usize; 2] = [1, 0]
+    var n: usize = 1
+    std.mem.swap(mut n, mut xs[n])
+    println("{xs[0]}")
+}
+
+fn replace_reads_lent() {
+    var n = 1
+    const old = std.mem.replace(mut n, n + 1)
+    println("{old} {n}")
+}
+
+fn main() {
+    index_reads_lent()
+    index_reads_lent_later()
+    swap_reads_lent()
+    replace_reads_lent()
+}

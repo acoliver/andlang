@@ -149,7 +149,8 @@ impl Analyzer<'_> {
             Root::Local(id) => {
                 let local = &self.f.locals[id];
                 ((self.tracks_alias(id) && self.storage_root(place, false).is_some())
-                    || (local.kind == LocalKind::Const && self.scoped(local.ty)))
+                    || (local.kind == LocalKind::Const && self.scoped(local.ty))
+                    || self.var_borrower(id))
                 .then_some(id)
             }
             Root::Static(_) => None,

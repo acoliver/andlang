@@ -108,6 +108,10 @@ impl Globals {
                     _ => return None,
                 }
                 const t = self.bw_local_ty(id)
+                // The call may read the borrows that the list holds.
+                if self.var_borrower(src, id) && self.borrow_list(src, t) {
+                    return Some(id)
+                }
                 if t is .Slice(_) { self.stable_view_local(id, t) } else { None }
             },
             .MutView(_, p, _) => self.borrowed_place_local(src, p),
@@ -200,7 +204,7 @@ impl Globals {
         if self.read_local(src, e) is Some(id) {
             const k = self.bw_local_kind(id)
             const list = k is .Var && self.list_elem(self.ety(e)) is Some(_)
-            if self.tracks_alias(id) || ((k is .Const || list) && self.bw_scoped(src, self.ety(e))) || self.var_borrower(id) {
+            if self.tracks_alias(id) || ((k is .Const || list) && self.bw_scoped(src, self.ety(e))) || self.var_borrower(src, id) {
                 live_add(mut reads, LiveUse.Local(id))
             }
         }
@@ -248,9 +252,9 @@ impl Globals {
 
     /// How a diagnostic names the live borrow `u` of `owner`, if it
     /// borrows `owner` at the change reported at `span`.
-    pub fn borrower_name(self, u: LiveUse, owner: u32, span: Span) -> String? {
+    pub fn borrower_name(self, src: Sources, u: LiveUse, owner: u32, span: Span) -> String? {
         match u {
-            .Local(id) if self.var_borrower(id) => {
+            .Local(id) if self.var_borrower(src, id) => {
                 for loan in self.loans_at(id, span) {
                     if loan.place.root is .Local(root) && root == owner {
                         return Some("`{self.body.locals[id as usize].name}`")
@@ -261,7 +265,7 @@ impl Globals {
             .Local(id) => {
                 const ok = match or_else(self.bw.alias_storage[id as usize], self.bw.alias_box_owner[id as usize]) {
                     Some(root) => root == owner,
-                    None => self.borrows_owner(self.bw.alias_borrow_source[id as usize].unwrap_or(id), owner),
+                    None => self.borrows_owner(src, self.bw.alias_borrow_source[id as usize].unwrap_or(id), owner),
                 }
                 if ok { Some("`{self.body.locals[id as usize].name}`") } else { None }
             },
@@ -282,11 +286,11 @@ impl Globals {
                 }
                 None
             },
-            .Iterator(id) => self.iterator_name(id, owner),
+            .Iterator(id) => self.iterator_name(src, id, owner),
         }
     }
 
-    fn iterator_name(self, id: u32, owner: u32) -> String? {
+    fn iterator_name(self, src: Sources, id: u32, owner: u32) -> String? {
         var k = self.bw.live_loops.len()
         while k > 0 {
             k -= 1
@@ -304,7 +308,7 @@ impl Globals {
                 None => return None,
             }
             // Keep the element name when it borrows the same owner.
-            if self.borrows_owner(v, owner) {
+            if self.borrows_owner(src, v, owner) {
                 return Some("`{self.body.locals[v as usize].name}`")
             }
             return Some("the iterator".to_string())

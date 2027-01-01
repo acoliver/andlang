@@ -1,0 +1,162 @@
+// spec: own.excl
+// since: v0.2
+// expect-error: E0601 at 41:35
+// expect-error: E0601 at 49:30
+// expect-error: E0603 at 57:14
+// expect-error: E0601 at 66:14
+// expect-error: E0603 at 74:11
+// expect-error: E0601 at 82:13
+// expect-error: E0601 at 90:5
+// expect-error: E0601 at 98:5
+// expect-error: E0601 at 107:5
+// expect-error: E0601 at 117:5
+// expect-error: E0601 at 127:5
+// expect-error: E0601 at 135:5
+// expect-error: E0601 at 145:21
+// no-other-diagnostics
+// A place cannot change while a pattern binding, a `ref` or a list of views
+// still reads it (#195, #196, #210).
+struct Pair { a: i64, b: i64 }
+struct Data { text: String, n: i64 }
+enum Item { Text(String), Gone }
+
+fn bump(mut x: i64) { x += 1 }
+
+fn cut(mut s: String) { s.clear() }
+
+fn wipe(mut it: Item) -> bool {
+    it = Item.Gone
+    true
+}
+
+fn zap(mut s: String) -> usize {
+    s.clear()
+    0
+}
+
+fn show(s: str) { println(s) }
+
+fn payload_in_condition() {
+    var it = Item.Text("abc".to_string())
+    if it is .Text(s) && wipe(mut it) {
+        println("{s}")
+    }
+}
+
+fn payload_in_guard() {
+    var it = Item.Text("abc".to_string())
+    match it {
+        .Text(s) if wipe(mut it) => println("{s}"),
+        _ => {},
+    }
+}
+
+fn payload_assigned() {
+    var it = Item.Text("abc".to_string())
+    if it is .Text(s) {
+        it = Item.Gone
+        println("{s}")
+    }
+}
+
+fn box_field_lent() {
+    const q = Pair { a: 1, b: 2 }
+    var p = Box.new(take q)
+    ref r = p.a
+    bump(mut p.a)
+    println("{r}")
+}
+
+fn box_field_assigned() {
+    const q = Pair { a: 1, b: 2 }
+    var p = Box.new(take q)
+    ref r = p.a
+    p.a = 5
+    println("{r}")
+}
+
+fn list_element_lent() {
+    var xs = List[Data].new()
+    xs.push(Data { text: "abc".to_string(), n: 1 })
+    ref r = xs[0].text
+    cut(mut xs[0].text)
+    println("{r}")
+}
+
+fn pushed_view() {
+    var s = "abc".to_string()
+    var vs = List[str].new()
+    vs.push(s.as_str())
+    s.push_str("zzzz")
+    println(vs[0])
+}
+
+fn inserted_view() {
+    var s = "abc".to_string()
+    var vs = List[str].new()
+    vs.insert(0, s.as_str())
+    s.push_str("zzzz")
+    println(vs[0])
+}
+
+fn stored_view() {
+    var s = "abc".to_string()
+    var vs = List[str].new()
+    vs.push("old")
+    vs[0] = s.as_str()
+    s.push_str("zzzz")
+    println(vs[0])
+}
+
+fn pushed_name_replaced() {
+    var s = "abc".to_string()
+    var vs = List[str].new()
+    var t = s.as_str()
+    vs.push(t)
+    t = "x"
+    s.clear()
+    println(vs[0])
+    println(t)
+}
+
+fn sorted_views() {
+    var s = "abc".to_string()
+    var vs = List[str].new()
+    vs.push("z")
+    vs.push(s.as_str())
+    s.clear()
+    vs.sort()
+}
+
+fn iterated_views() {
+    var s = "abc".to_string()
+    var vs = List[str].new()
+    vs.push(s.as_str())
+    s.push_str("zzzz")
+    for v in vs {
+        println(v)
+    }
+}
+
+fn index_changes_source() {
+    var s = "abc".to_string()
+    var vs = List[str].new()
+    vs.push(s.as_str())
+    show(vs[zap(mut s)])
+}
+
+fn main() {
+    payload_in_condition()
+    payload_in_guard()
+    payload_assigned()
+    box_field_lent()
+    box_field_assigned()
+    list_element_lent()
+    pushed_view()
+    inserted_view()
+    stored_view()
+    pushed_name_replaced()
+    sorted_views()
+    iterated_views()
+    index_changes_source()
+}

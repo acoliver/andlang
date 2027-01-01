@@ -31,7 +31,7 @@ the checker lands. CI's proof replay does not run this separate command.
 The compiler's test suite does, in `stage0/tests/formal_cases.rs`. Stage0 keeps its
 historical baseline. The self-hosted compiler runs the strict gate for
 both execution modes. All 22 negatives must be rejected at the marked
-operation, including the 13 reported as CLOSED relative to stage0.
+operation, including the 8 reported as CLOSED relative to stage0.
 These checks cover specific cases of the existing live-borrow pass.
 They do not establish soundness of the planned replacement checker.
 

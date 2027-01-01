@@ -1,0 +1,104 @@
+// spec: own.excl, pat.forms
+// since: v0.2
+// stdout-file: mut_lend_live.out
+// A place may change once nothing reads it again, and a sibling field may
+// change at any time (#195, #196, #198, #210, #265).
+struct Pair { a: i64, b: i64 }
+enum Item { Text(String), Gone }
+enum Num { A(i64), B(i64) }
+
+fn update(mut n: usize, mut value: i64) {
+    n = 0
+    value = 42
+}
+
+fn bump(mut x: i64) { x += 1 }
+
+fn wipe(mut it: Item) -> bool {
+    it = Item.Gone
+    true
+}
+
+fn next(mut n: usize) -> usize {
+    n += 1
+    n - 1
+}
+
+fn show(s: str) { println(s) }
+
+fn other_index() {
+    var xs = [1, 2]
+    var n: usize = 1
+    const i = n
+    update(mut n, mut xs[i])
+    println("{n} {xs[1]}")
+}
+
+fn payload_read_first() {
+    var it = Item.Text("abc".to_string())
+    if it is .Text(s) && s.len() == 3 && wipe(mut it) {
+        println("{it is .Gone}")
+    }
+}
+
+fn box_fields() {
+    const q = Pair { a: 1, b: 2 }
+    var p = Box.new(take q)
+    ref r = p.a
+    bump(mut p.b)
+    println("{r} {p.b}")
+    bump(mut p.a)
+    println("{p.a}")
+}
+
+fn views_last_used() {
+    var s = "abc".to_string()
+    var o = "other".to_string()
+    var vs = List[str].new()
+    vs.push(s.as_str())
+    o.clear()
+    println("{vs[0]} {o.len()}")
+    s.clear()
+    println("{s.len()}")
+}
+
+fn views_replaced() {
+    var s = "abc".to_string()
+    var vs = List[str].new()
+    vs.push(s.as_str())
+    println(vs[0])
+    vs = List[str].new()
+    s.push_str("def")
+    vs.push("new")
+    println("{vs[0]} {s}")
+}
+
+fn index_changes_counter() {
+    var s = "abc".to_string()
+    var n: usize = 0
+    var vs = List[str].new()
+    vs.push(s.as_str())
+    vs.push("lit")
+    show(vs[next(mut n)])
+    println("{vs[next(mut n)]} {n}")
+    s.clear()
+}
+
+// A copy type may be borrowed in one alternative and copied in another.
+fn copied_in_both(r: ref Num, take e: Num) -> i64 {
+    match (r, e) {
+        (.A(x), .A(_)) | (_, .B(x)) => x,
+        _ => 0,
+    }
+}
+
+fn main() {
+    other_index()
+    payload_read_first()
+    box_fields()
+    views_last_used()
+    views_replaced()
+    index_changes_counter()
+    const p = Num.A(7)
+    println("{copied_in_both(p, Num.A(1))} {copied_in_both(p, Num.B(3))}")
+}

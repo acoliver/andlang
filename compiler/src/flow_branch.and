@@ -277,6 +277,9 @@ impl Globals {
         var binds = List[(u32, List[u32], bool)].new()
         var path = List[u32].new()
         self.pat_binds_ref(pat, mut path, false, mut binds)
+        if moves || from is None {
+            self.check_binding_modes(src, binds[..])
+        }
         for bind in binds {
             const (id, through) = (bind.0, bind.2)
             ref bpath = bind.1
@@ -302,6 +305,25 @@ impl Globals {
             if s.live {
                 s.st[id as usize] = St.Init
             }
+        }
+    }
+
+    /// The alternatives of an or-pattern on an owned value must all move a
+    /// name or all borrow it ([pat.forms]).
+    fn check_binding_modes(mut self, src: Sources, binds: [(u32, List[u32], bool)]) {
+        for k in 0..binds.len() {
+            const id = binds[k].0
+            var mixed = false
+            for j in 0..k {
+                mixed = mixed || (binds[j].0 == id && binds[j].2 != binds[k].2)
+            }
+            if !mixed || self.ir_is_copy(src, self.body.locals[id as usize].ty) {
+                continue
+            }
+            const name = self.body.locals[id as usize].name.clone()
+            const span = self.body.locals[id as usize].decl
+            const msg = "`{name}` is moved in one alternative of the pattern and borrowed in another"
+            self.flow_report(.Local(id), "E0810", span, take msg, "use a separate arm for each alternative")
         }
     }
 

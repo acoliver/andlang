@@ -108,8 +108,7 @@ impl Globals {
     }
 
     pub fn bind_live_reference(self, src: Sources, id: u32, p: Place, mut live: List[LiveUse]) {
-        const tracked = self.tracks_alias(id) || self.bw.alias_box_owner[id as usize] is Some(_)
-        if live_remove(mut live, LiveUse.Local(id)) && tracked {
+        if live_remove(mut live, LiveUse.Local(id)) && self.tracks_alias(id) {
             self.add_local(mut live, self.inline_alias_root(src, p))
         }
         self.add_local(mut live, self.alias_initializer_source(src, p))
