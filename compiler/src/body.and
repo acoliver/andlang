@@ -455,7 +455,7 @@ impl Globals {
 
     pub fn declare_local(mut self, name: str, decl: Span, ty: Ty, kind: LocalKind) -> u32 {
         const id = self.body.locals.len() as! u32
-        self.body.locals.push(Local { name: name.to_string(), ty, kind, decl, pattern: false, hidden: false })
+        self.body.locals.push(Local { name: name.to_string(), ty, kind, decl, pattern: false, hidden: false, ref_temporary: false })
         const top = self.body.scopes.len() - 1
         self.body.scopes[top].push(id)
         id
