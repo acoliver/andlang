@@ -1,5 +1,5 @@
 // spec: own.init, stmt.defer
-// since: v0.2
+// since: v0.09
 // stdout-file: defer_reads_at_exit.out
 // A deferred block reads what is assigned when it runs, not when it is
 // registered: every exit that runs it has assigned the variable, whether
