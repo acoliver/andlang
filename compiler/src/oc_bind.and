@@ -341,7 +341,7 @@ fn check_place(g: Globals, src: Sources, cx: Cx, a: Access) -> Result[(), String
 
 /// Follow a held place or the declared origins of a held result. The
 /// descriptor of an adapted call is the one its arguments were lent to.
-fn check_hold(g: Globals, src: Sources, cx: Cx, h: usize) -> Result[(), String] {
+pub fn check_hold(g: Globals, src: Sources, cx: Cx, h: usize) -> Result[(), String] {
     for op in cx.ops {
         match op {
             .Hold(k, _, a, _) | .Open(.Lent(k, _, a)) if k == h => return check_place(g, src, cx, a),

@@ -230,3 +230,31 @@ fn main() { println("{name(false)}") }
     let branch = source.replace("BODY", "if c { \"fixed\" } else { s.as_str() }");
     refused("static_branch", &branch, why);
 }
+
+/// A temporary ends with the statement that names the view, however many
+/// calls the view was returned through (E0614).
+#[test]
+fn a_named_view_through_nested_calls_may_not_be_of_a_temporary() {
+    let source = r#"struct Doc { name: String }
+fn mk() -> String { "abc long enough to be on the heap".to_string() }
+fn mkdoc() -> Doc { Doc { name: mk() } }
+fn name_of(d: Doc) -> str { d.name.as_str() }
+fn id(s: str) -> str { s }
+fn main() {
+    const a = mk()
+    const v = VIEW
+    println("{v} {a}")
+}
+"#;
+    let why = "a scoped call that borrows a temporary";
+    for (name, view) in [
+        ("nested_two", "id(id(mk().as_str()))"),
+        ("nested_three", "id(id(id(mk().as_str())))"),
+        ("nested_part", "id(name_of(mkdoc()))"),
+    ] {
+        refused(name, &source.replace("VIEW", view), why);
+    }
+    accepted("nested_owner", &source.replace("VIEW", "id(id(a.as_str()))"));
+    accepted("nested_literal", &source.replace("VIEW", "id(id(\"abc\"))"));
+    accepted("nested_statement", &source.replace("VIEW", "id(id(mk().as_str())).len()"));
+}
