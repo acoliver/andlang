@@ -4,6 +4,7 @@
 // the call has run. The call's result would be known to view only the
 // literal, so a call whose result may view an argument is refused.
 
+import self.oc_touch.{lends_slot}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Tree, Passing}
@@ -59,9 +60,10 @@ pub fn result_apart(g: Globals, src: Sources, cx: Cx, consumer: Consumer, before
 }
 
 /// Puts result `rv` of a call at `dest`, then ends the selected views past
-/// `selected`. A returned value ends the path, so they are used before it.
+/// `selected`. A returned value ends the path, so they, and a scoped slot
+/// the call was lent, are used before it.
 pub fn finish_selected(g: Globals, src: Sources, mut cx: Cx, ty: Ty, take dest: Dest, take rv: Rv, before: usize, selected: usize) -> Result[(), String] {
-    if dest is .Return && cx.selected.len() > selected {
+    if dest is .Return && (cx.selected.len() > selected || lends_slot(cx, rv)) {
         const t = temp_of(mut cx, shape(g, src, ty)?, ty)
         finish(g, src, mut cx, ty, Dest.Init(owner(t)), take rv, before)?
         end_selected(mut cx, selected)?

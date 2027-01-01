@@ -35,7 +35,7 @@ import self.globals.{Globals, Sources, fn_decl}
 import self.og_graph.{Tree, Field, Access}
 import self.og_facts.{clone_access}
 import self.og_views_ok.{origin_indices}
-import self.oc_view.{untrimmed, end_views}
+import self.oc_view.{end_views}
 import self.og_types.{signature, scoped_kind, scoped_shape, shape, empty_texts}
 import self.og_slots.{fixed_const, scoped_slot}
 import self.og_values.{scoped_value, default_value, put}
@@ -47,7 +47,7 @@ import self.oc_region.{declare}
 import self.oc_unwind.{leaving, run_out, to_body, resume}
 import self.oc_flow.{break_values}
 import self.oc_give.{returned_place}
-import self.oc_slice.{bounds}
+import self.oc_slice.{bounds, untrimmed}
 import self.oc_statval.{static_value, static_temp}
 import self.oc_leaf.{viewing}
 import self.oc_taken.{taken_scoped}

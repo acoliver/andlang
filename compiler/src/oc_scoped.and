@@ -40,8 +40,8 @@ import self.oc_build.{Cx, add, owner, deliver, place_access, temp_of}
 import self.oc_args.{Pend, evaluated}
 import self.oc_index.{is_indexed, indexed, own_storage}
 import self.oc_leaf.{tuple_lets}
-import self.oc_slice.{viewable, bounds}
-import self.oc_view.{is_name, touch, check_depth, shared_grant, untrimmed}
+import self.oc_slice.{viewable, bounds, untrimmed}
+import self.oc_view.{is_name, touch, check_depth, shared_grant}
 import self.oc_store.{read_whole}
 import self.oc_static.{text_slot, static_field, static_read, in_static, static_steps}
 import self.oc_flow.{is_control, control, break_values}

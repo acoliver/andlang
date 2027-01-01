@@ -579,6 +579,13 @@ fn deliver_at(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take d
         }
         return build_struct(g, src, b, mut cx, e, take dest)
     }
+    deliver_value(g, src, b, mut cx, e, take dest)
+}
+
+/// `e`, an operation or call, run and its result put at `dest`, ending the
+/// holds and selected views its operands opened.
+fn deliver_value(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take dest: Dest) -> Result[(), String] {
+    ref x = b.exprs.get(e)
     const before = cx.open.len()
     const selected = cx.selected.len()
     var rv = value(g, src, b, mut cx, e)?

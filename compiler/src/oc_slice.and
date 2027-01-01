@@ -298,3 +298,24 @@ pub fn static_texts(b: Body, e: Id[Expr]) -> bool {
     }
     false
 }
+
+/// What a chain of built-in trims, or of slices of a slice with literal
+/// bounds, `e` views a part of: `e` if it is neither.
+pub fn untrimmed(b: Body, e: Id[Expr]) -> Id[Expr] {
+    var at = e
+    while true {
+        ref x = b.exprs.get(at)
+        if x.kind is .Intrinsic(name, args) {
+            if (name == "Trim" || name == "TrimStart" || name == "TrimEnd") && args.len() == 1 && args[0] is .Borrow(y) {
+                at = y
+                continue
+            }
+        }
+        if literal_slice(b, at) is Some(inner) && is_slice(b, inner) {
+            at = inner
+            continue
+        }
+        return at
+    }
+    at
+}

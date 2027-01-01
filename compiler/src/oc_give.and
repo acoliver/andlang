@@ -16,12 +16,12 @@ import self.oc_leaf.{forwarded}
 import self.oc_lent.{param_part, ended_view}
 import self.oc_index.{is_indexed, indexed}
 import self.oc_match.{shared_access}
-import self.oc_slice.{viewable, bounds}
+import self.oc_slice.{viewable, bounds, untrimmed}
 import self.og_types.{signature, returns_static}
 import self.oc_static.{static_read, only_text}
 import self.og_views_ok.{first_selector}
 import self.oc_hand.{handing, hand}
-import self.oc_view.{Origin, of_place, is_name, touch, all_beside, shared_grant, copy_origin, untrimmed}
+import self.oc_view.{Origin, of_place, is_name, touch, all_beside, shared_grant, copy_origin}
 import self.oc_unwind.{Edge, leaving, run_out, to_body, resume}
 
 /// The `str` value `e` a function returns: a view of part `fs` of
@@ -71,12 +71,9 @@ fn give_ref(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) -> Result[(
 }
 
 /// `p` returned as a `mut ref`: a part of a parameter passed `mut`.
-/// The watch that keeps a returned part during cleanup is shared, so it
-/// cannot protect an exclusive return from a defer.
+/// A defer runs before the caller has the result, so it may read the part;
+/// the shared watch of return_view rejects a write of it.
 fn give_mut(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) -> Result[(), String] {
-    if !cx.defers.is_empty() {
-        return Err("oc: a `mut ref` returned past a defer (not yet)".to_string())
-    }
     if !(p.root is .Local(r) && b.locals[r as usize].kind is .Param(.Mut)) {
         return Err("oc: a `mut ref` returned of other than a parameter passed `mut` (not yet)".to_string())
     }
@@ -120,17 +117,14 @@ fn give_text(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Resu
                 _ => return Err("oc: a view".to_string()),
             }
         },
-        // Static text: returned as the first part of a parameter the
-        // signature allows, which callers then protect (over-approximate).
-        .Str(_) => {
-            const d = signature(g, src, cx.i)?
-            return match first_selector(d) {
-                Some((n, fs)) => return_fixed(g, src, b, mut cx, n, take fs),
-                None => Err("oc: static text returned with no parameter to stand for".to_string()),
-            }
-        },
+        .Str(_) => return give_fixed(g, src, b, mut cx),
         .Slice(base, lo, hi, _) => return give_slice(g, src, b, mut cx, base, lo, hi),
-        .Call(_, _) => return give_call(g, src, b, mut cx, e),
+        .Call(_, _) => {
+            if static_read(g, src, b, mut cx, e)? {
+                return give_fixed(g, src, b, mut cx)
+            }
+            return give_call(g, src, b, mut cx, e)
+        },
         _ => return Err("oc: a view returned from this kind of expression (not yet)".to_string()),
     }
     match o {
@@ -139,6 +133,16 @@ fn give_text(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Resu
             .Owner(_) => Err("oc: a view returned".to_string()),
         },
         _ => Err("oc: a view returned of other than a parameter (not yet)".to_string()),
+    }
+}
+
+/// Static text, returned as the first part of a parameter the signature
+/// allows, which callers then protect (over-approximate).
+fn give_fixed(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[(), String] {
+    const d = signature(g, src, cx.i)?
+    match first_selector(d) {
+        Some((n, fs)) => return_fixed(g, src, b, mut cx, n, take fs),
+        None => Err("oc: static text returned with no parameter to stand for".to_string()),
     }
 }
 

@@ -44,7 +44,7 @@ import self.oc_flow.{is_control, control}
 import self.oc_bind.{own_hold, unbind}
 import self.oc_match.{shared_access, bind_addr}
 import self.oc_var.{bind_leaf, touch_all}
-import self.oc_slice.{slice_inert, viewable, bounds, slice_bounds, literal, literal_slice, is_slice}
+import self.oc_slice.{slice_inert, viewable, bounds, slice_bounds, literal, literal_slice, is_slice, untrimmed}
 import self.oc_bind.{grant_shape}
 import self.oc_release.{views_through}
 import self.oc_payload.{payload, touch_payload}
@@ -702,27 +702,6 @@ fn frozen_slice(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, base: I
     bounds(g, src, b, mut cx, lo, hi)?
     note(mut cx, u, Origin.Param(a))
     Ok(())
-}
-
-/// What a chain of built-in trims, or of slices of a slice with literal
-/// bounds, `e` views a part of: `e` if it is neither.
-pub fn untrimmed(b: Body, e: Id[Expr]) -> Id[Expr] {
-    var at = e
-    while true {
-        ref x = b.exprs.get(at)
-        if x.kind is .Intrinsic(name, args) {
-            if (name == "Trim" || name == "TrimStart" || name == "TrimEnd") && args.len() == 1 && args[0] is .Borrow(y) {
-                at = y
-                continue
-            }
-        }
-        if literal_slice(b, at) is Some(inner) && is_slice(b, inner) {
-            at = inner
-            continue
-        }
-        return at
-    }
-    at
 }
 
 /// Whether grant `n` is that of a parameter lent shared.

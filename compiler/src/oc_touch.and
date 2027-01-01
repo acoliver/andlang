@@ -99,6 +99,23 @@ pub fn uses(cx: Cx, op: Op) -> Result[Uses, String] {
     Ok(u)
 }
 
+/// Whether call `rv` is lent a scoped slot, which it uses until it returns.
+pub fn lends_slot(cx: Cx, rv: Rv) -> bool {
+    if rv is .Call(_, args) {
+        for a in args {
+            const s = match a {
+                .Lend(p) => slot_of(cx, p),
+                .Held(h) => held_slot(cx, h),
+                .Give(_) => None,
+            }
+            if s is Some(_) {
+                return true
+            }
+        }
+    }
+    false
+}
+
 fn assigned(cx: Cx, d: Dest, rv: Rv, mut u: Uses) -> Result[(), String] {
     match rv {
         .Use(v) => value(cx, v, mut u),

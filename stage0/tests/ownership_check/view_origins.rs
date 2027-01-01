@@ -70,7 +70,7 @@ fn a_view_chosen_in_an_argument_is_held_for_the_call() {
     rejected("chosen_second", &put.replace("mut d.l", "mut d.r"), "7:45", "E0601");
     accepted("chosen_other", &put.replace("mut d.l", "mut d.s"));
     let inner = CHOSEN.replace("ARGS", "if c { const t: [i64; 2] = [1, 2]; t[..] } else { d.r[..] }, 1");
-    refused("chosen_inner", &inner, "a view of a local that ends before the call it is lent to");
+    refused("chosen_inner", &inner, "a view of a local that ends before the view");
 }
 
 #[test]
@@ -166,6 +166,7 @@ fn main() {
 }
 "#;
     rejected("returned_mut_ref_defer", deferred, "2:11", "E0601");
+    accepted("returned_mut_ref_defer_read", &deferred.replace("target.clear()", "println(\"{target}\")"));
 }
 
 #[test]
@@ -193,6 +194,23 @@ fn main() {
 }
 "#;
     rejected("static_result_viewed", viewed, "5:15", "E0601");
+}
+
+/// The signature still lends the result from `self`.
+#[test]
+fn static_text_is_forwarded_past_a_parameter_that_could_lend() {
+    let source = r#"struct T { k: i64, s: String }
+fn name(k: i64) -> str { if k == 1 { "a" } else { "b" } }
+impl T { fn label(self) -> str { name(self.k) } }
+fn main() {
+    var t = T { k: 1, s: "x".to_string() }
+    const w = t.label()
+    t.s = "y".to_string()
+    println("{w}")
+}
+"#;
+    accepted("static_forwarded", &source.replace("    t.s = \"y\".to_string()\n", ""));
+    rejected("static_forwarded_lent", source, "7:11", "E0603");
 }
 
 /// The source checker rejects each (E0613).
