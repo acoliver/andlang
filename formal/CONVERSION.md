@@ -6,6 +6,79 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
+### Discarded results and scoped view origins (2027-01-01)
+
+Upstream `e3d91f58f390bfe4fc57685de62a97e36283dabd` from
+`d93fd88dc6cd1de5b10a98eaf0e5f13de940ed8e` (15 commits, 83 changed paths;
+PRs #363, #366, #368 and #370). Merge
+[3b0c6510](https://github.com/acoliver/andlang/commit/3b0c651064358e33579d81bf6f94fa78c91156c2)
+preserves both histories and every upstream path, including the moved
+loop unit-context fixture. All three original root trees were reconstructed;
+Git merge-tree independently agreed on `e0677b24021e31491845142115f4abfa7c7df49a`.
+There was no conflict with existing conversion work. This interval changes
+one generated formal graph, `formal/theories/OgInstance.v`, and four
+oracle comments; no new audit mapping or general theorem is credited.
+The historical proof coverage inventory remains compiler-3's assignment.
+
+**New obligations, still open:** unit contexts discard inferred final
+values without prematurely forcing unit or an unresolved instance;
+inference and diagnostics must agree on the final resolved type.
+Discarded patterns must close their binding frame once, in statement
+scope, preserving operand and index evaluation, early exits, bounds
+checks, destruction order and deferred calls across Core and C.
+Returned or nested views keep their originating owner and the relevant
+ancestor region live; the provenance relation must preserve field and
+branch origins, including reassignment and defer, and disallow results
+whose condition, block or result temporary ends before the view.
+Positive controls must preserve legitimate live views and scope exit.
+These are obligations for the compiler-to-model relation, not satisfied
+by a local graph verdict or observed output.
+
+The new compiler-generated OgInstance graph changes the discarded pattern
+frame's control-flow and retirement points. [discard_view_delta.py](lean/transfer/discard_view_delta.py)
+requires all 83 exact path identities (including the deletion), a fresh
+unconditional `og` export byte-identical to OgInstance.v, and separately
+replays eligible graphs through Rocq, extracted typed validator, and
+Lean kernel. The four new legal runtime fixtures have explicit interpreter
+and C-native output comparisons plus Core export observations; the eight
+new or relocated check fixtures include 46 exact rejection sites and
+four exact warning sites. Rejected source cases are not executed.
+Upstream generated cases and affected ownership/diagnostic tests are
+run through the focused test harness, retaining both compiler selections
+for discarded-result conformance. [Research-only CI](../.github/workflows/conversion-discard-view.yml)
+runs these checks on a freshly bootstrapped compiler. **All new execution
+and graph replay results are pending**; Python syntax, workflow YAML and
+the merged Git tree were checked locally. No new general Lean theorem,
+new axiom, solver witness or new solver proof credit is claimed. Unsupported
+exports, rejecting graphs for legal sources, or replay disagreement remain
+open. The generated source is not an input listed in lean/inputs.sha256;
+that manifest is unchanged.
+
+**Completed checks on previous conversion tip `20b655068a66149bc8b54bbc68845483fb19413f`:**
+
+- [Driver run 53090460189](https://github.com/acoliver/andlang/actions/runs/53090460189):
+  seven explicitly named DriverDelta candidate lemmas independently
+  kernel-replayed (77 declarations, 38 theorem constants including
+  generated/internal declarations; propext), frozen statements and the
+  shadowing negative control passed. 28 runtime/check observations and
+  28 focused test cases passed. No general compiler or clock relation follows.
+- [LLVM/ownership run 53090460015](https://github.com/acoliver/andlang/actions/runs/53090460015):
+  eight named LLVM candidate arithmetic lemmas kernel-replayed (17
+  declarations, eight theorem constants, standard Lean assumptions),
+  frozen statements and the inverted-guard control passed. 38 reference
+  interpreter/C-native cases, 46 Core exports and 77 focused package
+  tests matched. Native LLVM parity remained blocked before execution
+  because the ARM runner could not locate llvm-21-dev. Retry with the
+  official ARM64 LLVM 21.1.8 release asset, pinned to its published
+  SHA-256, without changing the actual parity/refusal criteria.
+- Previous new-delta ownership retry independently replayed 15 of 31
+  concrete graph roots (up from four), leaving 16 pending. Re-run the
+  same scoped probes on this upstream compiler change; advance only
+  the shared ownership_rules.rs pin, whose new rows do not replace the
+  earlier probe corpus. LLVM module_parity.rs pin is likewise advanced
+  for the changed upstream file, preserving the prior exact LLVM cases.
+  No prior result automatically becomes evidence for this new tip.
+
 ### Driver stage boundary, timing, and constant-name resolution (2027-01-01)
 
 Upstream `d93fd88dc6cd1de5b10a98eaf0e5f13de940ed8e` from

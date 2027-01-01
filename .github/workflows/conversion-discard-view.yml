@@ -1,0 +1,71 @@
+name: Conversion discard and view lifetime delta (research only)
+on:
+  push:
+    branches:
+      - research/lean-z3-conversion
+    paths:
+      - formal/lean/transfer/discard_view_delta.py
+      - .github/workflows/conversion-discard-view.yml
+permissions:
+  contents: read
+jobs:
+  runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify exact new upstream pins and inventory
+        run: |
+          python3 -B formal/lean/transfer/discard_view_delta.py --pins-only
+          python3 -B formal/port.py --since d93fd88dc6cd1de5b10a98eaf0e5f13de940ed8e --pending
+      - name: Bootstrap verified self-hosted compiler
+        run: |
+          work=$(mktemp -d "$RUNNER_TEMP/discard-view.XXXXXXXX")
+          ./tools/bootstrap "$work" --verify
+          {
+            echo "ANDC=$work/andlang3"
+            echo "ANDLANG_TEST_COMPILER=$work/andlang3"
+            echo "ANDLANG_TEST_STAGE1=$work/andlang3"
+          } >> "$GITHUB_ENV"
+      - name: Check diagnostics and replay legal controls
+        run: python3 -B formal/lean/transfer/discard_view_delta.py "$ANDC"
+      - name: Focused upstream generated cases and selected stage tests
+        if: always() && env.ANDC != ''
+        run: |
+          status=0
+          cargo test --no-fail-fast --test discarded_tails || status=1
+          cargo test --no-fail-fast --test conformance discarded_ || status=1
+          ANDLANG_TEST_COMPILER=rust cargo test --no-fail-fast --test conformance discarded_ || status=1
+          cargo test --no-fail-fast --test ownership_rules batch_twentyfour_rules || status=1
+          cargo test --no-fail-fast --test ownership_elements mutable_root_patterns || status=1
+          cargo test --no-fail-fast --test ownership_still forwarded_reference_views || status=1
+          cargo test --no-fail-fast --test ownership_batches scoped_tuples_chosen_by_a_match_effects || status=1
+          cargo test --no-fail-fast --test ownership_batches still_view_of_either_branch || status=1
+          cargo test --no-fail-fast --test module_parity json_diagnostics_match_stage0 || status=1
+          exit "$status"
+  graph:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Use pinned Lean 4.10.0
+        run: |
+          curl --fail --location --retry 3 https://github.com/leanprover/lean4/releases/download/v4.10.0/lean-4.10.0-linux.tar.zst -o "$RUNNER_TEMP/lean.tar.zst"
+          tar --zstd -xf "$RUNNER_TEMP/lean.tar.zst" -C "$RUNNER_TEMP"
+      - name: Fresh graph export, Rocq and independent Lean replay
+        run: |
+          chmod -R a+rwX formal
+          docker run --rm -v "$PWD:/work" -v "$RUNNER_TEMP/lean-4.10.0-linux:/lean:ro" -w /work rocq/rocq-prover:9.3 bash -lc '
+            set -eu
+            eval $(opam env)
+            export PATH="/lean/bin:$PATH"
+            work=$(mktemp -d)
+            ./tools/bootstrap "$work" --verify
+            make -C formal check
+            python3 -B formal/lean/transfer/discard_view_delta.py "$work/andlang3" --graphs
+          '

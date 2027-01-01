@@ -62,10 +62,6 @@ jobs:
       - name: Require native AArch64 and LLVM 21.1.8
         run: |
           test "$(uname -m)" = aarch64
-          if ! command -v llvm-config-21 && { ! command -v llvm-config || [ "$(llvm-config --version)" != 21.1.8 ]; }; then
-            sudo apt-get update
-            sudo apt-get install -y llvm-21-dev
-          fi
           cfg=""
           for candidate in llvm-config-21 llvm-config; do
             if command -v "$candidate" && [ "$("$candidate" --version)" = 21.1.8 ]; then
@@ -73,6 +69,19 @@ jobs:
               break
             fi
           done
+          if [ -z "$cfg" ]; then
+            # Ubuntu's ARM apt archive had no llvm-21-dev. Use the exact
+            # upstream native binary release, pinned to the published digest.
+            archive="$RUNNER_TEMP/llvm-21.1.8-arm64.tar.xz"
+            curl --fail --location --retry 3 https://github.com/llvm/llvm-project/releases/download/llvmorg-21.1.8/LLVM-21.1.8-Linux-ARM64.tar.xz -o "$archive"
+            echo "65ce0b329514e5643407db2d02a5bd34bf33d159055dafa82825c8385bd01993  $archive" | sha256sum -c -
+            mkdir "$RUNNER_TEMP/llvm-native"
+            tar -xf "$archive" -C "$RUNNER_TEMP/llvm-native"
+            rm "$archive"
+            cfg=$(find "$RUNNER_TEMP/llvm-native" -type f -path '*/bin/llvm-config' -print -quit)
+            test -x "$cfg"
+            test "$("$cfg" --version)" = 21.1.8
+          fi
           test -n "$cfg" || { echo "Pinned LLVM 21.1.8 unavailable"; exit 1; }
           echo "LLVM_CONFIG=$cfg" >> "$GITHUB_ENV"
       - name: Bootstrap exact compiler fixed point

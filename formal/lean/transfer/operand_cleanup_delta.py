@@ -17,7 +17,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[3]
 PINS = {
     "stage0/tests/ownership_batches/patterns.rs": "c2ce48493a444aa77d1eeeddbdd08e9eb483d3d73f55665e6dad01e5db5c6c5f",
-    "stage0/tests/ownership_rules.rs": "2f116ed93473a193c9f1bb7e7eb75f0c3a6c6c15122c36f1249261fcba723a64",
+    "stage0/tests/ownership_rules.rs": "7c68a79b5065a964e3d6f8ae38dae3f6ba87f9b03058ca4d78542211f4c8ab93",
     "tests/compile_fail/drop/pattern_drop_moves.and": "5b2315dbd54d4a14ccbc0dd113852579f1a4dee955ae690ef4fabb2afe16c7f0",
     "tests/run/drop/operand_jump.and": "eb5040b1f865a526ca790ad0fccd9a3fd31e7f91dfe1e8d01b76e74c380c7ee9",
     "tests/run/drop/operand_jump.out": "0a2b1871a497712a08945a6b36455839e6f16601e38e66155c6a5cc7733bc3a7",
