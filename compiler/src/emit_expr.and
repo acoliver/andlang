@@ -150,7 +150,8 @@ impl Globals {
                             self.em_hold(c.as_str(), self.ty_of(f.1))
                             vals.push((f.0, c))
                         },
-                        _ => if self.ty_of(f.1) == Ty.Never { return Val.Never },
+                        .Unit => {},
+                        .Never => return Val.Never,
                     }
                 }
                 self.em_release(held)
@@ -173,7 +174,8 @@ impl Globals {
                             self.em_hold(c.as_str(), self.ty_of(x))
                             vals.push(".f{i} = {c}")
                         },
-                        _ => if self.ty_of(x) == Ty.Never { return Val.Never },
+                        .Unit => {},
+                        .Never => return Val.Never,
                     }
                 }
                 self.em_release(held)
