@@ -24,7 +24,7 @@ impl Globals {
             var o = List[Origin].new()
             for j in 0..args.len() {
                 if j != k {
-                    const _ = o_union(mut o, self.bw_arg(src, args[j])[..])
+                    const _ = o_union(mut o, self.bw_arg(src, args[j], self.place_ty(p))[..])
                 }
             }
             self.bw_check_static_field(p, o[..], span)

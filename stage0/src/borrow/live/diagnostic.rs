@@ -1,6 +1,7 @@
 //! Explain the conflict selected by the live-borrow check.
 
 use super::*;
+use crate::borrow::flow::Loan;
 use crate::diag::{BorrowConflict, BorrowOperation};
 
 impl Analyzer<'_> {
@@ -180,8 +181,6 @@ impl Analyzer<'_> {
             Cow::Owned(self.owned_alias_place(p).or_else(|| self.direct_mut_ref_destination(p))?)
         };
         let owner = element_owner.or_else(|| self.owned_storage_root(&target))?;
-        // Overwriting a copy value frees nothing a view could read. A type
-        // parameter may own storage, and is not copy.
         let frees = !self.p.is_copy(self.p.place_ty(self.f, &target));
         let destination_alias = match (p.root, &target) {
             (Root::Local(id), Cow::Owned(_)) => Some(id),
@@ -192,8 +191,7 @@ impl Analyzer<'_> {
                 // A resolved destination uses its own mutable reference loan.
                 LiveUse::Local(id) if destination_alias == Some(id) => false,
                 LiveUse::Local(id) if self.var_borrower(id) => {
-                    let mut loans = self.flow.loans_at(id, span).iter();
-                    loans.any(|loan| (frees || loan.exact) && loan.place.overlaps(&target))
+                    self.loans_overlap(id, self.flow.loans_at(id, span), &target)
                 }
                 LiveUse::Local(id) => {
                     // The write is authorized by the destination and its parents, not its children.
@@ -202,9 +200,7 @@ impl Analyzer<'_> {
                         Some(place) if !chain.any(|parent| parent == id) => place.overlaps(&target),
                         _ => {
                             self.binding_places[id].iter().any(|place| place.overlaps(&target))
-                                || self.loans[id]
-                                    .iter()
-                                    .any(|loan| (frees || loan.exact) && loan.place.overlaps(&target))
+                                || self.loans_overlap(id, &self.loans[id], &target)
                         }
                     }
                 }
@@ -230,6 +226,24 @@ impl Analyzer<'_> {
             }
             self.borrower_name(use_, owner, span).map(|name| (owner, use_, name.into_owned()))
         })
+    }
+
+    /// Whether a change of `target` affects what binding `id`, with `loans`,
+    /// reads. Overwriting a copy value frees nothing, so that matters only
+    /// to a binding that names the value itself or may refer to it. A type
+    /// parameter may own storage, and is not copy.
+    fn loans_overlap(&self, id: LocalId, loans: &[Loan], target: &Place) -> bool {
+        let written = self.p.place_ty(self.f, target);
+        let any = !self.p.is_copy(written) || self.refers_to(id, written);
+        loans.iter().any(|loan| (any || loan.exact) && loan.place.overlaps(target))
+    }
+
+    /// Whether a reference that binding `id` holds may refer to a value of
+    /// type `written`, or to one that overlaps it.
+    fn refers_to(&self, id: LocalId, written: Ty) -> bool {
+        referents(self.p, self.f.locals[id].ty)
+            .iter()
+            .any(|&t| owned_parts(self.p, t).contains(&written) || owned_parts(self.p, written).contains(&t))
     }
 
     fn report_live_conflict(

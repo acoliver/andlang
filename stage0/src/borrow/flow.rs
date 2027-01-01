@@ -280,9 +280,14 @@ impl Analyzer<'_> {
                         origins.extend(self.read_place(place));
                     }
                 }
-                CallArg::Borrow(value) | CallArg::Take(value) => {
+                CallArg::Borrow(value) => {
                     if holds_fn(self.p, value.ty, &mut Vec::new()) {
-                        origins.extend(self.arg(arg));
+                        origins.extend(self.borrow_of(value));
+                    }
+                }
+                CallArg::Take(value) => {
+                    if holds_fn(self.p, value.ty, &mut Vec::new()) {
+                        origins.extend(self.value(value));
                     }
                 }
             }

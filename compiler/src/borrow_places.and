@@ -2,6 +2,7 @@
 // and loops (stage0/src/borrow/live/places.rs). Freeing one of them while
 // the view is live is a conflict.
 
+import self.types.{Ty}
 import self.ir.{Place, Root, Expr, ExprKind, Block, CallArg, IterSrc, copy_place}
 import self.globals.{Globals, Sources}
 import self.borrow_ir.{copy_proj}
@@ -26,14 +27,14 @@ impl Globals {
             .Closure(_, body, caps, _, _) => for p in self.capture_places(body, caps[..]) {
                 self.collect_place_backing(src, p, mut places)
             },
-            .Intrinsic(_, args) => self.collect_arg_places(src, args[..], mut places),
+            .Intrinsic(_, args) => self.collect_arg_places(src, args[..], x.ty, mut places),
             .CallValue(c, args) => {
                 self.collect_value_places(src, c, mut places)
-                self.collect_arg_places(src, args[..], mut places)
+                self.collect_arg_places(src, args[..], x.ty, mut places)
             },
             .Call(t, args) | .GenericCall(t, _, args) => {
                 const count = if self.derives_from_first(t as usize) && args.len() > 1 { 1 } else { args.len() }
-                self.collect_arg_places(src, args[..count], mut places)
+                self.collect_arg_places(src, args[..count], x.ty, mut places)
             },
             .Struct(_, fs) | .Variant(_, _, fs) => for f in fs {
                 self.collect_value_places(src, f.1, mut places)
@@ -79,10 +80,17 @@ impl Globals {
         }
     }
 
-    fn collect_arg_places(self, src: Sources, args: [CallArg], mut places: List[Place]) {
+    fn collect_arg_places(self, src: Sources, args: [CallArg], result: Ty, mut places: List[Place]) {
         for a in args {
             match a {
-                .Borrow(v) => self.collect_borrowed_places(src, v, mut places),
+                .Borrow(v) => {
+                    const t = self.body.exprs.get(v).ty
+                    if self.bw_scoped(src, t) {
+                        self.collect_value_places(src, v, mut places)
+                    } else if self.lends_to(t, result) {
+                        self.collect_storage_places(src, v, mut places)
+                    }
+                },
                 .Take(v) => self.collect_value_places(src, v, mut places),
                 .Mut(p, _) | .MutView(_, p, _) => self.collect_place_backing(src, p, mut places),
             }
@@ -93,8 +101,24 @@ impl Globals {
         const t = self.body.exprs.get(value).ty
         if self.bw_scoped(src, t) {
             self.collect_value_places(src, value, mut places)
-        } else if self.can_lend(t) && self.place_of(value) is Some(p) {
+        } else if self.can_lend(t) {
+            self.collect_storage_places(src, value, mut places)
+        }
+    }
+
+    /// The owned places where `value`, which is not scoped, may be stored.
+    fn collect_storage_places(self, src: Sources, value: Id[Expr], mut places: List[Place]) {
+        if self.place_of(value) is Some(p) {
             self.collect_place_backing(src, p, mut places)
+            return
+        }
+        ref x = self.body.exprs.get(value)
+        match x.kind {
+            .Deref(y) | .Index(y, _) if self.bw_scoped(src, self.body.exprs.get(y).ty) => {
+                self.collect_value_places(src, y, mut places)
+            },
+            .Temp(y) | .Deref(y) | .Index(y, _) | .Field(y, _) => self.collect_storage_places(src, y, mut places),
+            _ => {},
         }
     }
 

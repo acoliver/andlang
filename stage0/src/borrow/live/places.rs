@@ -25,14 +25,14 @@ impl Analyzer<'_> {
             ExprKind::Closure { body, captures, .. } => {
                 for_each_capture(body, captures, &mut |place| self.collect_place_backing(place, places));
             }
-            ExprKind::Intrinsic(_, args) => self.collect_arg_places(args, places),
+            ExprKind::Intrinsic(_, args) => self.collect_arg_places(args, value.ty, places),
             ExprKind::CallValue(callee, args) => {
                 self.collect_value_places(callee, places);
-                self.collect_arg_places(args, places);
+                self.collect_arg_places(args, value.ty, places);
             }
             ExprKind::Call(target, args) | ExprKind::GenericCall(target, _, args) => {
                 let count = if self.derives_from_first(*target) { args.len().min(1) } else { args.len() };
-                self.collect_arg_places(&args[..count], places);
+                self.collect_arg_places(&args[..count], value.ty, places);
             }
             ExprKind::Struct(_, fields) | ExprKind::Variant(_, _, fields) => {
                 fields.iter().for_each(|(_, x)| self.collect_value_places(x, places));
@@ -76,10 +76,14 @@ impl Analyzer<'_> {
         }
     }
 
-    fn collect_arg_places(&self, args: &[CallArg], places: &mut Vec<Place>) {
+    fn collect_arg_places(&self, args: &[CallArg], result: Ty, places: &mut Vec<Place>) {
         for arg in args {
             match arg {
-                CallArg::Borrow(value) => self.collect_borrowed_places(value, places),
+                CallArg::Borrow(value) if self.scoped(value.ty) => self.collect_value_places(value, places),
+                CallArg::Borrow(value) if lends_to(self.p, value.ty, result) => {
+                    self.collect_storage_places(value, places);
+                }
+                CallArg::Borrow(_) => {}
                 CallArg::Take(value) => self.collect_value_places(value, places),
                 CallArg::Mut(place, _) | CallArg::MutView(_, place, _) => {
                     self.collect_place_backing(place, places);
@@ -91,8 +95,24 @@ impl Analyzer<'_> {
     fn collect_borrowed_places(&self, value: &Expr, places: &mut Vec<Place>) {
         if self.scoped(value.ty) {
             self.collect_value_places(value, places);
-        } else if let Some(place) = place_of(value).filter(|_| can_lend(self.p, value.ty)) {
-            self.collect_place_backing(&place, places);
+        } else if can_lend(self.p, value.ty) {
+            self.collect_storage_places(value, places);
+        }
+    }
+
+    /// The owned places where `value`, which is not scoped, may be stored.
+    fn collect_storage_places(&self, value: &Expr, places: &mut Vec<Place>) {
+        if let Some(place) = place_of(value) {
+            return self.collect_place_backing(&place, places);
+        }
+        match &value.kind {
+            ExprKind::Deref(x) | ExprKind::Index(x, _) if self.scoped(x.ty) => {
+                self.collect_value_places(x, places);
+            }
+            ExprKind::Temp(x) | ExprKind::Deref(x) | ExprKind::Index(x, _) | ExprKind::Field(x, _) => {
+                self.collect_storage_places(x, places);
+            }
+            _ => {}
         }
     }
 

@@ -1,0 +1,176 @@
+// spec: own.ref.return, own.excl, own.ref.where
+// since: v0.09
+// expect-error: E0603 at 42:9
+// expect-error: E0614 at 47:15
+// expect-error: E0603 at 54:9
+// expect-error: E0603 at 61:9
+// expect-error: E0603 at 68:9
+// expect-error: E0603 at 75:11
+// expect-error: E0603 at 82:11
+// expect-error: E0603 at 89:11
+// expect-error: E0603 at 97:11
+// expect-error: E0603 at 104:11
+// expect-error: E0603 at 111:11
+// expect-error: E0603 at 118:11
+// expect-error: E0603 at 125:11
+// expect-error: E0603 at 137:13
+// expect-error: E0603 at 145:15
+// expect-error: E0603 at 155:11
+// no-other-diagnostics
+// A reference returned by a call keeps every argument it may point into
+// borrowed, including arguments that hold only plain data (#377, #295).
+struct D { n: i64 }
+struct P { n: i64 }
+impl Drop for D { fn drop(mut self) { println("drop {self.n}") } }
+impl P {
+    fn get(self) -> ref i64 { self.n }
+    fn slot(mut self) -> mut ref i64 { self.n }
+}
+fn d(n: i64) -> D { D { n: n } }
+fn p(n: i64) -> P { P { n: n } }
+fn eat(take x: D) { println("eat {x.n}") }
+fn view(a: D) -> ref D { a }
+fn same(a: P) -> ref P { a }
+fn number(a: P) -> ref i64 { a.n }
+fn pick(a: P, b: P) -> ref P { if a.n > b.n { a } else { b } }
+fn some(a: P) -> (ref P)? { Some(a) }
+fn whole[T](a: T) -> ref T { a }
+
+fn moved() {
+    const a = d(1)
+    const v = view(a)
+    eat(take a)
+    println("{v.n}")
+}
+
+fn temporary() {
+    const v = view(d(2))
+    println("{v.n}")
+}
+
+fn nested() {
+    const a = d(3)
+    const v = view(view(a))
+    eat(take a)
+    println("{v.n}")
+}
+
+fn held_in_var() {
+    const a = d(4)
+    var v = view(a)
+    eat(take a)
+    println("{v.n}")
+}
+
+fn replaced() {
+    var a = p(5)
+    const v = same(a)
+    a = p(6)
+    println("{v.n}")
+}
+
+fn field_written() {
+    var a = p(7)
+    const v = same(a)
+    a.n = 8
+    println("{v.n}")
+}
+
+fn bound_by_ref() {
+    var a = p(9)
+    ref v = same(a)
+    a.n = 10
+    println("{v.n}")
+}
+
+fn number_field() {
+    var a = p(11)
+    const v = number(a)
+    a.n = 12
+    println("{v}")
+}
+
+fn either_argument() {
+    var a = p(13)
+    var b = p(14)
+    const v = pick(a, b)
+    b.n = 15
+    println("{v.n} {a.n}")
+}
+
+fn in_option() {
+    var a = p(16)
+    const v = some(a)
+    a.n = 17
+    if v is Some(x) { println("{x.n}") }
+}
+
+fn generic() {
+    var a = p(18)
+    const v = whole(a)
+    a.n = 19
+    println("{v.n}")
+}
+
+fn method() {
+    var a = p(20)
+    const v = a.get()
+    a.n = 21
+    println("{v}")
+}
+
+fn mut_method() {
+    var a = p(22)
+    const v = a.slot()
+    a.n = 23
+    println("{v}")
+}
+
+struct Listed { xs: List[i64] }
+trait Get { fn get(self) -> ref i64 }
+impl Get for D { fn get(self) -> ref i64 { self.n } }
+fn listed(a: Listed) -> ref Listed { a }
+fn drop_it[T](take x: T) {}
+
+fn type_parameter[T: Get](take a: T) {
+    const v = a.get()
+    drop_it(take a)
+    println("{v}")
+}
+
+fn list_element() {
+    var a = Listed { xs: List.new() }
+    a.xs.push(24)
+    const v = listed(a)
+    a.xs[0] = 25
+    println("{v.xs[0]}")
+}
+
+struct X { a: String, b: String, c: String }
+fn first(a: String, b: String) -> ref String { if a.len() > 0 { a } else { b } }
+
+fn text_of_field() {
+    var x = X { a: String.new(), b: "payload".to_string(), c: String.new() }
+    const v = first(x.a, x.b).as_str()
+    x.b = String.new()
+    println(v)
+}
+
+fn main() {
+    moved()
+    temporary()
+    nested()
+    held_in_var()
+    replaced()
+    field_written()
+    bound_by_ref()
+    number_field()
+    either_argument()
+    in_option()
+    generic()
+    method()
+    mut_method()
+    type_parameter(d(26))
+    list_element()
+    text_of_field()
+}

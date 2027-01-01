@@ -431,9 +431,14 @@ impl Globals {
                         const _ = o_union(mut o, self.bw_read_place(src, p)[..])
                     }
                 },
-                .Borrow(v) | .Take(v) => {
+                .Borrow(v) => {
                     if self.holds_fn(self.body.exprs.get(v).ty, mut seen) {
-                        const _ = o_union(mut o, self.bw_arg(src, a)[..])
+                        const _ = o_union(mut o, self.bw_borrow_of(src, v)[..])
+                    }
+                },
+                .Take(v) => {
+                    if self.holds_fn(self.body.exprs.get(v).ty, mut seen) {
+                        const _ = o_union(mut o, self.bw_value(src, v)[..])
                     }
                 },
             }

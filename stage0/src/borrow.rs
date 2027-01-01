@@ -223,11 +223,20 @@ impl Analyzer<'_> {
         if !can_lend(self.p, e.ty) {
             return Origins::new();
         }
+        self.storage_of(e)
+    }
+
+    /// Where the value of `e`, which is not scoped, is stored.
+    fn storage_of(&self, e: &Expr) -> Origins {
         if let Some(p) = place_of(e) {
             return self.place_origins(&p);
         }
         match &e.kind {
-            ExprKind::Temp(x) => self.borrow_of(x),
+            // What a reference or slice refers to is stored where it points.
+            ExprKind::Deref(x) | ExprKind::Index(x, _) if self.scoped(x.ty) => self.value(x),
+            ExprKind::Temp(x) | ExprKind::Deref(x) | ExprKind::Index(x, _) | ExprKind::Field(x, _) => {
+                self.storage_of(x)
+            }
             _ => [Origin::Temp(self.temp_scope())].into_iter().collect(),
         }
     }
@@ -255,7 +264,7 @@ impl Analyzer<'_> {
             ExprKind::CallValue(c, args) => {
                 o.extend(self.value(c));
                 for a in args {
-                    o.extend(self.arg(a));
+                    o.extend(self.arg(a, e.ty));
                 }
             }
             ExprKind::Move(p) | ExprKind::Take(p) => return self.read_place(p),
@@ -271,7 +280,7 @@ impl Analyzer<'_> {
             ExprKind::Slice { base, .. } => return self.borrow_of(base),
             ExprKind::Intrinsic(_, args) => {
                 for a in args {
-                    o.extend(self.arg(a));
+                    o.extend(self.arg(a, e.ty));
                 }
             }
             ExprKind::Call(target, args) | ExprKind::GenericCall(target, _, args) => {
@@ -280,7 +289,7 @@ impl Analyzer<'_> {
                     if first_only && k > 0 {
                         break;
                     }
-                    o.extend(self.arg(a));
+                    o.extend(self.arg(a, e.ty));
                 }
             }
             ExprKind::Struct(_, fs) | ExprKind::Variant(_, _, fs) => {
@@ -320,9 +329,12 @@ impl Analyzer<'_> {
         callee.borrows_first || callee.params.first().is_some_and(|&id| callee.locals[id].name == "self")
     }
 
-    fn arg(&self, a: &CallArg) -> Origins {
+    /// What argument `a` lends to a call's result of type `result`.
+    fn arg(&self, a: &CallArg, result: Ty) -> Origins {
         match a {
-            CallArg::Borrow(v) => self.borrow_of(v),
+            CallArg::Borrow(v) if self.scoped(v.ty) => self.value(v),
+            CallArg::Borrow(v) if lends_to(self.p, v.ty, result) => self.storage_of(v),
+            CallArg::Borrow(_) => Origins::new(),
             CallArg::Take(v) => self.value(v),
             CallArg::Mut(p, _) => self.place_origins(p),
             CallArg::MutView(_, p, _) => self.place_origins(p),
@@ -665,10 +677,11 @@ impl Analyzer<'_> {
     fn check_static_mut_args(&mut self, args: &[CallArg]) {
         for (k, a) in args.iter().enumerate() {
             let (CallArg::Mut(p, loc) | CallArg::MutView(_, p, loc)) = a else { continue };
+            let stored = self.p.place_ty(self.f, p);
             let mut o = Origins::new();
             for (j, b) in args.iter().enumerate() {
                 if j != k {
-                    o.extend(self.arg(b));
+                    o.extend(self.arg(b, stored));
                 }
             }
             self.check_static_field(p, &o, loc.span);
@@ -863,6 +876,48 @@ fn can_lend(p: &Program, t: Ty) -> bool {
         }
     }
     go(p, t, &mut Vec::new())
+}
+
+/// Whether a call may return a `result` that borrows from an argument of
+/// type `arg`: a view of storage that it owns, or a reference to a part of
+/// it. A type parameter may hold anything.
+fn lends_to(p: &Program, arg: Ty, result: Ty) -> bool {
+    let parts = owned_parts(p, arg);
+    can_lend(p, arg)
+        || parts.iter().any(|part| matches!(part, Ty::Param(_)))
+        || referents(p, result).iter().any(|t| parts.contains(t))
+}
+
+/// The types that the references in a value of `t` refer to.
+fn referents(p: &Program, t: Ty) -> Vec<Ty> {
+    let parts = owned_parts(p, t).into_iter();
+    parts.filter_map(|part| if let Ty::Ref(r) = part { Some(p.refs[r as usize].0) } else { None }).collect()
+}
+
+/// `t` and the types of what it stores, inline or behind a pointer (a
+/// `List`'s buffer).
+fn owned_parts(p: &Program, t: Ty) -> Vec<Ty> {
+    fn go(p: &Program, t: Ty, parts: &mut Vec<Ty>) {
+        if parts.contains(&t) {
+            return;
+        }
+        parts.push(t);
+        match t {
+            Ty::Struct(s) => p.structs[s as usize].fields.iter().for_each(|f| go(p, f.ty, parts)),
+            Ty::Tuple(id) => p.tuples[id as usize].iter().for_each(|&x| go(p, x, parts)),
+            Ty::Enum(e) => {
+                let fields = p.enums[e as usize].variants.iter().flat_map(|v| &v.fields);
+                fields.for_each(|f| go(p, f.ty, parts));
+            }
+            Ty::Array(a) => go(p, p.arrays[a as usize].0, parts),
+            Ty::Boxed(b) => go(p, p.boxes[b as usize], parts),
+            Ty::Ptr(r) => go(p, p.refs[r as usize].0, parts),
+            _ => {}
+        }
+    }
+    let mut parts = Vec::new();
+    go(p, t, &mut parts);
+    parts
 }
 
 /// Whether `t` is or contains an exclusive borrow.
