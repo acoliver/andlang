@@ -171,10 +171,12 @@ fn two_threads_call_one_library() {
     let probe = dir.join("empty");
     let works = compile(&empty, &["-fsanitize=thread"], &[], &probe).status.success()
         && Command::new(&probe).output().unwrap().status.success();
+    // A passing test's output is hidden, so a skip on Linux, where CI
+    // relies on these runs, would go unseen.
+    if cfg!(target_os = "linux") {
+        assert!(works, "no working thread sanitizer");
+    }
     if !works {
-        // A passing test's output is hidden, so a skip on Linux, where CI
-        // relies on these runs, would go unseen.
-        assert!(!cfg!(target_os = "linux"), "no working thread sanitizer");
         eprintln!("skipped the sanitized runs: no working thread sanitizer");
         return;
     }
