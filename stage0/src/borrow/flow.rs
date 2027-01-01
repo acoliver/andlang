@@ -239,10 +239,9 @@ impl Analyzer<'_> {
         if self.flow.now.is_none() {
             return;
         }
-        let whole = place.path.is_empty();
         let loans = self.reference_loans(value);
-        if whole && !self.alias[id] {
-            self.forget_loans(target);
+        if !self.alias[id] {
+            self.forget_part(target, &place.path);
         }
         self.store_loans(target, place, loans);
     }
@@ -271,6 +270,18 @@ impl Analyzer<'_> {
         loans.iter().for_each(|loan| lend(&mut self.loans[id], loan.clone()));
         if !self.alias[id] && self.f.locals[id].kind == LocalKind::Var {
             self.store_loans(id, &Place::local(id), loans);
+        }
+    }
+
+    /// What `id` held in the field at `path` is replaced. An element or a
+    /// payload is not a field: the rest of its unit may hold the same loan.
+    fn forget_part(&mut self, id: LocalId, path: &[Proj]) {
+        if path.is_empty() {
+            return self.forget_loans(id);
+        }
+        let Some(loans) = self.flow.now.as_mut().and_then(|now| now.vars.get_mut(&id)) else { return };
+        if path.iter().all(|step| matches!(step, Proj::Field(_))) {
+            loans.retain(|loan| loan.held.len() < path.len() || loan.held_within(path).is_none());
         }
     }
 

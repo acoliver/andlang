@@ -1,0 +1,189 @@
+// spec: own.excl
+// since: v0.2
+// expect-error: E0601 at 48:20
+// expect-error: E0601 at 55:5
+// expect-error: E0601 at 63:20
+// expect-error: E0601 at 70:5
+// expect-error: E0601 at 78:20
+// expect-error: E0601 at 85:5
+// expect-error: E0601 at 93:5
+// expect-error: E0601 at 101:5
+// expect-error: E0601 at 109:5
+// expect-error: E0601 at 117:5
+// expect-error: E0601 at 127:5
+// expect-error: E0601 at 136:5
+// expect-error: E0601 at 145:5
+// expect-error: E0601 at 156:9
+// expect-error: E0601 at 169:5
+// no-other-diagnostics
+// A live use of one field of a tuple or struct keeps the owner of the view
+// in that field borrowed (#217).
+
+scoped struct Two { a: str, b: str }
+scoped struct One { t: str, n: i64 }
+scoped struct Outer { two: Two, n: i64 }
+
+fn one(x: str) {
+    println(x)
+}
+
+fn both1(x: str, mut s: String) {
+    s = "zzzzzzzzzzzzzzzzzzzzzzzz".to_string()
+    println(x)
+}
+
+fn both3(x: str, n: usize) {
+    println("{x} {n}")
+}
+
+fn cut(mut s: String) -> usize {
+    s.clear()
+    s.len()
+}
+
+fn pair_same_call() {
+    var s = "a long enough text to be on the heap".to_string()
+    var t = "another text long enough for the heap".to_string()
+    var w = (s.as_str(), t.as_str())
+    both1(w.0, mut s)
+}
+
+fn pair_later() {
+    var s = "a long enough text to be on the heap".to_string()
+    var t = "another text long enough for the heap".to_string()
+    var w = (s.as_str(), t.as_str())
+    s.clear()
+    one(w.0)
+}
+
+fn pair_number_call() {
+    var s = "a long enough text to be on the heap".to_string()
+    var t = "another text long enough for the heap".to_string()
+    var w = (s.as_str(), 1)
+    both1(w.0, mut s)
+}
+
+fn pair_number_later() {
+    var s = "a long enough text to be on the heap".to_string()
+    var t = "another text long enough for the heap".to_string()
+    var w = (s.as_str(), 1)
+    s.clear()
+    one(w.0)
+}
+
+fn struct_same_call() {
+    var s = "a long enough text to be on the heap".to_string()
+    var t = "another text long enough for the heap".to_string()
+    var w = One { t: s.as_str(), n: 1 }
+    both1(w.t, mut s)
+}
+
+fn struct_later() {
+    var s = "a long enough text to be on the heap".to_string()
+    var t = "another text long enough for the heap".to_string()
+    var w = One { t: s.as_str(), n: 1 }
+    s.clear()
+    one(w.t)
+}
+
+fn nested_later() {
+    var s = "a long enough text to be on the heap".to_string()
+    var t = "another text long enough for the heap".to_string()
+    var w = Outer { two: Two { a: s.as_str(), b: t.as_str() }, n: 1 }
+    t.clear()
+    one(w.two.b)
+}
+
+fn option_later() {
+    var s = "a long enough text to be on the heap".to_string()
+    var t = "another text long enough for the heap".to_string()
+    var w = Some(s.as_str())
+    s.clear()
+    if w is Some(x) { one(x) }
+}
+
+fn const_later() {
+    var s = "a long enough text to be on the heap".to_string()
+    var t = "another text long enough for the heap".to_string()
+    const w = (s.as_str(), t.as_str())
+    s.clear()
+    one(w.0)
+}
+
+fn whole_later() {
+    var s = "a long enough text to be on the heap".to_string()
+    var t = "another text long enough for the heap".to_string()
+    var w = (s.as_str(), t.as_str())
+    t.clear()
+    const c = w
+    one(c.1)
+}
+
+fn assigned_field() {
+    var s = "a long enough text to be on the heap".to_string()
+    var t = "another text long enough for the heap".to_string()
+    var w = One { t: "x", n: 1 }
+    w.t = s.as_str()
+    s.clear()
+    one(w.t)
+}
+
+fn other_replaced() {
+    var s = "a long enough text to be on the heap".to_string()
+    var t = "another text long enough for the heap".to_string()
+    var w = (s.as_str(), t.as_str())
+    w.1 = "new"
+    s.clear()
+    one(w.0)
+}
+
+fn replaced_in_branch() {
+    var s = "a long enough text to be on the heap".to_string()
+    var t = "another text long enough for the heap".to_string()
+    var w = One { t: s.as_str(), n: 1 }
+    if t.len() > 3 { w.t = "new" }
+    s.clear()
+    one(w.t)
+}
+
+fn loop_back() {
+    var s = "a long enough text to be on the heap".to_string()
+    var t = "another text long enough for the heap".to_string()
+    var w = One { t: "x", n: 1 }
+    for i in 0..2 {
+        one(w.t)
+        w.t = s.as_str()
+        s.clear()
+    }
+}
+
+fn first(p: Two) {
+    println("{p.a} {p.b}")
+}
+
+fn sibling_replaced() {
+    var s = "a long enough text to be on the heap".to_string()
+    var t = "another text long enough for the heap".to_string()
+    var w = Outer { two: Two { a: s.as_str(), b: t.as_str() }, n: 1 }
+    w.two.a = "new"
+    t.clear()
+    first(w.two)
+}
+
+fn main() {
+    pair_same_call()
+    pair_later()
+    pair_number_call()
+    pair_number_later()
+    struct_same_call()
+    struct_later()
+    nested_later()
+    option_later()
+    const_later()
+    whole_later()
+    assigned_field()
+    other_replaced()
+    replaced_in_branch()
+    loop_back()
+    sibling_replaced()
+}

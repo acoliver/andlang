@@ -149,7 +149,7 @@ struct Analyzer<'a> {
     capture_slots: usize,
     owned_capture_places: BTreeMap<usize, Place>,
     aggregate_limit: Cell<Option<Span>>,
-    pending_view_uses: Vec<(LocalId, Span)>,
+    pending_view_uses: Vec<(live::ViewUse, Span)>,
     binding_captures: Vec<Option<(LocalId, Span)>>,
     binding_places: Vec<Vec<Place>>,
     /// Every owned place the value of a `const` or `ref` binding may read,

@@ -138,7 +138,7 @@ impl Analyzer<'_> {
     pub(super) fn retained_view_binding(&self, arg: &CallArg) -> Option<LocalId> {
         let (CallArg::Borrow(value) | CallArg::Take(value)) = arg else { return None };
         if matches!(value.kind, ExprKind::Slice { .. }) {
-            return self.subview_local(value);
+            return self.subview_local(value).map(|view| view.id);
         }
         if let Some(source) = self.stable_view_base(value).or_else(|| self.stable_as_str_source(value)) {
             return Some(source);

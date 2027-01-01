@@ -1,0 +1,216 @@
+// Live uses of one field of a tuple or struct (stage0/src/borrow/live/
+// fields.rs).
+
+import self.types.{Ty}
+import self.ir.{Place, Proj, Expr, LocalKind, copy_place}
+import self.globals.{Globals, Sources}
+import self.borrow_types.{LiveUse, ViewUse, live_add, live_remove}
+import self.borrow_flow.{Loan}
+
+fn leading_fields(path: [Proj]) -> List[u32] {
+    var out = List[u32].new()
+    for step in path {
+        match step {
+            .Field(f) => out.push(f),
+            _ => break,
+        }
+    }
+    out
+}
+
+/// Whether one of the paths leads to the other.
+fn on_one_path(a: [u32], b: [u32]) -> bool {
+    for k in 0..a.len() {
+        if k == b.len() {
+            return true
+        }
+        if a[k] != b[k] {
+            return false
+        }
+    }
+    true
+}
+
+impl Globals {
+    fn view_use(self, src: Sources, id: u32, path: [u32]) -> ViewUse {
+        var ty = self.bw_local_ty(id)
+        var part: usize = 0
+        for field in path {
+            const types = self.field_types(src, ty)
+            part += 1
+            for k in 0..field as usize {
+                part += self.part_count(src, types[k])
+            }
+            ty = types[field as usize]
+        }
+        ViewUse { id, part }
+    }
+
+    /// The path to the field that `view` reads.
+    fn part_path(self, src: Sources, view: ViewUse) -> List[u32] {
+        var ty = self.bw_local_ty(view.id)
+        var left = view.part
+        var path = List[u32].new()
+        while left > 0 {
+            left -= 1
+            const types = self.field_types(src, ty)
+            var field: usize = 0
+            while left >= self.part_count(src, types[field]) {
+                left -= self.part_count(src, types[field])
+                field += 1
+            }
+            path.push(field as! u32)
+            ty = types[field]
+        }
+        path
+    }
+
+    fn part_count(self, src: Sources, ty: Ty) -> usize {
+        var count: usize = 1
+        for field in self.field_types(src, ty) {
+            count += self.part_count(src, field)
+        }
+        count
+    }
+
+    /// The types of the fields of a tuple or struct that holds borrows.
+    fn field_types(self, src: Sources, ty: Ty) -> List[Ty] {
+        var out = List[Ty].new()
+        if !self.bw_scoped(src, ty) {
+            return out
+        }
+        const count = match ty {
+            .Struct(s) => self.structs[s as usize].fields.len(),
+            .Tuple(t) => self.tables.tuples[t as usize].len(),
+            _ => 0,
+        }
+        for field in 0..count {
+            out.push(self.proj_ty(ty, Proj.Field(field as! u32)))
+        }
+        out
+    }
+
+    /// The use of the views stored in `p`, a part of a binding.
+    pub fn stored_view_use(self, src: Sources, p: Place) -> ViewUse? {
+        const id = self.stored_view_local(src, p)?
+        if p.root is .Local(root) && root == id { self.field_read(src, p) } else { None }
+    }
+
+    /// The views that reading `p` uses, if its root holds any. A field that
+    /// cannot borrow uses none.
+    pub fn field_read(self, src: Sources, p: Place) -> ViewUse? {
+        const id = match p.root {
+            .Local(id) => id,
+            .Static(_) => return None,
+        }
+        const holds = self.bw_local_kind(id) is .Const || self.var_borrower(src, id)
+        if self.bw.alias[id as usize] || !holds {
+            return None
+        }
+        const path = leading_fields(p.path[..])
+        var ty = self.bw_local_ty(id)
+        for field in path {
+            if ty is .Struct(s) && self.structs[s as usize].fields[field as usize].static_ref {
+                return None
+            }
+            ty = self.proj_ty(ty, Proj.Field(field))
+        }
+        if self.bw_scoped(src, ty) { Some(self.view_use(src, id, path[..])) } else { None }
+    }
+
+    /// The place `e` reads, if it is in a field of a binding that holds
+    /// borrows.
+    pub fn read_field_place(self, src: Sources, e: Id[Expr]) -> Place? {
+        ref x = self.body.exprs.get(e)
+        const p = match x.kind {
+            .Move(p) | .Take(p) => copy_place(p),
+            _ => self.place_of(e)?,
+        }
+        const id = match p.root {
+            .Local(id) => id,
+            .Static(_) => return None,
+        }
+        const in_field = !p.path.is_empty() && p.path[0] is .Field(_)
+        if in_field && !self.bw.alias[id as usize] && self.bw_scoped(src, self.bw_local_ty(id)) { Some(copy_place(p)) } else { None }
+    }
+
+    /// The loans of `loans` that `view` may read.
+    pub fn loans_read(self, src: Sources, view: ViewUse, loans: [Loan]) -> List[Loan] {
+        const path = self.part_path(src, view)
+        var out = List[Loan].new()
+        for loan in loans {
+            if on_one_path(loan.held[..], path[..]) {
+                var held = List[u32].new()
+                for field in loan.held {
+                    held.push(field)
+                }
+                out.push(Loan { held, place: copy_place(loan.place), exact: loan.exact })
+            }
+        }
+        out
+    }
+
+    /// Whether the views that `view` reads borrow `owner`. Where no loan of
+    /// the binding names the owner its origins do, the loans do not say which
+    /// field holds that borrow.
+    pub fn use_borrows_owner(self, src: Sources, view: ViewUse, owner: u32) -> bool {
+        if !self.borrows_owner(src, view.id, owner) {
+            return false
+        }
+        ref loans = self.bw.loans[view.id as usize]
+        const read = self.loans_read(src, view, loans[..])
+        names_owner(read[..], owner) || !names_owner(loans[..], owner)
+    }
+
+    /// `p` is replaced, so nothing before this reads the views it held. A use
+    /// of more than `p` still reads the other fields.
+    pub fn end_replaced_uses(self, src: Sources, p: Place, mut live: List[LiveUse]) {
+        const id = match p.root {
+            .Local(id) => id,
+            .Static(_) => return,
+        }
+        const path = leading_fields(p.path[..])
+        if !self.var_borrower(src, id) || path.len() != p.path.len() {
+            return
+        }
+        var uses = List[ViewUse].new()
+        for u in live {
+            if u is .Local(view) && view.id == id {
+                uses.push(view)
+            }
+        }
+        for view in uses {
+            const read = self.part_path(src, view)
+            if on_one_path(read[..], path[..]) {
+                const _ = live_remove(mut live, LiveUse.Local(view))
+                self.add_siblings(src, p, read.len(), mut live)
+            }
+        }
+    }
+
+    /// The fields beside `p` within the part of its binding `from` fields deep.
+    fn add_siblings(self, src: Sources, p: Place, from: usize, mut live: List[LiveUse]) {
+        for depth in from..p.path.len() {
+            var around = copy_place(p)
+            around.path.truncate(depth)
+            for field in 0..self.field_types(src, self.place_ty(around)).len() {
+                if p.path[depth] is .Field(f) && f as usize != field {
+                    var sibling = copy_place(around)
+                    sibling.path.push(Proj.Field(field as! u32))
+                    if self.field_read(src, sibling) is Some(view) {
+                        live_add(mut live, LiveUse.Local(view))
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn names_owner(loans: [Loan], owner: u32) -> bool {
+    for loan in loans {
+        if loan.place.root is .Local(root) && root == owner {
+            return true
+        }
+    }
+    false
+}

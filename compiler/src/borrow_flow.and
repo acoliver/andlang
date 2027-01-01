@@ -368,10 +368,9 @@ impl Globals {
         if !self.bw.now.reached {
             return
         }
-        const whole = p.path.is_empty()
         const loans = self.reference_loans(src, value)
-        if whole && p.root is .Local(id) && !self.bw.alias[id as usize] {
-            self.forget_loans(target)
+        if p.root is .Local(id) && !self.bw.alias[id as usize] {
+            self.forget_part(target, p.path[..])
         }
         self.store_loans(target, p, loans[..])
     }
@@ -403,6 +402,33 @@ impl Globals {
         lend_all(mut self.bw.loans[id as usize], loans)
         if !self.bw.alias[id as usize] && self.bw_local_kind(id) is .Var {
             self.store_loans(id, local_place(id), loans)
+        }
+    }
+
+    /// What `id` held in the field at `path` is replaced. An element or a
+    /// payload is not a field: the rest of its unit may hold the same loan.
+    fn forget_part(mut self, id: u32, path: [Proj]) {
+        if path.is_empty() {
+            return self.forget_loans(id)
+        }
+        for step in path {
+            if !(step is .Field(_)) {
+                return
+            }
+        }
+        for k in 0..self.bw.now.vars.len() {
+            if self.bw.now.vars[k].local != id {
+                continue
+            }
+            var i: usize = 0
+            while i < self.bw.now.vars[k].loans.len() {
+                const deep = self.bw.now.vars[k].loans[i].held.len() >= path.len()
+                if deep && held_within(self.bw.now.vars[k].loans[i].held[..], path) is Some(_) {
+                    const _ = self.bw.now.vars[k].loans.remove(i)
+                } else {
+                    i += 1
+                }
+            }
         }
     }
 

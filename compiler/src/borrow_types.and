@@ -72,10 +72,38 @@ pub fn o_has(s: [Origin], o: Origin) -> bool {
     false
 }
 
+/// A binding that is read later, or the field of it that is (stage0's
+/// `ViewUse`). `part` numbers the fields within the type of the binding, each
+/// before its own fields, and is 0 for the whole binding.
+pub copy struct ViewUse {
+    pub id: u32
+    pub part: usize
+}
+
+pub fn whole(id: u32) -> ViewUse {
+    ViewUse { id, part: 0 }
+}
+
+pub fn whole_use(id: u32) -> LiveUse {
+    LiveUse.Local(whole(id))
+}
+
+pub fn as_whole(id: u32?) -> ViewUse? {
+    if id is Some(i) { Some(whole(i)) } else { None }
+}
+
+pub fn same_view(a: ViewUse, b: ViewUse) -> bool {
+    a.id == b.id && a.part == b.part
+}
+
+pub fn or_view(a: ViewUse?, b: ViewUse?) -> ViewUse? {
+    if a is Some(_) { a } else { b }
+}
+
 /// A borrow still needed later in the function, while a statement
 /// sequence is scanned backwards (stage0's `LiveUse`).
 pub copy enum LiveUse {
-    Local(u32),
+    Local(ViewUse),
     Iterator(u32),
     SplitText(u32, Span?, (u32, Span)?),
     Argument(usize, u32, Span, Span?),
@@ -141,7 +169,11 @@ pub fn live_cmp(a: LiveUse, b: LiveUse) -> i32 {
         return r
     }
     match (a, b) {
-        (.Local(x), .Local(y)) | (.Iterator(x), .Iterator(y)) => cmp_u(x as u64, y as u64),
+        (.Local(x), .Local(y)) => {
+            const c = cmp_u(x.id as u64, y.id as u64)
+            if c != 0 { c } else { cmp_u(x.part as u64, y.part as u64) }
+        },
+        (.Iterator(x), .Iterator(y)) => cmp_u(x as u64, y as u64),
         (.SplitText(x, l1, c1), .SplitText(y, l2, c2)) => {
             var c = cmp_u(x as u64, y as u64)
             if c == 0 {
@@ -205,6 +237,20 @@ pub fn live_remove(mut s: LiveSet, u: LiveUse) -> bool {
     false
 }
 
+/// Ends every live use of `id`; true if there was one.
+pub fn end_uses(mut s: LiveSet, id: u32) -> bool {
+    const before = s.len()
+    var i: usize = 0
+    while i < s.len() {
+        if s[i] is .Local(view) && view.id == id {
+            const _ = s.remove(i)
+        } else {
+            i += 1
+        }
+    }
+    s.len() != before
+}
+
 pub fn live_has(s: [LiveUse], u: LiveUse) -> bool {
     for x in s {
         if live_cmp(x, u) == 0 {
@@ -228,10 +274,10 @@ pub fn live_copy(s: [LiveUse]) -> LiveSet {
     out
 }
 
-/// Adds `Local(id)` when there is one.
-pub fn live_add_local(mut s: LiveSet, id: u32?) {
-    if id is Some(i) {
-        live_add(mut s, LiveUse.Local(i))
+/// Adds the use of `view` when there is one.
+pub fn live_add_view(mut s: LiveSet, view: ViewUse?) {
+    if view is Some(v) {
+        live_add(mut s, LiveUse.Local(v))
     }
 }
 
@@ -294,7 +340,7 @@ pub struct BorrowCtx {
     /// Sorted by slot.
     pub owned_capture_places: List[(usize, Place)]
     pub aggregate_limit: Span?
-    pub pending_view_uses: List[(u32, Span)]
+    pub pending_view_uses: List[(ViewUse, Span)]
     pub binding_captures: List[(u32, Span)?]
     pub binding_places: List[List[Place]]
     /// Every owned place the value of a `const` or `ref` binding may read,

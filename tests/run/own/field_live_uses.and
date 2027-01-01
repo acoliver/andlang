@@ -1,0 +1,136 @@
+// spec: own.excl
+// since: v0.2
+// stdout-file: field_live_uses.out
+// A change of an owner leaves the fields that do not borrow it usable, and a
+// replaced field no longer borrows what it did (#217).
+
+scoped struct Two { a: str, b: str }
+scoped struct One { t: str, n: i64 }
+scoped struct Outer { two: Two, n: i64 }
+
+fn one(x: str) {
+    println(x)
+}
+
+fn both1(x: str, mut s: String) {
+    s = "zzzzzzzzzzzzzzzzzzzzzzzz".to_string()
+    println(x)
+}
+
+fn both3(x: str, n: usize) {
+    println("{x} {n}")
+}
+
+fn cut(mut s: String) -> usize {
+    s.clear()
+    s.len()
+}
+
+fn field_replaced() {
+    var s = "a long enough text to be on the heap".to_string()
+    var t = "another text long enough for the heap".to_string()
+    var w = One { t: s.as_str(), n: 1 }
+    one(w.t)
+    w.t = "new"
+    s = "other".to_string()
+    one(w.t)
+}
+
+fn number_later() {
+    var s = "a long enough text to be on the heap".to_string()
+    var t = "another text long enough for the heap".to_string()
+    var w = One { t: s.as_str(), n: 1 }
+    one(w.t)
+    s.clear()
+    println("{w.n}")
+}
+
+fn other_later() {
+    var s = "a long enough text to be on the heap".to_string()
+    var t = "another text long enough for the heap".to_string()
+    var w = (s.as_str(), t.as_str())
+    one(w.0)
+    s.clear()
+    one(w.1)
+}
+
+fn other_same_call() {
+    var s = "a long enough text to be on the heap".to_string()
+    var t = "another text long enough for the heap".to_string()
+    var w = (s.as_str(), t.as_str())
+    both1(w.0, mut t)
+}
+
+fn const_other_later() {
+    var s = "a long enough text to be on the heap".to_string()
+    var t = "another text long enough for the heap".to_string()
+    const w = (s.as_str(), t.as_str())
+    t.clear()
+    one(w.0)
+}
+
+fn const_other_arg() {
+    var s = "a long enough text to be on the heap".to_string()
+    var t = "another text long enough for the heap".to_string()
+    const w = (s.as_str(), t.as_str())
+    both3(w.0, cut(mut t))
+}
+
+fn option_replaced() {
+    var s = "a long enough text to be on the heap".to_string()
+    var t = "another text long enough for the heap".to_string()
+    var w = Some(s.as_str())
+    if w is Some(x) { one(x) }
+    w = None
+    s.clear()
+    if w is Some(x) { one(x) }
+}
+
+fn whole_replaced() {
+    var s = "a long enough text to be on the heap".to_string()
+    var t = "another text long enough for the heap".to_string()
+    var w = (s.as_str(), t.as_str())
+    one(w.0)
+    w = ("p", "q")
+    s.clear()
+    one(w.0)
+}
+
+fn replaced_in_loop() {
+    var s = "a long enough text to be on the heap".to_string()
+    var t = "another text long enough for the heap".to_string()
+    var w = One { t: "x", n: 1 }
+    for i in 0..2 {
+        w.t = s.as_str()
+        one(w.t)
+        w.t = "x"
+        s = "other".to_string()
+    }
+    one(w.t)
+}
+
+fn first(p: Two) {
+    println("{p.a} {p.b}")
+}
+
+fn nested_replaced() {
+    var s = "a long enough text to be on the heap".to_string()
+    var t = "another text long enough for the heap".to_string()
+    var w = Outer { two: Two { a: s.as_str(), b: t.as_str() }, n: 1 }
+    w.two.a = "new"
+    s.clear()
+    first(w.two)
+}
+
+fn main() {
+    field_replaced()
+    number_later()
+    other_later()
+    other_same_call()
+    const_other_later()
+    const_other_arg()
+    option_replaced()
+    whole_replaced()
+    replaced_in_loop()
+    nested_replaced()
+}

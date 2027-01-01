@@ -7,7 +7,7 @@ import self.ast.{Span}
 import self.types.{Ty}
 import self.ir.{Place, Proj, Expr, CallArg, copy_place}
 import self.globals.{Globals, Sources}
-import self.borrow_types.{LiveUse}
+import self.borrow_types.{LiveUse, same_view, whole_use}
 import self.borrow_flow.{Loan}
 import self.borrow_ir.{place_indices}
 import self.diag.{BorrowNote, borrow_extra}
@@ -66,11 +66,13 @@ impl Globals {
     fn use_overlaps(self, src: Sources, u: LiveUse, owner: u32, dest: u32?, target: Place, span: Span) -> bool? {
         match u {
             // A resolved destination uses its own mutable reference loan.
-            .Local(id) if dest == Some(id) => Some(false),
-            .Local(id) if self.var_borrower(src, id) => {
-                Some(self.loans_overlap(src, self.bw_local_ty(id), self.loans_at(id, span)[..], target))
+            .Local(view) if dest == Some(view.id) => Some(false),
+            .Local(view) if self.var_borrower(src, view.id) => {
+                const read = self.loans_read(src, view, self.loans_at(view.id, span)[..])
+                Some(self.loans_overlap(src, self.bw_local_ty(view.id), read[..], target))
             },
-            .Local(id) => {
+            .Local(view) => {
+                const id = view.id
                 // The write is authorized by the destination and its
                 // parents, not its children.
                 var chain = dest
@@ -87,7 +89,8 @@ impl Globals {
                 if self.any_overlaps(self.bw.binding_places[id as usize][..], target) {
                     return Some(true)
                 }
-                Some(self.loans_overlap(src, self.bw_local_ty(id), self.bw.loans[id as usize][..], target))
+                const read = self.loans_read(src, view, self.bw.loans[id as usize][..])
+                Some(self.loans_overlap(src, self.bw_local_ty(id), read[..], target))
             },
             .Argument(s, c, _, _) | .FormattedView(s, c, _, _) | .AggregateMember(s, c, _, _) if c == owner => self.captured_overlaps(s, target),
             .StringSlice(s, c, _, _) | .IndexedSlice(s, c, _, _) | .ArraySubview(s, c, _, _) if c == owner => self.captured_overlaps(s, target),
@@ -163,7 +166,7 @@ impl Globals {
         const help = match what {
             "move" => "use the view for the last time before moving its owner",
             "assign" => "use the view for the last time before assigning to its owner",
-            "read" if c.use_ is .Local(id) && self.bw_local_ty(id) is .Fn(_) => "finish using the closure before borrowing its capture",
+            "read" if c.use_ is .Local(view) && self.bw_local_ty(view.id) is .Fn(_) => "finish using the closure before borrowing its capture",
             "read" => "use the `mut ref` binding for the last time before using its place",
             _ => "use the view for the last time before the mutable call",
         }
@@ -179,11 +182,11 @@ impl Globals {
         var creation: Span? = None
         var later_use: Span? = None
         match c.use_ {
-            .Local(id) => {
-                binding = Some(id)
-                creation = capture_of(self.bw.binding_captures[id as usize], c.owner)
+            .Local(view) => {
+                binding = Some(view.id)
+                creation = capture_of(self.bw.binding_captures[view.id as usize], c.owner)
                 for u in self.bw.pending_view_uses {
-                    if u.0 == id {
+                    if same_view(u.0, view) {
                         later_use = Some(u.1)
                     }
                 }
@@ -352,12 +355,12 @@ impl Globals {
             return
         }
         for u in live {
-            if u is .Local(id) && self.bw.exclusive_captures.contains((id, root)) {
-                return self.report_capture_read(id, root, span)
+            if u is .Local(read) && self.bw.exclusive_captures.contains((read.id, root)) {
+                return self.report_capture_read(read.id, root, span)
             }
-            if u is .Local(id) && id != root && self.bw_local_kind(id) is .Ref(true) && self.bw.alias_places[id as usize] is Some(ap) && self.place_overlaps(ap, p) {
+            if u is .Local(read) && read.id != root && self.bw_local_kind(read.id) is .Ref(true) && self.bw.alias_places[read.id as usize] is Some(ap) && self.place_overlaps(ap, p) {
                 const owner = self.owned_storage_root(src, p).unwrap()
-                const view = "`{self.body.locals[id as usize].name}`"
+                const view = "`{self.body.locals[read.id as usize].name}`"
                 return self.report_live_conflict(Conflict { owner, use_: u, view }, "E0602", span, "read")
             }
         }
@@ -365,7 +368,7 @@ impl Globals {
 
     pub fn report_capture_read(mut self, id: u32, owner: u32, span: Span) {
         const view = "closure `{self.body.locals[id as usize].name}`"
-        self.report_live_conflict(Conflict { owner, use_: .Local(id), view }, "E0602", span, "read")
+        self.report_live_conflict(Conflict { owner, use_: whole_use(id), view }, "E0602", span, "read")
     }
 
     pub fn check_live_store(mut self, src: Sources, p: Place, span: Span, live: [LiveUse]) {

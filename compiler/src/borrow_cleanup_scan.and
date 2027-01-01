@@ -7,7 +7,7 @@
 
 import self.ir.{Place, Expr, Block, Stmt, copy_place}
 import self.globals.{Globals, Sources}
-import self.borrow_types.{LiveUse, live_add, live_copy, live_remove}
+import self.borrow_types.{LiveUse, live_add, live_copy, live_remove, whole_use}
 import self.borrow_plan.{Scope, Jump, Part, JumpResult, JumpArm, CleanupPath, parts_have_exits}
 import self.borrow_evidence.{InputUse}
 
@@ -98,7 +98,8 @@ impl Globals {
             .Captured(owner, _, value, source) => Some(LiveUse.CleanupResult(slot, owner, self.espan(source.unwrap_or(value)))),
             .ReferencedView(owner, _, value) => Some(LiveUse.CleanupResult(slot, owner, self.espan(value))),
             .BoxAddress(owner, creation) => Some(LiveUse.CleanupResult(slot, owner, creation)),
-            .Stable(id, _) | .RefAddress(id) => Some(LiveUse.Local(id)),
+            .Stable(view, _) => Some(LiveUse.Local(view)),
+            .RefAddress(id) => Some(whole_use(id)),
             _ => None,
         }
     }
@@ -116,7 +117,7 @@ impl Globals {
             .BoxAddress(_, _) => {
                 const _ = live_remove(mut live, usage.unwrap())
             },
-            .RefAddress(id) => live_add(mut live, LiveUse.Local(id)),
+            .RefAddress(id) => live_add(mut live, whole_use(id)),
             .Invoke(call) => self.check_live_mut_args(src, call, live[..]),
             .Cleanup(s) => {
                 const scopes = [s]

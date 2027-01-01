@@ -130,7 +130,7 @@ enum ResultPart<'b> {
     Discard(Box<JumpResult<'b>>),
     ConditionalExit { cond: &'b Expr, jump: Box<JumpArm<'b>>, exits_on_true: bool },
     ExitingPrefix(SequencePrefix<'b>, &'b Expr),
-    Stable(LocalId, &'b Expr),
+    Stable(ViewUse, &'b Expr),
     ReferencedView { owner: LocalId, place: Place, value: &'b Expr },
     Captured { owner: LocalId, place: Cow<'b, Place>, value: &'b Expr, source: Option<&'b Expr> },
 }
@@ -738,7 +738,7 @@ impl Analyzer<'_> {
                 live.remove(&usage.expect("box address has a loan"));
             }
             ResultPart::RefAddress(id) => {
-                live.insert(LiveUse::Local(id));
+                live.insert(LiveUse::whole(id));
             }
             ResultPart::Invoke(call) => self.check_live_mut_args(call, live),
             ResultPart::Cleanup(stmts) => self.scan_result_and_cleanup(Vec::new(), [stmts], None, live),
@@ -850,7 +850,7 @@ impl Analyzer<'_> {
 
     fn record_statement_uses(&mut self, reads: LiveSet, span: Span) {
         self.pending_view_uses.extend(reads.into_iter().filter_map(|usage| match usage {
-            LiveUse::Local(id) => Some((id, span)),
+            LiveUse::Local(view) => Some((view, span)),
             _ => None,
         }));
     }
