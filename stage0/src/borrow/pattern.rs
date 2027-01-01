@@ -13,10 +13,15 @@ impl Analyzer<'_> {
         if let (Some(p), false) = (&place, moves) {
             o.extend(self.place_origins(p));
         }
+        let mut places = Vec::new();
+        if self.report && self.scoped(x.ty) {
+            self.collect_value_places(x, &mut places);
+        }
         let mut statics = Vec::new();
         static_binds(self.p, pat, &mut statics);
-        for (id, _, through) in binds {
+        for (id, path, through) in binds {
             self.depth[id] = depth;
+            self.temps.matched_at[id] = Some(x.loc.span);
             // A name bound to a `ref(static) str` field holds static text
             // whatever the matched value borrows (E0611 keeps it static).
             if statics.contains(&id) {
@@ -31,8 +36,25 @@ impl Analyzer<'_> {
             }
             if self.scoped(self.f.locals[id].ty) || self.alias[id] {
                 self.add(id, &o);
+                if self.report {
+                    let part = place.as_ref().filter(|_| self.alias[id] && !moves && !through);
+                    self.lend_to_binding(id, &places, part, &path);
+                }
             }
         }
+    }
+
+    /// `id` may read `places`, and the part of the matched place it names.
+    /// Alternative patterns may bind one name to more than one part.
+    fn lend_to_binding(&mut self, id: LocalId, places: &[Place], matched: Option<&Place>, path: &[u32]) {
+        let mut lent = std::mem::take(&mut self.lent_places[id]);
+        lent.extend(places.iter().filter(|place| !lent.contains(place)).cloned().collect::<Vec<_>>());
+        if let Some(matched) = matched {
+            let mut part = matched.clone();
+            part.path.extend(path.iter().map(|&field| Proj::Field(field)));
+            self.collect_place_backing(&part, &mut lent);
+        }
+        self.lent_places[id] = lent;
     }
 }
 

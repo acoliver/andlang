@@ -28,6 +28,7 @@
 import std.fs
 import std.io
 import std.path
+import self.timings.{new_timings}
 import self.ast.{Span}
 import self.lexer.{lex}
 import self.parser.{parse_version, punct_of}
@@ -346,13 +347,14 @@ fn check_uses(path: str, test: bool) -> Result[(List[(u32, usize)], Sources), i3
             return Err(2)
         },
     }
-    const src = match program_sources(o) {
+    var untimed = new_timings(false)
+    const src = match program_sources(o, mut untimed) {
         Ok(s) => s,
         Err(status) => return Err(status),
     }
     var g = new_globals(src)
     var bodies = List[Body?].new()
-    const status = match owned(mut g, src, mut bodies) {
+    const status = match owned(mut g, src, mut bodies, mut untimed) {
         Ok(_) => if warned_unported(g, src) { 3 } else { 0 },
         Err(status) => status,
     }

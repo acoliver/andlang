@@ -1,0 +1,32 @@
+// spec: own.init, stmt.defer
+// since: v0.09
+// expect-error: E0510 at 10:23
+// expect-error: E0505 at 21:17
+// no-other-diagnostics
+// One exit runs the deferred block before the variable is assigned, or
+// after it was moved, though the end of the block is not reached.
+fn unset(c: bool) {
+    var n: i64
+    defer { println("{n}") }
+    if c {
+        return
+    }
+    n = 1
+    return
+}
+
+fn eat(take s: String) {}
+fn moved(c: bool) {
+    var s = "a".to_string()
+    defer { eat(take s) }
+    if c {
+        eat(take s)
+        return
+    }
+    return
+}
+
+fn main() {
+    unset(false)
+    moved(false)
+}

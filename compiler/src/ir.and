@@ -50,6 +50,9 @@ pub struct Local {
     pub pattern: bool
     /// A temporary the checker introduced, which nothing can name.
     pub hidden: bool
+    /// A temporary bound by `ref` or `mut ref`: stored like a `const` or a
+    /// `var`, but it owns nothing to move ([own.move.explicit]).
+    pub ref_temporary: bool
 }
 
 pub enum Root {

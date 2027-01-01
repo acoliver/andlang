@@ -1,0 +1,50 @@
+// A place passed `mut` is not used by another argument of the same call
+// ([own.param]), not even through a `ref`, a view or a closure. An earlier
+// argument whose value is a copy is done with the names it read before the
+// `mut` loan begins at the call, so their liveness alone would let the two
+// meet. Here each later `mut` place is lent once just before the argument is
+// evaluated. The names it will read are live there, and the loans it reads
+// through are open, so the graph refuses an overlap as it does when the
+// `mut` argument comes first. The loan ends before the argument runs: the
+// argument may still write what a name viewed once it has read the name for
+// the last time. A two-phase receiver comes before every argument.
+
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.ir.{CallArg}
+import self.oc_args.{hold, literal_arg, static_text}
+import self.oc_build.{Cx, place_access, release_to}
+import self.oc_index.{indexed_prefix}
+import self.oc_mutview.{variable}
+import self.og_graph.{Mode}
+
+/// Argument `k` of a call is about to be evaluated: lends each later
+/// `mut` place while the names the argument reads are live.
+pub fn apart(g: Globals, src: Sources, b: Body, mut cx: Cx, args: [CallArg], k: usize) -> Result[(), String] {
+    if !cx.live || reads_nothing(b, args[k]) {
+        return Ok(())
+    }
+    for j in (k + 1)..args.len() {
+        // A slice variable has no storage of its own, and `mut_view` admits
+        // only earlier arguments that cannot use its array.
+        if variable(b, args[j]) is Some(_) {
+            continue
+        }
+        const p = match args[j] {
+            .Mut(p, _) | .MutView(_, p, _) => indexed_prefix(g, b, p),
+            _ => continue,
+        }
+        const (a, _) = place_access(g, src, b, cx, p)?
+        const before = cx.open.len()
+        hold(mut cx, Mode.Exclusive, take a, false)?
+        release_to(mut cx, before)?
+    }
+    Ok(())
+}
+
+fn reads_nothing(b: Body, a: CallArg) -> bool {
+    match a {
+        .Borrow(e) | .Take(e) => literal_arg(b, e) || static_text(b, e),
+        _ => false,
+    }
+}

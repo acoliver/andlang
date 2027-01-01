@@ -50,7 +50,7 @@ fn a_rejection_names_the_rule() {
 /// call is a separate value.
 #[test]
 fn a_ref_of_a_mut_argument_is_a_use_of_it() {
-    for (name, body, accepted) in [
+    own_param(&[
         (
             "ref_beside_mut_bad",
             "    var n = 1\n    ref r = n\n    add(mut n, r)\n    println(\"{n}\")",
@@ -62,6 +62,36 @@ fn a_ref_of_a_mut_argument_is_a_use_of_it() {
             false,
         ),
         (
+            "ref_before_mut_bad",
+            "    var n = 1\n    ref r = n\n    add_first(r, mut n)\n    println(\"{n}\")",
+            false,
+        ),
+        (
+            "ref_computed_before_mut_bad",
+            "    var n = 1\n    ref r = n\n    add_first(r + 1, mut n)\n    println(\"{n}\")",
+            false,
+        ),
+        (
+            "closure_before_mut_bad",
+            "    var n = 1\n    const c = () => n + 1\n    add_first(c(), mut n)\n    println(\"{n}\")",
+            false,
+        ),
+        (
+            "element_before_mut_bad",
+            "    var l = List[i64].new(); l.push(1)\n    ref r = l[0]\n    add_first(r, mut l[0])\n    println(\"{l[0]}\")",
+            false,
+        ),
+        (
+            "ref_before_other_mut_good",
+            "    var n = 1; var m = 1\n    ref r = m\n    add_first(r, mut n)\n    println(\"{n}{r}\")",
+            true,
+        ),
+        (
+            "copy_before_mut_good",
+            "    var n = 1\n    ref r = n\n    const c = r\n    add_first(c, mut n)\n    println(\"{n}\")",
+            true,
+        ),
+        (
             "copy_beside_mut_good",
             "    var n = 1\n    ref r = n\n    const c = r\n    add(mut n, c)\n    println(\"{n}\")",
             true,
@@ -71,13 +101,56 @@ fn a_ref_of_a_mut_argument_is_a_use_of_it() {
             "    var n = 1\n    var m = 2\n    ref r = m\n    add(mut n, r)\n    println(\"{n}\")",
             true,
         ),
-    ] {
-        let source = format!("fn add(mut dst: i64, src: i64) {{ dst += src }}\nfn main() {{\n{body}\n}}\n");
+    ]);
+}
+
+/// An argument is done with a name after its last read of it, so it may
+/// then write, lend or move what the name viewed ([own.excl]). A view a
+/// call returned is still a use of what it views.
+#[test]
+fn an_argument_may_write_what_it_has_finished_reading() {
+    own_param(&[
+        (
+            "write_after_last_read_good",
+            "    var n = 1; var m = 1\n    ref r = n\n    add_first({ const k = r; n = 5; k }, mut m)\n    println(\"{n}{m}\")",
+            true,
+        ),
+        (
+            "lend_after_last_read_good",
+            "    var n = 1; var m = 1\n    ref r = n\n    add_first({ const k = r; add(mut n, 1); k }, mut m)\n    println(\"{n}{m}\")",
+            true,
+        ),
+        (
+            "push_after_last_read_good",
+            "    var l = List[i64].new(); l.push(1); var m = 1\n    ref r = l[0]\n    add_first({ const k = r; l.push(3); k }, mut m)\n    println(\"{l.len()}{m}\")",
+            true,
+        ),
+        (
+            "write_after_closure_good",
+            "    var n = 1; var m = 1\n    const c = () => n + 1\n    add_first({ const k = c(); n = 5; k }, mut m)\n    println(\"{n}{m}\")",
+            true,
+        ),
+        (
+            "call_view_before_mut_bad",
+            "    var s = String.from(\"abc\")\n    const v = word(s.as_str())\n    grow(v.len(), mut s)\n    println(\"{s}\")",
+            false,
+        ),
+        (
+            "clear_after_call_view_good",
+            "    var s = String.from(\"abc\"); var d = String.from(\"d\")\n    const v = word(s.as_str())\n    grow({ const k = v.len(); s.clear(); k }, mut d)\n    println(\"{s}{d}\")",
+            true,
+        ),
+    ]);
+}
+
+fn own_param(rows: &[(&str, &str, bool)]) {
+    for &(name, body, accepted) in rows {
+        let source = format!("fn word(s: str) -> str {{ s[0..1] }} fn grow(n: usize, mut d: String) {{ if n > 0 {{ d.push_str(\"x\") }} }} fn add(mut dst: i64, src: i64) {{ dst += src }}\nfn add_first(src: i64, mut dst: i64) {{ dst += src }}\nfn main() {{\n{body}\n}}\n");
         let (status, text) = check(name, &source);
         assert_eq!(status, Some(if accepted { 0 } else { 1 }), "{name}: {text}");
         if !accepted {
             let last = text.trim_end().lines().last().unwrap();
-            assert!(last.contains(".and:5:") && last.ends_with("\tE0601"), "{name}: {text}");
+            assert!(last.contains(".and:6:") && last.ends_with("\tE0601"), "{name}: {text}");
         }
     }
 }

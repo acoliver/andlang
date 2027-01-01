@@ -179,6 +179,9 @@ fn one(g: Globals, src: Sources, b: Body, mut cx: Cx, k: usize, edge: usize) -> 
     const previous = cx.sites.edge
     cx.sites.edge = edge
     const d = cx.defers[k].0
+    if cx.live && !cx.ran.contains(d.index()) {
+        cx.ran.push(d.index())
+    }
     const guarded = cx.defers[k].2.clone()
     const result = cleanup(g, src, b, mut cx, d, take guarded)
     cx.sites.edge = previous

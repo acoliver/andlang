@@ -36,6 +36,8 @@ pub struct Sites {
     pub tags: List[(usize, u32)]
     /// PCs of the synthetic miss branches of irrefutable pattern tests.
     pub irrefutable: List[usize]
+    /// PCs of loans whose rejection decides nothing (oc_store.settle_stores).
+    pub unsure: List[usize]
     /// Binding-alternative expansion: PC, body, ordinal, and count.
     pub alternatives: List[(usize, usize, usize, usize)]
     /// Normal exits: PC, checked expression and first eligible temporary.
@@ -46,7 +48,7 @@ pub struct Sites {
     pub aside: List[(usize, usize)]
 }
 
-pub fn no_sites() -> Sites { Sites { now: None, marked: None, edge: 0, jump: None, placed: List.new(), temps: List.new(), operands: List.new(), made: List.new(), activations: List.new(), holders: List.new(), tags: List.new(), irrefutable: List.new(), alternatives: List.new(), end_exprs: List.new(), unrun: List.new(), aside: List.new() } }
+pub fn no_sites() -> Sites { Sites { now: None, marked: None, edge: 0, jump: None, placed: List.new(), temps: List.new(), operands: List.new(), made: List.new(), activations: List.new(), holders: List.new(), tags: List.new(), irrefutable: List.new(), unsure: List.new(), alternatives: List.new(), end_exprs: List.new(), unrun: List.new(), aside: List.new() } }
 
 /// Expression `e` is lowered from here on. The site it replaces, for
 /// `leave`. A clause's expression is in the file the clause is written
@@ -127,6 +129,7 @@ pub fn place(mut sites: Sites, op: Op, pc: usize) {
         .At(s) => sites.placed.push((pc, Some(s))),
         .Tests(v) => sites.tags.push((pc, v)),
         .Irrefutable => sites.irrefutable.push(pc),
+        .Unsure => sites.unsure.push(pc),
         .Alternative(body, ordinal, count) => sites.alternatives.push((pc, body, ordinal, count)),
         .EndExpr(u, first) => sites.end_exprs.push((pc, u, first)),
         .Unrun(n) => sites.unrun.push((pc, n)),

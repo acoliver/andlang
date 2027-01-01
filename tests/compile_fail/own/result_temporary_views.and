@@ -1,0 +1,81 @@
+// spec: own.drop, own.ref.where, expr.block
+// since: v0.09
+// expect-error: E0614 at 22:15
+// expect-error: E0614 at 27:17
+// expect-error: E0614 at 33:24
+// expect-error: E0614 at 37:39
+// expect-error: E0614 at 41:17
+// expect-error: E0614 at 45:26
+// expect-error: E0614 at 49:15
+// expect-error: E0614 at 54:15
+// expect-error: E0614 at 61:13
+// expect-error: E0614 at 76:14
+// no-other-diagnostics
+// A match arm's value and a block's final expression destroy their
+// temporaries before the value is used, so it cannot view one (#367).
+fn make() -> String { "a string long enough to be on the heap".to_string() }
+fn some(v: str) -> str? { Some(v) }
+fn same(v: str) -> str { v }
+fn yes() -> bool { true }
+
+fn block() {
+    println({ same(make().as_str()) })
+}
+
+fn arm() {
+    println(match yes() {
+        true => same(make().as_str()),
+        false => "no",
+    })
+}
+
+fn then_branch() {
+    println(if yes() { same(make().as_str()) } else { "no" })
+}
+
+fn else_branch() {
+    println(if !yes() { "no" } else { same(make().as_str()) })
+}
+
+fn nested() {
+    println({ { same(make().as_str()) } })
+}
+
+fn broken() {
+    println(loop { break same(make().as_str()) })
+}
+
+fn slice() {
+    println({ make()[0..8] })
+}
+
+fn inner_match() {
+    // The scrutinee's temporary dies with the block around the `match`.
+    println({ match some(make().as_str()) {
+        Some(text) => text,
+        None => "none",
+    } })
+}
+
+fn matched() {
+    match { some(make().as_str()) } {
+        Some(text) => println(text),
+        None => {},
+    }
+}
+
+// Destroying the discarded value reads its view.
+scoped struct Shown { text: str }
+
+impl Drop for Shown {
+    fn drop(mut self) { println(self.text) }
+}
+
+fn dropped() {
+    match yes() {
+        _ => Shown { text: make().as_str() },
+    }
+    println("after")
+}
+
+fn main() {}

@@ -144,6 +144,9 @@ scrutinee (`match take msg { ... }`) or a `for` iterable
   argument of the same call, as `mut` or otherwise (E0601): `f(mut x, x)`
   and `swap(mut x, mut x)` are errors. Using the place through a `ref`
   counts, for copy types too: after `ref r = x`, `f(mut x, r)` is an error.
+  Reading any part through a `ref` of a whole value uses the whole value:
+  after `ref r = c`, `f(mut c.a, r.b)` is an error, while `f(mut c.a, c.b)`
+  is not. The order of the arguments does not matter.
   A copy type can be copied first: `const c = r`, then `f(mut x, c)`.
 - The parameter mode is part of the function's type and interface.
 - `self`, `mut self` and `take self` follow the same rules.
@@ -348,6 +351,10 @@ leaves the loop (a `while` or `for` may run zero times; a `loop` leaves
 only through `break`). The same analysis tracks moves: `take x` leaves `x`
 uninitialized, and a use of a place moved on any path is E0505 until it is
 assigned again.
+
+A deferred block ([stmt.defer]) uses its places when it runs, not when it
+is registered: each place it reads must be initialized on every exit that
+runs it. On a path that panics or never leaves the block it does not run.
 
 ## 7.10 No implicit reference counting [own.norc] [core]
 

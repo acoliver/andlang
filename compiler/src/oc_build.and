@@ -57,6 +57,7 @@ import self.oc_give.{give_view}
 import self.oc_aggregate.{build_struct}
 import self.oc_format.{format_parts, formatted, text, compare_text}
 import self.oc_live.{end_names}
+import self.oc_store.{Readied, settle_stores}
 import self.oc_whole.{moved_whole}
 import self.og_box.{opaque_step}
 import self.oc_match.{shared_access, bind_ref, binds, destructures, destructure, extend}
@@ -207,12 +208,15 @@ pub struct Cx {
     /// Whether the bindings being committed are declared already, outside
     /// the region of the value they are taken from (oc_cond.own_region).
     pub hoisted: bool
-    /// The blocks with defers whose end the first build of the function
-    /// did not reach, whether this is the second, and how many paths no
-    /// run takes enclose this point (oc_defer).
-    pub unended: List[usize]
+    /// The defers an exit ran, those none did in the first build of the
+    /// function, whether this is the second, and how many paths no run
+    /// takes enclose this point (oc_defer).
+    pub ran: List[usize]
+    pub unran: List[usize]
     pub rebuilt: bool
     pub unrun: usize
+    /// The moments' loans before stores into parts.
+    pub readied: List[Readied]
     /// The scoped locals of this function and the holds of them (oc_touch).
     pub slots: Slots
     /// The source being lowered (oc_site).
@@ -316,20 +320,20 @@ fn jumps(mut cx: Cx, op: Op) {
     }
 }
 
-/// Whether a block's end is reached is known only once it is built, and
-/// its defers are checked where they are registered if it is not
-/// (oc_defer.registered). A function with such a block is built again,
-/// with those checks.
+/// Whether an exit runs a defer is known only once its block is built. A
+/// function with one that none runs is built again, with a check of it
+/// where it is registered (oc_defer.registered).
 pub fn build_fn(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[MFn, String] {
     const premises = cx.premises.len()
     const temps = cx.sites.temps.len()
     const made = cx.sites.made.len()
     const holders = cx.sites.holders.len()
     const activations = cx.sites.activations.len()
-    cx.unended = List.new()
+    cx.ran = List.new()
+    cx.unran = List.new()
     cx.rebuilt = false
     const m = build_once(g, src, b, mut cx)?
-    if cx.unended.is_empty() {
+    if cx.unran.is_empty() {
         return Ok(m)
     }
     // Registration checks in the second pass can renumber every temporary.
@@ -366,6 +370,7 @@ fn build_once(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[MFn, Stri
         synth(mut cx, Op.Label(after))
     }
     seal(mut cx)
+    settle_stores(b, mut cx)
     moved_whole(g, b, mut cx)?
     if !cx.selected.is_empty() {
         return Err("oc: one of several places lent to this kind of call (not yet)".to_string())

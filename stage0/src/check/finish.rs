@@ -47,6 +47,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 kind: l.kind,
                 decl: l.decl,
                 pattern: l.pattern,
+                ref_temporary: l.ref_temporary,
             });
         }
         f.locals = locals;

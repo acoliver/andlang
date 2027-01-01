@@ -21,9 +21,8 @@ stage0 compiler (`check --syntax-only`); its first diagnostic must be E0200
 
 With --stage2, every block that tree-sitter accepts is also given to the
 self-hosted compiler as `parse`. `parse` runs the lexer and parser only,
-the same front end stage0's `check --syntax-only` stops after, and never
-runs the checker, so it is the syntax-only equivalent for stage2, which
-has no `--syntax-only` option. As with --stage0 and stage0's
+the same front end `check --syntax-only` stops after, and never runs the
+checker. As with --stage0 and stage0's
 syntax_corpus test, only the first error diagnostic is judged: it must
 be E0200 ("not yet supported") or there must be none. Later diagnostics
 are recovery fallout after an unsupported construct, not new syntax

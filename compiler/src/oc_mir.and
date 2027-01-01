@@ -166,6 +166,10 @@ pub enum Op {
     Tests(u32),
     /// The branch built next is the synthetic miss edge of an irrefutable pattern.
     Irrefutable,
+    /// The loan begun next asks more than the source does of a store into a
+    /// part (oc_store.settle_stores): its rejection decides nothing. It
+    /// emits nothing.
+    Unsure,
     /// Provenance for one binding-alternative expansion boundary.
     Alternative(usize, usize, usize),
     /// The next operation ends this expression. At a return the second

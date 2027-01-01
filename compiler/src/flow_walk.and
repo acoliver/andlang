@@ -6,7 +6,7 @@ import self.ast.{Span, BinOp}
 import self.types.{Ty}
 import self.ir.{Expr, ExprKind, Place, Block, Stmt, CallArg, FmtPart, copy_place, local_place}
 import self.globals.{Globals, Sources}
-import self.flow.{St, FlowState, clone_state, join, kill}
+import self.flow.{St, FlowState, clone_state, dead, join, kill}
 
 /// A copy of a statement (index expressions are shared).
 fn clone_stmt(s: Stmt) -> Stmt {
@@ -23,16 +23,15 @@ fn clone_stmt(s: Stmt) -> Stmt {
 impl Globals {
     pub fn flow_block(mut self, src: Sources, b: Id[Block], mut s: FlowState, consume_tail: bool) {
         const base = self.flow.defers.len()
-        // The state when each `defer` was registered, for analyzing its
-        // body if the end of the block is unreachable.
-        var registered = List[(Id[Block], FlowState)].new()
+        // The deferred blocks, and whether each `defer` is reached.
+        var registered = List[(Id[Block], bool)].new()
         const n = self.body.blocks.get(b).stmts.len()
         for i in 0..n {
             ref blk = self.body.blocks.get(b)
             const stmt = clone_stmt(blk.stmts[i])
             if stmt is .Defer(d) {
                 self.flow.defers.push(d)
-                registered.push((d, clone_state(s)))
+                registered.push((d, s.live))
                 continue
             }
             self.flow_stmt(src, stmt, mut s)
@@ -53,13 +52,25 @@ impl Globals {
                 self.flow_block(src, d, mut s, false)
                 self.flow.edge = edge
             } else {
-                var at = clone_state(registered[k].1)
+                // Each exit has checked the body in the state it runs in
+                // (`flow_run_defers`). With everything outside it assigned,
+                // it fails only where it always would.
+                var at = if registered[k].1 { self.all_assigned() } else { dead() }
                 const checking_only = self.flow.checking_only
                 self.flow.checking_only = true
                 self.flow_block(src, d, mut at, false)
                 self.flow.checking_only = checking_only
             }
         }
+    }
+
+    /// The state where every local is assigned.
+    fn all_assigned(self) -> FlowState {
+        var st = List[St].with_capacity(self.body.locals.len())
+        for _ in 0..self.body.locals.len() {
+            st.push(St.Init)
+        }
+        FlowState { live: true, st }
     }
 
     /// Checks the deferred blocks registered since `from` against the state
