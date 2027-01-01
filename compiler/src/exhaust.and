@@ -383,38 +383,7 @@ impl Globals {
     /// type, or, if one appears in no row, only the rows starting with `_`.
     fn useful_wild(self, mut pats: Pats, rows: [List[u32]], v: [u32], tys: [Ty]) -> List[u32]? {
         const t = tys[0]
-        const heads = head_ctors(pats, rows)
-        var all = List[Ctor].new()
-        var missing: Ctor? = None
-        match self.shape(t) {
-            .Variants(n) => {
-                for k in 0..n {
-                    all.push(Ctor.Variant(k as! u32))
-                }
-                missing = first_absent(all[..], heads[..])
-            },
-            .Bool => {
-                all.push(Ctor.Bool(false))
-                all.push(Ctor.Bool(true))
-                missing = first_absent(all[..], heads[..])
-            },
-            .Single => all.push(Ctor.Single),
-            .Ints(lo, hi) => {
-                const rs = ranges(heads[..])
-                for piece in split(lo, hi, rs[..]) {
-                    const (a, b) = piece
-                    var covered = false
-                    for r in rs {
-                        covered = covered || (r.0.cmp(a) <= 0 && b.cmp(r.1) <= 0)
-                    }
-                    if !covered && missing is None {
-                        missing = Some(Ctor.Range(a, b))
-                    }
-                    all.push(Ctor.Range(a, b))
-                }
-            },
-            .Infinite => { missing = Some(Ctor.Other) },
-        }
+        const (all, missing) = self.column_ctors(t, head_ctors(pats, rows)[..])
         match take missing {
             None => {
                 for c in all {
@@ -433,6 +402,44 @@ impl Globals {
                 Some(joined(take w, rest[..]))
             },
         }
+    }
+
+    /// The constructors of `t`, integers split at the ranges in `heads`, and
+    /// the first that `heads` does not cover. `useful_wild` recurses once per
+    /// column, so these locals stay out of its stack frame.
+    fn column_ctors(self, t: Ty, heads: [Ctor]) -> (List[Ctor], Ctor?) {
+        var all = List[Ctor].new()
+        var missing: Ctor? = None
+        match self.shape(t) {
+            .Variants(n) => {
+                for k in 0..n {
+                    all.push(Ctor.Variant(k as! u32))
+                }
+                missing = first_absent(all[..], heads)
+            },
+            .Bool => {
+                all.push(Ctor.Bool(false))
+                all.push(Ctor.Bool(true))
+                missing = first_absent(all[..], heads)
+            },
+            .Single => all.push(Ctor.Single),
+            .Ints(lo, hi) => {
+                const rs = ranges(heads)
+                for piece in split(lo, hi, rs[..]) {
+                    const (a, b) = piece
+                    var covered = false
+                    for r in rs {
+                        covered = covered || (r.0.cmp(a) <= 0 && b.cmp(r.1) <= 0)
+                    }
+                    if !covered && missing is None {
+                        missing = Some(Ctor.Range(a, b))
+                    }
+                    all.push(Ctor.Range(a, b))
+                }
+            },
+            .Infinite => { missing = Some(Ctor.Other) },
+        }
+        (all, missing)
     }
 
     /// Usefulness of `v`, whose first pattern is constructor `c` with
