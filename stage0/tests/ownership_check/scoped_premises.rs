@@ -8,14 +8,14 @@ use super::decide;
 /// Whether `oc-check` accepts the legal program yet. A pending pair tells
 /// nothing apart today; its illegal half counts once the form is built.
 #[derive(Clone, Copy, PartialEq)]
-enum Built {
+pub(super) enum Built {
     Decided,
     Pending,
 }
 use Built::*;
 
 /// Name, program, illegal text, legal text, coverage of the legal program.
-type Pair = (&'static str, &'static str, &'static str, &'static str, Built);
+pub(super) type Pair = (&'static str, &'static str, &'static str, &'static str, Built);
 
 const SHARED: &str = r#"scoped struct L { src: str, n: i64 }
 struct Q { s: String }
@@ -33,7 +33,7 @@ fn zo(t: str) -> str? { Some(t) }
 
 /// `check` accepts every legal program. `oc-check` must decide or refuse an
 /// illegal one, never accept it, whether or not `check` reports it (#217).
-fn hold(pairs: &[Pair]) {
+pub(super) fn hold(pairs: &[Pair]) {
     let mut wrong = Vec::new();
     for &(name, body, illegal, legal, built) in pairs {
         let program = |text: &str| format!("{SHARED}{}", body.replace("HERE", text));

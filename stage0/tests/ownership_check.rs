@@ -993,3 +993,6 @@ mod view_origins;
 
 #[path = "ownership_check/scoped_premises.rs"]
 mod scoped_premises;
+
+#[path = "ownership_check/view_sources.rs"]
+mod view_sources;

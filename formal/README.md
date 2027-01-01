@@ -1537,6 +1537,25 @@ branches defer the same hook, one row suffices. These results concern
 the Rocq graph and validator. They do not establish that the compiler
 lowers a source branch correctly or that the Andlang port agrees.
 
+## Names for joined and stored views
+
+[OgJoinGraphs](theories/OgJoinGraphs.v) replays 75 small graphs through
+`validate11`. They were written by hand for the stored-view proposal in
+[#346](https://github.com/acoliver/andlang/issues/346). The compiler does not
+lower any source program to them yet.
+
+When two branches bind one name to different sources, the validator keeps a
+row for each branch and protects both sources. A store into a list adds a
+source without ending the earlier ones, so each store needs its own name. A
+call result that may view either of two arguments needs a name for each.
+
+Six graphs carry a comment because their verdict is wrong for the program
+they stand for. In five of them the graph has too few names and the validator
+accepts a write to a source that is still viewed. In the sixth,
+`joined_push_all_moved`, every source is named on both branches and the
+validator refuses a legal program that moved one of them. The validator checks
+the names it is given. Choosing enough of them is an obligation of the builder.
+
 ## Not modeled yet
 
 CallGraph and Lifetime compose restricted forms of several features below.
