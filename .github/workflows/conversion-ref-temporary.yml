@@ -1,0 +1,79 @@
+name: Conversion ref-temporary move delta (research only)
+on:
+  push:
+    branches:
+      - research/lean-z3-conversion
+    paths:
+      - formal/lean/transfer/RefTemporaryDelta*.lean
+      - formal/lean/transfer/ref_temporary_delta.py
+      - .github/workflows/conversion-ref-temporary.yml
+permissions:
+  contents: read
+jobs:
+  lean:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Use pinned Lean 4.10.0
+        run: |
+          curl --fail --location --retry 3 https://github.com/leanprover/lean4/releases/download/v4.10.0/lean-4.10.0-linux.tar.zst -o "$RUNNER_TEMP/lean.tar.zst"
+          tar --zstd -xf "$RUNNER_TEMP/lean.tar.zst" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/lean-4.10.0-linux/bin" >> "$GITHUB_PATH"
+      - name: Replay reference model and frozen statements
+        run: python3 -B formal/lean/transfer/ref_temporary_delta.py --lean
+      - name: New upstream proof inventory
+        run: python3 -B formal/port.py --since e3d91f58f390bfe4fc57685de62a97e36283dabd --pending
+  runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Verify exact 21 new path identities
+        run: python3 -B formal/lean/transfer/ref_temporary_delta.py --pins-only
+      - name: Bootstrap verified self-hosted compiler
+        run: |
+          work=$(mktemp -d "$RUNNER_TEMP/ref-temp.XXXXXXXX")
+          ./tools/bootstrap "$work" --verify
+          {
+            echo "ANDC=$work/andlang3"
+            echo "ANDLANG_TEST_COMPILER=$work/andlang3"
+            echo "ANDLANG_TEST_STAGE1=$work/andlang3"
+          } >> "$GITHUB_ENV"
+      - name: Check rejection diagnostics and replay legal control
+        run: python3 -B formal/lean/transfer/ref_temporary_delta.py "$ANDC"
+      - name: Focused upstream generated checks and diagnostics
+        if: always() && env.ANDC != ''
+        run: |
+          status=0
+          cargo test --no-fail-fast --test ownership_still moves_out_of_a_still_ref_are_rejected || status=1
+          cargo test --no-fail-fast --test module_parity json_diagnostics_match_stage0 || status=1
+          exit "$status"
+  graph:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Use pinned Lean 4.10.0
+        run: |
+          curl --fail --location --retry 3 https://github.com/leanprover/lean4/releases/download/v4.10.0/lean-4.10.0-linux.tar.zst -o "$RUNNER_TEMP/lean.tar.zst"
+          tar --zstd -xf "$RUNNER_TEMP/lean.tar.zst" -C "$RUNNER_TEMP"
+      - name: Export and independently replay eligible new and pending concrete graphs
+        run: |
+          chmod -R a+rwX formal
+          docker run --rm -v "$PWD:/work" -v "$RUNNER_TEMP/lean-4.10.0-linux:/lean:ro" -w /work rocq/rocq-prover:9.3 bash -lc '
+            set -eu
+            eval $(opam env)
+            export PATH="/lean/bin:$PATH"
+            work=$(mktemp -d)
+            ./tools/bootstrap "$work" --verify
+            make -C formal check
+            python3 -B formal/lean/transfer/ref_temporary_delta.py "$work/andlang3" --graphs
+          '

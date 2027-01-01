@@ -14,9 +14,13 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[3]
 HERE = Path(__file__).resolve().parent
-UPSTREAM = "e3d91f58f390bfe4fc57685de62a97e36283dabd"
+UPSTREAM = "5cbe7a42717e093821c67878c29d8b18e580d348"
 # Previous LLVM fixture census retained; shared source pins advanced for the new upstream delta.
 PINS = {
+    "compiler/src/check_main.and": "d1c0a09cf7326b603cefa470b7ff35e390e31bb2",
+    "compiler/src/timings.and": "07ef046f435d2598ec4124870b38c42515c05f7e",
+    # Pilot source below pins the conversion-only timing-argument adapter.
+    # Unmodified upstream pilot blob: c3dbe82eb5c7b01c4edcc9f55bf33c6e7dfe930c
     "compiler/src/check_user_calls.and": "c7fa69b4446a99ee3b581357ba4dd5f210cfe8ef",
     "compiler/src/check_user_methods.and": "63eead3b18b7dcd3a1a133365cef263729cf195c",
     "compiler/src/driver.and": "b7da0e8e2e3f1f7013c410cb6e5afde3f5c5479c",
@@ -27,7 +31,7 @@ PINS = {
     "compiler/src/packages.and": "62e6d431b71d693e70eb2bb5cad1263f0e2a5e7a",
     "compiler/src/typeres.and": "37383462d0b55f04004cb83f53e01b84977ecdfd",
     "docs/design/llvm-pilot-status.md": "e727187029b15d6792b2fda7dd1971f2195ba4ba",
-    "stage0/tests/module_parity.rs": "b18e4d89fb20e7f1578c6d96209b74d5b88204af",
+    "stage0/tests/module_parity.rs": "8d868852235d027001f75fd6feb30f0adcd32a3e",
     "stage0/tests/package_deps.rs": "d9fd32d726c49fb8901a7c1faed49a71dbb91649",
     "stage0/tests/package.rs": "a996aa8c595f04a9fbe81ba0c18f0b0ab92d34e3",
     "stage0/tests/package/module_aliases.rs": "1dc3f0591b9019ac04e4d73ac3718d1221d248b8",
@@ -35,7 +39,7 @@ PINS = {
     "stage0/tests/package/std_fs.rs": "b224571f0b9fb7f73a372b9a0b5258bb953c14b5",
     "tools/llvm_pilot/andlang.toml": "c00630246b87666937e54085f816e55bc8ee6570",
     "tools/llvm_pilot/compare.and": "6a2c94dda3f124a368b71284265127de35175cd3",
-    "tools/llvm_pilot/src/main.and": "c3dbe82eb5c7b01c4edcc9f55bf33c6e7dfe930c",
+    "tools/llvm_pilot/src/main.and": "ffece06e717c02ceba6d6043bc328fe839640aa5",
     "tools/llvm_pilot/tests/call-bit-and.and": "40361e0d0e637114a4982b3964dff285727599cf",
     "tools/llvm_pilot/tests/call-bit-not.and": "11e540b62b512602555de1d77a70baa358913a61",
     "tools/llvm_pilot/tests/call-bit-or.and": "2814a8332c46ffbff287a6ba971c2eae35a390fa",
@@ -95,7 +99,7 @@ def require_pins():
     for path, want in PINS.items():
         if git_blob((ROOT / path).read_bytes()) != want:
             raise ValueError(f"upstream delta changed: {path}")
-    print(f"Exact upstream {UPSTREAM}: {len(PINS)} input blobs verified.")
+    print(f"Exact conversion inputs at upstream {UPSTREAM}: {len(PINS)} blobs verified, including the timing-argument adapter.")
 
 def cases():
     text = (ROOT / "tools/llvm_pilot/compare.and").read_text()

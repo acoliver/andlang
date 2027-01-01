@@ -3,6 +3,7 @@ import andlang.diag.{line_col}
 import andlang.main as compiler_main
 import andlang.driver.{parse_options}
 import andlang.check_main.{program_sources, owned}
+import andlang.timings.{new_timings}
 import andlang.globals.{new_globals}
 import andlang.body.{Body}
 import andlang.core_lower.{lower_program}
@@ -470,10 +471,11 @@ fn main() {
         Ok(o) => o,
         Err(e) => { eprintln("llvm-pilot: {e}"); std.process.exit(2) },
     }
-    const src = match program_sources(options) { Ok(s) => s, Err(status) => std.process.exit(status) }
+    var timings = new_timings(false)
+    const src = match program_sources(options, mut timings) { Ok(s) => s, Err(status) => std.process.exit(status) }
     var g = new_globals(src)
     var bodies = List[Body?].new()
-    const entry = match owned(mut g, src, mut bodies) { Ok(i) => i, Err(status) => std.process.exit(status) }
+    const entry = match owned(mut g, src, mut bodies, mut timings) { Ok(i) => i, Err(status) => std.process.exit(status) }
     const p = lower_program(g, src, bodies[..], entry, false, None)
     const problems = validate(p)
     if !problems.is_empty() {

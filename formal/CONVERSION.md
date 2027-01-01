@@ -6,6 +6,75 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
+### Ref-temporary move admission (2027-01-01)
+
+Upstream `5cbe7a42717e093821c67878c29d8b18e580d348` from
+`e3d91f58f390bfe4fc57685de62a97e36283dabd` (three commits, 21 changed
+paths, PR [#375](https://github.com/acoliver/andlang/pull/375), issue
+#373). Merge [bd2d9706](https://github.com/acoliver/andlang/commit/bd2d9706c46f35f59044b487c6b053f5436ac103)
+preserves both histories. Reconstructed all three input root trees and
+independently confirmed clean Git merge-tree
+`553307e68dfce3240cd36aaf526e6fdc91ec79b0`. There is no conflict with
+existing conversion work or overlap of these 21 paths with #270.
+No new Rocq source, audit mapping or historical proof inventory is added.
+
+**New obligations:** the checker must preserve ref-temporary provenance
+from declaration through finalized IR even when the local's storage
+kind is const or var. Explicit takes and implicit moves of a marked
+root must be rejected with E0530, including projected paths, without
+rejecting a genuinely owned binding through this gate. A copy is not a
+move; copy typing and the rest of the flow/ownership, projection,
+origin, temporary lifetime and destruction checks remain separate.
+Both compiler implementations must agree on exact rejection locations
+and the legal control's output. The compiler-to-model relation and
+general soundness are not established by local gate lemmas or fixtures.
+
+[RefTemporaryDelta.lean](lean/transfer/RefTemporaryDelta.lean) supplies
+seven **candidate reference lemmas** separating storage and ownership
+marker and specifying explicit and ref-specific flow gates, root-path
+decision, and the unmarked rule. It is not extracted compiler code or a
+general borrow-checker theorem. Frozen statement checks, reversed
+temporary-ownership negative control and independent kernel replay are
+required. [ref_temporary_delta.py](lean/transfer/ref_temporary_delta.py)
+pins the 21 changed upstream blobs, requires the two new rejection
+fixtures' 11 exact diagnostic sites (never executes them), and requires
+the one legal fixture's source check, Core export observation, real
+interpreter and C-native output. It invokes ordinary graph exporters
+for the new legal control and the four previously pending legal
+controls, accepting only unconditional true verdicts with independent
+Rocq and Lean replay; census stand-ins and conditional providers are not
+credited. Focused exact upstream generated and parity tests run in
+[research-only CI](../.github/workflows/conversion-ref-temporary.yml).
+Checks are implemented but all new kernel/runtime results are pending.
+Local Python syntax, exact path pins, workflow YAML and merged tree
+are checked. No new axioms, solver witness or solver proof credit.
+
+**Prior interval evidence, exact conversion `393000d67f1af07be4ccf8ee0fddd60ff683f592`:**
+
+- [Discard and view lifetime run 53097331921](https://github.com/acoliver/andlang/actions/runs/53097331921):
+  all 46 rejection sites, four warning sites, 25 focused tests and four
+  legal control Core/interpreter/native observations passed. A fresh
+  compiler `og` export of OgInstance.v was byte-identical and the
+  concrete caller graph independently replayed in Rocq and Lean.
+  Four legal controls had ordinary graph export status 3; those graph
+  obligations remained open. The negative diagnostics and runtime results
+  do not prove source-to-model correspondence.
+- [LLVM/ownership run 53097331767](https://github.com/acoliver/andlang/actions/runs/53097331767):
+  the eight prior arithmetic lemmas replayed; all 38 reference cases and
+  77 focused package tests passed. Prior new-delta graph retries again
+  replayed 15 of 31 roots, leaving 16 pending. The pinned official
+  LLVM 21.1.8 ARM64 download and compiler bootstrap passed, but the
+  upstream pilot build stopped before parity: `program_sources` now
+  requires a mutable Timings argument and `owned` likewise requires it.
+  The conversion-only pilot adapter supplies one disabled-timing object
+  across those calls (as the upstream compiler's untimed clients do).
+  The adapter and new exact API/input pins are for this previous
+  new-upstream obligation only; the 38 execution, eight refusal,
+  five path and damage control criteria are unchanged. Native backend
+  parity is unverified until the retry passes.
+- Full Rocq replay, documentation checks and the Ubuntu stage0 test job
+  passed on that tip. MacOS jobs were still queued at observation.
+
 ### Discarded results and scoped view origins (2027-01-01)
 
 Upstream `e3d91f58f390bfe4fc57685de62a97e36283dabd` from
