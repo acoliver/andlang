@@ -42,8 +42,6 @@ impl Globals {
         Sig { params, ret }
     }
 
-    /// The entry point: `fn main()` or `fn main() -> Result[(), E]` with a
-    /// displayable `E` ([items.fn]), declared in the entry file.
     /// The root that stands for `main` in a library: its first `@export`
     /// function (every exported function is a root). E0005 if it exports
     /// nothing, since nothing in it could then be called.
@@ -59,8 +57,11 @@ impl Globals {
         None
     }
 
-    pub fn find_main(mut self, src: Sources) -> u32? {
-        const i = match self.lookup("main") {
+    /// The entry point, the function `name`: `fn main()` or
+    /// `fn main() -> Result[(), E]` with a displayable `E` ([items.fn]),
+    /// declared in the entry file, or the generated test harness.
+    pub fn find_main(mut self, src: Sources, name: str) -> u32? {
+        const i = match self.lookup(name) {
             // In the entry file's view: the file, or the generated impls
             // and test harness compiled with it.
             Some(.Fn(i)) if self.fns[i as usize].decl.file == 0 || (self.fns[i as usize].decl.file >= src.users && self.fns[i as usize].decl.file < src.std_first) => i,

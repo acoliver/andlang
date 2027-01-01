@@ -163,19 +163,14 @@ fn the_kind_of_a_package_is_decided_the_same_way_by_both_compilers() {
     assert!(stderr.contains("src/main.and"), "{stderr}");
 }
 
-/// Under `andlang test` the harness's `main` replaces the root module's.
-/// In a program nothing else can depend on that function; in a library
-/// its own code and its tests can, and they would silently call the
-/// harness. So a library that declares `main` is not tested: E0200 at the
-/// name, the same in both compilers, and nothing is built.
+/// The test harness does not take the name `main`, so a library's own
+/// code and its tests call the `main` it declares, in the root module or
+/// in another.
 #[test]
-fn a_library_that_declares_main_is_not_tested() {
+fn a_library_that_declares_main_is_tested() {
     let dir = package("libpkg-main", "libmain", "", &[("lib.and", LIBRARY_MAIN)]);
-    let refusal = "src/lib.and:1:8: error[E0200]: the test harness takes the name `main`: \
-        a library's root module cannot declare a function named `main` when it is tested\n";
-    assert_eq!(both("test", &dir), (Some(1), String::new(), refusal.to_string()));
-    // The same package is fine to check, and a module other than the root
-    // may declare `main`: the harness does not replace that one.
+    let (status, stdout, stderr) = both("test", &dir);
+    assert!(status == Some(0) && stdout.starts_with("running 1 test\ntest one ... ok\n"), "{stdout}{stderr}");
     assert_eq!(both("check", &dir), (Some(0), String::new(), String::new()));
     let root = "import self.inner\n\n@test\nfn one() {\n    assert_eq(inner.main(), 1)\n}\n";
     let dir = package(

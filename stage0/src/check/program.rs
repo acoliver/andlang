@@ -20,7 +20,7 @@ pub(crate) fn check(
     sources: &SourceMap,
     names: [&str; 2],
     depth: ir::Depth,
-    no_main: bool,
+    root: Option<&str>,
 ) -> (Option<ir::Program>, Diagnostics) {
     let [package, file_name] = names;
     let mut g = Globals::new(sources, modules, derived.map(|(id, _)| id), prelude);
@@ -69,10 +69,13 @@ pub(crate) fn check(
         g.compute_sig(i);
     }
     g.check_impl_sigs();
-    // A library package checked on its own has no entry point and needs
-    // none. Function 0 stands in for it; nothing reads it, since `check`
-    // emits nothing.
-    let main = if no_main { Some(0) } else { g.find_main() };
+    // `root` names the entry point: `main`, or the test harness's function.
+    // A library package checked on its own has none and needs none. Function
+    // 0 stands in for it; nothing reads it, since `check` emits nothing.
+    let main = match root {
+        Some(name) => g.find_main(name),
+        None => Some(0),
+    };
     g.eval_items();
     let fns = match depth {
         ir::Depth::Types => unreachable!("returned above"),
@@ -432,12 +435,12 @@ impl<'a> Globals<'a> {
         }
     }
 
-    /// The entry point and its signature ([items.fn]).
-    fn find_main(&mut self) -> Option<usize> {
-        match self.items.get("main") {
+    /// The entry point, the function `name`, and its signature ([items.fn]).
+    fn find_main(&mut self, name: &str) -> Option<usize> {
+        match self.items.get(name) {
             Some(&Item::Fn(i))
                 if self.source_views[&self.fns[i].decl.name.span.source] == 0
-                    && self.fns[i].decl.name.name == "main" =>
+                    && self.fns[i].decl.name.name == name =>
             {
                 let m = self.fns[i].decl;
                 // `fn main()` or `fn main() -> Result[(), E]` with a

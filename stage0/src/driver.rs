@@ -215,35 +215,24 @@ fn check_modules(
     timings: &mut Timings,
 ) -> (Option<ir::Program>, Diagnostics) {
     // A library package ([pkg.manifest]) has no program. Checking it needs
-    // no `main`, and its tests get the harness's. Nothing else is made from
+    // no `main`, and its tests get the harness. Nothing else is made from
     // it, so the stand-in root its check is given is never emitted.
     if config.library_package && !config.test && mode != CompileMode::Check {
         let span = Span { source: modules[0].source, start: 0, end: 0 };
         let msg = "a library package has no program: it can be checked and tested";
         return (None, Diagnostics { items: vec![Diagnostic::error("E0200", span, msg)] });
     }
-    // `andlang test`: the entry module's `main` is replaced by the harness.
-    let (test_entry, mut diags) = match config.test {
-        true => {
-            (Some(testgen::without_main(modules[0].file)), test_diagnostics(modules, config.library_package))
-        }
-        false => (None, Diagnostics::default()),
-    };
-    let test_modules: Vec<check::ModuleInput<'_>>;
-    let modules = match &test_entry {
-        Some(file) => {
-            test_modules = std::iter::once(check::ModuleInput { file, ..modules[0] })
-                .chain(modules[1..].iter().copied())
-                .collect();
-            &test_modules[..]
-        }
-        None => modules,
+    let mut diags = if config.test { test_diagnostics(modules) } else { Diagnostics::default() };
+    // Under `andlang test` the harness is the root, for a library too.
+    let root = match config.test {
+        true => Some(testgen::root_name(&sources.get(modules[0].source).text)),
+        false => (!config.library_package).then(|| "main".to_string()),
     };
     let (derived, generated, prelude) = timings.measure("expand", || {
         let entry = sources.get(modules[0].source);
         let (mut text, mut generated) = derive::generate(modules[0].file, &entry.text);
-        if config.test {
-            testgen::harness(&testgen::collect(modules[0].file).0, &mut text, &mut generated);
+        if let (true, Some(root)) = (config.test, &root) {
+            testgen::harness(&testgen::collect(modules[0].file).0, root, &mut text, &mut generated);
         }
         let derived = (!text.is_empty()).then(|| parse_internal(sources, file_name, text));
         // The standard prelude is not the package under test, so it never
@@ -268,10 +257,8 @@ fn check_modules(
         CompileMode::Ir(depth) => depth,
         _ => ir::Depth::Bodies,
     };
-    // Under `andlang test` the harness supplies `main`, for a library too.
-    let no_main = config.library_package && !config.test;
     let (program, cdiags) = timings.measure("check", || {
-        check::check(modules, ast, &prelude, sources, [package, file_name], depth, no_main)
+        check::check(modules, ast, &prelude, sources, [package, file_name], depth, root.as_deref())
     });
     diags.extend(cdiags);
     // The IR dumps show the checker's output: ownership analysis rewrites it.
@@ -357,19 +344,9 @@ fn output(
 /// derived (E0715), the consequences inside the generated code are dropped.
 /// E0921 for the entry module's malformed tests, and E0200 for tests in
 /// the package's other modules, which stage0 does not run. A dependency
-/// has none here: it was loaded without its tests. In a library being tested,
-/// E0200 for a function named `main` in the root module: the harness's
-/// `main` replaces it, and unlike a program's, the library's own code and
-/// its tests may call it.
-fn test_diagnostics(modules: &[check::ModuleInput<'_>], library: bool) -> Diagnostics {
+/// has none here: it was loaded without its tests.
+fn test_diagnostics(modules: &[check::ModuleInput<'_>]) -> Diagnostics {
     let mut diags = testgen::collect(modules[0].file).1;
-    for item in modules[0].file.items.iter().filter(|_| library) {
-        if let ast::ItemKind::Fn(f) = &item.kind {
-            if f.name.name == "main" {
-                diags.push(Diagnostic::error("E0200", f.name.span, LIBRARY_MAIN));
-            }
-        }
-    }
     for module in &modules[1..] {
         for item in &module.file.items {
             if let ast::ItemKind::Fn(f) = &item.kind {
@@ -382,8 +359,6 @@ fn test_diagnostics(modules: &[check::ModuleInput<'_>], library: bool) -> Diagno
     }
     diags
 }
-
-const LIBRARY_MAIN: &str = "the test harness takes the name `main`: a library's root module cannot declare a function named `main` when it is tested";
 
 fn remap_derived(diags: &mut Diagnostics, derived: &[derive::Derived], source: SourceId) {
     let explained: Vec<Span> = diags.items.iter().filter(|d| d.code == "E0715").map(|d| d.span).collect();
@@ -583,8 +558,15 @@ mod tests {
         prelude.push(parse_internal(&mut sources, "std/extra.and", extra.into()));
         let id = ModuleId { package: PackageId::ROOT, name: "user".into() };
         let modules = [check::ModuleInput { id: &id, source: user, file: &ast, bindings: None }];
-        let (_, diags) =
-            check::check(&modules, None, &prelude, &sources, ["user", "user.and"], ir::Depth::Bodies, false);
+        let (_, diags) = check::check(
+            &modules,
+            None,
+            &prelude,
+            &sources,
+            ["user", "user.and"],
+            ir::Depth::Bodies,
+            Some("main"),
+        );
         let codes: Vec<_> = diags.items.iter().map(|d| (d.code, d.message.as_str())).collect();
         assert_eq!(codes, [("E1102", "the public `unsafe fn unstated` does not state its safety condition")]);
     }

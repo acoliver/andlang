@@ -22,28 +22,20 @@ import self.globals.{Sources}
 import self.packages.{Package, packages, canonical}
 import self.diag.{Format, rendered, no_extra, fix_extra}
 import self.timings.{Timings, new_timings}
-import self.testgen.{Test, Problem, collect, remove_main, harness, foreign_tests, library_main}
+import self.testgen.{Test, Problem, collect, root_name, harness, foreign_tests}
 
 /// The derived impls, generated from the entry file as stage0's driver
-/// does before the library is loaded, and for `andlang test` the harness
-/// that replaces the entry file's `main` (whose problems are collected).
-/// `library`: the file is the root module of a library package.
+/// does before the library is loaded, and for `andlang test` the harness,
+/// the function `test_root` (the tests' problems are collected).
 /// Only the entry file's derives are generated here: stage0's
 /// `check_modules` calls `derive::generate` on `modules[0]` alone,
 /// so `@derive` in a non-entry module or a dependency is not expanded
 /// (the checker still reports its field bounds via `check_derives`).
-fn generated_source(mut user: Ast, text: str, test: bool, library: bool, mut problems: List[Problem]) -> (String, List[Derived]) {
-    var tests = List[Test].new()
-    if test {
-        tests = collect(user, mut problems)
-        if library {
-            library_main(user, mut problems)
-        }
-        remove_main(mut user)
-    }
+fn generated_source(user: Ast, text: str, test_root: String?, mut problems: List[Problem]) -> (String, List[Derived]) {
     var (derived, generated) = generate(user, text, user.angle)
-    if test {
-        harness(tests[..], mut derived, mut generated)
+    if test_root is Some(root) {
+        const tests = collect(user, mut problems)
+        harness(tests[..], root.as_str(), mut derived, mut generated)
     }
     (derived, generated)
 }
@@ -320,12 +312,14 @@ fn sources_from(file: str, src_dir: String?, take pkgs: List[Package], take modu
 /// the entry file, and the bundled library.
 fn expanded(take m: Modules, take pkgs: List[Package], take module: String, take file_name: String, entry_angle: bool, std_is_angle: bool) -> Result[Sources, String] {
     const (debug, test, format) = (m.debug, m.test, m.format)
-    const no_main = pkgs[0].library && !test
     var untimed = new_timings(false)
     var m = m
     var problems = List[Problem].new()
     const entry_text = m.texts[0].clone()
-    const (derived, generated) = generated_source(mut m.files[0], entry_text.as_str(), test, pkgs[0].library, mut problems)
+    const test_root = if test { Some(root_name(entry_text.as_str())) } else { None }
+    const (derived, generated) = generated_source(m.files[0], entry_text.as_str(), test_root, mut problems)
+    // Under `andlang test` the harness is the root, for a library too.
+    const root = if test { test_root } else if pkgs[0].library { None } else { Some("main".to_string()) }
     var files = m.files
     var texts = m.texts
     var paths = m.paths
@@ -361,7 +355,7 @@ fn expanded(take m: Modules, take pkgs: List[Package], take module: String, take
     for p in pkgs {
         pkg_names.push(p.name.clone())
     }
-    Ok(Sources { files, users, std_first, package, module, texts, labels: m.labels, source_ids: m.ids, aliases, paths, disk: m.disk, warnings: m.warnings, derived: generated, file_name, pkg_names, format, library: false, no_main })
+    Ok(Sources { files, users, std_first, package, module, texts, labels: m.labels, source_ids: m.ids, aliases, paths, disk: m.disk, warnings: m.warnings, derived: generated, file_name, pkg_names, format, library: false, root })
 }
 
 /// The last component of a path.

@@ -195,4 +195,7 @@ fn parses_empty_input() {
 those of the package under test: a package it depends on is compiled as
 `andlang build` compiles it, so that package's `@test` functions are not
 compiled, run or counted, and are not an error.
+The entry point of the test program is a generated harness, not `main`:
+under `andlang test` the package's own `main` is an ordinary function,
+which runs only if a test calls it.
 `@test(should_panic)` expects a panic and is run in a subprocess.

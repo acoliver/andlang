@@ -70,7 +70,7 @@ fn check_decls(mut g: Globals, src: Sources) -> u32? {
     // A library package checked on its own has no entry point and needs
     // none. Function 0 stands in for it; `check` emits nothing, so nothing
     // reads it.
-    const main = if src.library { g.library_root(src) } else if src.no_main { Some(0) } else { g.find_main(src) }
+    const main = if src.library { g.library_root(src) } else if src.root is Some(name) { g.find_main(src, name.as_str()) } else { Some(0) }
     g.eval_items(src)
     main
 }

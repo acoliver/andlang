@@ -1,7 +1,8 @@
 //! `andlang test` ([items.test]). With `Config.test` set, the entry module's
-//! `@test` functions are kept, its `main` is replaced, and a generated `main`
-//! runs the test named by the first program argument. Without an argument
-//! it lists the tests, one per line, as `name` or `name should_panic`.
+//! `@test` functions are kept, and a generated function, the program's root
+//! in place of `main`, runs the test named by the first program argument.
+//! Without an argument it lists the tests, one per line, as `name` or
+//! `name should_panic`. The module's own `main` is an ordinary function.
 //!
 //! The harness is Andlang source compiled with the entry module, like the
 //! derived impls; a diagnostic inside a test's dispatch code is reported at
@@ -68,20 +69,24 @@ fn signature_problem(f: &FnDecl) -> Option<&'static str> {
     }
 }
 
-/// The entry module without its `main`, which the harness replaces.
-pub fn without_main(file: &File) -> File {
-    let mut file = file.clone();
-    file.items.retain(|item| !matches!(&item.kind, ItemKind::Fn(f) if f.name.name == "main"));
-    file
+/// The name of the harness's function: one that the entry module's `text`
+/// does not contain, so that nothing in the module can name it.
+pub fn root_name(text: &str) -> String {
+    let mut name = String::from("and_test_main");
+    while text.contains(&name) {
+        name.push('_');
+    }
+    name
 }
 
-/// Appends the harness to `out` (the entry module's generated source),
-/// recording each test's dispatch code in `generated`.
-pub fn harness(tests: &[Test<'_>], out: &mut String, generated: &mut Vec<Derived>) {
-    out.push_str(
-        "\nextern \"C\" {\n    fn and_rt_arg_count() -> i32\n    fn and_rt_arg(i: i32, out: *mut String)\n}\n\n\
-         fn main() {\n    var selected = String.new()\n    if unsafe { and_rt_arg_count() } > 1 {\n        \
-         unsafe { and_rt_arg(1, std.ptr.addr_of_mut(mut selected)) }\n    }\n    const name = selected.as_str()\n",
+/// Appends the harness, the function `root`, to `out` (the entry module's
+/// generated source), recording each test's dispatch code in `generated`.
+pub fn harness(tests: &[Test<'_>], root: &str, out: &mut String, generated: &mut Vec<Derived>) {
+    let _ = write!(
+        out,
+        "\nextern \"C\" {{\n    fn and_rt_arg_count() -> i32\n    fn and_rt_arg(i: i32, out: *mut String)\n}}\n\n\
+         fn {root}() {{\n    var selected = String.new()\n    if unsafe {{ and_rt_arg_count() }} > 1 {{\n        \
+         unsafe {{ and_rt_arg(1, std.ptr.addr_of_mut(mut selected)) }}\n    }}\n    const name = selected.as_str()\n",
     );
     for t in tests {
         let name = &t.decl.name.name;
