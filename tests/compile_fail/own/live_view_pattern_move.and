@@ -1,0 +1,101 @@
+// spec: own.move, own.excl, pat.bind
+// since: v0.09
+// expect-error: E0603 at 28:15
+// expect-error: E0603 at 36:12
+// expect-error: E0603 at 44:16
+// expect-error: E0603 at 52:15
+// expect-error: E0603 at 60:15
+// expect-error: E0603 at 68:22
+// expect-error: E0603 at 76:15
+// expect-error: E0603 at 85:19
+// expect-error: E0603 at 95:19
+// no-other-diagnostics
+// A binding statement moves the parts its pattern binds. None of them can
+// be moved while a later use of a reference or a view still needs it (#313).
+struct S { a: String, b: String }
+
+struct T { s: S, c: String }
+
+fn eat(take s: String) {}
+
+fn mk() -> S { S { a: "a".to_string(), b: "b".to_string() } }
+
+fn some() -> String? { Some("x".to_string()) }
+
+fn field() {
+    const p = mk()
+    ref r = p.a
+    const S { a, .. } = p
+    eat(take a)
+    println(r)
+}
+
+fn tuple() {
+    const p = ("a".to_string(), "b".to_string())
+    ref r = p.0
+    const (a, _) = p
+    eat(take a)
+    println(r)
+}
+
+fn or_else() {
+    const o = some()
+    ref r = o
+    const Some(a) = o else { return }
+    eat(take a)
+    println("{r is Some(_)}")
+}
+
+fn text_view() {
+    const p = mk()
+    const v = p.a.as_str()
+    const S { a, .. } = p
+    eat(take a)
+    println(v)
+}
+
+fn whole() {
+    const p = mk()
+    ref r = p
+    const S { a, .. } = p
+    eat(take a)
+    println(r.b)
+}
+
+fn nested() {
+    const t = T { s: mk(), c: "c".to_string() }
+    ref r = t.s.b
+    const T { s: S { b, .. }, .. } = t
+    eat(take b)
+    println(r)
+}
+
+fn enclosing() {
+    const t = T { s: mk(), c: "c".to_string() }
+    ref r = t.s.b
+    const T { s, .. } = t
+    eat(take s.a)
+    println(r)
+}
+
+fn in_loop() {
+    for i in 0..2 {
+        const p = mk()
+        ref r = p.a
+        const S { a, .. } = p
+        eat(take a)
+        println("{i} {r}")
+    }
+}
+
+fn in_branch(c: bool) {
+    const p = mk()
+    ref r = p.a
+    if c {
+        const S { a, .. } = p
+        eat(take a)
+    }
+    println(r)
+}
+
+fn main() {}

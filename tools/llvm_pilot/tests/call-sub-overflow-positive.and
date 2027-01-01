@@ -1,0 +1,7 @@
+fn subtract(left: i64, right: i64) -> i64 {
+    left - right
+}
+fn main() {
+    const negative_one: i64 = 0 - 1
+    std.process.exit(subtract(9223372036854775807, negative_one) as! i32)
+}

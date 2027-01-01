@@ -6,8 +6,8 @@ use super::{pin::Pin::*, pins};
 /// reached from a failed guard, where each name the leftmost test binds is
 /// given a placeholder of its shape. Allowed for copies and parts of a fresh
 /// value with no view; a moving test, alternatives that bind, a binding that
-/// borrows a place or a view, and any binding right of `&&` (E0510 in the
-/// checker) are refused.
+/// borrows a place or a view, and any binding right of `&&` that the body
+/// uses are not built yet.
 #[test]
 fn guard_bindings() {
     pins(&[
@@ -16,9 +16,9 @@ fn guard_bindings() {
         ("b36_t_guard_binds_owned_call", "copy enum E { A, B }\nfn mk() -> String? { Some(\"x\".to_string()) }\nstruct S { n: i64 }\nimpl S {\n    fn f(self, e: E) -> String {\n        match e {\n            .A if mk() is Some(s) => s,\n            _ => String.new(),\n        }\n    }\n}\nfn main() { const s = S { n: 1 }; println(s.f(E.A)) }\n", Legal, "S.f"),
         ("b36_r_guard_binds_local_view", "copy enum E { A, B }\nstruct S { n: i64 }\nimpl S {\n    fn f(self, e: E) -> usize {\n        var v: str? = Some(\"ab\")\n        match e {\n            .A if v is Some(s) => {\n                v = None\n                s.len()\n            },\n            _ => 0,\n        }\n    }\n}\nfn main() { const s = S { n: 1 }; println(\"{s.f(E.A)}\") }\n", LegalPending, "S.f"),
         ("b36_r_guard_binds_ref_result", "copy enum E { A, B }\nstruct S { m: Map[i64, String] }\nimpl S {\n    fn f(self, e: E, k: i64) -> i64 {\n        match e {\n            .A if self.m.get(k) is Some(r) => r.len() as! i64,\n            _ => 0,\n        }\n    }\n}\nfn main() { const s = S { m: Map.new() }; println(\"{s.f(E.A, 1)}\") }\n", LegalPending, "S.f"),
-        ("b36_r_guard_binds_right_of_and", "copy enum E { A, B }\nfn g(x: i64) -> i64? { if x > 0 { Some(x) } else { None } }\nfn mk() -> String? { Some(\"x\".to_string()) }\nfn eat(take s: String) -> usize { s.len() }\nstruct S { n: i64 }\nimpl S {\n    fn f(self, e: E, c: bool) -> i64 {\n        match e {\n            .A if c && g(3) is Some(x) => x,\n            _ => 0,\n        }\n    }\n}\nfn main() { const s = S { n: 1 }; println(\"{s.f(E.A, true)}\") }\n", IllegalUnbuilt, "S.f"),
-        ("b36_r_guard_binds_second_test", "copy enum E { A, B }\nfn g(x: i64) -> i64? { if x > 0 { Some(x) } else { None } }\nfn mk() -> String? { Some(\"x\".to_string()) }\nfn eat(take s: String) -> usize { s.len() }\nstruct S { n: i64 }\nimpl S {\n    fn f(self, e: E, c: bool) -> i64 {\n        match e {\n            .A if g(3) is Some(x) && g(4) is Some(y) => x + y,\n            _ => 0,\n        }\n    }\n}\nfn main() { const s = S { n: 1 }; println(\"{s.f(E.A, true)}\") }\n", IllegalUnbuilt, "S.f"),
-        ("b36_r_guard_owned_right_of_and", "copy enum E { A, B }\nfn g(x: i64) -> i64? { if x > 0 { Some(x) } else { None } }\nfn mk() -> String? { Some(\"x\".to_string()) }\nfn eat(take s: String) -> usize { s.len() }\nstruct S { n: i64 }\nimpl S {\n    fn f(self, e: E, c: bool) -> usize {\n        match e {\n            .A if c && mk() is Some(s) => eat(take s),\n            _ => 0,\n        }\n    }\n}\nfn main() { const s = S { n: 1 }; println(\"{s.f(E.A, true)}\") }\n", IllegalUnbuilt, "S.f"),
+        ("b36_r_guard_binds_right_of_and", "copy enum E { A, B }\nfn g(x: i64) -> i64? { if x > 0 { Some(x) } else { None } }\nfn mk() -> String? { Some(\"x\".to_string()) }\nfn eat(take s: String) -> usize { s.len() }\nstruct S { n: i64 }\nimpl S {\n    fn f(self, e: E, c: bool) -> i64 {\n        match e {\n            .A if c && g(3) is Some(x) => x,\n            _ => 0,\n        }\n    }\n}\nfn main() { const s = S { n: 1 }; println(\"{s.f(E.A, true)}\") }\n", LegalPending, "S.f"),
+        ("b36_r_guard_binds_second_test", "copy enum E { A, B }\nfn g(x: i64) -> i64? { if x > 0 { Some(x) } else { None } }\nfn mk() -> String? { Some(\"x\".to_string()) }\nfn eat(take s: String) -> usize { s.len() }\nstruct S { n: i64 }\nimpl S {\n    fn f(self, e: E, c: bool) -> i64 {\n        match e {\n            .A if g(3) is Some(x) && g(4) is Some(y) => x + y,\n            _ => 0,\n        }\n    }\n}\nfn main() { const s = S { n: 1 }; println(\"{s.f(E.A, true)}\") }\n", LegalPending, "S.f"),
+        ("b36_r_guard_owned_right_of_and", "copy enum E { A, B }\nfn g(x: i64) -> i64? { if x > 0 { Some(x) } else { None } }\nfn mk() -> String? { Some(\"x\".to_string()) }\nfn eat(take s: String) -> usize { s.len() }\nstruct S { n: i64 }\nimpl S {\n    fn f(self, e: E, c: bool) -> usize {\n        match e {\n            .A if c && mk() is Some(s) => eat(take s),\n            _ => 0,\n        }\n    }\n}\nfn main() { const s = S { n: 1 }; println(\"{s.f(E.A, true)}\") }\n", LegalPending, "S.f"),
         ("b36_t_guard_binds_left_of_and", "copy enum E { A, B }\nfn g(x: i64) -> i64? { if x > 0 { Some(x) } else { None } }\nfn mk() -> String? { Some(\"x\".to_string()) }\nfn eat(take s: String) -> usize { s.len() }\nstruct S { n: i64 }\nimpl S {\n    fn f(self, e: E, c: bool) -> usize {\n        match e {\n            .A if mk() is Some(s) && c => eat(take s),\n            _ => 0,\n        }\n    }\n}\nfn main() { const s = S { n: 1 }; println(\"{s.f(E.A, true)}\") }\n", Legal, "S.f"),
         ("b36_r_guard_binds_alternatives", "copy enum E { A, B }\ncopy enum P { X(i64), Y(i64) }\nfn g(x: i64) -> P { if x > 0 { P.X(x) } else { P.Y(x) } }\nstruct S { n: i64 }\nimpl S {\n    fn f(self, e: E, x: i64) -> i64 {\n        match e {\n            .A if g(x) is .X(n) | .Y(n) => n,\n            _ => self.n,\n        }\n    }\n}\nfn main() { const s = S { n: 1 }; println(\"{s.f(E.A, 2)}\") }\n", LegalPending, "S.f"),
     ]);
@@ -172,8 +172,8 @@ fn chained_binding_after_diverging_write() {
 }
 
 /// A guard's later `&&` operands may bind copies of values with no views;
-/// only the leftmost test's names are made on the failed-guard edge, so a
-/// body that reads a later binding is rejected (E0510) (gate 3 S5k).
+/// the pilot makes only the leftmost test's names on the failed-guard edge,
+/// so it cannot yet accept a body that reads a later one (gate 3 S5k).
 #[test]
 fn s5k_guard_later_bindings() {
     pins(&[
@@ -181,7 +181,7 @@ fn s5k_guard_later_bindings() {
         ("s5k_t_binding_used_in_guard_only", "enum A { B(u32), T(u32), N }\nfn eat(take s: String) {}\nfn f(xs: [A], k: u32) -> u32 {\n    match k {\n        0 if xs.len() > 0 && xs[0] is .T(e) && e + k == 3 => 10,\n        n => n,\n    }\n}\nfn main() { var v = List[A].new(); v.push(A.T(3)); println(\"{f(v[..], 0)} {f(v[..], 4)}\") }\n", Legal, "f"),
         ("s5k_t_binding_then_write_list", "enum A { B(u32), T(u32), N }\nfn eat(take s: String) {}\nfn f(mut xs: List[A], k: u32) -> u32 {\n    match k {\n        0 if xs.len() > 0 && xs[0] is .B(e) && e > 2 => {\n            xs.clear()\n            10\n        },\n        _ => 1,\n    }\n}\nfn main() { var v = List[A].new(); v.push(A.B(5)); println(\"{f(mut v, 0)}\") }\n", Legal, "f"),
         ("s5k_t_or_without_bindings", "enum A { B(u32), T(u32), N }\nfn eat(take s: String) {}\nfn f(xs: [A], k: u32) -> u32 {\n    match k {\n        0 if xs.is_empty() || xs[0] is .N => 10,\n        _ => 1,\n    }\n}\nfn main() { var v = List[A].new(); v.push(A.N); println(\"{f(v[..], 0)}\") }\n", Legal, "f"),
-        ("s5k_f_second_binding_used_in_body", "enum A { B(u32), T(u32), N }\nfn eat(take s: String) {}\nfn f(xs: [A], k: u32) -> u32 {\n    match k {\n        0 if xs.len() > 0 && xs[0] is .B(e) => e,\n        _ => 1,\n    }\n}\nfn main() { var v = List[A].new(); v.push(A.B(5)); println(\"{f(v[..], 0)}\") }\n", Illegal, "f"),
+        ("s5k_f_second_binding_used_in_body", "enum A { B(u32), T(u32), N }\nfn eat(take s: String) {}\nfn f(xs: [A], k: u32) -> u32 {\n    match k {\n        0 if xs.len() > 0 && xs[0] is .B(e) => e,\n        _ => 1,\n    }\n}\nfn main() { var v = List[A].new(); v.push(A.B(5)); println(\"{f(v[..], 0)}\") }\n", LegalPending, "f"),
         ("s5k_l_or_with_binding", "enum A { B(u32), T(u32), N }\nfn eat(take s: String) {}\nfn f(xs: [A], k: u32) -> u32 {\n    match k {\n        0 if xs.is_empty() || xs[0] is .B(e) && e > 1 => 10,\n        _ => 1,\n    }\n}\nfn main() { var v = List[A].new(); v.push(A.B(4)); println(\"{f(v[..], 0)}\") }\n", LegalPending, "f"),
         ("s5k_l_second_binds_string", "enum A { B(u32), T(u32), N }\nfn eat(take s: String) {}\nenum S { W(String), N }\nfn f(xs: List[S], k: u32) -> usize {\n    match k {\n        0 if xs.len() > 0 && xs[0] is .W(s) && s.len() > 1 => 10,\n        _ => 1,\n    }\n}\nfn main() { var v = List[S].new(); v.push(S.W(\"abc\".to_string())); println(\"{f(v, 0)}\") }\n", LegalPending, "f"),
     ]);

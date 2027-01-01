@@ -2,7 +2,7 @@
 
 Status: design for gate (b)2 of
 [`../roadmap/v0.2-plan.md`](../roadmap/v0.2-plan.md), being implemented
-in slices. **Progress: 579 of the 585 applicable run fixtures** give the
+in slices. **Progress: 580 of the 586 applicable run fixtures** give the
 same output, status and panic text interpreted as compiled by default;
 6 are refused and none differs. One more matches under the explicit
 `libc.abs.i32` premise. `stage0/tests/interpreter.rs` names the refused

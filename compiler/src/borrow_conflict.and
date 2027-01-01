@@ -4,7 +4,7 @@
 // using a place that a live `mut ref` binding borrows (E0602).
 
 import self.ast.{Span}
-import self.ir.{Place, Expr, CallArg, copy_place}
+import self.ir.{Place, Proj, Expr, CallArg, copy_place}
 import self.globals.{Globals, Sources}
 import self.borrow_types.{LiveUse}
 import self.borrow_ir.{place_indices}
@@ -208,6 +208,41 @@ impl Globals {
         if !self.bw.reported {
             self.check_live_mut_args(src, e, live)
         }
+    }
+
+    /// A binding statement moves the parts its pattern binds out of a
+    /// matched place, without a `Move` node ([pat.bind]).
+    pub fn check_live_pattern_moves(mut self, src: Sources, e: Id[Expr], live: [LiveUse]) {
+        const moves = self.pattern_moves(src, e)
+        for m in moves {
+            if self.live_borrow_of(src, m.0, live) is Some(c) {
+                return self.report_live_conflict(c, "E0603", m.1, "move")
+            }
+        }
+    }
+
+    /// The parts of a place that the `is` expression `e` moves, and where
+    /// each is bound.
+    fn pattern_moves(self, src: Sources, e: Id[Expr]) -> List[(Place, Span)] {
+        var out = List[(Place, Span)].new()
+        ref x = self.body.exprs.get(e)
+        if x.kind is .Is(v, pat, true) && self.place_of(v) is Some(place) {
+            var binds = List[(u32, List[u32], bool)].new()
+            var path = List[u32].new()
+            self.pat_binds_ref(pat, mut path, false, mut binds)
+            for bind in binds {
+                ref l = self.body.locals[bind.0 as usize]
+                if bind.2 || self.ir_is_copy(src, l.ty) {
+                    continue
+                }
+                var part = copy_place(place)
+                for i in bind.1 {
+                    part.path.push(Proj.Field(i))
+                }
+                out.push((part, l.decl))
+            }
+        }
+        out
     }
 
     fn moved_place(self, e: Id[Expr]) -> Place? {

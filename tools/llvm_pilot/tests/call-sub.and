@@ -1,0 +1,6 @@
+fn previous(x: i64) -> i64 {
+    x - 1
+}
+fn main() {
+    std.process.exit(previous(3) as! i32)
+}
