@@ -317,7 +317,7 @@ impl Analyzer<'_> {
         Some(id)
     }
 
-    fn is_sole_borrowing_field(&self, ty: Ty, field: usize) -> bool {
+    pub(in crate::borrow) fn is_sole_borrowing_field(&self, ty: Ty, field: usize) -> bool {
         match ty {
             Ty::Struct(record) => {
                 let fields = &self.p.structs[record as usize].fields;

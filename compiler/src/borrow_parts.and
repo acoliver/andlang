@@ -220,7 +220,7 @@ impl Globals {
         }
     }
 
-    fn is_sole_borrowing_field(self, src: Sources, t: Ty, field: usize) -> bool {
+    pub fn is_sole_borrowing_field(self, src: Sources, t: Ty, field: usize) -> bool {
         var borrowed = List[usize].new()
         match t {
             .Struct(s) => {
