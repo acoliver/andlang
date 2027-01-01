@@ -6,18 +6,19 @@
 import self.types.{Ty}
 import self.ir.{Expr, ExprKind, Block}
 import self.globals.{Globals, Sources}
-import self.borrow_types.{is_local, o_id}
+import self.borrow_types.{is_local, is_temp, o_id}
 
 impl Globals {
-    /// The value `e` leaves a scope that destroys the locals declared at
-    /// block nesting `depth` or deeper.
+    /// The value `e` leaves a scope that destroys its temporaries and the
+    /// locals declared at block nesting `depth` or deeper.
     pub fn bw_leaves_scope(mut self, src: Sources, e: Id[Expr], depth: u32) {
         if !self.bw.report || self.bw.escape is Some(_) {
             return
         }
-        for x in self.bw_value(src, e) {
-            if is_local(x) && self.bw.depth[o_id(x) as usize] >= depth && self.owns_storage(o_id(x)) {
-                self.bw.escape = Some((o_id(x), self.espan(e)))
+        for x in self.bw_value_after_scope(src, e) {
+            const dies = is_local(x) && self.bw.depth[o_id(x) as usize] >= depth && self.owns_storage(o_id(x))
+            if dies || self.bw_temp_ended(x) {
+                self.bw.escape = Some((x, self.espan(e)))
                 return
             }
         }
@@ -37,19 +38,23 @@ impl Globals {
         self.condition_binds(cond, mut binds)
         for x in self.bw_value(src, tail) {
             if is_local(x) && binds.contains(o_id(x)) && self.owns_storage(o_id(x)) {
-                self.bw.escape = Some((o_id(x), self.espan(tail)))
+                self.bw.escape = Some((x, self.espan(tail)))
                 return
             }
         }
     }
 
     pub fn bw_report_escape(mut self) {
-        const (id, span) = match self.bw.escape {
+        const (origin, span) = match self.bw.escape {
             Some(found) => found,
             None => return,
         }
         self.bw.escape = None
-        const name = self.body.locals[id as usize].name.clone()
+        if is_temp(origin) {
+            self.bw_error("E0614", span, "this borrows a temporary value, which is destroyed before the value is used".to_string(), "store the value in a binding before the block, or produce an owned value")
+            return
+        }
+        const name = self.body.locals[o_id(origin) as usize].name.clone()
         self.bw_error("E0614", span, "this borrows from `{name}`, which is destroyed before the value is used", "declare the borrowed value before the block, or produce an owned value")
     }
 

@@ -3,17 +3,22 @@
 // when it ends, and so do the condition of an `if` or `while`, a match
 // guard and the right operand of `&&` or `||`. A name bound by `is` in one
 // of them stays in scope after that, but may no longer be read if it views
-// such a temporary (E0614).
+// such a temporary (E0614). A match arm's value and a block's final
+// expression destroy theirs too, so the value may not view one when it
+// leaves (borrow_escape.and).
 
 import self.ir.{Place, Expr, ExprKind, CallArg}
 import self.globals.{Globals, Sources}
-import self.borrow_types.{is_temp, o_id}
+import self.borrow_types.{Origin, is_temp, o_id}
+
+/// A scope that is never open: real ones are numbered from 1.
+const ENDED: u32 = 0
 
 impl Globals {
     /// The scope that destroys a temporary made here.
     pub fn bw_temp_scope(self) -> u32 {
         const n = self.bw.temp_scopes.len()
-        if n == 0 { 0 } else { self.bw.temp_scopes[n - 1] }
+        if n == 0 { ENDED } else { self.bw.temp_scopes[n - 1] }
     }
 
     /// Enters code that destroys its own temporaries. Every pass visits
@@ -26,6 +31,20 @@ impl Globals {
 
     pub fn bw_leave_temps(mut self) {
         const _ = self.bw.temp_scopes.pop()
+    }
+
+    /// The origins of `e` after the scope that evaluated it has ended, and
+    /// destroyed the temporaries `e` made.
+    pub fn bw_value_after_scope(mut self, src: Sources, e: Id[Expr]) -> List[Origin] {
+        self.bw.temp_scopes.push(ENDED)
+        const o = self.bw_value(src, e)
+        self.bw_leave_temps()
+        o
+    }
+
+    /// Whether `x` is a temporary that has been destroyed.
+    pub fn bw_temp_ended(self, x: Origin) -> bool {
+        is_temp(x) && !self.bw.temp_scopes.contains(o_id(x))
     }
 
     pub fn bw_condition(mut self, src: Sources, cond: Id[Expr], depth: u32) {
@@ -65,7 +84,7 @@ impl Globals {
         }
         var ended = false
         for x in self.bw.origins[id as usize] {
-            ended = ended || is_temp(x) && !self.bw.temp_scopes.contains(o_id(x))
+            ended = ended || self.bw_temp_ended(x)
         }
         if ended {
             const name = self.body.locals[id as usize].name.clone()

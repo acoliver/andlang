@@ -4,8 +4,13 @@
 //! condition of an `if` or `while`, a match guard and the right operand of
 //! `&&` or `||`. A name bound by `is` in one of them stays in scope after
 //! that, but may no longer be read if it views such a temporary (E0614).
+//! A match arm's value and a block's final expression destroy theirs too,
+//! so the value may not view one when it leaves (escape.rs).
 
 use super::*;
+
+/// A scope that is never open: real ones are numbered from 1.
+const ENDED: u32 = 0;
 
 /// The scopes that destroy temporaries, numbered in the order a pass
 /// enters them.
@@ -27,7 +32,7 @@ impl Temporaries {
 impl Analyzer<'_> {
     /// The scope that destroys a temporary made here.
     pub(super) fn temp_scope(&self) -> u32 {
-        self.temps.within.last().copied().unwrap_or(0)
+        self.temps.within.last().copied().unwrap_or(ENDED)
     }
 
     /// Runs `walk` on code that destroys its own temporaries. Every pass
@@ -37,6 +42,20 @@ impl Analyzer<'_> {
         self.temps.within.push(self.temps.entered);
         walk(self);
         self.temps.within.pop();
+    }
+
+    /// The origins of `e` after the scope that evaluated it has ended, and
+    /// destroyed the temporaries `e` made.
+    pub(super) fn value_after_scope(&mut self, e: &Expr) -> Origins {
+        self.temps.within.push(ENDED);
+        let origins = self.value(e);
+        self.temps.within.pop();
+        origins
+    }
+
+    /// Whether `origin` is a temporary that has been destroyed.
+    pub(super) fn temp_ended(&self, origin: &Origin) -> bool {
+        matches!(origin, Origin::Temp(scope) if !self.temps.within.contains(scope))
     }
 
     pub(super) fn condition(&mut self, cond: &Expr, depth: u32) {
@@ -71,8 +90,7 @@ impl Analyzer<'_> {
 
     fn check_temp_read(&mut self, id: LocalId) {
         let Some(span) = self.temps.matched_at[id] else { return };
-        let ended = |o: &Origin| matches!(o, Origin::Temp(scope) if !self.temps.within.contains(scope));
-        if self.report && self.origins[id].iter().any(ended) {
+        if self.report && self.origins[id].iter().any(|o| self.temp_ended(o)) {
             let name = &self.f.locals[id].name;
             self.error(
                 "E0614",
