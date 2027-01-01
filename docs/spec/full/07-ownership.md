@@ -352,6 +352,10 @@ only through `break`). The same analysis tracks moves: `take x` leaves `x`
 uninitialized, and a use of a place moved on any path is E0505 until it is
 assigned again.
 
+A deferred block ([stmt.defer]) uses its places when it runs, not when it
+is registered: each place it reads must be initialized on every exit that
+runs it. On a path that panics or never leaves the block it does not run.
+
 ## 7.10 No implicit reference counting [own.norc] [core]
 
 When a program would need a value to outlive its owner, or to be shared by

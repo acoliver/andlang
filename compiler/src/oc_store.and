@@ -6,9 +6,11 @@ import self.ir.{Place, copy_place}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Access, Mode, Field, Place as GPlace}
-import self.og_facts.{path_overlap, clone_path}
+import self.og_facts.{path_overlap, clone_path, clone_place}
 import self.oc_build.{Cx, place_access, release_to}
 import self.oc_args.{hold}
+import self.oc_mir.{Op}
+import self.oc_whole.{places_moved, declared_unset}
 
 /// Lends the local part `a` is of, shared, and ends the loan: the graph
 /// then knows the local holds all of its value. With `parts`, it lends
@@ -17,7 +19,7 @@ import self.oc_args.{hold}
 /// sibling left to lend.
 pub fn whole_ready(mut cx: Cx, a: Access, parts: bool) -> Result[(), String] {
     if a is .Owner(q) && !parts {
-        lend_around(mut cx, q.slot, List.new())?
+        lend_around(mut cx, q, false, List.new())?
     } else if a is .Owner(q) {
         for k in 0..q.path.len() {
             var path = List[Field].new()
@@ -25,16 +27,18 @@ pub fn whole_ready(mut cx: Cx, a: Access, parts: bool) -> Result[(), String] {
                 path.push(q.path[j])
             }
             path.push(if q.path[k] is .Fst { Field.Snd } else { Field.Fst })
-            lend_around(mut cx, q.slot, take path)?
+            lend_around(mut cx, q, true, take path)?
         }
     }
     Ok(())
 }
 
-/// Lends part `path` of local `slot` shared for a moment, except what an
-/// open loan already lends `mut`: that part held a value when it was
-/// lent, and nothing can move it out while the loan is open.
-fn lend_around(mut cx: Cx, slot: usize, take path: List[Field]) -> Result[(), String] {
+/// Lends part `path` of the local that `to`, about to be stored, is in,
+/// shared for a moment, except what an open loan already lends `mut`:
+/// that part held a value when it was lent, and nothing can move it out
+/// while the loan is open.
+fn lend_around(mut cx: Cx, to: GPlace, parts: bool, take path: List[Field]) -> Result[(), String] {
+    const slot = to.slot
     var within = false
     for h in cx.open {
         if cx.levels[h].2 is Some(p) && p.slot == slot && path_overlap(p.path[..], path[..]) {
@@ -49,10 +53,69 @@ fn lend_around(mut cx: Cx, slot: usize, take path: List[Field]) -> Result[(), St
         var second = clone_path(path)
         first.push(Field.Fst)
         second.push(Field.Snd)
-        lend_around(mut cx, slot, take first)?
-        return lend_around(mut cx, slot, take second)
+        lend_around(mut cx, to, parts, take first)?
+        return lend_around(mut cx, to, parts, take second)
     }
+    cx.readied.push((cx.holds, GPlace { slot, path: clone_path(path) }, clone_place(to), parts))
     read_whole(mut cx, Access.Owner(GPlace { slot, path }))
+}
+
+/// Settles the loans `whole_ready` made, once the function is built. The
+/// source asks only that no value the stored part is in was moved whole
+/// ([own.init]): another part may have been. So a loan is dropped if the
+/// local always had a value and nothing moves one around the part. If
+/// something does, and something else moves what is lent, the graph cannot
+/// tell the two apart, and the store is refused.
+pub fn settle_stores(b: Body, mut cx: Cx) -> Result[(), String] {
+    if cx.readied.is_empty() {
+        return Ok(())
+    }
+    var moved = List[GPlace].new()
+    for op in cx.ops {
+        for p in places_moved(op) {
+            moved.push(clone_place(p))
+        }
+    }
+    var dropped = List[usize].new()
+    for r in cx.readied {
+        ref lent = r.1
+        ref to = r.2
+        var around = to.slot < b.locals.len() && declared_unset(b, to.slot as! u32)
+        var apart = false
+        for m in moved {
+            if m.slot != to.slot {
+                continue
+            }
+            const over = path_overlap(m.path[..], to.path[..])
+            if over && m.path.len() < to.path.len() {
+                around = true
+            } else if over && !r.3 && m.path.len() == to.path.len() {
+                // The part, or a struct it is the one field of.
+                around = true
+                apart = true
+            } else if path_overlap(m.path[..], lent.path[..]) {
+                apart = true
+            }
+        }
+        if !around {
+            dropped.push(r.0)
+        } else if apart {
+            return Err("oc: a store into a part of a local moved both whole and in part (not yet)".to_string())
+        }
+    }
+    var k: usize = 0
+    while k < cx.ops.len() {
+        const gone = match cx.ops[k] {
+            .Hold(h, _, _, _) | .Release(h) => dropped.contains(h),
+            _ => false,
+        }
+        if gone {
+            const _ = cx.ops.remove(k)
+        } else {
+            k += 1
+        }
+    }
+    Ok(())
 }
 
 /// Whether each field of place `p` adds a step to its graph path, so a

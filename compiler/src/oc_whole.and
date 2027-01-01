@@ -53,8 +53,20 @@ pub fn moved_whole(g: Globals, b: Body, mut cx: Cx) -> Result[(), String] {
     Ok(())
 }
 
+/// Whether local `u` is declared without a value.
+pub fn declared_unset(b: Body, u: u32) -> bool {
+    for (_, blk) in b.blocks {
+        for st in blk.stmts {
+            if st is .Let(v, None) && v == u {
+                return true
+            }
+        }
+    }
+    false
+}
+
 /// The slots, and parts of slots, that `op` moves.
-fn places_moved(op: Op) -> List[Place] {
+pub fn places_moved(op: Op) -> List[Place] {
     var out = List[Place].new()
     match op {
         .Assign(_, .Use(v)) => place_moved(v, mut out),

@@ -948,6 +948,8 @@ mod closure_return;
 
 #[path = "ownership_check/empty_repeat.rs"]
 mod empty_repeat;
+#[path = "ownership_check/field_store.rs"]
+mod field_store;
 
 #[path = "ownership_check/jump_order.rs"]
 mod jump_order;

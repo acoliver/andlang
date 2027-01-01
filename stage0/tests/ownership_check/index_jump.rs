@@ -57,7 +57,7 @@ fn main() {
         assert_eq!(code, Some(0), "{mir}");
         assert_eq!(mir.matches("call f0(").count(), 1, "{mir}");
         assert!(!mir.contains("call f1("), "{mir}");
-        let (_, path) = mir.rsplit_once("  stop\n").unwrap();
+        let (_, path) = mir.rsplit_once(" main\n").unwrap();
         let (mut reached, _) = path.split_once("  break ").unwrap();
         assert_eq!(reached.matches("hold #").count(), 1, "{mir}");
         assert_eq!(reached.matches("exit #").count(), 1, "{mir}");
@@ -165,7 +165,7 @@ fn main() {
     let (status, mir) = decide("oc-mir", "ij_box_order", src);
     assert_eq!(status, Some(0), "{mir}");
     assert_eq!(decide("oc-mir", "ij_get_order", &explicit), (status, mir.clone()));
-    let (_, path) = mir.rsplit_once("  stop\n").unwrap();
+    let (_, path) = mir.rsplit_once(" main\n").unwrap();
     let (mut reached, _) = path.split_once("  break ").unwrap();
     assert_eq!(reached.matches("call f0(").count(), 1, "{mir}");
     assert_eq!(reached.matches("exit #0").count(), 1, "{mir}");
@@ -305,8 +305,9 @@ fn first_index_then_break_operand_then_registered_cleanup() {
     accepted("ij_order", ORDER);
     let (status, mir) = decide("oc-mir", "ij_order", ORDER);
     assert_eq!(status, Some(0), "{mir}");
-    // The separate registration check for cleanup ends at stop.
-    let (_, path) = mir.rsplit_once("  stop\n").unwrap();
+    // The break runs cleanup, so it has no check of its own.
+    assert!(!mir.contains("  stop\n"), "{mir}");
+    let (_, path) = mir.rsplit_once(" main\n").unwrap();
     let calls: Vec<_> = path.lines().filter_map(|l| l.split_once("call ").map(|(_, c)| c)).collect();
     assert_eq!(calls, ["f0()", "f1()", "f2()", "f4()"], "{mir}");
     assert!(!mir.contains("call f3("), "{mir}");
@@ -463,17 +464,17 @@ fn main() {
     let control = src.replace("BASE", "get(r.a)").replace("WRITE", "defer { z = 5 }");
     let (status, mir) = decide("oc-mir", "ij_computed_order", &control);
     assert_eq!(status, Some(0), "{mir}");
-    let (_, path) = mir.rsplit_once("  stop\n").unwrap();
+    let (_, path) = mir.rsplit_once(" main\n").unwrap();
     let (reached, _) = path.split_once("  break ").unwrap();
     assert_eq!(reached.matches("call f0(").count(), 1, "{mir}");
     assert!(!reached.contains("copy "), "{mir}");
     let mut rest = reached;
     for event in [
-        "hold #1 shared s0\n",
-        "view #2 = call f0(lend s0.0)",
+        "hold #0 shared s0\n",
+        "view #1 = call f0(lend s0.0)",
         "s2 = lit",
-        "exit #2",
         "exit #1",
+        "exit #0",
         "s0.0 = move",
     ] {
         rest = rest.split_once(event).unwrap_or_else(|| panic!("missing {event}: {mir}")).1;

@@ -6,13 +6,12 @@ use crate::ir::UnOp;
 impl Analyzer<'_> {
     pub(super) fn block(&mut self, b: &mut Block, s: &mut State, consume_tail: bool) {
         let base = self.defers.len();
-        // The state when the latest `defer` was registered, for analyzing
-        // the real body if the end of the block is unreachable.
-        let mut registered: Vec<(usize, State)> = Vec::new();
+        // The `defer` statements, and whether each is reached.
+        let mut registered: Vec<(usize, bool)> = Vec::new();
         for (i, stmt) in b.stmts.iter_mut().enumerate() {
             if let Stmt::Defer(d) = stmt {
                 self.defers.push(d.clone());
-                registered.push((i, s.clone()));
+                registered.push((i, s.is_some()));
                 continue;
             }
             self.stmt(stmt, s);
@@ -23,12 +22,15 @@ impl Analyzer<'_> {
         // The deferred blocks run at the end, in reverse order. Their
         // bodies are rewritten once (moves are flagged at run time).
         self.defers.truncate(base);
-        for (i, at) in registered.into_iter().rev() {
+        for (i, reached) in registered.into_iter().rev() {
             let Stmt::Defer(d) = &mut b.stmts[i] else { unreachable!() };
             if s.is_some() {
                 self.block(d, s, false);
             } else {
-                let mut st = at;
+                // Each exit has checked the body in the state it runs in
+                // (`run_defers`). With everything outside it assigned, it
+                // is annotated, and fails only where it always would.
+                let mut st = reached.then(|| vec![St::Init; self.f.locals.len()]);
                 self.block(d, &mut st, false);
             }
         }

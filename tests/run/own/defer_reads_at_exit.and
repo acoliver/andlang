@@ -1,0 +1,59 @@
+// spec: own.init, stmt.defer
+// since: v0.2
+// stdout-file: defer_reads_at_exit.out
+// A deferred block reads what is assigned when it runs, not when it is
+// registered: every exit that runs it has assigned the variable, whether
+// or not the end of its block is reached ([own.init]).
+fn eat(take s: String) { println("ate {s}") }
+
+fn returns(c: bool) -> i64 {
+    var s: String
+    defer { println("return {s}") }
+    if c {
+        s = "one".to_string()
+        return 1
+    }
+    s = "two".to_string()
+    return 2
+}
+
+fn moves() {
+    var s: String
+    defer { eat(take s) }
+    s = "moved".to_string()
+    return
+}
+
+fn later_defer() {
+    var n: i64
+    defer { println("later {n}") }
+    defer { n = 7 }
+    return
+}
+
+fn never_runs(c: bool) {
+    var s: String
+    defer { eat(take s) }
+    if c {
+        s = "ran".to_string()
+        return
+    }
+    panic("stop")
+}
+
+fn main() {
+    println("{returns(true)}")
+    println("{returns(false)}")
+    moves()
+    later_defer()
+    never_runs(true)
+    for i in 0..2 {
+        var n: i64
+        defer { println("loop {n}") }
+        n = i
+        if i == 0 {
+            continue
+        }
+        break
+    }
+}

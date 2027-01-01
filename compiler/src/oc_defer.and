@@ -13,10 +13,12 @@
 // a defer that ends the view is an error. A view returned is kept the
 // same way, by a name of its own (oc_give).
 //
-// Where a block's end is not reached, the source also checks each of its
-// defers in the state where it was registered. The MIR builds that as a
-// path of its own, which runs the defer and stops (`registered`). No run
-// takes it, so comparisons of what runs leave it out (oc_site.unrun_at).
+// A defer no exit runs (its block only panics or loops) is still checked
+// by the source, with every local outside it assigned. The MIR builds that
+// as a path of its own, which runs the defer where it is registered and
+// stops (`registered`). No run takes it, so comparisons of what runs leave
+// it out (oc_site.unrun_at). A local it mentions that may hold no value
+// there is refused.
 //
 // The source checks more than this in two cases, which the MIR refuses:
 // a defer that does not finish, and one registered where no path reaches.
@@ -33,10 +35,15 @@ import self.oc_narrow.{close}
 import self.oc_unwind.{leaving, alone, resume}
 import self.oc_view.{mentioned}
 import self.oc_mir.{Dest}
+import self.oc_whole.{places_moved, declared_unset}
+import self.og_live.{block_locals}
 
 /// Deferred block `d` checked where it is registered, on a path that then
 /// stops.
 pub fn registered(g: Globals, src: Sources, b: Body, mut cx: Cx, d: Id[Block]) -> Result[(), String] {
+    if may_lack_value(b, cx, d) {
+        return Err("oc: a `defer` no exit runs, of a local that may hold no value (not yet)".to_string())
+    }
     const checked = label(mut cx)
     const on = label(mut cx)
     either(mut cx, checked, on)?
@@ -64,18 +71,45 @@ pub fn registered(g: Globals, src: Sources, b: Body, mut cx: Cx, d: Id[Block]) -
     Ok(())
 }
 
-/// Whether the end of block `blk`, which has defers, is reached. If not,
-/// its defers must have been checked where they were registered: the
-/// first build notes the block, for the second to do so.
-pub fn ended(mut cx: Cx, blk: Id[Block]) -> Result[bool, String] {
-    const k = blk.index()
-    if !cx.live && !cx.unended.contains(k) {
-        if cx.rebuilt {
-            return Err("oc: a block with a `defer` whose end only one build reaches".to_string())
+/// Whether a local deferred block `d` mentions may hold no value here: it
+/// was declared without one or moved before, or a loop may come back here
+/// after moving it.
+fn may_lack_value(b: Body, cx: Cx, d: Id[Block]) -> bool {
+    var set = List[u32].new()
+    block_locals(b, d, true, mut set)
+    for u in set {
+        if cx.depths[u as usize] != 0 && !cx.loops.is_empty() || declared_unset(b, u) {
+            return true
         }
-        cx.unended.push(k)
     }
-    Ok(cx.live)
+    for op in cx.ops {
+        for p in places_moved(op) {
+            if p.slot < b.locals.len() && set.contains(p.slot as! u32) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// Whether the end of a block, whose defers are those since `mark`, is
+/// reached. If not, those no exit ran must be checked where they are
+/// registered: the first build notes them, for the second to do so.
+pub fn ended(mut cx: Cx, mark: usize) -> Result[bool, String] {
+    if cx.live {
+        return Ok(true)
+    }
+    for k in mark..cx.defers.len() {
+        const d = cx.defers[k].0.index()
+        if cx.ran.contains(d) || cx.unran.contains(d) {
+            continue
+        }
+        if cx.rebuilt {
+            return Err("oc: a `defer` only one build runs".to_string())
+        }
+        cx.unran.push(d)
+    }
+    Ok(false)
 }
 
 /// Whether a registered defer mentions name `u`, which it may still read
