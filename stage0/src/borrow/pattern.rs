@@ -21,6 +21,7 @@ impl Analyzer<'_> {
         static_binds(self.p, pat, &mut statics);
         for (id, path, through) in binds {
             self.depth[id] = depth;
+            self.temps.matched_at[id] = Some(x.loc.span);
             // A name bound to a `ref(static) str` field holds static text
             // whatever the matched value borrows (E0611 keeps it static).
             if statics.contains(&id) {

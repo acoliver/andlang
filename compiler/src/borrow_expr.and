@@ -14,6 +14,7 @@ impl Globals {
     /// is the block nesting, for borrows that may not outlive a block.
     pub fn bw_expr(mut self, src: Sources, e: Id[Expr], depth: u32) {
         var k = self.take_kind(e)
+        self.check_temp_reads(k)
         const descend = self.bw_expr_kind(src, e, k, depth)
         self.put_kind(e, take k)
         if descend {
@@ -72,26 +73,44 @@ impl Globals {
                 self.bw_if(src, c, t, el, depth)
                 return false
             },
+            .Binary(.And, l, r) | .Binary(.Or, l, r) => {
+                self.bw_logic(src, l, r, depth)
+                return false
+            },
             .Block(b) | .Loop(_, b) => {
                 self.bw_block(src, b, depth + 1)
                 if k is .Loop(id, _) { self.bw_leaves_loop(src, id, b, depth) }
                 return false
             },
             .While(_, c, b) => {
-                self.bw_expr(src, c, depth)
-                self.bw_block(src, b, depth + 1)
+                self.bw_while(src, c, b, depth)
                 return false
             },
             .For(_, elem, start, end, _, body) => {
-                self.bw.depth[elem as usize] = depth + 1
-                self.bw_expr(src, start, depth)
-                self.bw_expr(src, end, depth)
-                self.bw_block(src, body, depth + 1)
+                self.bw_for(src, elem, start, end, body, depth)
                 return false
             },
             _ => {},
         }
         true
+    }
+
+    /// `l && r` or `l || r`: the right operand destroys its own temporaries.
+    fn bw_logic(mut self, src: Sources, l: Id[Expr], r: Id[Expr], depth: u32) {
+        self.bw_expr(src, l, depth)
+        self.bw_condition(src, r, depth)
+    }
+
+    fn bw_while(mut self, src: Sources, c: Id[Expr], b: Id[Block], depth: u32) {
+        self.bw_condition(src, c, depth)
+        self.bw_block(src, b, depth + 1)
+    }
+
+    fn bw_for(mut self, src: Sources, elem: u32, start: Id[Expr], end: Id[Expr], body: Id[Block], depth: u32) {
+        self.bw.depth[elem as usize] = depth + 1
+        self.bw_expr(src, start, depth)
+        self.bw_expr(src, end, depth)
+        self.bw_block(src, body, depth + 1)
     }
 
     fn bw_leaves_loop(mut self, src: Sources, id: u32, b: Id[Block], depth: u32) {
@@ -103,7 +122,7 @@ impl Globals {
     }
 
     fn bw_if(mut self, src: Sources, c: Id[Expr], t: Id[Block], el: Id[Block]?, depth: u32) {
-        self.bw_expr(src, c, depth)
+        self.bw_condition(src, c, depth)
         self.bw_block(src, t, depth + 1)
         self.bw_leaves_branch(src, c, t)
         if el is Some(b) {
@@ -118,7 +137,7 @@ impl Globals {
         for a in arms {
             self.bw_bind_pat(src, scrutinee, a.pat, moves, depth + 1)
             if a.guard is Some(g) {
-                self.bw_expr(src, g, depth)
+                self.bw_condition(src, g, depth)
             }
             self.bw_expr(src, a.body, depth)
             self.bw_leaves_scope(src, a.body, depth + 1)
@@ -262,6 +281,7 @@ impl Globals {
         for b in binds {
             const id = b.0
             self.bw.depth[id as usize] = depth
+            self.bw.matched_at[id as usize] = Some(self.espan(x))
             // A name bound to a `ref(static) str` field holds static text
             // whatever the matched value borrows (E0611 keeps it static).
             if statics.contains(id) {

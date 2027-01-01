@@ -1,0 +1,75 @@
+// When the temporaries a name may view are destroyed, [own.drop]
+// (stage0/src/borrow/temporaries.rs). A statement destroys its temporaries
+// when it ends, and so do the condition of an `if` or `while`, a match
+// guard and the right operand of `&&` or `||`. A name bound by `is` in one
+// of them stays in scope after that, but may no longer be read if it views
+// such a temporary (E0614).
+
+import self.ir.{Place, Expr, ExprKind, CallArg}
+import self.globals.{Globals, Sources}
+import self.borrow_types.{is_temp, o_id}
+
+impl Globals {
+    /// The scope that destroys a temporary made here.
+    pub fn bw_temp_scope(self) -> u32 {
+        const n = self.bw.temp_scopes.len()
+        if n == 0 { 0 } else { self.bw.temp_scopes[n - 1] }
+    }
+
+    /// Enters code that destroys its own temporaries. Every pass visits
+    /// the scopes in the same order, so each keeps its number.
+    pub fn bw_enter_temps(mut self) {
+        self.bw.temp_count += 1
+        const scope = self.bw.temp_count
+        self.bw.temp_scopes.push(scope)
+    }
+
+    pub fn bw_leave_temps(mut self) {
+        const _ = self.bw.temp_scopes.pop()
+    }
+
+    pub fn bw_condition(mut self, src: Sources, cond: Id[Expr], depth: u32) {
+        self.bw_enter_temps()
+        self.bw_expr(src, cond, depth)
+        self.bw_leave_temps()
+    }
+
+    /// The names an expression of kind `k` itself reads, apart from its
+    /// operands.
+    pub fn check_temp_reads(mut self, k: ExprKind) {
+        match k {
+            .Local(id) => self.check_temp_read(id),
+            .Move(p) | .Take(p) | .AddrOf(p, _) => self.check_temp_place(p),
+            .ForEach(_, _, _, .Elems(p, _, _), _) => self.check_temp_place(p),
+            .Call(_, args) | .CallValue(_, args) | .GenericCall(_, _, args) | .Intrinsic(_, args) => for a in args {
+                if a is .Mut(p, _) { self.check_temp_place(p) }
+                if a is .MutView(_, p, _) { self.check_temp_place(p) }
+            },
+            _ => {},
+        }
+    }
+
+    pub fn check_temp_place(mut self, p: Place) {
+        if p.root is .Local(id) {
+            self.check_temp_read(id)
+        }
+    }
+
+    fn check_temp_read(mut self, id: u32) {
+        const span = match self.bw.matched_at[id as usize] {
+            Some(s) => s,
+            None => return,
+        }
+        if !self.bw.report {
+            return
+        }
+        var ended = false
+        for x in self.bw.origins[id as usize] {
+            ended = ended || is_temp(x) && !self.bw.temp_scopes.contains(o_id(x))
+        }
+        if ended {
+            const name = self.body.locals[id as usize].name.clone()
+            self.bw_error("E0614", span, "this borrows a temporary value, which is destroyed before `{name}` is used", "store the value in a binding first, and borrow from that binding")
+        }
+    }
+}

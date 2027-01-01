@@ -1,0 +1,76 @@
+// spec: own.drop, own.ref.where, expr.is
+// since: v0.09
+// expect-error: E0614 at 21:8
+// expect-error: E0614 at 27:11
+// expect-error: E0614 at 34:8
+// expect-error: E0614 at 40:17
+// expect-error: E0614 at 48:15
+// expect-error: E0614 at 55:17
+// expect-error: E0614 at 61:47
+// expect-error: E0614 at 67:24
+// expect-error: E0614 at 72:23
+// no-other-diagnostics
+// A condition destroys its temporaries before the code it leads to, so a
+// name it binds cannot view one there (#364). The right operand of `&&`
+// and a match guard do the same, and so does a destructuring `const`.
+fn make() -> String { "a string long enough to be on the heap".to_string() }
+fn some(v: str) -> str? { Some(v) }
+fn yes() -> bool { true }
+
+fn branch() {
+    if some(make().as_str()) is Some(text) {
+        println(text)
+    }
+}
+
+fn repeated() {
+    while some(make().as_str()) is Some(text) {
+        println(text)
+        break
+    }
+}
+
+fn after_and() {
+    if some(make().as_str()) is Some(text) && text.len() > 3 {
+        println(text)
+    }
+}
+
+fn right_operand() {
+    if yes() && some(make().as_str()) is Some(text) && text.len() > 3 {
+        println("long")
+    }
+}
+
+fn else_branch() {
+    if !yes() {
+        println("no")
+    } else if some(make().as_str()) is Some(text) {
+        println(text)
+    }
+}
+
+fn guard() {
+    match yes() {
+        true if some(make().as_str()) is Some(text) => println(text),
+        _ => {},
+    }
+}
+
+fn passed_on() {
+    if some(make().as_str()) is Some(text) && some(text) is Some(again) {
+        println(again)
+    }
+}
+
+fn let_else() {
+    const Some(text) = some(make().as_str()) else { return }
+    println(text)
+}
+
+fn destructured() {
+    const (text, _) = (make().as_str(), 1)
+    println(text)
+}
+
+fn main() {}
