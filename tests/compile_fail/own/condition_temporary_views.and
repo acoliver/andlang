@@ -1,17 +1,18 @@
 // spec: own.drop, own.ref.where, expr.is
 // since: v0.09
-// expect-error: E0614 at 20:8
-// expect-error: E0614 at 26:11
-// expect-error: E0614 at 33:8
-// expect-error: E0614 at 39:17
-// expect-error: E0614 at 47:15
-// expect-error: E0614 at 54:17
-// expect-error: E0614 at 60:47
-// expect-error: E0614 at 66:24
+// expect-error: E0614 at 21:8
+// expect-error: E0614 at 27:11
+// expect-error: E0614 at 34:8
+// expect-error: E0614 at 40:17
+// expect-error: E0614 at 48:15
+// expect-error: E0614 at 55:17
+// expect-error: E0614 at 61:47
+// expect-error: E0614 at 67:24
+// expect-error: E0614 at 72:23
 // no-other-diagnostics
 // A condition destroys its temporaries before the code it leads to, so a
 // name it binds cannot view one there (#364). The right operand of `&&`
-// and a match guard do the same.
+// and a match guard do the same, and so does a destructuring `const`.
 fn make() -> String { "a string long enough to be on the heap".to_string() }
 fn some(v: str) -> str? { Some(v) }
 fn yes() -> bool { true }
@@ -64,6 +65,11 @@ fn passed_on() {
 
 fn let_else() {
     const Some(text) = some(make().as_str()) else { return }
+    println(text)
+}
+
+fn destructured() {
+    const (text, _) = (make().as_str(), 1)
     println(text)
 }
 
