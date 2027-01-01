@@ -6,6 +6,67 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
+### Debit and batch proof pilots (2027-01-01)
+
+Upstream `c089275ec4b48810ee4287f7796bc48b6f8ade67` since
+`5cbe7a42717e093821c67878c29d8b18e580d348` (five commits, 24 new
+paths exclusively under `formal/debit/`, PR
+[#349](https://github.com/acoliver/andlang/pull/349)). Merge
+[1c409b80](https://github.com/acoliver/andlang/commit/1c409b80eb404742fbb1ece89ac336310f9059d8)
+preserves both histories; independent Git merge-tree
+`5c67401222adf1dd4287921a94d670b56f727908` matches the GitHub tree.
+No production compiler, Rocq theorem, gate or historical proof mapping
+changed. The 24 upstream paths do not overlap #270's changed files.
+
+The upstream pilots already use Lean 4.10.0. Preserve their exact
+implementations and conditional claims; do not recast them as new
+conversion lemmas. The [debit pilot](debit/README.md) selects 19 roots,
+including the weak-provider fee-law counterexample. The
+[batch pilot](debit/batch/README.md) checks seven roots including the
+missing-fee counterexample, assuming payment bounds and snapshot agreement.
+The [amounts pilot](debit/amounts/README.md) checks six roots (two reused
+batch roots), deriving payment bounds from the executable `payable`
+clause and refuting the relaxed cap. These are selected proof roots,
+not a count of newly converted Rocq obligations.
+
+[debit_delta.py](lean/transfer/debit_delta.py) pins all 24 new blobs and
+the two existing input fixtures, generates fresh checked Core from the
+verified self-hosted compiler, runs the independent upstream replay paths
+over locally built objects with warning-as-error, rejects stale/relabeled
+evidence and decoder mutations, and independently exercises the actual
+interpreter with contracts on. It checks charged/waived and strong/weak
+outputs, invalid payments, and a relaxed-cap admission witness. The
+separate [research-only workflow](../.github/workflows/conversion-debit.yml)
+also checks the delta inventory. Commands are serialized in fresh directories,
+with a 2 GiB process-group RSS guard, timeout and host-memory check. No new
+axioms, proof holes, solver proof credit or solver witnesses. No changes to
+the imported proofs, reconstructed goals, byte pins or production release
+gates. Local Python syntax and all 26 Git blob pins verified, workflow YAML
+parsed. New independent kernel replay and runtime results are pending CI;
+the upstream README reports its prior runs, not independent evidence here.
+
+`front` remains open: no proof of elaboration from resolved source to
+checked Core. Validator, decoder/shape and mathematical operation model
+remain trusted; batch snapshot agreement and shared-borrow exclusion
+remain premises where applicable. Contract execution is required. No
+verification CLI, universal source/backend equivalence or completed
+historical coverage is claimed.
+
+**Previous interval results (conversion `6dd66de7`):**
+[ref-temporary run 53121413432](https://github.com/acoliver/andlang/actions/runs/53121413432)
+passed all seven candidate reference lemmas, all 11 rejection sites,
+two focused tests and the legal Core/interpreter/native control. The ordinary
+graph export is still unsupported for that legal control and four earlier
+controls (status 3); no graph proof credit.
+[LLVM run 53121413378](https://github.com/acoliver/andlang/actions/runs/53121413378)
+passed the eight candidate lemma replays, 38 interpreter/native reference
+cases and 77 focused package tests. The timing API adaptation compiled but
+linking the native pilot failed on `-lLLVM` with the pinned official
+21.1.8 ARM64 distribution. Backend parity remains unverified; prior 15/31
+ordinary graph replays remain the verified subset. No new compiler delta in
+#349 justifies changing those adapters in this merge, and the outstanding
+results remain open for a subsequent new-upstream retry.
+
 ### Ref-temporary move admission (2027-01-01)
 
 Upstream `5cbe7a42717e093821c67878c29d8b18e580d348` from

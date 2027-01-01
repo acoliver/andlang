@@ -1,0 +1,36 @@
+name: Conversion debit replay delta (research only)
+on:
+  push:
+    branches:
+      - research/lean-z3-conversion
+    paths:
+      - formal/debit/**
+      - formal/lean/transfer/debit_delta.py
+      - .github/workflows/conversion-debit.yml
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check exact upstream inputs and inventory
+        run: |
+          python3 -B formal/lean/transfer/debit_delta.py --pins-only
+          python3 -B formal/port.py --since 5cbe7a42717e093821c67878c29d8b18e580d348 --pending
+      - name: Use pinned Lean 4.10.0
+        run: |
+          curl --fail --location --retry 3 https://github.com/leanprover/lean4/releases/download/v4.10.0/lean-4.10.0-linux.tar.zst -o "$RUNNER_TEMP/lean.tar.zst"
+          tar --zstd -xf "$RUNNER_TEMP/lean.tar.zst" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/lean-4.10.0-linux/bin" >> "$GITHUB_PATH"
+      - name: Bootstrap verified self-hosted compiler
+        run: |
+          work=$(mktemp -d "$RUNNER_TEMP/debit.XXXXXXXX")
+          ./tools/bootstrap "$work" --verify
+          echo "ANDC=$work/andlang3" >> "$GITHUB_ENV"
+      - name: Fresh checked Core, independent Lean replay and real interpreter controls
+        run: python3 -B formal/lean/transfer/debit_delta.py "$ANDC"
