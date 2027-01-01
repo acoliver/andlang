@@ -144,6 +144,9 @@ scrutinee (`match take msg { ... }`) or a `for` iterable
   argument of the same call, as `mut` or otherwise (E0601): `f(mut x, x)`
   and `swap(mut x, mut x)` are errors. Using the place through a `ref`
   counts, for copy types too: after `ref r = x`, `f(mut x, r)` is an error.
+  Reading any part through a `ref` of a whole value uses the whole value:
+  after `ref r = c`, `f(mut c.a, r.b)` is an error, while `f(mut c.a, c.b)`
+  is not. The order of the arguments does not matter.
   A copy type can be copied first: `const c = r`, then `f(mut x, c)`.
 - The parameter mode is part of the function's type and interface.
 - `self`, `mut self` and `take self` follow the same rules.
