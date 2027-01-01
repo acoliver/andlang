@@ -307,8 +307,8 @@ pub struct BorrowCtx {
     pub lent_places: List[List[Place]]
     /// Definite targets, not the possibly incomplete set of backing places.
     pub direct_ref_places: List[Place?]
-    /// A local whose view left the local's scope in this statement.
-    pub escape: (u32, Span)?
+    /// What a view that left its scope in this statement borrows from.
+    pub escape: (Origin, Span)?
     /// The scopes that destroy temporaries: how many this pass has entered,
     /// and those it is in, innermost last.
     pub temp_count: u32
