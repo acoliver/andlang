@@ -8,7 +8,8 @@
 import self.ir.{Expr, CallArg}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
-import self.og_types.{signature}
+import self.og_graph.{Tree}
+import self.og_types.{signature, shape}
 import self.og_static.{returns_static, static_scoped}
 import self.og_views_ok.{selectable}
 import self.og_adapt.{matched}
@@ -16,10 +17,11 @@ import self.og_trust.{outside}
 import self.oc_mir.{Callee, Rv}
 import self.oc_build.{Cx}
 import self.oc_args.{Consumer, arguments}
-import self.oc_elem.{adapted, library, library_view}
+import self.oc_elem.{adapted, library, library_owned, library_view}
 import self.oc_leaf.{viewing}
 import self.oc_hand.{owned_call, returns_scoped}
 import self.oc_release.{release_before_call}
+import self.oc_taken.{static_take}
 import self.oc_texts.{list_call}
 
 /// A call of a function of the graph, or of a library function standing
@@ -29,7 +31,8 @@ pub fn call(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], callee: 
         return Ok(rv)
     }
     // Static text is owned by nothing, so such a result borrows nothing.
-    if cx.index[callee as usize] is None || !(returns_static(g, src, callee as usize) || static_scoped(g, src, callee as usize)) {
+    const owned = if cx.index[callee as usize] is None { static_take(g, src, b, cx, callee, args[..]) } else { returns_static(g, src, callee as usize) || static_scoped(g, src, callee as usize) }
+    if !owned {
         owned_call(g, src, callee as usize)?
     }
     call_of(g, src, b, mut cx, e, callee, args)
@@ -104,6 +107,10 @@ pub fn call_of(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], calle
     release_before_call(b, mut cx, e, out[..])
     const target = match cx.index[callee as usize] {
         Some(k) => adapted(g, src, b, mut cx, callee, k, args[..], ps[..])?,
+        None if static_take(g, src, b, cx, callee, args[..]) => {
+            const r = if sig.ret is .Str { Tree.Int(()) } else { shape(g, src, sig.ret)? }
+            Callee.Stand(library_owned(g, src, b, mut cx, sig.params[..], take r, args[..], ps[..])?)
+        },
         // Trusted library stand-in (og_trust).
         None if stands(g, src, cx, callee) && (viewing(g, sig.ret) || returns_scoped(g, src, callee as usize)) => Callee.Stand(library_view(g, src, b, mut cx, callee, args[..], ps[..])?),
         None if stands(g, src, cx, callee) => Callee.Stand(library(g, src, b, mut cx, sig.params[..], sig.ret, args[..], ps[..])?),

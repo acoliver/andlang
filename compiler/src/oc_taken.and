@@ -8,13 +8,18 @@
 // scoped call is bound as a scrutinee is (oc_bind), and the view is read
 // through that binding's grant, which locks every origin of the result.
 
+import self.ast.{ParamMode}
 import self.ir.{Expr, CallArg}
 import self.body.{Body}
 import self.types.{Ty}
-import self.globals.{Globals, Sources}
+import self.globals.{Globals, Sources, SigParam}
 import self.og_graph.{Tree, Passing, Descriptor, Returns}
 import self.og_facts.{clone_ty}
-import self.og_types.{scoped_kind, scoped_shape, shape}
+import self.og_types.{scoped_kind, scoped_shape, shape, fixed_scoped, fixed_shape, copy_parts}
+import self.oc_args.{Pend}
+import self.oc_fixed.{fixed_temp}
+import self.oc_static.{only_text}
+import self.oc_statval.{static_call, static_kept, static_temp}
 import self.oc_mir.{Arg, Callee, Dest, Op, Rv, Value}
 import self.oc_build.{Cx, add, temp_of, owner, stand, release_to}
 import self.oc_call.{view_call}
@@ -152,4 +157,69 @@ fn opened(mut cx: Cx, h: usize, take dest: Dest, take rv: Rv) -> Result[usize, S
     add(mut cx, Op.Assign(dest, rv))?
     cx.open.push(h)
     Ok(h)
+}
+
+/// Whether a call of library function `f` with `args` takes a scoped value
+/// and is given no view but of static text, so what it returns, if it is
+/// text, is static: the function runs no program code (og_trust), and no
+/// other argument can lend storage. A `take` argument that views anything
+/// else could be what is returned (`n.unwrap_or(s.as_str())`).
+pub fn static_take(g: Globals, src: Sources, b: Body, cx: Cx, f: u32, args: [CallArg]) -> bool {
+    const k = f as usize
+    ref sig = g.sigs[k]
+    const text = sig.ret is .Str
+    if cx.index[k] is Some(_) || !cx.trusted[k] || args.len() != sig.params.len() || (!text && scoped_kind(g, src, sig.ret)) {
+        return false
+    }
+    var takes = false
+    for i in 0..args.len() {
+        ref p = sig.params[i]
+        if scoped_kind(g, src, p.ty) {
+            const given = match args[i] {
+                .Take(e) if p.mode is .Take => {
+                    takes = true
+                    taken_static(g, src, b, cx, p, e)
+                },
+                .Borrow(e) if p.mode is .Borrow && p.ty is .Str => static_kept(g, src, b, cx, e),
+                _ => false,
+            }
+            if !given {
+                return false
+            }
+        } else if text && g.can_lend(p.ty) {
+            return false
+        }
+    }
+    takes
+}
+
+/// Whether `e`, given to `take` parameter `p`, is text or a tuple or enum
+/// of copies and text, every view in which is of static text.
+fn taken_static(g: Globals, src: Sources, b: Body, cx: Cx, p: SigParam, e: Id[Expr]) -> bool {
+    const t = b.exprs.get(e).ty
+    t == p.ty && (t is .Str || (fixed_scoped(g, src, ParamMode.Borrow, t) && copy_parts(g, src, t))) && static_kept(g, src, b, cx, e)
+}
+
+/// Argument `a` of library function `f` moved in as a static value
+/// (`static_take`), built into a temporary of its fixed shape. A call runs
+/// only as the first argument, where it meets no hold.
+pub fn static_given(g: Globals, src: Sources, b: Body, mut cx: Cx, f: u32, a: CallArg, first: bool, mut ps: List[(Passing, Tree[()])]) -> Result[Pend?, String] {
+    const i = ps.len()
+    ref p = g.sigs[f as usize].params[i]
+    const .Take(e) = a else { return Ok(None) }
+    if !(p.mode is .Take) || !scoped_kind(g, src, p.ty) || !cx.trusted[f as usize] || cx.index[f as usize] is Some(_) || !taken_static(g, src, b, cx, p, e) {
+        return Ok(None)
+    }
+    if !first && static_call(g, src, b, e) {
+        return Ok(None)
+    }
+    const sh = fixed_shape(g, src, p.ty)?
+    ref x = b.exprs.get(e)
+    if x.ty is .Str && (x.kind is .Str(_) || only_text(b, cx, e)) {
+        ps.push((Passing.ByTake, sh))
+        return Ok(Some(Pend.Ready(Arg.Give(Value.Lit(Tree.Int(0))))))
+    }
+    const t = if x.kind is .Local(_) { fixed_temp(g, src, b, mut cx, e)? } else { static_temp(g, src, b, mut cx, e, p.ty)? }
+    ps.push((Passing.ByTake, sh))
+    Ok(Some(Pend.Ready(Arg.Give(Value.Move(owner(t))))))
 }

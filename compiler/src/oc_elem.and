@@ -13,6 +13,7 @@
 // - Matched, each test reads the list (oc_pat), and a binding is a copy
 //   or an alias of the list (oc_match).
 
+import self.ast.{ParamMode}
 import self.ir.{CallArg, Expr, Place, Proj, copy_place}
 import self.body.{Body}
 import self.types.{Ty}
@@ -90,16 +91,21 @@ pub fn adapted(g: Globals, src: Sources, b: Body, mut cx: Cx, callee: u32, k: us
 /// A stand-in with the signature of library function `params -> ret`,
 /// with the leaf where an argument lent one for an element.
 pub fn library(g: Globals, src: Sources, b: Body, mut cx: Cx, params: [SigParam], ret: Ty, args: [CallArg], lent: [(Passing, Tree[()])]) -> Result[usize, String] {
+    library_owned(g, src, b, mut cx, params, shape(g, src, ret)?, args, lent)
+}
+
+/// `library`, returning an owned value of shape `r`: static text
+/// (oc_taken.static_take) is a scalar, as og_static.static_result has it.
+pub fn library_owned(g: Globals, src: Sources, b: Body, mut cx: Cx, params: [SigParam], take r: Tree[()], args: [CallArg], lent: [(Passing, Tree[()])]) -> Result[usize, String] {
     var ps = List[(Passing, Tree[()])].new()
     for p in params {
         // A shared option or tuple of views (`str?`) is a fixed value, as a
         // function of the graph takes it (oc_fixed.fixed_arg).
         // A callback, or a named function: og_trust says why it is safe.
-        const s = if p.ty is .Fn(_) && p.mode is .Borrow { (Passing.ByBorrow, Tree.Int(())) } else if fixed_scoped(g, src, p.mode, p.ty) { (Passing.ByBorrow, fixed_shape(g, src, p.ty)?) } else { param_shape(g, src, p.mode, p.ty)? }
+        const s = if p.ty is .Fn(_) && p.mode is .Borrow { (Passing.ByBorrow, Tree.Int(())) } else if fixed_scoped(g, src, p.mode, p.ty) { (Passing.ByBorrow, fixed_shape(g, src, p.ty)?) } else if p.mode is .Take && (p.ty is .Str || fixed_scoped(g, src, ParamMode.Borrow, p.ty)) { (Passing.ByTake, fixed_shape(g, src, p.ty)?) } else { param_shape(g, src, p.mode, p.ty)? }
         ps.push(take s)
     }
     const _ = leaves(g, b, params, mut ps, args, lent)?
-    const r = shape(g, src, ret)?
     Ok(stand(mut cx, Descriptor { params: ps, returns: Returns.Owned(r), locals: List.new() }))
 }
 

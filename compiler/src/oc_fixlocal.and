@@ -33,6 +33,7 @@ import self.oc_build.{Cx, add, owner, deliver, temp_of}
 import self.oc_args.{Pend, pure, lent_place}
 import self.oc_fixed.{fixed_view, reads, note_origins}
 import self.oc_hand.{returns_scoped}
+import self.oc_statval.{static_kept}
 
 /// A slot holding a fixed scoped value (`const_init`).
 pub struct FixedLocal {
@@ -40,6 +41,8 @@ pub struct FixedLocal {
     /// The depth of the innermost still `ref` (oc_still) a view in it was
     /// made through, else 0: the value may not outlive that `ref`.
     pub depth: usize
+    /// Whether every view put in it is static text.
+    pub text: bool
 }
 
 /// Whether local `u` is a `var` or `const` of a scoped struct type whose
@@ -250,7 +253,7 @@ pub fn const_init(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id
     if b.locals[u].ty is .Array(_) {
         return const_elements(g, src, b, mut cx, u, e)
     }
-    cx.fixed_locals.push(FixedLocal { slot: u, depth: 0 })
+    cx.fixed_locals.push(FixedLocal { slot: u, depth: 0, text: true })
     deliver(g, src, b, mut cx, e, Dest.Init(owner(u)))
 }
 
@@ -264,7 +267,7 @@ fn const_elements(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id
         for y in es {
             const t = temp_of(mut cx, fixed_shape(g, src, b.exprs.get(y).ty)?, b.exprs.get(y).ty)
             const k = cx.fixed_locals.len()
-            cx.fixed_locals.push(FixedLocal { slot: t, depth: 0 })
+            cx.fixed_locals.push(FixedLocal { slot: t, depth: 0, text: true })
             deliver(g, src, b, mut cx, y, Dest.Init(owner(t)))?
             if cx.fixed_locals[k].depth > cx.depths[u] {
                 return Err("oc: a `const` array of a view that may outlive the `ref` it is made through (not yet)".to_string())
@@ -318,6 +321,9 @@ pub fn fixed_into(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], ta
     }
     if depth > cx.fixed_locals[k].depth {
         cx.fixed_locals[k].depth = depth
+    }
+    if !static_kept(g, src, b, cx, e) {
+        cx.fixed_locals[k].text = false
     }
     const sh = fixed_shape(g, src, b.exprs.get(e).ty)?
     reads(g, src, b, mut cx, e)?

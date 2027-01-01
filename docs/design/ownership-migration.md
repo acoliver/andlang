@@ -503,7 +503,11 @@ These choices fix the shape of the candidate.
   returns static text only (`og_static`). Its result is owned in the
   fixed shape and holds no loan, and every value it returns is checked to
   be static where it is returned. A `ref` part is excluded, since it can
-  view a scalar parameter. `andlang
+  view a scalar parameter. A trusted library function that takes such a
+  value (`unwrap`, `unwrap_or`, `expect`) is given it in the fixed shape,
+  and returns static text, only if every view in every argument is static
+  text (`oc_taken.static_take`). Any other view, a fallback's included,
+  could be the result, so the call is refused. `andlang
   og-census` lowers each function it can on its own, standing in for the
   rest, to measure coverage; it is never a verdict.
 - Raw pointers and host bindings: a raw pointer is a copy scalar

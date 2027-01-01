@@ -16,6 +16,7 @@ import self.oc_elem.{collapsed}
 import self.oc_fnval.{names_static}
 import self.oc_index.{is_indexed, indexed, index}
 import self.oc_slice.{bounds}
+import self.oc_taken.{static_take}
 import self.oc_match.{shared_access}
 import self.oc_fixlocal.{fixed_dest}
 import self.oc_view.{Origin, names, is_name}
@@ -25,7 +26,7 @@ import self.core_place.{place_in}
 fn static_call(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr]) -> bool {
     ref x = b.exprs.get(e)
     match x.kind {
-        .Call(f, _) => cx.index[f as usize] is Some(_) && returns_static(g, src, f as usize),
+        .Call(f, args) => (cx.index[f as usize] is Some(_) && returns_static(g, src, f as usize)) || (x.ty is .Str && static_take(g, src, b, cx, f, args[..])),
         .CallValue(callee, _) => names_static(g, src, b, cx, callee),
         _ => false,
     }

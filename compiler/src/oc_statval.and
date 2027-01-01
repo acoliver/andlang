@@ -12,7 +12,7 @@ import self.globals.{Globals, Sources, SigParam}
 import self.ir.{Block, Expr, CallArg}
 import self.oc_args.{Pend, static_text}
 import self.oc_build.{Cx, deliver, owner, temp_of}
-import self.oc_fixlocal.{FixedLocal}
+import self.oc_fixlocal.{FixedLocal, fixed_slot}
 import self.oc_mir.{Dest}
 import self.oc_view.{Origin}
 import self.og_graph.{Field, Mode, Passing, Tree}
@@ -107,6 +107,15 @@ pub fn static_now(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr]) -> boo
     }
 }
 
+/// `static_now`, or a copy of a fixed `const` option holding only static text.
+pub fn static_kept(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    if x.kind is .Local(u) && fixed_slot(cx, u as usize) is Some(k) {
+        return cx.fixed_locals[k].text
+    }
+    static_now(g, src, b, cx, e)
+}
+
 /// Whether the function being built returns values of type `t` that view
 /// only static text (og_static.static_scoped).
 pub fn returning_static(g: Globals, src: Sources, cx: Cx, t: Ty) -> bool {
@@ -173,7 +182,7 @@ pub fn value_temp(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr]) ->
 /// they view to the temporary's origins (oc_fixlocal.fixed_into).
 fn chosen_temp(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], t: Ty) -> Result[usize, String] {
     const k = temp_of(mut cx, fixed_shape(g, src, t)?, t)
-    cx.fixed_locals.push(FixedLocal { slot: k, depth: 0 })
+    cx.fixed_locals.push(FixedLocal { slot: k, depth: 0, text: true })
     cx.text_temps.push((k, List.new()))
     deliver(g, src, b, mut cx, e, Dest.Init(owner(k)))?
     Ok(k)
