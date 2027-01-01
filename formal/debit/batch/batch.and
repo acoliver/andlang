@@ -1,0 +1,18 @@
+fn post(opening: i64, xs: [i64]) -> i64
+    requires opening >= 408 && xs.len() <= 4
+{
+    var left = opening
+    var i: usize = 0
+    while i < xs.len() {
+        left = left - xs[i] - 2
+        i += 1
+    }
+    left
+}
+
+fn main() {
+    const a: [i64; 1] = [30]
+    const b: [i64; 2] = [30, 10]
+    println("{post(408, a[..])}")
+    println("{post(408, b[..])}")
+}
