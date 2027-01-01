@@ -1,0 +1,36 @@
+// spec: own.move.explicit, own.drop, stmt.ref
+// since: v0.09
+// stdout-file: ref_temporary_controls.out
+// What a `ref` binding of a temporary still allows: reading, copying,
+// lending and, for `mut ref`, writing. The value is destroyed at the end
+// of the block (#373).
+struct Name { text: String, n: i64 }
+
+impl Drop for Name {
+    fn drop(mut self) { println("drop {self.n}") }
+}
+
+fn make(n: i64) -> Name { Name { text: "a".to_string(), n } }
+fn show(x: Name) { println("{x.text} {x.n}") }
+fn grow(mut x: Name) { x.n += 1 }
+
+fn main() {
+    {
+        ref r = make(1)
+        show(r)
+        const n = r.n
+        println("end {n}")
+    }
+    {
+        mut ref r = make(2)
+        r.text.push_str("b")
+        grow(mut r)
+        show(r)
+    }
+    ref k = 4
+    const copied = k
+    println("{copied} {k}")
+    const owned = make(5)
+    const moved = take owned
+    show(moved)
+}

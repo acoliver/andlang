@@ -306,6 +306,9 @@ pub struct Local {
     /// Bound by a pattern (`match`, `is`, destructuring): assigned where the
     /// pattern matches rather than declared by a `Let`.
     pub pattern: bool,
+    /// A temporary bound by `ref` or `mut ref`: stored like a `const` or a
+    /// `var`, but it owns nothing to move ([own.move.explicit]).
+    pub ref_temporary: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

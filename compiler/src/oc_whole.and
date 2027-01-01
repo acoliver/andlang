@@ -9,6 +9,10 @@
 // ([own.drop], E0532). A move of a part is therefore written as a move of
 // the whole value and then of the part, which the validator rejects: the
 // part is gone by then.
+//
+// A temporary bound by `ref` has a slot of its own like a `const`, but the
+// name owns nothing to move ([own.move.explicit], E0530), so a move out of
+// that slot is refused here.
 import self.body.{Body}
 import self.globals.{Globals}
 import self.og_facts.{clone_place}
@@ -23,7 +27,13 @@ pub fn moved_whole(g: Globals, b: Body, mut cx: Cx) -> Result[(), String] {
     var k: usize = 0
     while k < cx.ops.len() {
         var wholes = List[Place].new()
-        for p in parts_moved(cx.ops[k]) {
+        for p in places_moved(cx.ops[k]) {
+            if p.slot < b.locals.len() && b.locals[p.slot].ref_temporary {
+                return Err("oc: a move out of a `ref` binding".to_string())
+            }
+            if p.path.is_empty() {
+                continue
+            }
             const ty = match slot_ty(b, cx, p.slot) {
                 Some(t) => t,
                 None => return Err("oc: a move of a part of a value of unknown type".to_string()),
@@ -43,15 +53,15 @@ pub fn moved_whole(g: Globals, b: Body, mut cx: Cx) -> Result[(), String] {
     Ok(())
 }
 
-/// The places `op` moves that are parts of a slot.
-fn parts_moved(op: Op) -> List[Place] {
+/// The slots, and parts of slots, that `op` moves.
+fn places_moved(op: Op) -> List[Place] {
     var out = List[Place].new()
     match op {
-        .Assign(_, .Use(v)) => part_moved(v, mut out),
+        .Assign(_, .Use(v)) => place_moved(v, mut out),
         .Assign(_, .Call(_, args)) => {
             for a in args {
                 if a is .Give(v) {
-                    part_moved(v, mut out)
+                    place_moved(v, mut out)
                 }
             }
         },
@@ -60,11 +70,9 @@ fn parts_moved(op: Op) -> List[Place] {
     out
 }
 
-fn part_moved(v: Value, mut out: List[Place]) {
+fn place_moved(v: Value, mut out: List[Place]) {
     match v {
-        .Move(.Owner(p)) | .From(.Owner(p), _) => if !p.path.is_empty() {
-            out.push(clone_place(p))
-        },
+        .Move(.Owner(p)) | .From(.Owner(p), _) => out.push(clone_place(p)),
         _ => {},
     }
 }

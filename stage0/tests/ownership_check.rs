@@ -990,3 +990,6 @@ mod callback;
 
 #[path = "ownership_check/view_origins.rs"]
 mod view_origins;
+
+#[path = "ownership_check/ref_temporary.rs"]
+mod ref_temporary;
