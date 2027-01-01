@@ -13,8 +13,8 @@
 //! `tools/bootstrap` on POSIX and pins `ANDLANG_STD_DIR` and
 //! `ANDLANG_RUNTIME_DIR` to this checkout's root `std/` and
 //! `runtime/`; fixture commands pin the same variables, so they do
-//! not inherit the caller's overrides. The Rust-only checks below
-//! stay pinned to the Rust binary under every selection.
+//! not inherit the caller's overrides. The panic
+//! frame and determinism checks run the same selection.
 //!
 //! `cargo test --test conformance conformance`
 //! `ANDLANG_TEST_COMPILER=rust cargo test --test conformance conformance`
@@ -24,8 +24,8 @@ mod common;
 mod fixtures;
 
 use common::spec_labels;
-use fixtures::compiler::{command_for, selected, stage0, Selection};
-use fixtures::{applies, applies_at, check_diagnostics, check_run, collect, headers, rel};
+use fixtures::compiler::{command_for, selected, selected_at, selected_command, stage0, Selection};
+use fixtures::{applies_at, check_diagnostics, check_run, collect, headers, rel};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -92,6 +92,31 @@ fn conformance() {
 }
 
 #[test]
+fn static_none_uses_the_declared_option_type() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let valid = dir.join("static-none.and");
+    let typo = dir.join("static-none-typo.and");
+    let source = r#"static M: i64? = None
+fn main() { println("{M is None}") }
+"#;
+    std::fs::write(&valid, source).unwrap();
+    std::fs::write(&typo, source.replacen("None", "Nnoe", 1)).unwrap();
+
+    for compiler in [stage0, fixtures::compiler::self_hosted_command] {
+        let check = compiler().args(["check", "--error-format=short"]).arg(&valid).output().unwrap();
+        assert!(check.status.success(), "{}", String::from_utf8_lossy(&check.stderr));
+        let run = compiler().arg("run").arg(&valid).output().unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        assert_eq!(run.stdout, b"true\n");
+
+        let bad = compiler().args(["check", "--error-format=short"]).arg(&typo).output().unwrap();
+        let stderr = String::from_utf8(bad.stderr).unwrap();
+        assert_eq!(bad.status.code(), Some(1), "{stderr}");
+        assert!(stderr.contains(":1:18: error[E0305]: unknown name `Nnoe`"), "{stderr}");
+    }
+}
+
+#[test]
 fn library_panic_source_frame() {
     for (file, expected) in [
         (
@@ -107,7 +132,7 @@ fn library_panic_source_frame() {
             "panic: load failed: -7\n  at expect_err.and:9:15\n  in std/prelude.and:68:19\n",
         ),
     ] {
-        let out = stage0()
+        let out = selected_command()
             .args(["run", &format!("tests/run/panic/{file}")])
             .env("ANDLANG_BACKTRACE", "1")
             .output()
@@ -125,12 +150,12 @@ fn deterministic_c_output() {
     let mut run = Vec::new();
     collect(&root.join("tests/run"), &mut run);
     collect(&root.join("tests/maturity"), &mut run);
-    // A library package has no program, so stage0 has no C to emit for it.
+    // A library package has no program, so there is no C to emit for it.
     run.retain(|p| !fixtures::library_package(p));
-    for p in run.iter().filter(|p| headers(p).is_ok_and(|h| applies(&h))) {
-        let a = stage0().args(["emit-c", &rel(p)]).output().unwrap();
-        let b = Command::new(env!("CARGO_BIN_EXE_andlang"))
-            .current_dir(p.parent().unwrap())
+    let milestone = selected().milestone;
+    for p in run.iter().filter(|p| headers(p).is_ok_and(|h| applies_at(&h, milestone))) {
+        let a = selected_command().args(["emit-c", &rel(p)]).output().unwrap();
+        let b = selected_at(p.parent().unwrap())
             .args(["emit-c", p.file_name().unwrap().to_str().unwrap()])
             .env("ANDLANG_HASH_SEED", "different")
             .output()
