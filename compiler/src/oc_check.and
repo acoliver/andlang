@@ -16,6 +16,7 @@
 import self.types.{Ty}
 import self.body.{Body}
 import self.check_main.{derived_at, elaborated, program_sources, warned_unported}
+import self.timings.{new_timings}
 import self.diag.{line_col}
 import self.driver.{Options}
 import self.globals.{Globals, Sources, new_globals}
@@ -134,7 +135,8 @@ pub struct Candidate {
 /// check of a `match` on the result goes through every field of a struct
 /// held by value, and overflows the stack on those of `Globals`.
 pub fn candidate(o: Options) -> Result[Box[Candidate], i32] {
-    var src = program_sources(o)?
+    var untimed = new_timings(false)
+    var src = program_sources(o, mut untimed)?
     var g = new_globals(src)
     var bodies = List[Body?].new()
     var fns = String.new()

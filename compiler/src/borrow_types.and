@@ -232,6 +232,8 @@ pub struct LoopTargets {
     pub defer_base: usize
     pub source: (u32, List[Origin])?
     pub captures: [(u32, Span)?; 2]
+    /// The owned places the iterator may read.
+    pub places: List[Place]
 }
 
 /// The definition of a live mutable view on a straight-line path.
@@ -290,8 +292,12 @@ pub struct BorrowCtx {
     pub pending_view_uses: List[(u32, Span)]
     pub binding_captures: List[(u32, Span)?]
     pub binding_places: List[List[Place]]
+    /// Every owned place the binding's value may read, however it was made.
+    pub lent_places: List[List[Place]]
     /// Definite targets, not the possibly incomplete set of backing places.
     pub direct_ref_places: List[Place?]
+    /// A local whose view left the local's scope in this statement.
+    pub escape: (u32, Span)?
 }
 
 /// The state for a function with `n` locals.
@@ -305,7 +311,7 @@ pub fn new_borrow_ctx(n: usize) -> BorrowCtx {
         live_loops: List.new(), enclosing_defers: List.new(), loop_input_defer_base: 0,
         prepared_split: List.new(), capture_slots: 0, owned_capture_places: List.new(),
         aggregate_limit: None, pending_view_uses: List.new(), binding_captures: List.new(),
-        binding_places: List.new(), direct_ref_places: List.new(),
+        binding_places: List.new(), lent_places: List.new(), direct_ref_places: List.new(), escape: None,
     }
     for _ in 0..n {
         c.origins.push(List.new())
@@ -318,6 +324,7 @@ pub fn new_borrow_ctx(n: usize) -> BorrowCtx {
         c.depth.push(0)
         c.binding_captures.push(None)
         c.binding_places.push(List.new())
+        c.lent_places.push(List.new())
         c.direct_ref_places.push(None)
     }
     c

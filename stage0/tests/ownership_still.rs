@@ -264,7 +264,7 @@ fn eat(take x: String) {}
         ("rf_copy", "const n = number(p) as! usize; eat(take s); n", Legal),
         ("rf_after", "const v = text(p); const n = v.len(); eat(take s); n + s.len()", Illegal),
         ("rf_copy_after", "const n = number(p) as! usize; eat(take s); n + s.len()", Illegal),
-        ("rf_other", "const v = text(q); q.b.clear(); v.len()", LegalPending),
+        ("rf_other", "const v = text(q); q.b.clear(); v.len()", IllegalUnbuilt),
         ("rf_two", "const v = either(p, p); v.len()", LegalPending),
         ("rf_held", "const v = alias(q); const r = text(v); r.len()", LegalPending),
     ] {

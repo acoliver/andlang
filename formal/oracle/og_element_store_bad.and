@@ -1,7 +1,7 @@
 // `andlang og` lowers this into formal/theories/OgElementStoreBad.v: an
-// element of `xs` is replaced while `n` views its text. The
-// self-hosted compiler, the candidate and Rocq's validate10 reject it;
-// stage0 accepts it (#217).
+// element of `xs` is replaced while `n` views its text. stage0, the
+// self-hosted compiler, the candidate and Rocq's validate10 reject it
+// (#217).
 struct Value { tag: i64, text: String }
 
 fn main() {

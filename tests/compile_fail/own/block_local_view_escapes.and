@@ -1,0 +1,65 @@
+// spec: own.ref.where, own.drop, expr.block
+// since: v0.09
+// expect-error: E0614 at 20:9
+// expect-error: E0614 at 28:9
+// expect-error: E0614 at 36:13
+// expect-error: E0614 at 46:9
+// expect-error: E0614 at 53:15
+// expect-error: E0614 at 60:9
+// no-other-diagnostics
+// A block's locals are destroyed when it ends, so its value cannot be a
+// view of one, even as an argument of the enclosing call (#355).
+fn length(v: str) -> usize { v.len() }
+fn count(v: [i64]) -> usize { v.len() }
+
+fn branch(choose: bool) -> usize {
+    const other = "other".to_string()
+    length(if choose {
+        const text = "inner".to_string()
+        // The branch owns `text`.
+        text.as_str()
+    } else { other.as_str() })
+}
+
+fn block() -> usize {
+    length({
+        const text = "inner".to_string()
+        // The block owns `text`.
+        text.as_str()
+    })
+}
+
+fn arm(choose: bool) -> usize {
+    length(match choose {
+        true => {
+            const text = "inner".to_string()
+            text.as_str()
+        },
+        false => "none",
+    })
+}
+
+fn slice() -> usize {
+    count({
+        const xs = [1, 2, 3]
+        // The block owns `xs`.
+        xs[..]
+    })
+}
+
+fn broken() -> usize {
+    length(loop {
+        const text = "inner".to_string()
+        break text.as_str()
+    })
+}
+
+fn compared() -> bool {
+    const same = {
+        const text = "inner".to_string()
+        text.as_str()
+    } == "inner"
+    same
+}
+
+fn main() {}

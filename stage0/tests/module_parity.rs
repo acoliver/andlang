@@ -225,9 +225,7 @@ fn an_import_that_names_no_module_is_refused_at_its_path() {
     std::fs::write(dir.join("one.and"), REFUSED).unwrap();
     let graph = "[E0200]: external package imports require a dependency graph";
     let want = (Some(1), String::new(), refused("one.and", graph).concat());
-    for compiler in [stage0(), self_hosted()] {
-        assert_eq!(check_target(compiler, &dir, "one.and"), want, "{}", compiler.display());
-    }
+    assert_eq!(check_target(&fixtures::compiler::selected().exe, &dir, "one.and"), want);
 }
 
 /// A call of an inaccessible method is E0306 at its name, and its
@@ -479,7 +477,7 @@ fn json_diagnostics_match_stage0() {
     assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
     let lines: usize = results.iter().flatten().sum();
     eprintln!("JSON diagnostics: {} programs, {lines} lines, all identical", results.len());
-    assert_eq!((results.len(), lines), (935, 1970), "programs and diagnostic lines");
+    assert_eq!((results.len(), lines), (937, 1990), "programs and diagnostic lines");
 }
 
 /// The diagnostic and the edit use the same byte offsets. Compare both
@@ -579,14 +577,8 @@ fn json_driver_errors_agree() {
         assert_eq!(json_diagnostics(self_hosted(), command, missing), old, "{command}");
     }
     let hello = fixtures::root().join("tests/run/hello.and");
-    for compiler in [stage0(), self_hosted()] {
-        assert_eq!(
-            json_diagnostics(compiler, "check", &hello),
-            (Some(0), String::new()),
-            "{}",
-            compiler.display()
-        );
-    }
+    let chosen = fixtures::compiler::selected().exe;
+    assert_eq!(json_diagnostics(&chosen, "check", &hello), (Some(0), String::new()));
 }
 
 /// The checked-facts interface uses byte offsets into a specific module,

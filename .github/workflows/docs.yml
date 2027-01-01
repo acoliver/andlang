@@ -38,10 +38,9 @@ jobs:
           echo "ANDLANG_STAGE2=$work/andlang2" >> "$GITHUB_ENV"
           echo "ANDLANG_BOOTSTRAP_DIR=$work" >> "$GITHUB_ENV"
       - name: Every andlang code block in the docs parses (tree-sitter and stage2)
-        # The self-hosted compiler has no `check --syntax-only`. With
-        # --stage2 the script runs `parse` for every block that
-        # tree-sitter accepts, the syntax-only equivalent: lexer and
-        # parser only, never the checker. The first error diagnostic
+        # With --stage2 the script runs `parse` for every block that
+        # tree-sitter accepts: lexer and parser only, as in
+        # `check --syntax-only`, never the checker. The first error diagnostic
         # must be E0200 or there must be none.
         run: python3 tools/check_doc_examples.py -v --stage2 "$ANDLANG_STAGE2"
       - name: Compare Andlang links and spec labels with the Python oracle

@@ -58,7 +58,7 @@ jobs:
       - name: Clippy (including the function size and complexity limits in clippy.toml)
         run: cargo clippy --all-targets -- -D warnings
       - name: File size limits and size-exemption ratchet
-        run: cargo test --test size_limits
+        run: cargo test --no-fail-fast --test size_limits
       - name: Bootstrap the self-hosted compiler (seed, stage2, stage3 fixed point)
         shell: bash
         run: |
@@ -101,7 +101,7 @@ jobs:
         run: |
           # Both variables point at the verified stage3, so the harness
           # uses the self-hosted compiler for every suite that selects one.
-          cargo test
+          cargo test --no-fail-fast
 
   bootstrap:
     # v0.1 criterion 4: the checked-in C builds the compiler with only a
@@ -178,13 +178,13 @@ jobs:
       - name: Rust conformance fixtures at v0.09
         shell: bash
         run: |
-          ANDLANG_TEST_COMPILER=rust cargo test --test conformance -- --exact conformance
+          ANDLANG_TEST_COMPILER=rust cargo test --no-fail-fast --test conformance -- --exact conformance
       - name: Rust-specific checks (determinism, panic source frames)
         shell: bash
         run: |
-          ANDLANG_TEST_COMPILER=rust cargo test --test conformance -- --exact deterministic_c_output
-          ANDLANG_TEST_COMPILER=rust cargo test --test conformance -- --exact library_panic_source_frame
+          ANDLANG_TEST_COMPILER=rust cargo test --no-fail-fast --test conformance -- --exact deterministic_c_output
+          ANDLANG_TEST_COMPILER=rust cargo test --no-fail-fast --test conformance -- --exact library_panic_source_frame
       - name: Compile speed (the whole test suite in under 10 s, optimized compiler)
-        run: cargo test --release --test compile_speed -- --nocapture
+        run: cargo test --no-fail-fast --release --test compile_speed -- --nocapture
       - name: Hello world
         run: ./target/debug/andlang run tests/run/hello.and
