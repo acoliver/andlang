@@ -4,6 +4,7 @@
 
 import self.ir.{Place, Root, Expr, ExprKind, Block, CallArg, IterSrc, copy_place}
 import self.globals.{Globals, Sources}
+import self.borrow_ir.{copy_proj}
 
 impl Globals {
     // Each recorded place is a possible backing store. An unresolved part
@@ -96,11 +97,7 @@ impl Globals {
     /// The owned storage behind `p`, or what its root's view borrows.
     pub fn collect_place_backing(self, src: Sources, p: Place, mut places: List[Place]) {
         const prefix = self.inline_prefix(src, p)
-        const owned = match self.owned_alias_place(src, prefix) {
-            Some(q) => Some(copy_place(q)),
-            None => self.direct_ref_target(src, prefix),
-        }
-        if owned is Some(q) {
+        if self.named_place(src, prefix) is Some(q) {
             if !self.places_contain(places[..], q) {
                 places.push(copy_place(q))
             }
@@ -113,6 +110,55 @@ impl Globals {
                 }
             }
         }
+    }
+
+    /// The one owned place that `p` names, through any references.
+    fn named_place(self, src: Sources, p: Place) -> Place? {
+        if self.owned_alias_place(src, p) is Some(q) {
+            return Some(copy_place(q))
+        }
+        const id = match p.root {
+            .Local(id) => id,
+            .Static(_) => return None,
+        }
+        var skip: usize = 0
+        if self.bw_local_ty(id) is .Ref(_) {
+            if p.path.is_empty() || !(p.path[0] is .Deref) {
+                return None
+            }
+            skip = 1
+        }
+        var target = self.ref_target(id)?
+        for k in skip..p.path.len() {
+            target.path.push(copy_proj(p.path[k]))
+        }
+        const _ = self.owned_storage_root(src, target)?
+        Some(target)
+    }
+
+    fn ref_target(self, id: u32) -> Place? {
+        match self.bw.ref_targets[id as usize] {
+            Some(t) => Some(copy_place(t)),
+            None => None,
+        }
+    }
+
+    /// The place a reference made by `value` refers to.
+    pub fn reference_target(self, src: Sources, value: Id[Expr]) -> Place? {
+        ref x = self.body.exprs.get(value)
+        match x.kind {
+            .AddrOf(p, _) => self.named_place(src, p),
+            .Local(id) if x.ty is .Ref(_) => self.ref_target(id),
+            _ => None,
+        }
+    }
+
+    /// What `ref name = p` names. An alias of a reference shares its target.
+    pub fn alias_target(self, src: Sources, p: Place) -> Place? {
+        if p.path.is_empty() && p.root is .Local(id) && self.bw_local_ty(id) is .Ref(_) {
+            return self.ref_target(id)
+        }
+        self.named_place(src, p)
     }
 
     /// `p` up to its first step into a list's buffer: changing the list

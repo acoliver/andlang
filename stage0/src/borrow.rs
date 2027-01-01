@@ -74,6 +74,7 @@ pub fn check(p: &Program) -> Diagnostics {
             binding_places: vec![Vec::new(); f.locals.len()],
             lent_places: vec![Vec::new(); f.locals.len()],
             direct_ref_places: vec![None; f.locals.len()],
+            ref_targets: vec![None; f.locals.len()],
             escape: None,
             temps: temporaries::Temporaries::new(f.locals.len()),
         };
@@ -143,6 +144,9 @@ struct Analyzer<'a> {
     lent_places: Vec<Vec<Place>>,
     /// Definite targets, not the possibly incomplete set of backing places.
     direct_ref_places: Vec<Option<Place>>,
+    /// The one owned place a `const` reference or a `ref` binding names,
+    /// through any number of references, when it is known.
+    ref_targets: Vec<Option<Place>>,
     /// What a view that left its scope in this statement borrows from.
     escape: Option<(Origin, Span)>,
     temps: temporaries::Temporaries,
@@ -418,6 +422,7 @@ impl Analyzer<'_> {
                     let mut places = Vec::new();
                     self.collect_place_backing(p, &mut places);
                     self.lent_places[*id] = places;
+                    self.ref_targets[*id] = self.alias_target(p);
                 }
                 let o = self.place_origins(p);
                 self.add(*id, &o);
