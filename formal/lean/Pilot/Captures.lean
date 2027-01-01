@@ -93,4 +93,76 @@ theorem footprint (caps : loans) (b : Body) (ok : bound caps.length b) :
   | inspect n fs => exact .reads (List.getElem?_eq_getElem ok)
   | changeTo n fs z => exact .writes (List.getElem?_eq_getElem ok)
   | both a b ia ib => exact .sequence (ia ok.1) (ib ok.2)
+
+namespace Examples
+open Pilot.Ownership Pilot.Ownership.mode
+
+def p : place := (0, [])
+def F : Facts := [.int true]
+def cap : loans := [(Exclusive, p)]
+def set : Body := .changeTo 0 [] 7
+
+theorem writer : StmtType cap F (invoke set) F := by
+  refine StmtType.assign (ls := cap) (f := F) (a := .Via 0 [])
+    (e := .lit (.int 7)) (t := intTy) (g := F) (p := p) (base := some p)
+    (old := .int true) (h := F) ?_ ?_ ?_ ?_ ?_ ?_
+  · exact .literal
+  · rfl
+  · exact ⟨.int true, by simp [F, p, Pilot.Memory.get, Pilot.Memory.getFields], rfl⟩
+  · rfl
+  · rfl
+  · rfl
+
+theorem repeatedCall : closureType [] F cap set [.call, .call] F := by
+  refine ⟨.capture .noCaps (⟨.int true, by simp [F, p, Pilot.Memory.get, Pilot.Memory.getFields], rfl⟩) (by rfl), ?_, ?_, ?_⟩
+  · simp [bound, cap, set]
+  · exact ⟨F, writer⟩
+  · change UsesType cap set F [.call, .call] F
+    exact .next rfl writer (.next rfl writer .stop)
+
+theorem sharedCannotWrite : ∀ G,
+    ¬ StmtType [(Shared, p)] F (invoke set) G := by
+  intro G typed
+  cases typed with
+  | assign expression resolved _ _ _ =>
+    cases expression
+    simp [resolve, select_loan, may_use, p] at resolved
+
+theorem callerCannotWrite : ∀ G,
+    ¬ StmtType cap F (.assign (.Owner p) (.lit (.int 8))) G := by
+  intro G typed
+  cases typed with
+  | assign _ resolved _ _ _ =>
+    simp [resolve, clear_of, cap, p, overlaps, path_overlap] at resolved
+
+theorem cannotCaptureAmbientByNumber : ¬ bound 1 (.inspect 1 []) := by simp [bound]
+
+theorem cannotSave : ∀ G, ¬ closureType [] F cap set [.saveClosure] G := by
+  intro G ⟨_, _, _, uses⟩
+  cases uses with
+  | next lowered _ _ => simp [lowerUse] at lowered
+
+theorem releasedAfterLastCall :
+    advance (.run [.int (some 7)] cap .skip [.endLoan]) =
+      .more (.run [.int (some 7)] [] .skip []) := by rfl
+
+theorem unusedIllTyped : ∀ G,
+    ¬ closureType [] F [(Shared, p)] set [] G := by
+  intro G ⟨_, _, ⟨_, typed⟩, _⟩
+  cases typed with
+  | assign expression resolved _ _ _ =>
+    cases expression
+    simp [resolve, select_loan, may_use, p] at resolved
+
+theorem namesAmbient : ∀ G,
+    ¬ closureType [(Shared, p)] F [] (.inspect 0 []) [.call] G := by
+  intro G ⟨_, bounded, _, _⟩
+  simp [bound] at bounded
+
+theorem ambientWouldType : ∃ G,
+    StmtType [(Shared, p)] F (invoke (.inspect 0 [])) G := by
+  refine ⟨F, .eval (t := intTy) ?_⟩
+  exact .copy (by rfl) (by exact ⟨.int true, by simp [F, p, Pilot.Memory.get, Pilot.Memory.getFields], rfl⟩)
+    (by rfl)
+end Examples
 end Core0.Captures

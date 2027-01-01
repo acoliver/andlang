@@ -25,6 +25,7 @@ import tempfile
 import check
 import suite
 import batch
+import row_proof
 
 ROOT = check.FORMAL.parent
 MANIFEST = Path(__file__).with_name("ownership_mir_cases.json")
@@ -174,14 +175,22 @@ def replay(compiler, jobs, selected, batch_size=0):
     os.environ["LEAN_PATH"] = str(Path.cwd())
     subprocess.run(["lean", "-DwarningAsError=true", "-o", "Engine.olean", "Engine.lean"],
                    check=True, timeout=300)
+    # These graphs exceed Lean's memory limit when reduced in one proof.
+    cases = json.loads(MANIFEST.read_text())["cases"]
+    split = [name for name in expected if cases[name.removeprefix("runOgOc_")].get("split_rows")]
+    for name in split:
+        require(expected[name] == "true", name, "only an accepted graph can be split by row")
+        row_proof.replay(name)
+    whole = {name: want for name, want in expected.items() if name not in split}
     if batch_size:
-        groups = [dict(list(expected.items())[i:i+batch_size]) for i in range(0, len(expected), batch_size)]
+        groups = [dict(list(whole.items())[i:i+batch_size]) for i in range(0, len(whole), batch_size)]
         for i, group in enumerate(groups):
             batch.replay("MirBatch" + str(i), group, locations)
         actual = expected
     else:
         with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
-            actual = dict(zip(expected, pool.map(partial(check.run, replay=True), expected, expected.values())))
+            actual = dict(zip(whole, pool.map(partial(check.run, replay=True), whole, whole.values())))
+        actual.update((name, "true") for name in split)
     require(actual == expected, "ownership MIR", "Lean verdict disagreement")
     print(f"Lean executed and kernel-replayed {len(expected)} MIR verdicts "
           f"({list(actual.values()).count('true')} accepted, {len(locations)} refused), "

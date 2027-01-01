@@ -25,6 +25,10 @@
       3,
       23
     ],
+    "rejection_pcs": [
+      23,
+      32
+    ],
     "operation": "(CallGraph.Eval (Core2.Call 1 [(Core2.TakeMove (1, []))]) CallGraph.Give);"
   },
   "t_or_moved_once": {

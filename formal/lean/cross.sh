@@ -3,7 +3,7 @@
 set -eu
 cd "$(dirname "$0")"
 dir=$PWD
-tmp=$(mktemp -d)
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/andlang-formal.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 trap 'exit 1' HUP INT TERM
 lake build Pilot.Move

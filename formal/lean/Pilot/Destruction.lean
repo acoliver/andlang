@@ -137,8 +137,10 @@ inductive Justified : Bool → Cell → List Event → Prop
   | owned {b n} : Justified b (.leaf n) [.destroy n]
   | plain {b l r xs ys} : Justified b l xs → Justified b r ys →
       Justified b (.pair none l r) (xs ++ ys)
-  | hook {b n l r xs ys} : Justified true l xs → Justified true r ys →
-      Justified b (.pair (some n) l r) (.user n :: (xs ++ ys))
+  | hook {n l r xs ys} : Justified true l xs → Justified true r ys →
+      Justified false (.pair (some n) l r) (.user n :: (xs ++ ys))
+  | nestedHook {n l r xs ys} : Justified true l xs → Justified true r ys →
+      Justified true (.pair (some n) l r) (.user n :: (xs ++ ys))
 
 theorem fullTrace (x : Cell) (h : full x = true) : Justified true x (order x) := by
   induction x with
@@ -148,7 +150,7 @@ theorem fullTrace (x : Cell) (h : full x = true) : Justified true x (order x) :=
     obtain ⟨a,b⟩ := Bool.and_eq_true _ _ |>.mp h
     cases tag <;> simp only [order, hookEvents, List.nil_append, List.cons_append]
     · exact .plain (l a) (r b)
-    · exact .hook (l a) (r b)
+    · exact .nestedHook (l a) (r b)
 
 theorem legalTrace (x : Cell) (h : legal x = true) : Justified false x (order x) := by
   induction x with

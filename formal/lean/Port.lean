@@ -107,7 +107,7 @@ def emitLoans (file : String) : IO String := do
       ("forallb (fun '(m, q) =>", "L.all fun (m, q) =>"), ("end) L", ""),
       ("negb (overlaps p q)", "!(overlaps p q)"), ("| O,", "| 0,"),
       ("| S n',", "| n'+1,"), ("Some ", "some "), ("None", "none"),
-      ("in\n          if", "\n          if"), (" end", "")] do
+      (" in\n          if", "\n          if"), (" end", "")] do
       t := t.replace a b
     if ["path", "place", "loans"].contains name then t := t.replace "def " "abbrev "
     t := (t.replace "with Change," "with | Change,").replace "with Shared" "with | Shared"
@@ -122,6 +122,7 @@ def main (args : List String) : IO Unit := do
   let code ← emitCode dir
   let observations ← emitObserved dir
   let loans ← emitLoans "../theories/Syntax.v"
-  IO.FS.writeFile "Pilot/Loans.lean" loans
+  -- The declaration inventory needs this module even before the first build.
+  ensure ((← IO.FS.readFile "Pilot/Loans.lean") == loans) "stale Pilot/Loans.lean"
   IO.FS.writeFile "Pilot/Generated.lean" code
   IO.FS.writeFile "Pilot/Observed.lean" observations

@@ -193,10 +193,10 @@ theorem sameFull (checks : Bool) (hs : s.length < limit)
     simp [h, suffixBit]
 
 -- Check both early guard exits and the subtraction guard with checks on.
-theorem sameRejects (hs : s.length < limit)
+theorem sameRejectSteps (hs : s.length < limit)
     (invalid : ¬ (k ≤ p.length ∧ i + p.length ≤ s.length))
     (fuel : Nat) :
-    sameRun fuel true s i p k = timeout ∧ fuel < same_bytes.blocks.length ∨
+    sameRun fuel true s i p k = timeout ∧ fuel < 7 ∨
       sameRun fuel true s i p k = failedRequires := by
   have hs' : s.length - i < limit := by omega
   have casesBad : (¬ k ≤ p.length) ∨
@@ -208,6 +208,14 @@ theorem sameRejects (hs : s.length < limit)
     | 0 | 1 | 2 | 3 | 4 | 5 | 6 | _+7 =>
       simp (config := { maxSteps := 20000 }) [sameRun, init, runBlock, exec, put,
         bindArgs, same_bytes, eqValue, hs', *]
+
+theorem sameRejects (hs : s.length < limit)
+    (invalid : ¬ (k ≤ p.length ∧ i + p.length ≤ s.length))
+    (fuel : Nat) :
+    sameRun fuel true s i p k = timeout ∧ fuel < same_bytes.blocks.length ∨
+      sameRun fuel true s i p k = failedRequires := by
+  apply (sameRejectSteps hs invalid fuel).imp _ id
+  exact fun h => ⟨h.1, Nat.lt_of_lt_of_le h.2 (by decide)⟩
 
 -- Taking two steps passes over the sole mismatch in the second byte.
 def skippedByte : Code :=

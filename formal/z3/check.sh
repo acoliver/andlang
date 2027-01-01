@@ -2,7 +2,7 @@
 set -eu
 cd "$(dirname "$0")/../.."
 : "${ANDC:?set ANDC to the absolute self-hosted compiler path}"
-tmp=$(mktemp -d)
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/andlang-formal.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 trap 'exit 1' HUP INT TERM
 z3 -version
