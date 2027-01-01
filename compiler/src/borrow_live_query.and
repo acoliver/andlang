@@ -3,6 +3,7 @@
 // `borrower_name`; blocks/results/members.rs `is_inline_call_value`,
 // `projected_mut_address`, `call_callee`).
 
+import self.ast.{Span}
 import self.types.{Ty}
 import self.ir.{Place, Proj, Expr, ExprKind, CallArg, LocalKind, local_place, copy_place}
 import self.globals.{Globals, Sources}
@@ -190,7 +191,7 @@ impl Globals {
         if self.read_local(src, e) is Some(id) {
             const k = self.bw_local_kind(id)
             const list = k is .Var && self.list_elem(self.ety(e)) is Some(_)
-            if self.tracks_alias(id) || ((k is .Const || list) && self.bw_scoped(src, self.ety(e))) || self.mutable_descriptor(id) {
+            if self.tracks_alias(id) || ((k is .Const || list) && self.bw_scoped(src, self.ety(e))) || self.var_borrower(id) {
                 live_add(mut reads, LiveUse.Local(id))
             }
         }
@@ -237,9 +238,17 @@ impl Globals {
     }
 
     /// How a diagnostic names the live borrow `u` of `owner`, if it
-    /// borrows `owner`.
-    pub fn borrower_name(self, u: LiveUse, owner: u32) -> String? {
+    /// borrows `owner` at the change reported at `span`.
+    pub fn borrower_name(self, u: LiveUse, owner: u32, span: Span) -> String? {
         match u {
+            .Local(id) if self.var_borrower(id) => {
+                for loan in self.loans_at(id, span) {
+                    if loan.place.root is .Local(root) && root == owner {
+                        return Some("`{self.body.locals[id as usize].name}`")
+                    }
+                }
+                None
+            },
             .Local(id) => {
                 const ok = match or_else(self.bw.alias_storage[id as usize], self.bw.alias_box_owner[id as usize]) {
                     Some(root) => root == owner,

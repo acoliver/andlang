@@ -438,6 +438,11 @@ impl Analyzer<'_> {
             Stmt::Assign(p, e) | Stmt::CompoundAssign(p, _, e, _) => {
                 self.expr(e, depth);
                 p.for_each_index(&mut |i| self.expr(i, depth));
+                self.flow.change(if let Stmt::CompoundAssign(_, _, _, loc) = s {
+                    loc.span
+                } else {
+                    e.loc.span
+                });
                 if !self.scoped(e.ty) {
                     return;
                 }
@@ -675,6 +680,9 @@ impl Analyzer<'_> {
     }
 
     fn borrows_owner(&self, view: LocalId, owner: LocalId) -> bool {
+        if let Some(loans) = self.flow.loans(view).filter(|_| self.var_borrower(view)) {
+            return loans.iter().any(|loan| loan.place.root == Root::Local(owner));
+        }
         let origins = &self.origins[view];
         origins.contains(&Origin::Local(owner)) || origins.contains(&Origin::Param(owner))
     }
@@ -774,6 +782,7 @@ impl Analyzer<'_> {
         };
         let retains_borrow = match self.f.locals[view].kind {
             LocalKind::Const => self.scoped(value.ty),
+            LocalKind::Var => self.var_borrower(view),
             // Do not count ordinary copied reads as retained borrows.
             LocalKind::Ref(_) => matches!(arg, CallArg::Borrow(_)) && !self.p.is_copy(value.ty),
             _ => false,
@@ -785,6 +794,7 @@ impl Analyzer<'_> {
     /// is the block nesting, for borrows that may not outlive a block.
     fn expr(&mut self, e: &Expr, depth: u32) {
         self.expr_borrows(e, depth);
+        self.record_changes(e);
         self.flow_after(e);
     }
 

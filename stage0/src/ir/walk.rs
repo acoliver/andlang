@@ -225,55 +225,56 @@ impl Place {
 /// Whether `e` reads, moves, borrows or assigns a place overlapping
 /// `place`.
 pub fn mentions(e: &Expr, place: &Place) -> bool {
+    let mut found = false;
+    for_each_place(e, &mut |p| found = found || p.overlaps(place));
+    found
+}
+
+/// Visits each place that `e` reads, moves, borrows, assigns or binds.
+pub fn for_each_place(e: &Expr, visit: &mut dyn FnMut(&Place)) {
     if let Some(p) = place_of(e) {
-        return p.overlaps(place)
-            || p.path.iter().any(|pr| matches!(pr, Proj::Index(i, _) if mentions(i, place)));
+        visit(&p);
+        return p.for_each_index(&mut |i| for_each_place(i, visit));
     }
-    let direct = match &e.kind {
-        ExprKind::Take(p) | ExprKind::Move(p) | ExprKind::AddrOf(p, _) => p.overlaps(place),
+    match &e.kind {
+        ExprKind::Take(p) | ExprKind::Move(p) | ExprKind::AddrOf(p, _) => visit(p),
         ExprKind::Call(_, args)
         | ExprKind::CallValue(_, args)
         | ExprKind::GenericCall(_, _, args)
-        | ExprKind::Intrinsic(_, args) => args.iter().any(|a| match a {
-            CallArg::Mut(p, _) | CallArg::MutView(_, p, _) => p.overlaps(place),
-            _ => false,
-        }),
+        | ExprKind::Intrinsic(_, args) => {
+            for arg in args {
+                if let CallArg::Mut(p, _) | CallArg::MutView(_, p, _) = arg {
+                    visit(p);
+                }
+            }
+        }
         ExprKind::ForEach { src, body, .. } => {
-            matches!(src, IterSrc::Elems(p, ..) if p.overlaps(place)) || block_mentions(body, place)
+            if let IterSrc::Elems(p, ..) = src {
+                visit(p);
+            }
+            stmt_places(body, visit);
         }
-        ExprKind::If(_, t, el) => {
-            block_mentions(t, place) || el.as_ref().is_some_and(|b| block_mentions(b, place))
+        ExprKind::If(_, then, otherwise) => {
+            stmt_places(then, visit);
+            otherwise.iter().for_each(|b| stmt_places(b, visit));
         }
-        ExprKind::Block(b) | ExprKind::Loop(_, b) | ExprKind::While(_, _, b) => block_mentions(b, place),
-        ExprKind::For { body, .. } => block_mentions(body, place),
-        _ => false,
-    };
-    if direct {
-        return true;
+        ExprKind::Block(b) | ExprKind::Loop(_, b) | ExprKind::While(_, _, b) => stmt_places(b, visit),
+        ExprKind::For { body, .. } => stmt_places(body, visit),
+        _ => {}
     }
-    let mut found = false;
-    e.for_each_child(&mut |c| found = found || mentions(c, place));
-    found
+    e.for_each_child(&mut |c| for_each_place(c, visit));
 }
 
-/// Whether a statement of `b` assigns or binds a place overlapping `place`
-/// (expressions are covered by `mentions`).
-fn block_mentions(b: &Block, place: &Place) -> bool {
-    b.stmts.iter().any(|s| match s {
-        Stmt::Assign(p, _) | Stmt::CompoundAssign(p, _, _, _) | Stmt::LetRef(_, p) => p.overlaps(place),
-        Stmt::Defer(d) => {
-            block_mentions(d, place)
-                || d.stmts.iter().any(|s| stmt_exprs_mention(s, place))
-                || d.tail.as_ref().is_some_and(|t| mentions(t, place))
+/// The places that the statements of `b` assign or bind. Their expressions
+/// are children of the expression that `b` is in.
+fn stmt_places(b: &Block, visit: &mut dyn FnMut(&Place)) {
+    for s in &b.stmts {
+        match s {
+            Stmt::Assign(p, _) | Stmt::CompoundAssign(p, _, _, _) | Stmt::LetRef(_, p) => visit(p),
+            Stmt::Defer(d) => stmt_places(d, visit),
+            _ => {}
         }
-        _ => false,
-    })
-}
-
-fn stmt_exprs_mention(s: &Stmt, place: &Place) -> bool {
-    let mut found = false;
-    s.for_each_expr(&mut |e| found = found || mentions(e, place));
-    found
+    }
 }
 
 impl Block {

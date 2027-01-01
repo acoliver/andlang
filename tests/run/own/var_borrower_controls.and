@@ -1,0 +1,101 @@
+// spec: own.excl, own.ref, expr.closure
+// since: v0.09
+// stdout-file: var_borrower_controls.out
+// A `var` borrower that is replaced or no longer used lets go of its place, and
+// a view borrows only its own field (#217).
+struct Data { text: String, other: String }
+struct Outer { d: Data, n: i64 }
+
+fn make() -> Outer {
+    Outer { d: Data { text: "deep".to_string(), other: "side".to_string() }, n: 1 }
+}
+
+fn closure_is_done() {
+    var s = "abc".to_string()
+    var f = () => { println(s) }
+    f()
+    s.push_str(" more")
+    println(s)
+}
+
+fn closure_lets_go() {
+    var s = "abc".to_string()
+    var t = "def".to_string()
+    var f = () => { println(s) }
+    f()
+    f = () => { println(t) }
+    s.push_str(" more")
+    f()
+    println(s)
+}
+
+fn closure_replaced_in_loop() {
+    var s = "abc".to_string()
+    var t = "def".to_string()
+    var f = () => { println(t) }
+    for i in 0..2 {
+        s.push_str(" more")
+        f = () => { println(s) }
+        f()
+    }
+    println(t)
+}
+
+fn view_is_done() {
+    var p = make()
+    var q: ref Outer = p
+    var v = q.d.text.as_str()
+    println(v)
+    p.d.text.push_str(" more")
+    println(p.d.text)
+}
+
+fn view_lets_go() {
+    var p = make()
+    var v = p.d.text.as_str()
+    println(v)
+    v = "literal"
+    p.d.text.push_str(" more")
+    println("{v} {p.d.text}")
+}
+
+fn view_of_old_target() {
+    var o = make()
+    var p = make()
+    var q: ref Outer = o
+    q = p
+    var v = q.d.text.as_str()
+    o.d.text.push_str(" old")
+    println("{v} {o.d.text}")
+}
+
+fn sibling_field() {
+    var p = make()
+    var q: ref Outer = p
+    var v = q.d.text.as_str()
+    p.d.other.push_str(" new")
+    p.n = 3
+    println("{v} {p.d.other} {p.n}")
+}
+
+fn closure_sibling_field() {
+    var p = make()
+    var f = () => { println(p.d.text) }
+    const g = () => { println(p.d.text) }
+    p.d.other.push_str(" new")
+    p.n = 3
+    f()
+    g()
+    println("{p.d.other} {p.n}")
+}
+
+fn main() {
+    closure_is_done()
+    closure_lets_go()
+    closure_replaced_in_loop()
+    view_is_done()
+    view_lets_go()
+    view_of_old_target()
+    sibling_field()
+    closure_sibling_field()
+}

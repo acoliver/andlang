@@ -7,7 +7,7 @@
 import self.ast.{Span}
 import self.ir.{Place, Block}
 import self.types.{Ty}
-import self.borrow_flow.{Loan, Paths, FlowFrame, Deferred, VarLoans, no_paths}
+import self.borrow_flow.{Loan, Paths, Change, FlowFrame, Deferred, VarLoans, no_paths}
 
 /// What a borrow may borrow from, as an ordered key: the static data,
 /// then the parameters, the locals, and the temporaries, each by id (stage0's
@@ -248,15 +248,6 @@ pub struct LoopTargets {
     pub places: List[Place]
 }
 
-/// The definition of a live mutable view on a straight-line path.
-/// The backward scan reuses it until it reaches the defining statement.
-pub struct ReachingView {
-    pub local: u32
-    pub start: usize
-    pub origins: List[Origin]
-    pub places: List[Place]
-}
-
 /// The borrow check's state for one function (stage0's `Analyzer`).
 pub struct BorrowCtx {
     /// The function: its index, its number of parameters (the first
@@ -288,8 +279,6 @@ pub struct BorrowCtx {
     pub reported: bool
     /// Closure binding and local it captures exclusively.
     pub exclusive_captures: List[(u32, u32)]
-    /// Origins of mutable descriptors with a known reaching definition.
-    pub reaching: List[ReachingView]
     /// The closures being analyzed, innermost last: the first local
     /// declared in each and its result type.
     pub closures: List[(usize, Ty)]
@@ -309,6 +298,8 @@ pub struct BorrowCtx {
     pub loans: List[List[Loan]]
     /// The loans of each `var` at the point the walk has reached.
     pub now: Paths
+    /// The loans of each `var` where a place changes.
+    pub changes: List[Change]
     pub frames: List[FlowFrame]
     /// The `defer` blocks of the blocks the walk is in, innermost last.
     pub defers: List[Deferred]
@@ -335,7 +326,7 @@ pub fn new_borrow_ctx(n: usize) -> BorrowCtx {
         origins: List.new(), alias: List.new(), alias_storage: List.new(), alias_places: List.new(),
         alias_parents: List.new(), alias_box_owner: List.new(), alias_borrow_source: List.new(),
         depth: List.new(), report: false, changed: false, reported: false, closures: List.new(),
-        exclusive_captures: List.new(), reaching: List.new(),
+        exclusive_captures: List.new(), changes: List.new(),
         live_loops: List.new(), enclosing_defers: List.new(), loop_input_defer_base: 0,
         prepared_split: List.new(), capture_slots: 0, owned_capture_places: List.new(),
         aggregate_limit: None, pending_view_uses: List.new(), binding_captures: List.new(),

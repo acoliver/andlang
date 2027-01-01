@@ -3,7 +3,7 @@
 // `for_each_break_value`): blocks are flattened into the expressions of
 // their statements, then the tail.
 
-import self.ir.{Place, Proj, Expr, ExprKind, Block, Stmt, CallArg, IterSrc}
+import self.ir.{Place, Proj, Expr, ExprKind, Block, Stmt, CallArg, IterSrc, copy_place}
 import self.globals.{Globals}
 import self.finish_body.{children}
 
@@ -37,6 +37,52 @@ impl Globals {
         }
         if blk.tail is Some(t) {
             out.push(t)
+        }
+    }
+
+    /// Each place that `e` reads, moves, borrows, assigns or binds.
+    pub fn used_places(self, e: Id[Expr], mut out: List[Place]) {
+        if self.place_of(e) is Some(p) {
+            out.push(copy_place(p))
+            var xs = List[Id[Expr]].new()
+            place_indices(p, mut xs)
+            for x in xs {
+                self.used_places(x, mut out)
+            }
+            return
+        }
+        ref x = self.body.exprs.get(e)
+        match x.kind {
+            .AddrOf(p, _) | .Take(p) | .Move(p) => out.push(copy_place(p)),
+            .Call(_, args) | .CallValue(_, args) | .GenericCall(_, _, args) | .Intrinsic(_, args) => for a in args {
+                match a {
+                    .Mut(p, _) | .MutView(_, p, _) => out.push(copy_place(p)),
+                    _ => {},
+                }
+            },
+            .ForEach(_, _, _, .Elems(p, _, _), _) => out.push(copy_place(p)),
+            _ => {},
+        }
+        var kids = List[Id[Expr]].new()
+        var blocks = List[Id[Block]].new()
+        children(x.kind, mut kids, mut blocks)
+        for b in blocks {
+            self.stmt_places(b, mut out)
+        }
+        for k in self.expr_kids(e) {
+            self.used_places(k, mut out)
+        }
+    }
+
+    /// The places that the statements of block `b` assign or bind.
+    fn stmt_places(self, b: Id[Block], mut out: List[Place]) {
+        ref blk = self.body.blocks.get(b)
+        for s in blk.stmts {
+            match s {
+                .Assign(p, _) | .CompoundAssign(p, _, _, _) | .LetRef(_, p) => out.push(copy_place(p)),
+                .Defer(d) => self.stmt_places(d, mut out),
+                _ => {},
+            }
         }
     }
 
