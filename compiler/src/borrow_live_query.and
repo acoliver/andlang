@@ -184,6 +184,15 @@ impl Globals {
     /// The views an expression scanned as a whole reads; false if it may
     /// branch, loop or jump (stage0's `collect_view_reads`).
     pub fn collect_view_reads(self, src: Sources, e: Id[Expr], mut reads: List[LiveUse]) -> bool {
+        ref x = self.body.exprs.get(e)
+        if x.kind is .Closure(_, _, caps, _, _) {
+            for c in caps {
+                if self.bw_scoped(src, self.bw_local_ty(c.0)) || self.tracks_alias(c.0) {
+                    live_add(mut reads, LiveUse.Local(c.0))
+                }
+            }
+            return true
+        }
         if !self.linear_kind(e) {
             return false
         }

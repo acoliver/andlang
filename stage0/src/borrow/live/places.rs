@@ -131,7 +131,7 @@ impl Analyzer<'_> {
     }
 
     /// The owned places that `place` may name, through any references.
-    fn place_loans(&self, place: &Place) -> Vec<Loan> {
+    pub(in crate::borrow) fn place_loans(&self, place: &Place) -> Vec<Loan> {
         let inline = self.inline_prefix(place);
         let whole = inline.path.len() == place.path.len();
         if let Some(place) = self.owned_alias_place(&inline) {

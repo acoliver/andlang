@@ -1,8 +1,8 @@
 // `andlang og` lowers this into formal/theories/OgReceiverLaterBad.v:
 // `self.report(src, w, self.widen(mut w))` lends `w` shared as an
 // argument, then `mut` while computing a later one. The candidate and
-// Rocq's validate10 reject it at that lend; stage0 and the self-hosted
-// compiler accept it (#217).
+// Rocq's validate10 reject it at that lend, as do stage0 and the
+// self-hosted compiler (#351).
 struct Span { start: i64, end: i64 }
 
 struct Checker {

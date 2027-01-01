@@ -24,6 +24,7 @@ impl Globals {
             }
         }
         self.record_changes(e)
+        self.break_held_by(src, e)
         self.flow_after(src, e)
     }
 
@@ -46,7 +47,10 @@ impl Globals {
             .Call(_, args) | .CallValue(_, args) | .GenericCall(_, _, args) | .Intrinsic(_, args) => {
                 self.check_bound_view_args(src, args[..])
                 self.check_static_mut_args(src, args[..])
-                if k is .CallValue(c, _) { self.check_capture_args(src, c, args[..]) }
+                const callee = if k is .CallValue(c, _) { Some(c) } else { None }
+                if callee is Some(c) { self.check_capture_args(src, c, args[..]) }
+                self.bw_call(src, e, callee, args[..], depth)
+                return false
             },
             .Closure(params, body, _, first, _) => {
                 self.bw_closure(src, self.body.exprs.get(e).ty, params[..], body, first as usize, depth)
@@ -161,6 +165,8 @@ impl Globals {
     /// `var` holds here.
     fn bw_closure_body(mut self, src: Sources, body: Id[Expr], depth: u32) {
         const before = copy_paths(self.bw.now)
+        // What the body changes, it changes when it runs: see `closure_changes`.
+        const held = std.mem.replace(mut self.bw.held, List.new())
         self.bw.assigned.push(List.new())
         const entered = self.bw.temp_count
         while true {
@@ -170,6 +176,7 @@ impl Globals {
                 break
             }
         }
+        self.bw.held = held
         self.flow_closure_made(take before)
     }
 
@@ -202,6 +209,9 @@ impl Globals {
         for a in arms {
             self.bw.now = copy_paths(before)
             self.bw_bind_pat(src, scrutinee, a.pat, moves, depth + 1)
+            if moves {
+                self.break_held_by_pattern(src, scrutinee, a.pat)
+            }
             if a.guard is Some(g) {
                 self.bw_condition(src, g, depth)
                 join(mut before, self.bw.now)

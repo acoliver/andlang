@@ -132,7 +132,7 @@ impl Globals {
     }
 
     /// The owned places that `p` may name, through any references.
-    fn place_loans(self, src: Sources, p: Place) -> List[Loan] {
+    pub fn place_loans(self, src: Sources, p: Place) -> List[Loan] {
         var loans = List[Loan].new()
         const inline = self.inline_prefix(src, p)
         const whole = inline.path.len() == p.path.len()

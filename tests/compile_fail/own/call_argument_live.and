@@ -1,0 +1,110 @@
+// spec: own.param, own.excl, expr.order, expr.closure
+// since: v0.09
+// expect-error: E0603 at 31:16
+// expect-error: E0603 at 36:33
+// expect-error: E0601 at 42:10
+// expect-error: E0601 at 48:37
+// expect-error: E0601 at 55:24
+// expect-error: E0603 at 67:18
+// expect-error: E0601 at 74:14
+// expect-error: E0601 at 83:15
+// expect-error: E0601 at 89:10
+// no-other-diagnostics
+// An argument, or what a closure argument captures, stays borrowed until the
+// call returns. A later argument cannot move or change it (#320, #351).
+struct D { n: i64 }
+impl Drop for D { fn drop(mut self) { println("drop {self.n}") } }
+struct Named { name: String }
+
+fn consume(x: D, take y: D) {}
+fn run(f: fn(), take y: D) { f() }
+fn call(f: fn()) { f() }
+fn both(f: fn() -> usize, n: usize) -> usize { f() + n }
+fn read(x: Named, n: usize, take other: String) { println("{x.name} {n} {other}") }
+fn change(mut a: Named) -> usize {
+    a.name = "changed".to_string()
+    1
+}
+
+fn before_move() {
+    const x = D { n: 1 }
+    consume(x, take x)
+}
+
+fn capture_move() {
+    const x = D { n: 7 }
+    run(() => println("{x.n}"), take x)
+}
+
+fn capture_view() {
+    var a = "hi".to_string()
+    const v = a.as_str()
+    call(() => { a.clear() })
+    println("{v}")
+}
+
+fn capture_changed() {
+    var s = "text".to_string()
+    const n = both(() => s.len(), { s.clear()
+        1 })
+    println("{n}")
+}
+
+fn trailing_take() {
+    var a = Named { name: "first".to_string() }
+    read(a, change(mut a), "extra".to_string())
+}
+
+fn two(x: D, n: i64) { println("{x.n} {n}") }
+fn len(v: str, n: usize) { println("{v} {n}") }
+fn show_last(f: fn(), v: str) {
+    f()
+    println("{v}")
+}
+
+fn replaced() {
+    var x = D { n: 1 }
+    two(x, { x = D { n: 2 }
+        3 })
+}
+
+fn var_view() {
+    var s = "text".to_string()
+    var v = s.as_str()
+    len(v, { s.clear()
+        1 })
+    v = "done"
+    println("{v}")
+}
+
+fn closure_then_view() {
+    var s = "text".to_string()
+    const v = s.as_str()
+    show_last(() => { s = "other".to_string() }, v)
+}
+
+fn nested_change(n: i64) {
+    var s = "text".to_string()
+    const v = s.as_str()
+    call(() => {
+        if n > 0 {
+            while n > 1 {
+                s = "other".to_string()
+                break
+            }
+        }
+    })
+    println("{v}")
+}
+
+fn main() {
+    before_move()
+    capture_move()
+    capture_view()
+    capture_changed()
+    trailing_take()
+    replaced()
+    var_view()
+    closure_then_view()
+    nested_change(2)
+}

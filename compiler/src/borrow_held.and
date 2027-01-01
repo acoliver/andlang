@@ -1,0 +1,297 @@
+// What a call's arguments keep borrowed while later ones are evaluated
+// (stage0/src/borrow/held.rs). An argument is borrowed until the call
+// returns ([own.param]), so a later argument cannot move or change what it
+// borrows. The change matters only on paths that reach the call, so it is
+// kept with the loans of each path.
+
+import self.ast.{Span}
+import self.types.{Ty}
+import self.ir.{Place, Proj, Expr, ExprKind, Block, CallArg, Pat, copy_place}
+import self.globals.{Globals, Sources}
+import self.borrow_types.{LiveUse}
+import self.borrow_flow.{Loan, lend_all}
+import self.borrow_ir.{arg_exprs}
+import self.borrow_conflict.{Conflict}
+import self.finish_body.{children}
+
+/// An argument already evaluated, of a call that has not started.
+pub struct Held {
+    /// Never used again, so a path that left the call cannot match another.
+    pub id: usize
+    pub ty: Ty
+    pub loans: List[Loan]
+    /// The captured places that a closure argument changes when it runs.
+    pub changes: List[Place]
+    pub span: Span
+}
+
+pub copy enum HeldChange {
+    Move,
+    Assign,
+    Lend,
+    /// By a closure argument, when the call runs it: a later argument
+    /// borrows the place.
+    Closure,
+}
+
+/// A change of a place that held argument `id` borrows.
+pub copy struct Broken {
+    pub id: usize
+    pub change: HeldChange
+    pub owner: u32
+    pub span: Span
+}
+
+/// A change to report unless the live check finds another conflict.
+pub copy struct HeldConflict {
+    pub broken: Broken
+    pub creation: Span
+    pub call: Span
+}
+
+/// Adds `b` unless its argument has changed already; true if it was added.
+pub fn add_broken(mut known: List[Broken], b: Broken) -> bool {
+    for k in known {
+        if k.id == b.id {
+            return false
+        }
+    }
+    known.push(b)
+    true
+}
+
+impl Globals {
+    /// The arguments of `call`, each held while the later ones are
+    /// evaluated. `callee` is the function value called, if it is one.
+    pub fn bw_call(mut self, src: Sources, call: Id[Expr], callee: Id[Expr]?, args: [CallArg], depth: u32) {
+        if callee is Some(c) {
+            self.bw_expr(src, c, depth)
+        }
+        const start = self.bw.held.len()
+        for a in args {
+            var xs = List[Id[Expr]].new()
+            arg_exprs(a, mut xs)
+            for x in xs {
+                self.bw_expr(src, x, depth)
+            }
+            self.hold(src, a)
+        }
+        if self.bw.now.reached {
+            for k in start..self.bw.held.len() {
+                const id = self.bw.held[k].id
+                const creation = self.bw.held[k].span
+                if self.take_broken(id) is Some(broken) && self.bw.held_conflict is None {
+                    self.bw.held_conflict = Some(HeldConflict { broken, creation, call: self.espan(call) })
+                }
+            }
+        }
+        self.bw.held.truncate(start)
+    }
+
+    fn take_broken(mut self, id: usize) -> Broken? {
+        for k in 0..self.bw.now.broken.len() {
+            if self.bw.now.broken[k].id == id {
+                return Some(self.bw.now.broken.remove(k))
+            }
+        }
+        None
+    }
+
+    fn hold(mut self, src: Sources, a: CallArg) {
+        // Exclusivity of `mut` arguments is checked with the call's types.
+        const value = match a {
+            .Borrow(v) | .Take(v) => v,
+            _ => return,
+        }
+        if !self.bw.now.reached {
+            return
+        }
+        const ty = self.body.exprs.get(value).ty
+        var loans = List[Loan].new()
+        // A copy is passed by value, except an array.
+        const by_address = !self.ir_is_copy(src, ty) || ty is .Array(_)
+        if a is .Borrow(_) && by_address && self.place_of(value) is Some(p) {
+            loans = self.place_loans(src, p)
+        }
+        if self.bw_scoped(src, ty) {
+            const more = self.reference_loans(src, value)
+            lend_all(mut loans, more[..])
+        }
+        const changes = self.closure_changes(value)
+        const id = self.bw.next_held
+        self.bw.next_held += 1
+        const earlier = self.bw.held.len()
+        const span = self.espan(value)
+        self.bw.held.push(Held { id, ty, loans, changes, span })
+        for k in 0..earlier {
+            if self.changed_by(src, k, earlier) is Some(owner) {
+                const broken = Broken { id, change: .Closure, owner, span: self.bw.held[k].span }
+                const _ = add_broken(mut self.bw.now.broken, broken)
+            }
+        }
+    }
+
+    /// The owner of what running held closure `k` changes under held
+    /// argument `later`.
+    fn changed_by(self, src: Sources, k: usize, later: usize) -> u32? {
+        for p in self.bw.held[k].changes {
+            for target in self.place_loans(src, p) {
+                if self.held_overlaps(src, later, target.place) {
+                    return match target.place.root {
+                        .Local(owner) => Some(owner),
+                        .Static(_) => None,
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    fn held_overlaps(self, src: Sources, k: usize, target: Place) -> bool {
+        ref held = self.bw.held[k]
+        self.loans_overlap(src, held.ty, held.loans[..], target)
+    }
+
+    /// `p` changes here, in a conflict reported at `span`.
+    pub fn break_held(mut self, src: Sources, p: Place, change: HeldChange, span: Span) {
+        if !self.bw.now.reached || self.bw.held.is_empty() {
+            return
+        }
+        if change is .Move && self.ir_is_copy(src, self.place_ty(p)) {
+            return
+        }
+        const targets = self.place_loans(src, p)
+        for target in targets {
+            const owner = match target.place.root {
+                .Local(owner) => owner,
+                .Static(_) => continue,
+            }
+            for k in 0..self.bw.held.len() {
+                if self.held_overlaps(src, k, target.place) {
+                    const broken = Broken { id: self.bw.held[k].id, change, owner, span }
+                    const _ = add_broken(mut self.bw.now.broken, broken)
+                }
+            }
+        }
+    }
+
+    /// The parts of a matched place that `pat` moves out of it ([pat.bind]).
+    pub fn break_held_by_pattern(mut self, src: Sources, value: Id[Expr], pat: Pat) {
+        if self.bw.held.is_empty() {
+            return
+        }
+        const place = match self.place_of(value) {
+            Some(p) => copy_place(p),
+            None => return,
+        }
+        var binds = List[(u32, List[u32], bool)].new()
+        var path = List[u32].new()
+        self.pat_binds_ref(pat, mut path, false, mut binds)
+        for bind in binds {
+            if bind.2 {
+                continue
+            }
+            var part = copy_place(place)
+            for i in bind.1 {
+                part.path.push(Proj.Field(i))
+            }
+            self.break_held(src, part, .Move, self.body.locals[bind.0 as usize].decl)
+        }
+    }
+
+    /// What `e` itself changes, once its operands have been evaluated.
+    pub fn break_held_by(mut self, src: Sources, e: Id[Expr]) {
+        if !self.bw.now.reached || self.bw.held.is_empty() {
+            return
+        }
+        const at = self.espan(e)
+        var k = self.take_kind(e)
+        match k {
+            .Move(p) | .Take(p) => self.break_held(src, p, .Move, at),
+            .Call(_, args) | .CallValue(_, args) | .GenericCall(_, _, args) | .Intrinsic(_, args) => for a in args {
+                match a {
+                    .Mut(p, s) | .MutView(_, p, s) => self.break_held(src, p, .Lend, s),
+                    _ => {},
+                }
+            },
+            .Is(v, pat, true) => self.break_held_by_pattern(src, v, pat),
+            _ => {},
+        }
+        self.put_kind(e, take k)
+        const changes = self.closure_changes(e)
+        for p in changes {
+            self.break_held(src, p, .Lend, at)
+        }
+    }
+
+    /// The captured places that `value`, if it is a closure, changes.
+    pub fn closure_changes(self, value: Id[Expr]) -> List[Place] {
+        var out = List[Place].new()
+        ref x = self.body.exprs.get(value)
+        if x.kind is .Closure(_, body, caps, _, _) {
+            var changed = List[Place].new()
+            self.changed_places(body, mut changed)
+            for p in changed {
+                for c in caps {
+                    if p.root is .Local(id) && id == c.0 && !self.places_contain(out[..], p) {
+                        out.push(copy_place(p))
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Each place that `e` assigns, or borrows as `mut`.
+    fn changed_places(self, e: Id[Expr], mut out: List[Place]) {
+        ref x = self.body.exprs.get(e)
+        match x.kind {
+            .AddrOf(p, true) => out.push(copy_place(p)),
+            .Call(_, args) | .CallValue(_, args) | .GenericCall(_, _, args) | .Intrinsic(_, args) => for a in args {
+                match a {
+                    .Mut(p, _) | .MutView(_, p, _) => out.push(copy_place(p)),
+                    _ => {},
+                }
+            },
+            .ForEach(_, _, elem, .Elems(p, _, _), _) if self.bw_local_kind(elem) is .Ref(true) => out.push(copy_place(p)),
+            _ => {},
+        }
+        var kids = List[Id[Expr]].new()
+        var blocks = List[Id[Block]].new()
+        children(x.kind, mut kids, mut blocks)
+        for b in blocks {
+            self.block_changes(b, mut out)
+        }
+        for k in self.expr_kids(e) {
+            self.changed_places(k, mut out)
+        }
+    }
+
+    fn block_changes(self, b: Id[Block], mut out: List[Place]) {
+        ref blk = self.body.blocks.get(b)
+        for s in blk.stmts {
+            match s {
+                .Assign(p, _) | .CompoundAssign(p, _, _, _) => out.push(copy_place(p)),
+                .LetRef(id, p) if self.bw_local_kind(id) is .Ref(true) => out.push(copy_place(p)),
+                .Defer(d) => self.block_changes(d, mut out),
+                _ => {},
+            }
+        }
+    }
+
+    pub fn report_held_conflict(mut self) {
+        const c = match self.bw.held_conflict {
+            Some(c) => c,
+            None => return,
+        }
+        const (code, what) = match c.broken.change {
+            .Move => ("E0603", "move"),
+            .Assign => ("E0603", "assign"),
+            .Lend | .Closure => ("E0601", "mut"),
+        }
+        const use_ = LiveUse.Argument(0, c.broken.owner, c.creation, Some(c.call))
+        const view = if c.broken.change is .Closure { "a later argument" } else { "an earlier argument" }
+        const conflict = Conflict { owner: c.broken.owner, use_, view: view.to_string() }
+        self.report_live_conflict(conflict, code, c.broken.span, what)
+    }
+}
