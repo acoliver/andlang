@@ -108,6 +108,7 @@ impl Globals {
             var places = List[Place].new()
             self.collect_place_backing(src, p, mut places)
             self.bw.lent_places[i] = places
+            self.bw.ref_targets[i] = self.alias_target(src, p)
         }
         const o = self.bw_place_origins(src, p)
         self.bw_add(id, o[..])
