@@ -1,0 +1,74 @@
+name: Conversion Drop orphan guard delta (research only)
+on:
+  push:
+    branches:
+      - research/lean-z3-conversion
+    paths:
+      - formal/lean/transfer/DropOrphanDelta*.lean
+      - formal/lean/transfer/drop_orphan_delta.py
+      - .github/workflows/conversion-drop-orphan.yml
+permissions:
+  contents: read
+jobs:
+  lean:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check reviewed conversion inventory
+        run: |
+          python3 -B formal/port.py --since 6cf51717238ea03c517026f17e669532ca3f4cd2 --through 2c677d4c2242733bda2d5b47ead1da52572ba097 --pending
+          python3 -B formal/port_coverage.py --check
+      - name: Use pinned Lean 4.10.0
+        run: |
+          curl --fail --location --retry 3 https://github.com/leanprover/lean4/releases/download/v4.10.0/lean-4.10.0-linux.tar.zst -o "$RUNNER_TEMP/lean.tar.zst"
+          tar --zstd -xf "$RUNNER_TEMP/lean.tar.zst" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/lean-4.10.0-linux/bin" >> "$GITHUB_PATH"
+      - name: Replay reference statements and negative control
+        run: python3 -B formal/lean/transfer/drop_orphan_delta.py --lean
+      - name: Retry reference-loan Lean roots at reviewed inputs
+        if: always()
+        run: python3 -B formal/lean/transfer/drop_orphan_delta.py --retry-ref-lean
+  runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Verify exact eight new upstream blobs
+        run: python3 -B formal/lean/transfer/drop_orphan_delta.py --pins-only
+      - name: Build stage0 and verified self-hosted compiler
+        run: |
+          work=$(mktemp -d "$RUNNER_TEMP/drop-orphan.XXXXXXXX")
+          ./tools/bootstrap "$work" --verify
+          cargo build --release --package andlang-stage0 --bin andlang
+          echo "ANDC=$work/andlang3" >> "$GITHUB_ENV"
+      - name: Check exact diagnostics, accepted controls, real interpreter, both native compilers, C bytes and Core
+        run: python3 -B formal/lean/transfer/drop_orphan_delta.py "$ANDC" --stage0 target/release/andlang
+  graph:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Use pinned Lean 4.10.0
+        run: |
+          curl --fail --location --retry 3 https://github.com/leanprover/lean4/releases/download/v4.10.0/lean-4.10.0-linux.tar.zst -o "$RUNNER_TEMP/lean.tar.zst"
+          tar --zstd -xf "$RUNNER_TEMP/lean.tar.zst" -C "$RUNNER_TEMP"
+      - name: Attempt ordinary compiler graph and independent Rocq/Lean replay
+        run: |
+          chmod -R a+rwX formal
+          docker run --rm -v "$PWD:/work" -v "$RUNNER_TEMP/lean-4.10.0-linux:/lean:ro" -w /work rocq/rocq-prover:9.3 bash -lc '
+            set -eu
+            eval $(opam env)
+            export PATH="/lean/bin:$PATH"
+            work=$(mktemp -d)
+            ./tools/bootstrap "$work" --verify
+            make -C formal check
+            python3 -B formal/lean/transfer/drop_orphan_delta.py "$work/andlang3" --graphs
+          '

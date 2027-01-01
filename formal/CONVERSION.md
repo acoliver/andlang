@@ -679,6 +679,71 @@ the converter. These observations do not add historical proof credit.
 
 ## Current evidence
 
+### Library Drop orphan guard (2027-01-01)
+
+Upstream `2c677d4c2242733bda2d5b47ead1da52572ba097` since
+`6cf51717238ea03c517026f17e669532ca3f4cd2` (four commits, eight paths,
+[#379](https://github.com/acoliver/andlang/pull/379)). Pure merge
+[8adc6216](https://github.com/acoliver/andlang/commit/8adc62166160165110c3bddae3ee37632a7ec166)
+has the old conversion as first parent and main as second. Independent
+Git merge-tree `54dc5ad28cb652c2f90bee1fea1b842a5f31e00c` matches the
+GitHub tree. All eight upstream paths are disjoint from conversion-only
+changes. No new Rocq formal source, audit command or historical pair.
+
+The special `Drop` implementation path now applies the ordinary
+library-trait orphan guard in both compilers. A package cannot implement
+library `Drop` for a type whose nominal template is foreign (including
+builtin types and enum types without a declaration). The library's own
+impls and package-owned nominal types pass this guard, still subject to
+all remaining implementation checks. The upstream test moves the old
+`library_drop` graph-refusal row to checker rejection; no assertion about
+graph support or a historical proof is retired by conversion. The new
+compile-fail case requires five E0713 diagnostics and the accepted case
+checks local struct, generic struct and enum destructor execution.
+
+[DropOrphanDelta.lean](lean/transfer/DropOrphanDelta.lean) supplies ten
+candidate classification/guard lemmas over resolved nominal ownership,
+including the ordinary library trait comparison, both builtin cases,
+local and library structs/enums and standard-library site exemption.
+The abstract guard is not a derivation of nominal resolution,
+implementation validity, destructor execution, compiler equivalence or
+source safety. Frozen statements, axiom allowlist, independent kernel
+replay and two reversed-guard controls are required. The candidates
+remain pending until verified.
+
+[drop_orphan_delta.py](lean/transfer/drop_orphan_delta.py) pins the eight
+changed upstream blobs, checks both compilers' exact E0713 rows, runs only
+the accepted fixture through the real self-hosted interpreter and both
+native compilers with exact output and C parity, and observes Core export.
+It checks ordinary graph commands for prior-to-export type rejection
+(not graph proof credit), and independently replays a supported accepted
+graph when one exists. An unsupported, conditional or disagreeing
+accepted graph is a pending obligation. [Focused workflow](../.github/workflows/conversion-drop-orphan.yml)
+checks inventory/coverage and exact upstream inputs. Local Python syntax,
+YAML and Git tree verification passed. Lean kernel, runtime and graph
+results for this new delta are queued.
+
+**Previous reference-flow delta results and retry.**
+[Runtime at 1dc65274](https://github.com/acoliver/andlang/actions/runs/53205280587/job/164761433134)
+passed all 27 diagnostic locations on both compilers, all three accepted
+cases and the #385 retry: real self-hosted interpreter, both native
+outputs, C byte parity and Core observations. Standard Ubuntu tests and
+the formal check passed. [Graph job](https://github.com/acoliver/andlang/actions/runs/53205280587/job/164761433466)
+returned status 3 for all six new reference-flow fixture exports (nonshared
+ref locals, scoped tuples/options and reassigned refs), and again for the
+#385 destructor fixture. These remain unconverted.
+[Lean run](https://github.com/acoliver/andlang/actions/runs/53205280587/job/164761433510)
+matched the coverage baseline but rejected the left unreachable-path
+identity elaboration: the overlapping match does not reduce for an
+unresolved option by `rfl`. Corrected only that proof body by case
+analysis, retaining the frozen statement and all required roots. The
+original reference pins remain intact; three shared aggregate fixture
+count gates now have explicit #379 replacements. The focused retry
+verifies the original pinned blobs at the previous main and the reviewed
+current blobs before replay. No prior Lean roots are credited pending
+successful replay, and no historical mapping, release gate, proof
+assignment or solver credit changes.
+
 ### Chained and reassigned reference loans (2027-01-01)
 
 Upstream `6cf51717238ea03c517026f17e669532ca3f4cd2` since

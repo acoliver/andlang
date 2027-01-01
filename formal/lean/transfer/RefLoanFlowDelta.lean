@@ -98,7 +98,8 @@ theorem join_keeps_either (a b : Store) (id : Nat) (p : Place) :
     joinStore a b id p ≠ none ↔ a id p ≠ none ∨ b id p ≠ none :=
   joined_presence (a id p) (b id p)
 
-theorem unreachable_left (b : Option Store) : joinPaths none b = b := rfl
+theorem unreachable_left (b : Option Store) : joinPaths none b = b := by
+  cases b <;> rfl
 
 theorem unreachable_right (a : Option Store) : joinPaths a none = a := by
   cases a <;> rfl

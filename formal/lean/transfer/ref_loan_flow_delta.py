@@ -47,15 +47,24 @@ PINS = {
     "tests/run/expr/operand_never_finishes.and": "4efd178b473f4a30612a9e6951e7837bb2464914",
     "tests/run/expr/operand_never_finishes.out": "1d6b7700ffc2259f47d8694b855b757b2b2188f8"
 }
+# #379 changes only the three aggregate fixture-count gates in the original
+# reference-flow cohort. Preserve PINS as the original main identities.
+SUPERSEDING_GATE_PINS = {
+    "stage0/tests/interpreter.rs": "43c7714af230e4da4281e613ffd4a8d9fd127c4c",
+    "stage0/tests/module_parity.rs": "0eee23a9f6207029754766f8f6e031f80284a718",
+    "stage0/tests/self_host.rs": "cbea53d0175aed9073ab2528b7a17168a083fabc"
+}
+
 CHECKS = tuple(p for p in PINS if p.startswith("tests/compile_fail/"))
 RUNS = tuple(p for p in PINS if p.startswith("tests/run/") and p.endswith(".and"))
 
 def check_pins():
-    for name, want in PINS.items():
+    for name, original in PINS.items():
+        want = SUPERSEDING_GATE_PINS.get(name, original)
         got = blob_id((ROOT / name).read_bytes())
         if got != want:
             raise ValueError(f"upstream input drift: {name}: {got} != {want}")
-    print(f"MATCH {len(PINS)} exact upstream path identities (29 new, 2 retry)", flush=True)
+    print(f"MATCH {len(PINS)} reference-flow path identities (including three reviewed #379 gate updates)", flush=True)
 
 def lean_check():
     source = HERE / "RefLoanFlowDelta.lean"
