@@ -1,0 +1,31 @@
+// spec: own.excl, expr.closure
+// since: v0.09
+// expect-error: E0601 at 18:13
+// expect-error: E0601 at 25:13
+// no-other-diagnostics
+// A closure argument keeps its borrow into the call, and two-phase borrows
+// apply only to a receiver, so these conflict with the call itself.
+struct C { n: i64 }
+
+impl C {
+    fn apply(mut self, f: fn() -> i64) { self.n += f() }
+}
+
+fn put(mut v: List[usize], n: usize) { v.push(n) }
+
+fn closure_argument() {
+    var c = C { n: 1 }
+    c.apply(() => { c.n = 9
+        1 })
+}
+
+// Two-phase borrows apply only to a receiver.
+fn not_a_receiver() {
+    var v = List[usize].new()
+    put(mut v, v.len())
+}
+
+fn main() {
+    closure_argument()
+    not_a_receiver()
+}

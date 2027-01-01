@@ -109,7 +109,8 @@ impl Globals {
                 values = self.em_buffer_user_parts(src, take values)
                 self.em_line("and_panic_begin();")
                 self.em_write_values(src, "AND_STDERR", values[..])
-                self.em_line("and_panic_end({self.em_loc(src, span)});".as_str())
+                const loc = self.em_loc(src, span)
+                self.em_line("and_panic_end({loc});".as_str())
                 Val.Never
             },
             .Format(parts) => {

@@ -402,7 +402,8 @@ impl Globals {
         if may_fail {
             const ok = self.em_label()
             self.em_line("goto {ok};".as_str())
-            self.em_line("{fail}: {self.em_internal_panic(src, e)}".as_str())
+            const panics = self.em_internal_panic(src, e)
+            self.em_line("{fail}: {panics}".as_str())
             self.em_line("{ok}: ;".as_str())
         }
         self.em_bound(binds[..])

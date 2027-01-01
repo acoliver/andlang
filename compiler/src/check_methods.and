@@ -82,7 +82,8 @@ impl Globals {
             return self.intrinsic_method(src, base, p, rspan, m, sig, args, span)
         }
         if (rt is .String || rt is .Str) && m == "as_ptr" {
-            return self.intrinsic_method(src, base, p, rspan, m, self.as_ptr_sig(), args, span)
+            const sig = self.as_ptr_sig()
+            return self.intrinsic_method(src, base, p, rspan, m, sig, args, span)
         }
         if rt is .String && string_sig(m) is Some(sig) {
             return self.intrinsic_method(src, base, p, rspan, m, sig, args, span)
@@ -90,7 +91,8 @@ impl Globals {
         // Its `Option[char]` is made before any of `str`'s, as stage0's
         // `string_sig` makes it.
         if rt is .String && m == "pop" {
-            return self.intrinsic_method(src, base, p, rspan, m, self.pop_sig(src), args, span)
+            const sig = self.pop_sig(src)
+            return self.intrinsic_method(src, base, p, rspan, m, sig, args, span)
         }
         if (rt is .String || rt is .Str) && is_str_fn(m) && !self.trait_may_provide(rt, m) {
             return match self.place_expr(p, rspan) {
@@ -140,7 +142,8 @@ impl Globals {
         if (rt is .String || rt is .Str) && m == "as_ptr" {
             var out0 = List[CallArg].new()
             out0.push(CallArg.Borrow(v))
-            return self.finish_intrinsic(src, m, self.as_ptr_sig(), None, take out0, args, span)
+            const sig = self.as_ptr_sig()
+            return self.finish_intrinsic(src, m, sig, None, take out0, args, span)
         }
         if rt is .String && (string_sig(m) is Some(_) || m == "pop") {
             const sig = if m == "pop" { self.pop_sig(src) } else { string_sig(m).unwrap() }
