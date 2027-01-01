@@ -683,6 +683,13 @@ impl Analyzer<'_> {
         if let Some(loans) = self.flow.loans(view).filter(|_| self.var_borrower(view)) {
             return loans.iter().any(|loan| loan.place.root == Root::Local(owner));
         }
+        // A closure's origins name its captures. Its loans also name what a
+        // captured view borrows.
+        if matches!(self.f.locals[view].ty, Ty::Fn(_))
+            && self.loans[view].iter().any(|loan| loan.place.root == Root::Local(owner))
+        {
+            return true;
+        }
         let origins = &self.origins[view];
         origins.contains(&Origin::Local(owner)) || origins.contains(&Origin::Param(owner))
     }

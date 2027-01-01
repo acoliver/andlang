@@ -1,20 +1,22 @@
 // spec: own.excl, own.ref, expr.closure
 // since: v0.09
-// expect-error: E0601 at 31:5
-// expect-error: E0603 at 38:9
-// expect-error: E0601 at 48:5
-// expect-error: E0601 at 59:5
-// expect-error: E0601 at 68:9
-// expect-error: E0601 at 75:5
-// expect-error: E0603 at 82:16
-// expect-error: E0601 at 90:5
-// expect-error: E0601 at 98:5
-// expect-error: E0601 at 108:5
-// expect-error: E0601 at 118:5
-// expect-error: E0601 at 125:5
-// expect-error: E0601 at 132:5
-// expect-error: E0603 at 139:9
-// expect-error: E0601 at 151:25
+// expect-error: E0601 at 33:5
+// expect-error: E0603 at 40:9
+// expect-error: E0601 at 50:5
+// expect-error: E0601 at 61:5
+// expect-error: E0601 at 70:9
+// expect-error: E0601 at 77:5
+// expect-error: E0603 at 84:16
+// expect-error: E0601 at 92:5
+// expect-error: E0601 at 100:5
+// expect-error: E0601 at 110:5
+// expect-error: E0601 at 120:5
+// expect-error: E0601 at 127:5
+// expect-error: E0601 at 134:5
+// expect-error: E0603 at 141:9
+// expect-error: E0601 at 153:25
+// expect-error: E0603 at 160:9
+// expect-error: E0601 at 169:5
 // no-other-diagnostics
 // A `var` view, reference or closure borrows what its last assignment stored,
 // so that place cannot change until the `var` is replaced or last used (#217).
@@ -151,6 +153,23 @@ fn closure_in_same_call() {
     change_and_call(mut s, f)
 }
 
+fn const_closure_captures_view() {
+    var s = "abc".to_string()
+    const v = s.as_str()
+    const f = () => { println(v) }
+    s = "a longer text that needs its own buffer".to_string()
+    f()
+}
+
+fn closure_captures_replaced_view() {
+    var p = make()
+    var v = p.d.other.as_str()
+    v = p.d.text.as_str()
+    const f = () => { println(v) }
+    p.d.text.push_str(" and enough more text to move the buffer somewhere else")
+    f()
+}
+
 fn main() {
     closure_then_change()
     closure_then_assign()
@@ -167,4 +186,6 @@ fn main() {
     closure_reads_field()
     closure_reads_number()
     closure_in_same_call()
+    const_closure_captures_view()
+    closure_captures_replaced_view()
 }

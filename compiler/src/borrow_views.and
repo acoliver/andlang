@@ -83,6 +83,15 @@ impl Globals {
                 }
             }
         }
+        // A closure's origins name its captures. Its loans also name what a
+        // captured view borrows.
+        if self.bw_local_ty(view) is .Fn(_) {
+            for loan in self.bw.loans[view as usize] {
+                if loan.place.root is .Local(root) && root == owner {
+                    return true
+                }
+            }
+        }
         const o = self.bw.origins[view as usize][..]
         o_has(o, o_local(owner)) || o_has(o, o_param(owner))
     }

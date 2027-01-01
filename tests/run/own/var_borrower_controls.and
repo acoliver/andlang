@@ -89,6 +89,17 @@ fn closure_sibling_field() {
     println("{p.d.other} {p.n}")
 }
 
+fn closure_captures_new_view() {
+    var p = make()
+    var v = p.d.text.as_str()
+    v = p.d.other.as_str()
+    const f = () => { println(v) }
+    p.d.text.push_str(" old")
+    f()
+    p.d.other.push_str(" new")
+    println("{p.d.text} {p.d.other}")
+}
+
 fn main() {
     closure_is_done()
     closure_lets_go()
@@ -98,4 +109,5 @@ fn main() {
     view_of_old_target()
     sibling_field()
     closure_sibling_field()
+    closure_captures_new_view()
 }
