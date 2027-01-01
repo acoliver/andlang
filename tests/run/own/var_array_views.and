@@ -1,0 +1,116 @@
+// spec: own.excl
+// since: v0.2
+// stdout-file: var_array_views.out
+// The owner of a view in a `var` array may change after the array is last used
+// and once it holds other views, and other owners may change at any time (#217).
+fn wipe(mut s: String) -> usize {
+    s = "zzzzzzzzzzzzzzzzzzzzzzzz".to_string()
+    0
+}
+
+fn gone(take s: String) -> usize { 0 }
+
+fn show(xs: [str]) {
+    for x in xs {
+        println(x)
+    }
+}
+
+fn show_mut(mut xs: [str; 2]) {
+    println(xs[0])
+    xs[0] = "shown"
+}
+
+fn one(x: str) { println(x) }
+
+fn both(xs: [str], mut s: String) {
+    s = "zzzzzzzzzzzzzzzzzzzzzzzz".to_string()
+    show(xs)
+}
+
+fn both1(x: str, mut s: String) {
+    s = "zzzzzzzzzzzzzzzzzzzzzzzz".to_string()
+    one(x)
+}
+
+fn both2(xs: [str; 2], mut s: String) {
+    s = "zzzzzzzzzzzzzzzzzzzzzzzz".to_string()
+    one(xs[0])
+}
+
+fn last_used() {
+    var s = "last used".to_string()
+    var w = [s.as_str(), "x"]
+    one(w[0])
+    show(w[..])
+    s.clear()
+    println("{s.len()}")
+}
+
+fn replaced() {
+    var s = "replaced".to_string()
+    var w = [s.as_str(), "x"]
+    one(w[0])
+    w = ["new", "y"]
+    s.clear()
+    both1(w[0], mut s)
+    both(w[..], mut s)
+    both2(w, mut s)
+}
+
+fn other_owner() {
+    const s = "kept".to_string()
+    var o = "other".to_string()
+    var w = [s.as_str(), "x"]
+    both1(w[0], mut o)
+    o.clear()
+    one(w[wipe(mut o)])
+    println("{gone(take o)}")
+    show(w[..])
+}
+
+fn lent_as_mut() {
+    var s = "lent".to_string()
+    var w = [s.as_str(), "x"]
+    show_mut(mut w)
+    one(w[0])
+    s.clear()
+    println("{s.len()}")
+}
+
+fn stored_later() {
+    var s = "stored".to_string()
+    var w = ["y", "x"]
+    s.push_str(" later")
+    w[1] = s.as_str()
+    show(w[..])
+}
+
+fn replaced_on_each_pass() {
+    var s = "pass".to_string()
+    var w = ["y", "x"]
+    for i in 0..2 {
+        w = [s.as_str(), "x"]
+        one(w[0])
+        w = ["y", "x"]
+        s.push_str("+")
+    }
+    show(w[..])
+}
+
+fn numbers() {
+    var n = 1
+    var w = [n, 2]
+    n = 5
+    println("{w[0]} {n}")
+}
+
+fn main() {
+    last_used()
+    replaced()
+    other_owner()
+    lent_as_mut()
+    stored_later()
+    replaced_on_each_pass()
+    numbers()
+}

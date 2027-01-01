@@ -108,8 +108,8 @@ impl Globals {
                     _ => return None,
                 }
                 const t = self.bw_local_ty(id)
-                // The call may read the borrows that the list holds.
-                if self.var_borrower(src, id) && self.borrow_list(src, t) {
+                // The call may read the borrows that the list or array holds.
+                if self.var_borrower(src, id) && (self.borrow_list(src, t) || self.borrow_array(src, t)) {
                     return Some(id)
                 }
                 if t is .Slice(_) { self.stable_view_local(id, t) } else { None }

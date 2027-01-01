@@ -13,7 +13,7 @@ fn base(mut data: [i64; 2]) -> View {
 
 fn check() -> i64 {
     var data: [i64; 2] = [10, 11]
-    var views = [View { data: data[..], tag: 0 }; 2]
+    var views = [View { data: BACKUP[..], tag: 0 }; 2]
     views[1] = View { data: data[..], ..base(mut data) }
     views[1].data[0] + views[1].tag
 }

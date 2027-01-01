@@ -657,8 +657,8 @@ impl Analyzer<'_> {
             CallArg::Mut(place, _) => self.reborrow_local(place).or_else(|| {
                 let (Root::Local(id), []) = (place.root, place.path.as_slice()) else { return None };
                 let ty = self.f.locals[id].ty;
-                // The call may read the borrows that the list holds.
-                if self.var_borrower(id) && self.borrow_list(ty) {
+                // The call may read the borrows that the list or array holds.
+                if self.var_borrower(id) && (self.borrow_list(ty) || self.borrow_array(ty)) {
                     return Some(id);
                 }
                 if !matches!(ty, Ty::Slice(_)) {
@@ -835,13 +835,19 @@ impl Analyzer<'_> {
     }
 
     /// A `var` whose whole value is a view, reference or closure, or a list
-    /// of borrows. What it borrows depends on where it is read.
+    /// or array of borrows. What it borrows depends on where it is read.
     pub(super) fn var_borrower(&self, id: LocalId) -> bool {
         let local = &self.f.locals[id];
         local.kind == LocalKind::Var
             && !self.alias[id]
             && (matches!(local.ty, Ty::Str | Ty::Slice(_) | Ty::Ref(_) | Ty::Fn(_))
-                || self.borrow_list(local.ty))
+                || self.borrow_list(local.ty)
+                || self.borrow_array(local.ty))
+    }
+
+    /// An array whose elements hold borrows.
+    fn borrow_array(&self, ty: Ty) -> bool {
+        matches!(ty, Ty::Array(_)) && self.scoped(ty)
     }
 
     /// The `var` that `base` reads, if it is a list of borrows.
