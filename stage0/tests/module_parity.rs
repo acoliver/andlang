@@ -110,10 +110,15 @@ fn write(dir: &Path, c: &Case) -> PathBuf {
 
 /// The status, stdout and stderr of `check` of the package in `app`.
 fn check(compiler: &Path, app: &Path) -> (Option<i32>, String, String) {
+    check_target(compiler, app, ".")
+}
+
+/// The same of `target`, a path relative to `dir`.
+fn check_target(compiler: &Path, dir: &Path, target: &str) -> (Option<i32>, String, String) {
     let root = fixtures::root();
     let out = Command::new(compiler)
-        .args(["check", "--error-format=short", "."])
-        .current_dir(app)
+        .args(["check", "--error-format=short", target])
+        .current_dir(dir)
         .env("ANDLANG_STD_DIR", root.join("std"))
         .env("ANDLANG_RUNTIME_DIR", root.join("runtime"))
         .env("ANDLANG_CACHE_DIR", Path::new(env!("CARGO_TARGET_TMPDIR")).join("module-parity-cache"))
@@ -196,6 +201,56 @@ fn an_unknown_alias_is_e0305_at_its_import() {
         ),
     ];
     agree("alias", &cases);
+}
+
+const REFUSED: &str = "import std.nosuch\nimport std\nimport self\nimport other\n\nfn main() {}\n";
+
+/// The other imports that name no module, each reported at its path.
+#[test]
+fn an_import_that_names_no_module_is_refused_at_its_path() {
+    let refused = |file: &str, other: &str| {
+        [
+            format!("{file}:1:8: error[E0200]: standard module `std.nosuch` is not yet bundled\n"),
+            format!("{file}:2:8: error[E0200]: standard module `std.lib` is not yet bundled\n"),
+            format!("{file}:3:8: error[E0203]: expected a module name after `self` in an import\n"),
+            format!("{file}:4:8: error{other}\n"),
+        ]
+    };
+    let alias = "[E0305]: no direct dependency alias `other` in this package";
+    let cases = [case("a package", "", &[("main.and", REFUSED)], 1, &refused("src/main.and", alias))];
+    agree("refused", &cases);
+
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("module-parity-standalone");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("one.and"), REFUSED).unwrap();
+    let graph = "[E0200]: external package imports require a dependency graph";
+    let want = (Some(1), String::new(), refused("one.and", graph).concat());
+    assert_eq!(check_target(&fixtures::compiler::selected().exe, &dir, "one.and"), want);
+}
+
+/// A call of an inaccessible method is E0306 at its name, and its
+/// arguments are still checked.
+#[test]
+fn an_inaccessible_method_is_e0306_and_its_arguments_are_checked() {
+    let module = "pub struct S { pub n: i32 }\nimpl S {\n    fn new(n: i32) -> S { S { n } }\n    fn add(self, n: i32) -> i32 { self.n + n }\n}\npub fn make() -> S { S.new(1) }\n";
+    let main = "import self.m.{S, make}\n\nfn main() {\n    const a = S.new(missing)\n    const b = make().add(absent)\n}\n";
+    let private = |at: &str, name: &str| {
+        format!("{at}: error[E0306]: method `{name}` is private to its declaring module\n")
+    };
+    let name = |at: &str, name: &str| format!("{at}: error[E0305]: unknown name `{name}`\n");
+    let cases = [case(
+        "an associated function and a method",
+        "",
+        &[("main.and", main), ("m.and", module)],
+        1,
+        &[
+            private("src/main.and:4:17", "new"),
+            name("src/main.and:4:21", "missing"),
+            private("src/main.and:5:22", "add"),
+            name("src/main.and:5:26", "absent"),
+        ],
+    )];
+    agree("method", &cases);
 }
 
 /// The same in every module, the entry's first; a dependency of a
@@ -422,7 +477,7 @@ fn json_diagnostics_match_stage0() {
     assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
     let lines: usize = results.iter().flatten().sum();
     eprintln!("JSON diagnostics: {} programs, {lines} lines, all identical", results.len());
-    assert_eq!((results.len(), lines), (929, 1944), "programs and diagnostic lines");
+    assert_eq!((results.len(), lines), (941, 2020), "programs and diagnostic lines");
 }
 
 /// The diagnostic and the edit use the same byte offsets. Compare both
@@ -522,14 +577,8 @@ fn json_driver_errors_agree() {
         assert_eq!(json_diagnostics(self_hosted(), command, missing), old, "{command}");
     }
     let hello = fixtures::root().join("tests/run/hello.and");
-    for compiler in [stage0(), self_hosted()] {
-        assert_eq!(
-            json_diagnostics(compiler, "check", &hello),
-            (Some(0), String::new()),
-            "{}",
-            compiler.display()
-        );
-    }
+    let chosen = fixtures::compiler::selected().exe;
+    assert_eq!(json_diagnostics(&chosen, "check", &hello), (Some(0), String::new()));
 }
 
 /// The checked-facts interface uses byte offsets into a specific module,

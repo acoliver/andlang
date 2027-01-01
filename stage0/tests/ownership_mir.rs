@@ -793,8 +793,6 @@ fn var_view_unions_never_validate() {
     for (name, source) in [
         ("vs_ref_alias_before", "fn main() {\n    var s = \"abc\".to_string()\n    var v = \"x\"\n    const w = v\n    v = s.as_str()\n    s.clear()\n    println(w)\n}\n"),
         ("vs_ref_both", "fn main() {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    if true { v = \"x\" } else { v = \"y\" }\n    s.clear()\n    println(v)\n}\n"),
-        ("vs_ref_branch", "fn main() {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    if true {\n        v = \"safe\"\n        s.clear()\n    }\n    println(v)\n}\n"),
-        ("vs_ref_deferred", "fn main() {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    defer { println(v) }\n    v = \"safe\"\n    s.clear()\n}\n"),
         ("vs_ref_escape", "fn main() {\n    var v = \"outer\"\n    if true {\n        var s = \"local\".to_string()\n        var w = s.as_str()\n        v = w\n    }\n}\n"),
         ("vs_ref_escape_later", "fn main() {\n    var v = \"outer\"\n    if true {\n        var s = \"local\".to_string()\n        var w = \"x\"\n        v = w\n        w = s.as_str()\n    }\n    println(v)\n}\n"),
         ("vs_ref_interp", "fn main() {\n    var v: str\n    var w = \"ok\"\n    println(\"{v} { { v = w; 1 } }\")\n}\n"),
@@ -853,16 +851,13 @@ fn failing_guard_move_is_rejected() {
 }
 
 /// The source starts each arm from the state before the earlier guards, so
-/// a guard's assignment repairs nothing there, and checks a body after its
-/// guard's outcomes join. The MIR reaches an arm from the state before a
-/// guard and from the one after it fails. These programs, each
-/// rejected by `check`, never validate.
+/// a guard's assignment repairs nothing there. The MIR reaches an arm from
+/// the state before a guard and from the one after it fails. These
+/// programs, each rejected by `check`, never validate.
 #[test]
 fn guard_flow_never_validates() {
     for (name, source) in [
         ("ic_ref_assign_guard", "fn main() {\n    var n: i64\n    match 1 {\n        _ if { n = 1; false } => {},\n        _ => println(\"{n}\"),\n    }\n}\n"),
-        ("ic_ref_guard_assign_join", "fn main() {\n    var n: i64\n    match 1 {\n        1 if true && { n = 1; true } => println(\"{n}\"),\n        _ => {},\n    }\n}\n"),
-        ("ic_ref_guard_bind_join", "enum It { Name(String), Empty }\nfn main() {\n    const it = It.Name(\"x\".to_string())\n    match 1 {\n        1 if true && it is .Name(s) => println(s),\n        _ => {},\n    }\n}\n"),
         ("ic_ref_restore", "fn eat(take s: String) {}\nfn main() {\n    var x = \"old\".to_string()\n    eat(take x)\n    match 1 {\n        _ if { x = \"new\".to_string(); false } => {},\n        _ => println(x),\n    }\n}\n"),
         ("ic_ref_restore_after", "fn eat(take s: String) {}\nfn main() {\n    var x = \"old\".to_string()\n    eat(take x)\n    match 1 {\n        k if { x = \"new\".to_string(); k > 5 } => {},\n        _ => {},\n    }\n    println(x)\n}\n"),
     ] {

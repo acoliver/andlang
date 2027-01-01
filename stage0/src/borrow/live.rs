@@ -4,6 +4,7 @@ mod blocks;
 mod calls;
 mod diagnostic;
 mod loops;
+mod places;
 mod slices;
 
 use super::*;
@@ -41,6 +42,8 @@ pub(super) struct LoopTargets {
     defer_base: usize,
     source: Option<(LocalId, Origins)>,
     captures: [Option<(LocalId, Span)>; 2],
+    /// The owned places the iterator may read.
+    places: Vec<Place>,
 }
 
 impl Analyzer<'_> {
@@ -131,10 +134,7 @@ impl Analyzer<'_> {
             ExprKind::Match { scrutinee, arms, .. } => {
                 self.scan_live_match(scrutinee, arms, live);
             }
-            ExprKind::Is(value, pat, _) => {
-                kill_pattern_bindings(pat, live);
-                self.scan_live_result(value, live);
-            }
+            ExprKind::Is(value, pat, moves) => self.scan_live_is(value, pat, *moves, live),
             ExprKind::Binary(BinOp::And | BinOp::Or, left, right) => {
                 // The right operand may be skipped. Its reads are live
                 // before the left operand, not after the right operand.
@@ -202,6 +202,16 @@ impl Analyzer<'_> {
                 self.scan_live_jump(blocks::CleanupJump::Loop { id: *id, continuing: true }, None, live)
             }
             _ => self.scan_live_aggregate_or_linear(e, live),
+        }
+    }
+
+    fn scan_live_is(&mut self, value: &Expr, pat: &crate::ir::Pat, moves: bool, live: &mut LiveSet) {
+        kill_pattern_bindings(pat, live);
+        if moves {
+            self.check_live_pattern_moves(value, pat, live);
+        }
+        if !self.reported {
+            self.scan_live_result(value, live);
         }
     }
 

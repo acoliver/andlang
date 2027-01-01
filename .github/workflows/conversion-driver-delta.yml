@@ -1,0 +1,63 @@
+name: Conversion driver and name delta (research only)
+on:
+  push:
+    branches:
+      - research/lean-z3-conversion
+    paths:
+      - formal/lean/transfer/DriverDelta*.lean
+      - formal/lean/transfer/driver_delta.py
+      - .github/workflows/conversion-driver-delta.yml
+permissions:
+  contents: read
+jobs:
+  lean:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Use pinned Lean 4.10.0
+        run: |
+          curl --fail --location --retry 3 https://github.com/leanprover/lean4/releases/download/v4.10.0/lean-4.10.0-linux.tar.zst -o "$RUNNER_TEMP/lean.tar.zst"
+          tar --zstd -xf "$RUNNER_TEMP/lean.tar.zst" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/lean-4.10.0-linux/bin" >> "$GITHUB_PATH"
+      - name: Kernel replay with exact statements and rejection control
+        run: python3 -B formal/lean/transfer/driver_delta.py --lean
+      - name: New upstream inventory
+        if: always()
+        run: python3 -B formal/port.py --since 08a5a03b8f1c92431e892e7ede276b03236639cb --pending
+  runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Bootstrap and verify exact compiler
+        run: |
+          work=$(mktemp -d "$RUNNER_TEMP/driver-bootstrap.XXXXXXXX")
+          ./tools/bootstrap "$work" --verify
+          {
+            echo "ANDC=$work/andlang3"
+            echo "ANDLANG_TEST_COMPILER=$work/andlang3"
+            echo "ANDLANG_TEST_STAGE1=$work/andlang3"
+          } >> "$GITHUB_ENV"
+      - name: New generated cases, runtime and Core observations
+        run: python3 -B formal/lean/transfer/driver_delta.py --compiler "$ANDC"
+      - name: Focused self-hosted stage and diagnostic tests
+        if: always() && env.ANDC != ''
+        run: |
+          cargo test --no-fail-fast --test tooling check_stops_before_codegen_and_syntax_only_stops_before_semantics
+          cargo test --no-fail-fast --test tooling package_stages
+          cargo test --no-fail-fast --test tooling json_driver_error_has_no_span_and_timings_do_not_mix_with_json
+          cargo test --no-fail-fast --test diagnostics
+          cargo test --no-fail-fast --test conformance static_none_uses_the_declared_option_type
+      - name: Keep formal example tests on both independently selected compilers
+        if: always() && env.ANDC != ''
+        run: |
+          status=0
+          cargo test --no-fail-fast --test formal_cases || status=1
+          ANDLANG_TEST_COMPILER=rust cargo test --no-fail-fast --test formal_cases || status=1
+          exit "$status"

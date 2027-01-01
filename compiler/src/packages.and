@@ -16,7 +16,7 @@ extern "C" {
 
 /// `dir` as an absolute path without symbolic links (stage0's
 /// `fs::canonicalize`); `dir` itself if it cannot be resolved.
-fn canonical(dir: str) -> String {
+pub fn canonical(dir: str) -> String {
     const c = match CString.new(dir) {
         Some(c) => c,
         None => return dir.to_string(),
@@ -173,8 +173,9 @@ fn validate_mapped(dir: str, m: Manifest, mapped: [(String, String)]) -> Result[
             if !m.deps.is_empty() || !m.generated.is_empty() || !m.providers.is_empty() {
                 return Err("error[E0203]: generated dependency `{dep.0}` must be a leaf package")
             }
-            if !is_library(dir, m) {
-                return Err("error[E0203]: generated dependency `{dep.0}` must be a library package")
+            const entry = path.join(dir, "src/lib.and")
+            if !is_library(dir, m) || !is_file(entry.as_str()) {
+                return Err("error[E0203]: generated dependency `{dep.0}` must be a library package with `src/lib.and`")
             }
             break
         }

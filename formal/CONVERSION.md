@@ -632,6 +632,479 @@ the converter. These observations do not add historical proof credit.
 
 ## Current evidence
 
+### Ref-temporary move admission (2027-01-01)
+
+Upstream `5cbe7a42717e093821c67878c29d8b18e580d348` from
+`e3d91f58f390bfe4fc57685de62a97e36283dabd` (three commits, 21 changed
+paths, PR [#375](https://github.com/acoliver/andlang/pull/375), issue
+#373). Merge [bd2d9706](https://github.com/acoliver/andlang/commit/bd2d9706c46f35f59044b487c6b053f5436ac103)
+preserves both histories. Reconstructed all three input root trees and
+independently confirmed clean Git merge-tree
+`553307e68dfce3240cd36aaf526e6fdc91ec79b0`. There is no conflict with
+existing conversion work or overlap of these 21 paths with #270.
+No new Rocq source, audit mapping or historical proof inventory is added.
+
+**New obligations:** the checker must preserve ref-temporary provenance
+from declaration through finalized IR even when the local's storage
+kind is const or var. Explicit takes and implicit moves of a marked
+root must be rejected with E0530, including projected paths, without
+rejecting a genuinely owned binding through this gate. A copy is not a
+move; copy typing and the rest of the flow/ownership, projection,
+origin, temporary lifetime and destruction checks remain separate.
+Both compiler implementations must agree on exact rejection locations
+and the legal control's output. The compiler-to-model relation and
+general soundness are not established by local gate lemmas or fixtures.
+
+[RefTemporaryDelta.lean](lean/transfer/RefTemporaryDelta.lean) supplies
+seven **candidate reference lemmas** separating storage and ownership
+marker and specifying explicit and ref-specific flow gates, root-path
+decision, and the unmarked rule. It is not extracted compiler code or a
+general borrow-checker theorem. Frozen statement checks, reversed
+temporary-ownership negative control and independent kernel replay are
+required. [ref_temporary_delta.py](lean/transfer/ref_temporary_delta.py)
+pins the 21 changed upstream blobs, requires the two new rejection
+fixtures' 11 exact diagnostic sites (never executes them), and requires
+the one legal fixture's source check, Core export observation, real
+interpreter and C-native output. It invokes ordinary graph exporters
+for the new legal control and the four previously pending legal
+controls, accepting only unconditional true verdicts with independent
+Rocq and Lean replay; census stand-ins and conditional providers are not
+credited. Focused exact upstream generated and parity tests run in
+[research-only CI](../.github/workflows/conversion-ref-temporary.yml).
+Checks are implemented but all new kernel/runtime results are pending.
+Local Python syntax, exact path pins, workflow YAML and merged tree
+are checked. No new axioms, solver witness or solver proof credit.
+
+**Prior interval evidence, exact conversion `393000d67f1af07be4ccf8ee0fddd60ff683f592`:**
+
+- [Discard and view lifetime run 53097331921](https://github.com/acoliver/andlang/actions/runs/53097331921):
+  all 46 rejection sites, four warning sites, 25 focused tests and four
+  legal control Core/interpreter/native observations passed. A fresh
+  compiler `og` export of OgInstance.v was byte-identical and the
+  concrete caller graph independently replayed in Rocq and Lean.
+  Four legal controls had ordinary graph export status 3; those graph
+  obligations remained open. The negative diagnostics and runtime results
+  do not prove source-to-model correspondence.
+- [LLVM/ownership run 53097331767](https://github.com/acoliver/andlang/actions/runs/53097331767):
+  the eight prior arithmetic lemmas replayed; all 38 reference cases and
+  77 focused package tests passed. Prior new-delta graph retries again
+  replayed 15 of 31 roots, leaving 16 pending. The pinned official
+  LLVM 21.1.8 ARM64 download and compiler bootstrap passed, but the
+  upstream pilot build stopped before parity: `program_sources` now
+  requires a mutable Timings argument and `owned` likewise requires it.
+  The conversion-only pilot adapter supplies one disabled-timing object
+  across those calls (as the upstream compiler's untimed clients do).
+  The adapter and new exact API/input pins are for this previous
+  new-upstream obligation only; the 38 execution, eight refusal,
+  five path and damage control criteria are unchanged. Native backend
+  parity is unverified until the retry passes.
+- Full Rocq replay, documentation checks and the Ubuntu stage0 test job
+  passed on that tip. MacOS jobs were still queued at observation.
+
+### Discarded results and scoped view origins (2027-01-01)
+
+Upstream `e3d91f58f390bfe4fc57685de62a97e36283dabd` from
+`d93fd88dc6cd1de5b10a98eaf0e5f13de940ed8e` (15 commits, 83 changed paths;
+PRs #363, #366, #368 and #370). Merge
+[3b0c6510](https://github.com/acoliver/andlang/commit/3b0c651064358e33579d81bf6f94fa78c91156c2)
+preserves both histories and every upstream path, including the moved
+loop unit-context fixture. All three original root trees were reconstructed;
+Git merge-tree independently agreed on `e0677b24021e31491845142115f4abfa7c7df49a`.
+There was no conflict with existing conversion work. This interval changes
+one generated formal graph, `formal/theories/OgInstance.v`, and four
+oracle comments; no new audit mapping or general theorem is credited.
+The historical proof coverage inventory remains compiler-3's assignment.
+
+**New obligations, still open:** unit contexts discard inferred final
+values without prematurely forcing unit or an unresolved instance;
+inference and diagnostics must agree on the final resolved type.
+Discarded patterns must close their binding frame once, in statement
+scope, preserving operand and index evaluation, early exits, bounds
+checks, destruction order and deferred calls across Core and C.
+Returned or nested views keep their originating owner and the relevant
+ancestor region live; the provenance relation must preserve field and
+branch origins, including reassignment and defer, and disallow results
+whose condition, block or result temporary ends before the view.
+Positive controls must preserve legitimate live views and scope exit.
+These are obligations for the compiler-to-model relation, not satisfied
+by a local graph verdict or observed output.
+
+The new compiler-generated OgInstance graph changes the discarded pattern
+frame's control-flow and retirement points. [discard_view_delta.py](lean/transfer/discard_view_delta.py)
+requires all 83 exact path identities (including the deletion), a fresh
+unconditional `og` export byte-identical to OgInstance.v, and separately
+replays eligible graphs through Rocq, extracted typed validator, and
+Lean kernel. The four new legal runtime fixtures have explicit interpreter
+and C-native output comparisons plus Core export observations; the eight
+new or relocated check fixtures include 46 exact rejection sites and
+four exact warning sites. Rejected source cases are not executed.
+Upstream generated cases and affected ownership/diagnostic tests are
+run through the focused test harness, retaining both compiler selections
+for discarded-result conformance. [Research-only CI](../.github/workflows/conversion-discard-view.yml)
+runs these checks on a freshly bootstrapped compiler. **All new execution
+and graph replay results are pending**; Python syntax, workflow YAML and
+the merged Git tree were checked locally. No new general Lean theorem,
+new axiom, solver witness or new solver proof credit is claimed. Unsupported
+exports, rejecting graphs for legal sources, or replay disagreement remain
+open. The generated source is not an input listed in lean/inputs.sha256;
+that manifest is unchanged.
+
+**Completed checks on previous conversion tip `20b655068a66149bc8b54bbc68845483fb19413f`:**
+
+- [Driver run 53090460189](https://github.com/acoliver/andlang/actions/runs/53090460189):
+  seven explicitly named DriverDelta candidate lemmas independently
+  kernel-replayed (77 declarations, 38 theorem constants including
+  generated/internal declarations; propext), frozen statements and the
+  shadowing negative control passed. 28 runtime/check observations and
+  28 focused test cases passed. No general compiler or clock relation follows.
+- [LLVM/ownership run 53090460015](https://github.com/acoliver/andlang/actions/runs/53090460015):
+  eight named LLVM candidate arithmetic lemmas kernel-replayed (17
+  declarations, eight theorem constants, standard Lean assumptions),
+  frozen statements and the inverted-guard control passed. 38 reference
+  interpreter/C-native cases, 46 Core exports and 77 focused package
+  tests matched. Native LLVM parity remained blocked before execution
+  because the ARM runner could not locate llvm-21-dev. Retry with the
+  official ARM64 LLVM 21.1.8 release asset, pinned to its published
+  SHA-256, without changing the actual parity/refusal criteria.
+- Previous new-delta ownership retry independently replayed 15 of 31
+  concrete graph roots (up from four), leaving 16 pending. Re-run the
+  same scoped probes on this upstream compiler change; advance only
+  the shared ownership_rules.rs pin, whose new rows do not replace the
+  earlier probe corpus. LLVM module_parity.rs pin is likewise advanced
+  for the changed upstream file, preserving the prior exact LLVM cases.
+  No prior result automatically becomes evidence for this new tip.
+
+### Driver stage boundary, timing, and constant-name resolution (2027-01-01)
+
+Upstream `d93fd88dc6cd1de5b10a98eaf0e5f13de940ed8e` from
+`08a5a03b8f1c92431e892e7ede276b03236639cb` (nine commits, 27
+changed paths, PRs #356, #360 and #362). Merge
+[cbdfb78b](https://github.com/acoliver/andlang/commit/cbdfb78b947e44f31620e957ccaa25123e566a85)
+preserves both histories; all three original root trees and the clean Git
+merge tree `13dde3426746be3ffecf17fd881d468362f40a6c` were independently
+reconstructed and checked. No new Rocq proof source or direct proof
+inventory mapping is introduced; no historical #268 work is performed.
+
+**New obligations, not yet discharged:**
+
+- Syntax-only standalone checking stops at lex/parse, and package checking
+  parses the loaded module graph but remains before expansion, semantic
+  checking, flow, borrow and codegen. Prove correspondence for loader order,
+  import traversal, syntax warnings and diagnostics, fixes, generated AST
+  and manifest errors. The loader moved entry expansion after import
+  collection; its resulting AST, identity, diagnostics and generated
+  test/derive obligations need correspondence, not just acceptance.
+- Timing records stage order and a nonnegative duration on stderr without
+  changing the returned result, emitted C, runtime observations, or
+  diagnostics. Timing-disabled mode must not read the clock. The
+  clock/FFI contract, POSIX/Windows conversion into u64 (including
+  overflow, wrap, failures and clock monotonicity), and full trace
+  noninterference are unproved.
+- Constant lookup gives a declared item precedence over the bare prelude
+  name; otherwise the exact spelling `None` requires the expected generic
+  Option enum instance and its zero-field variant. The correspondence
+  from compiler lookup and expected-type instance to constant evaluation,
+  Core value and C/interpreter static representation remains open.
+  Unknown method receiver resolution must retain the exact E0305 name
+  span after built-in, module and type paths, not produce a path refusal.
+- New selected-compiler test routing, including formal examples, is an
+  execution check, not a proof. The upstream release gates are unchanged
+  relative to this main; its no-fail-fast changes are preserved.
+
+[DriverDelta.lean](lean/transfer/DriverDelta.lean) gives seven candidate
+reference lemmas for exact expected-instance fallback, shadowing,
+misspelled names, stage boundaries and attempted-stage traces, and
+conditional mathematical duration. It does not extract or certify compiler
+code. Frozen statement checks, an incompatible shadowing negative control
+and independent kernel replay are required; actual elaboration/replay is
+pending. No holes or new assumptions are introduced, and no solver witness
+or proof credit is claimed.
+
+[driver_delta.py](lean/transfer/driver_delta.py) validates all 27 exact
+upstream Git blob identities and extracts the actual generated Rust
+constant/receiver/path cases. Local pin comparison, source extraction,
+Python syntax and workflow YAML checks passed. Fresh compiler bootstrap,
+located rejection diagnostics, checked Core exports, real interpreter
+and C-native observations, exact stage traces and the focused upstream
+tests are queued via [research-only CI](../.github/workflows/conversion-driver-delta.yml);
+no runtime, Core or theorem claim is credited before these checks execute.
+
+**Retries of outstanding new upstream deltas (not #268):** on the previous
+tip the 38 interpreter and C-native LLVM pilot cases matched, 46 Core
+exports were observed and 77 focused package tests passed. This does not
+prove backend equivalence. Four arithmetic candidates left an unsolved
+branch: use explicit nested tactic cases without changing the statements.
+The prior LLVM native run selected an x86 host triple despite only
+initializing AArch64; retry on an AArch64 runner requiring the same LLVM
+21.1.8, with all 38 execution cases, eight refusal cases, five name checks
+and the damage control still required. Exact newer pins replace only
+the four shared source/test inputs changed in this interval; the previous
+LLVM case census and corpus are unchanged. The original ownership retry
+replayed four concrete graph roots, leaving 27 pending. Some false
+exports were incorrectly excluded because the compiler prints the normal
+located rejection on stderr: the retry accepts exactly one such line for
+a false graph, still requiring exact source diagnostics, status, verdict
+and independent replay. It does not remedy disagreeing or missing graphs.
+The previous green source/runtime checks are not automatically promoted
+to current-tip proof credit.
+
+### Isolated LLVM checked-integer pilot and module diagnostics (2026-12-31)
+
+Upstream `08a5a03b8f1c92431e892e7ede276b03236639cb` from
+`aea77792cc0b7db7d82ed2b7eb0af3bd449ffab9` (23 commits, 65 changed paths,
+PRs #347 and #350). Merge [9dcd69fb1](https://github.com/acoliver/andlang/commit/9dcd69fb1b690b736fc8d9ed9132888547a1048f)
+preserves both histories and every new upstream blob; independently
+reconstructed all three root trees and obtained the same clean Git merge
+tree. No new Rocq theorem source is introduced by this interval.
+
+The opt-in LLVM pilot declares functions before lowering, maps Core blocks
+and argument slots, rejects recursion and unsupported Core forms, and
+guards checked signed i64 arithmetic before emitting the relevant operation
+(or, for add/subtract, checks the wrapped result's sign). It must preserve
+call argument order, return/unit semantics, source site and panic status,
+division/remainder exceptional paths, arithmetic right shift, signed count
+interpretation, conversions and object path termination. **The LLVM
+lowering/ABI/runtime relation is not proved.** In particular the guarded
+operations must dominate all uses, the i128 multiply must preserve the
+full mathematical product, and the bitwise sign test must match the
+mathematical sign predicate. Division/remainder truncation and exceptional
+cases, arbitrary control-flow, recursion/refusals, all non-i64 arithmetic,
+and ownership/drop/foreign/runtime behavior remain outside the new model.
+Do not infer general backend equivalence.
+
+[LLVMPilot.lean](lean/transfer/LLVMPilot.lean) is a new **candidate
+integer guard model**, not a translation of generated Core or LLVM IR.
+It states eight lemmas for the one-correction signed add/sub range and
+sign guards, signed narrowing range and fixed point, mathematical
+wide-product roundtrip and signed shift-count guard. Exact statement
+checks, an inverted-guard negative control and independent Lean kernel
+replay are required. Actual elaboration/replay is pending. No new
+assumptions, holes or solver proof credit are intended.
+
+[Focused replay](lean/transfer/llvm_pilot_delta.py) verifies the exact
+65 upstream Git blob identities and the 38-execution/8-refusal fixture
+census. Both static checks and Python syntax validation passed locally.
+The reference mode exports actual checked Core (records export hashes
+separately), compares all 38 interpreter and C-native executions to the
+upstream exact status/stdout/stderr table, and observes Core exports
+for the eight separate refusal fixtures without executing recursive
+controls. The LLVM mode requires LLVM 21.1.8 and runs the upstream
+three-backend harness: 38 exact matches, eight exact no-object refusals,
+five exact object output-name lengths and one omitted-add-check negative
+control. It cannot substitute interpreter results for LLVM results.
+New runtime and generated Core observations are pending actual CI.
+No solver witness is claimed.
+
+The #350 module/package changes add located E0200/E0203/E0305/E0306,
+preserve argument errors after a private method denial, distinguish
+dependency physical diagnostics from stable runtime/facts paths, reject
+unshadowed module-qualified types and invalid mapped dependency entry
+files, and remove Rust-only test pins. The focused module_parity,
+package and package_deps suites must run against the verified self-hosted
+compiler. The module-resolution/visibility/type/path correspondence
+obligations remain open; accepting a previously pending derive case
+does not prove correspondence. Existing release gates are unchanged.
+
+[Research-only CI](../.github/workflows/conversion-llvm-pilot.yml)
+requests the pinned Lean replay, real interpreter/native and LLVM
+comparisons, the scoped inventory since the previous main, focused
+module tests, and retries only the previously outstanding new ownership
+deltas. Exact previous cleanup diagnostic correction is restricted to
+the two introduced illegal source rows (E0505 at 2:75 and E0506 at 1:74);
+do not count the corrected expectation until retested. Historical #268
+is not included. Pending graph and source-to-Core correspondence work
+is not a proved result.
+
+### Held operands, temporary destruction and unmatched-pattern paths (2026-12-31)
+
+Upstream advanced again during the application debit transfer, to
+`aea77792cc0b7db7d82ed2b7eb0af3bd449ffab9` from
+`c6b36c62eea620bc17302548e86486ed19d28b19` (17 commits, 34 paths).
+The clean three-way merge retained all 34 blobs and was independently
+verified by Git. These changes preserve the release gates while
+changing the implementation and source/shadow ownership boundary.
+
+**New obligations (not discharged):** previously evaluated owned
+operands must be held in the current temporaries frame until the
+aggregate, assignment or callee takes ownership, and dropped in reverse
+registration order on a later `?`, return, break or continue.
+Successful release must remove only the held operands, not interleaved
+statement temporaries. Core materializes a slot only when destruction
+requires it; both emitters must agree with the actual interpreter,
+including assignment index jumps and partial accumulation. A
+non-consuming `take` produces an owned temporary needing exactly one
+statement-end destruction. A pattern binding a non-copy part of a
+temporary or taken value whose containing type implements Drop now
+rejects (E0532); whole bindings, copy fields and through-reference
+bindings have different permissions.
+
+Source flow now splits the true/false outcomes of `is` and `!`,
+preserves unmatched scrutinees in pattern-or-else (except a `take`
+of the input), and feeds the successful guard state to the body.
+The shadow pilot still loses these distinctions: ten reclassified
+legal rows are explicitly `LegalPending` (four let-else and six
+guard cases), not accepted proofs. Follow #348 as an upstream
+dependency when it merges. Do not weaken new source checks or require
+the pilot to remain broken after the dependency lands. Two new illegal
+let-else cases remain source rejections.
+
+[Focused driver](lean/transfer/operand_cleanup_delta.py) checks the
+four exact new successful fixture outputs in the real interpreter
+and native execution, all six E0532 positions in the new rejection
+fixture, and the thirteen introduced/reclassified embedded source
+cases. It records actual graph census/exports and requires replay of
+unconditional agreeing graphs using the existing extraction/Lean
+kernel route. A missing/refused/disagreeing graph is pending.
+`--runtime-only` explicitly excludes graph verification. The focused research-only CI also requests the runtime-only mode
+on the new cleanup delta using the same fixed-point compiler. It does
+not count a compiler verdict as proof. Source fixture hashes (11),
+exact extraction of the 13 Rust rows, and the 10 upstream pending
+labels were verified locally. Subsequently the fixed-point compiler
+passed all 15 interpreter/native executions and six exact E0532 positions
+[Actions evidence](https://github.com/acoliver/andlang/actions/runs/53037248896/job/164227825854).
+Both illegal rows rejected, but the first raised E0505 instead of the
+probe's E0506 expectation; the exact diagnostic correction is pending
+retest. No graph kernel replay was requested in that runtime-only job. Run the focused probe with the pinned tools
+and fresh compiler:
+`python3 -B formal/lean/transfer/operand_cleanup_delta.py /absolute/andlang3 --output /tmp/operand-cleanup.json`.
+Also run `python3 -B formal/port.py --since c6b36c62eea620bc17302548e86486ed19d28b19 --pending`,
+changed ownership/flow/module-parity/interpreter tests and upstream
+release gates. The upstream source correspondence and cleanup proofs
+remain pending; no solver proof credit. Historical backfill #268
+remains separate.
+
+### Application debit admitted-success model (2026-12-31)
+
+Upstream `c6b36c62eea620bc17302548e86486ed19d28b19` from
+`102566d1b09ac1e55df511da6a5e46665a976e1c` (three commits, six
+paths; PR #324). All six upstream file blobs are retained unchanged;
+the merge tree was independently reproduced by Git. The new standalone
+Rocq file in `cases/adequacy/ApplicationDebit.v` is outside
+`_CoqProject`, so the ordinary release gate and the existing
+`port.py` manifest inventory alone do not check its four assumption
+queries. Its hand-written natural-number model is not the older
+D028 Paid/NSF model or a compiler-generated Core proof.
+
+**New transfer candidate, pending actual replay:** [ApplicationDebit.lean](lean/transfer/ApplicationDebit.lean)
+mirrors all six definitions, the exact i64 maximum and the four audited
+propositions with the same admitted-domain conjuncts and Nat subtraction.
+The stronger body returns 68; the waived-fee body can satisfy the weak
+clause and return 70. Three supplementary model-only statements expose
+the admitted subtraction bounds, strong determination, and two distinct
+weak observations. None establishes source/checked-Core correspondence,
+the semantics of actual i64 subtraction, call permissions, clause
+definedness, totality, service, or law preservation at an app1 boundary.
+The positive statement checks freeze the six definitions and four
+theorem types. A separately elaborated weak-as-strong misuse must fail
+by type mismatch. [Independent replay](lean/transfer/ApplicationDebitReplay.lean)
+loads the compiled candidate into a fresh Std environment and checks
+all seven required roots and transitive assumptions; no new local
+axioms, source-level unsafe/partial declarations or skipped roots are
+permitted. As in the existing replay checker, generated unsafe runtime
+artifacts are not part of the logical environment.
+
+The [delta driver](lean/transfer/application_debit_delta.py) pins all
+four upstream proof/audit and .and source files, requires exactly the
+four audit names, checks reference Rocq compilation/audits/kernel,
+and runs both exact programs through the genuine interpreter and
+compiled executable with `--contracts=all`. Expected outputs are 68
+and 70, respectively. Source hash checks, the changed-source rejection
+control and Python syntax/import checks passed locally. These are
+harness controls, not evidence that the candidate Lean proofs
+elaborated or that the compiler executed the programs. Upstream's
+[worked example](../docs/verification-application-debit.md) reports
+Rocq 9.3.1 and real runs; the introducing paragraph in
+`docs/verification.md` still says the Rocq file has not been
+kernel-checked. Keep that distinction visible; independently check
+the standalone file rather than crediting the documentation.
+
+The first focused Actions run (53036549336 at a521ee8c) passed the
+standalone Rocq kernel/assumption job. Lean 4.10.0 elaborated the model
+and frozen statement checks, but independent replay stopped on a
+compiler-generated unsafe runtime artifact (correct._cstage1). The
+checker now follows the existing Replay.lean artifact exclusion and
+the driver rejects source-level escape hatches before compilation;
+the corrected checker independently replayed all thirteen logical
+declarations and seven theorem constants on Lean 4.10.0, with transitive
+assumptions propext and Quot.sound, and the statement/negative checks
+passed [Actions evidence](https://github.com/acoliver/andlang/actions/runs/53037248896/job/164227825412).
+The interpreter job subsequently passed, with real
+interpreter and native results 68 and 70 respectively at a521ee8c
+[Actions evidence](https://github.com/acoliver/andlang/actions/runs/53036549336/job/164225496072). These are executions of both exact sources,
+not model-to-Core correspondence.
+Local Git transport still fails certificate verification and the
+pinned compiler/provers are unavailable. A separate research-only,
+read-only-permissions GitHub Actions workflow requests all three
+focused observations at the new tree without changing existing release
+gates. Do not count any job until its exact result is observed.
+Reproduce locally with Lean 4.10.0, Rocq 9.3 and a fresh fixed-point
+compiler:
+
+```sh
+python3 -B formal/lean/transfer/application_debit_delta.py --lean
+python3 -B formal/lean/transfer/application_debit_delta.py --reference
+python3 -B formal/lean/transfer/application_debit_delta.py --compiler /absolute/andlang3
+python3 -B formal/port.py --since 102566d1b09ac1e55df511da6a5e46665a976e1c --pending
+```
+
+The #317 live-pattern delta and #268 historical backfill remain separate.
+No solver proof or solver witness is claimed. The current static verifier
+does not prove these Andlang programs.
+
+### Live loans across binding-pattern moves (2026-12-31)
+
+Upstream `102566d1b09ac1e55df511da6a5e46665a976e1c` from
+`8ac3337022984ba10953e3772a49d6f3dd95e1e4` (five commits, ten paths;
+PR #317). The stage0 and self-hosted checkers now visit moving binding
+patterns, including moving `is` patterns: collect the actual binding
+paths, ignore copies and paths through references, and reject each
+moved non-copy place with an intersecting live loan. An E0603 at the
+binding statement is distinct from a later use-after-move; preserve
+the existing scan when no conflict has been reported. Both histories
+and all ten upstream paths are preserved unchanged; the disjoint
+merge tree was independently verified with Git.
+
+**New upstream obligations, pending:** connect pattern binding-path
+extraction to the places actually moved by lowering, including
+tuple/field and nested enclosing paths and the successful
+pattern-or-else and branch paths. Establish disjoint-place, last-use,
+copy, and through-reference exclusions, and that loop and branch
+liveness preserves later uses. Relate source rejection and exact
+diagnostic position to the corresponding graph operation (or record
+a source-only refusal with no graph). These are new delta obligations,
+not an assertion of validator or source-checker completeness.
+
+[Focused transfer probe](lean/transfer/live_pattern_move_delta.py)
+targets the exact two new upstream fixtures. It requires the nine
+E0603 positions (28:15, 36:12, 44:16, 52:15, 60:15, 68:22, 76:15,
+85:19, 95:19) without other diagnostics, and exact real-interpreter
+and native output from the four legal neighbors (disjoint part,
+last use before move, copy, borrow). It isolates the thirteen case
+functions with unchanged diagnostic line numbers, records compiler
+census/export attempts and distinct verdicts, and requires kernel
+replay of actual unconditional graphs through the existing Rocq
+extraction/Lean validator route. A missing or refused graph is
+pending, never success. Even a replayed concrete graph alone is not
+a general source correspondence proof. No new theorem, axiom, solver
+proof or solver witness is claimed. The Python isolation and diagnostic
+comparison controls passed (13 isolates and four controls; exact
+upstream fixture blob hashes matched); these are static harness
+checks, **not compiler or kernel results**.
+
+**Replay blocker:** no accessible complete bootstrap checkout and no
+local Lean, Rocq, Cargo or Z3 toolchain. The normal Git fetch failed
+certificate verification; the connector could not retrieve the
+bootstrap seed blob. No compiler-generated graph or interpreter output
+has been observed for this delta. Run the focused probe on a freshly
+built compiler with the pinned provers:
+`python3 -B formal/lean/transfer/live_pattern_move_delta.py /absolute/andlang3 --output /tmp/live-pattern-move.json`.
+Also run `python3 -B formal/port.py --since 8ac3337022984ba10953e3772a49d6f3dd95e1e4 --pending`,
+the changed ownership/fixture, interpreter, module-parity and
+self-host tests, and the upstream release checks. Retain this delta
+as pending until genuine replay and source correspondence evidence
+are available. Historical backfill under #268 remains separate; do
+not count or duplicate it.
+
 ### Verification specification and non-regression gates (2026-12-24)
 
 Upstream `aecd5a104b50e7de6fa2bf25705c49de8778e647` from

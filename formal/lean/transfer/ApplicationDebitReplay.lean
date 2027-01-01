@@ -1,0 +1,39 @@
+import Lean
+import Lean.Replay
+open Lean
+open Lean.Elab.Command
+
+-- The candidate is loaded after elaborating this checker. Do not import it here.
+def main : IO Unit := do
+  initSearchPath (← findSysroot)
+  let base ← importModules #[{ module := `Std }] {}
+  let candidate ← importModules #[{ module := `ApplicationDebit }] {}
+  let mut delta : Lean.HashMap Name ConstantInfo := {}
+  let mut goals := #[]
+  for (n, ci) in candidate.constants.toList do
+    if base.contains n then continue
+    -- As in formal/lean/Replay.lean, exclude compiler-generated runtime
+    -- artifacts from the logical environment. Source-level unsafe/partial
+    -- declarations are rejected by the focused driver before compilation.
+    if ci.isUnsafe || ci.isPartial then continue
+    if let .axiomInfo _ := ci then throw (IO.userError s!"local axiom {n}")
+    delta := delta.insert n ci
+    if let .thmInfo _ := ci then goals := goals.push n
+  let checked ← Lean.Environment.replay delta base
+  let mut state : CollectAxioms.State := {}
+  for n in goals do
+    unless checked.contains n do throw (IO.userError s!"skipped {n}")
+    state := ((CollectAxioms.collect n).run checked).run state |>.2
+  for ax in state.axioms do
+    unless [`propext, `Classical.choice, `Quot.sound].contains ax do
+      throw (IO.userError s!"unexpected assumption {ax}")
+  for root in [`ApplicationDebit.correct_meets_strong,
+      `ApplicationDebit.wrong_meets_weak,
+      `ApplicationDebit.wrong_counterexample_not_strong,
+      `ApplicationDebit.correct_example,
+      `ApplicationDebit.admitted_subtractions_in_range,
+      `ApplicationDebit.strong_determination,
+      `ApplicationDebit.weak_allows_both] do
+    unless goals.contains root do throw (IO.userError s!"missing {root}")
+  IO.println s!"ApplicationDebit kernel replay: {delta.size} declarations, {goals.size} theorem constants"
+  IO.println s!"Transitive assumptions: {state.axioms}"

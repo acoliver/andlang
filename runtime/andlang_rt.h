@@ -607,6 +607,14 @@ static AND_UNUSED bool and_fs_valid_utf8(const uint8_t *bytes, size_t len, size_
     return true;
 }
 
+/* Whether a read of `file` stopped only because a signal arrived (EINTR in
+ * `error`). If so, the stream is ready to be read again. */
+static AND_UNUSED bool and_read_interrupted(FILE *file, int error) {
+    if (!ferror(file) || error != EINTR) return false;
+    clearerr(file);
+    return true;
+}
+
 /* Reads the whole file at `path` into `out`. On failure, `out` is left
  * empty and the errno is returned. No partial data on error. */
 static AND_UNUSED int32_t and_fs_read_file(and_str path, and_string *out) {
@@ -617,8 +625,11 @@ static AND_UNUSED int32_t and_fs_read_file(and_str path, and_string *out) {
     char *c_path = (char *)and_alloc(path.len + 1);
     if (path.len != 0) memcpy(c_path, path.ptr, path.len);
     c_path[path.len] = '\0';
-    errno = 0;
-    FILE *file = fopen(c_path, "rb");
+    FILE *file;
+    do {
+        errno = 0;
+        file = fopen(c_path, "rb");
+    } while (file == NULL && errno == EINTR);
     int open_error = errno;
     and_free(c_path);
     if (file == NULL) {
@@ -634,6 +645,7 @@ static AND_UNUSED int32_t and_fs_read_file(and_str path, and_string *out) {
             and_string_push_str(out, (and_str){buffer, count});
         }
         if (count < sizeof buffer) {
+            if (and_read_interrupted(file, read_error)) continue;
             if (ferror(file)) {
                 int32_t code = read_error != 0 ? read_error : EIO;
                 errno = 0;
@@ -652,7 +664,8 @@ static AND_UNUSED int32_t and_fs_read_file(and_str path, and_string *out) {
         }
     }
     errno = 0;
-    if (fclose(file) != 0) {
+    /* An interrupted close has still closed the file. */
+    if (fclose(file) != 0 && errno != EINTR) {
         int32_t code = errno != 0 ? errno : EIO;
         and_string_drop(out);
         *out = and_string_new();
@@ -725,6 +738,7 @@ int32_t and_rt_stdin_read_line(and_string *out, size_t *read) {
         errno = 0;
         int c = getc(stdin);
         if (c == EOF) {
+            if (and_read_interrupted(stdin, errno)) continue;
             if (ferror(stdin)) {
                 int code = errno != 0 ? errno : EIO;
                 clearerr(stdin);
@@ -748,10 +762,12 @@ int32_t and_rt_stdin_read_to_string(and_string *out, size_t *read) {
     for (;;) {
         errno = 0;
         size_t count = fread(buffer, 1, sizeof buffer, stdin);
+        int read_error = errno;
         if (count != 0) and_string_push_str(out, (and_str){buffer, count});
         if (count < sizeof buffer) {
+            if (and_read_interrupted(stdin, read_error)) continue;
             if (ferror(stdin)) {
-                int code = errno != 0 ? errno : EIO;
+                int code = read_error != 0 ? read_error : EIO;
                 clearerr(stdin);
                 out->len = start;
                 return code;
@@ -1019,22 +1035,53 @@ int32_t and_rt_command_run_ex(uint8_t *program, size_t program_length, and_strin
 #include <dirent.h>
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <time.h>
+
+/* Sets `result` to that of `call`, which is 0 on success, making the call
+ * again while a signal interrupts it. */
+#define AND_RETRY(result, call) \
+    do {                        \
+        (result) = (call);      \
+    } while ((result) != 0 && errno == EINTR)
+
+/* `open`, again if a signal interrupts it. */
+static int and_open(const char *path, int flags, mode_t mode) {
+    int fd;
+    do {
+        fd = open(path, flags, mode);
+    } while (fd < 0 && errno == EINTR);
+    return fd;
+}
+
+/* Writes all of `data`; returns 0 or an errno value. */
+static int32_t and_write_all(int fd, const uint8_t *data, size_t length) {
+    /* macOS refuses a single write of more than INT_MAX bytes. */
+    const size_t most = (size_t)1 << 30;
+    while (length != 0) {
+        ssize_t n = write(fd, data, length < most ? length : most);
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0) return errno;
+        data += n;
+        length -= (size_t)n;
+    }
+    return 0;
+}
+
+/* Closes a written file. An interrupted close has still closed it. */
+static int32_t and_close_written(int fd) {
+    return close(fd) != 0 && errno != EINTR ? errno : 0;
+}
 
 int32_t and_rt_fs_write(uint8_t *path, size_t length, const uint8_t *data, size_t data_length) {
     char *c_path = and_c_string(path, length);
     if (c_path == NULL) return EINVAL;
-    errno = 0;
-    FILE *file = fopen(c_path, "wb");
-    int error = errno != 0 ? errno : EIO;
+    int fd = and_open(c_path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    int error = errno;
     and_free(c_path);
-    if (file == NULL) return error;
-    int32_t result = 0;
-    if (data_length != 0 && fwrite(data, 1, data_length, file) != data_length) {
-        result = errno != 0 ? errno : EIO;
-    }
-    errno = 0;
-    if (fclose(file) != 0 && result == 0) result = errno != 0 ? errno : EIO;
-    return result;
+    if (fd < 0) return error;
+    int32_t result = and_write_all(fd, data, data_length);
+    int32_t close_error = and_close_written(fd);
+    return result != 0 ? result : close_error;
 }
 
 /* Copies the bytes and the permission bits of `from` to `to`. */
@@ -1042,13 +1089,15 @@ int32_t and_rt_fs_copy(uint8_t *from, size_t from_length, uint8_t *to, size_t to
     char *c_from = and_c_string(from, from_length);
     char *c_to = and_c_string(to, to_length);
     int32_t result = 0;
-    int in = -1, out = -1;
+    int in = -1, out = -1, failed = 0;
     struct stat st;
     if (c_from == NULL || c_to == NULL) {
         result = EINVAL;
-    } else if ((in = open(c_from, O_RDONLY)) < 0 || fstat(in, &st) != 0) {
+    } else if ((in = and_open(c_from, O_RDONLY, 0)) < 0) {
         result = errno;
-    } else if ((out = open(c_to, O_WRONLY | O_CREAT | O_TRUNC, st.st_mode & 07777)) < 0) {
+    } else if (fstat(in, &st) != 0) {
+        result = errno;
+    } else if ((out = and_open(c_to, O_WRONLY | O_CREAT | O_TRUNC, st.st_mode & 07777)) < 0) {
         result = errno;
     } else {
         uint8_t buffer[65536];
@@ -1060,21 +1109,19 @@ int32_t and_rt_fs_copy(uint8_t *from, size_t from_length, uint8_t *to, size_t to
                 break;
             }
             if (n == 0) break;
-            for (ssize_t done = 0; done < n;) {
-                ssize_t w = write(out, buffer + done, (size_t)(n - done));
-                if (w < 0 && errno == EINTR) continue;
-                if (w < 0) {
-                    result = errno;
-                    break;
-                }
-                done += w;
-            }
+            result = and_write_all(out, buffer, (size_t)n);
             if (result != 0) break;
         }
-        if (result == 0 && fchmod(out, st.st_mode & 07777) != 0) result = errno;
+        if (result == 0) {
+            AND_RETRY(failed, fchmod(out, st.st_mode & 07777));
+            if (failed != 0) result = errno;
+        }
     }
     if (in >= 0) close(in);
-    if (out >= 0 && close(out) != 0 && result == 0) result = errno;
+    if (out >= 0) {
+        int32_t close_error = and_close_written(out);
+        if (result == 0) result = close_error;
+    }
     if (c_from != NULL) and_free(c_from);
     if (c_to != NULL) and_free(c_to);
     return result;
@@ -1086,21 +1133,26 @@ int32_t and_rt_fs_op(int32_t op, uint8_t *path, size_t length, uint8_t *to, size
     char *c_path = and_c_string(path, length);
     if (c_path == NULL) return EINVAL;
     int32_t result = 0;
+    int failed;
     if (op == 0) {
-        if (unlink(c_path) != 0) result = errno;
+        AND_RETRY(failed, unlink(c_path));
+        if (failed != 0) result = errno;
     } else if (op == 1) {
-        if (rmdir(c_path) != 0) result = errno;
+        AND_RETRY(failed, rmdir(c_path));
+        if (failed != 0) result = errno;
     } else if (op == 2) {
         for (size_t i = 1; i <= length && result == 0; i++) {
             if (i < length && c_path[i] != '/') continue;
             char saved = c_path[i];
             c_path[i] = '\0';
             struct stat st;
-            if (mkdir(c_path, 0777) != 0) {
+            AND_RETRY(failed, mkdir(c_path, 0777));
+            if (failed != 0) {
                 if (errno != EEXIST) {
                     result = errno;
-                } else if (stat(c_path, &st) != 0 || !S_ISDIR(st.st_mode)) {
-                    result = EEXIST;
+                } else {
+                    AND_RETRY(failed, stat(c_path, &st));
+                    if (failed != 0 || !S_ISDIR(st.st_mode)) result = EEXIST;
                 }
             }
             c_path[i] = saved;
@@ -1110,7 +1162,8 @@ int32_t and_rt_fs_op(int32_t op, uint8_t *path, size_t length, uint8_t *to, size
         if (c_to == NULL) {
             result = EINVAL;
         } else {
-            if (rename(c_path, c_to) != 0) result = errno;
+            AND_RETRY(failed, rename(c_path, c_to));
+            if (failed != 0) result = errno;
             and_free(c_to);
         }
     }
@@ -1124,7 +1177,9 @@ int32_t and_rt_fs_exists(uint8_t *path, size_t length, bool *exists) {
     if (c_path == NULL) return EINVAL;
     struct stat st;
     int32_t result = 0;
-    *exists = stat(c_path, &st) == 0;
+    int failed;
+    AND_RETRY(failed, stat(c_path, &st));
+    *exists = failed == 0;
     if (!*exists && errno != ENOENT && errno != ENOTDIR) result = errno;
     and_free(c_path);
     return result;
@@ -1138,8 +1193,11 @@ int32_t and_rt_fs_read_dir(uint8_t *path, size_t length, and_string *out) {
     char *c_path = and_c_string(path, length);
     if (c_path == NULL) return EINVAL;
 
-    errno = 0;
-    DIR *dir = opendir(c_path);
+    DIR *dir;
+    do {
+        errno = 0;
+        dir = opendir(c_path);
+    } while (dir == NULL && errno == EINTR);
     int open_error = errno;
     and_free(c_path);
     if (dir == NULL) return open_error != 0 ? open_error : EIO;
@@ -1151,6 +1209,7 @@ int32_t and_rt_fs_read_dir(uint8_t *path, size_t length, and_string *out) {
         errno = 0;
         ent = readdir(dir);
         if (ent == NULL) {
+            if (errno == EINTR) continue;
             if (errno != 0) result = errno;
             break;
         }
@@ -1181,6 +1240,13 @@ int32_t and_rt_fs_read_dir(uint8_t *path, size_t length, and_string *out) {
 }
 
 uint32_t and_rt_process_id(void) { return (uint32_t)getpid(); }
+
+/* Nanoseconds on a clock that never goes back, from an arbitrary start. */
+uint64_t and_rt_monotonic_ns(void) {
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) and_panic("cannot read the monotonic clock", (and_panic_site){0});
+    return (uint64_t)now.tv_sec * 1000000000u + (uint64_t)now.tv_nsec;
+}
 
 /* std.process: starts `program` with `args` without waiting for it, sharing
  * this process's streams, except that its stderr goes to the file at
@@ -2339,6 +2405,13 @@ size_t and_rt_cpu_count(void) {
     return info.dwNumberOfProcessors;
 }
 uint32_t and_rt_process_id(void) { return GetCurrentProcessId(); }
+uint64_t and_rt_monotonic_ns(void) {
+    LARGE_INTEGER now, rate;
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&rate);
+    uint64_t t = (uint64_t)now.QuadPart, f = (uint64_t)rate.QuadPart;
+    return t / f * 1000000000u + t % f * 1000000000u / f;
+}
 
 /* Quote a single argument for the Microsoft C startup parser. A run of
  * backslashes is doubled just before a quote, including the closing one. */

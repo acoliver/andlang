@@ -106,6 +106,9 @@ import self.borrow_walk
 import self.borrow_expr
 import self.borrow_views
 import self.borrow_capture
+import self.borrow_places
+import self.borrow_escape
+import self.borrow_temps
 import self.borrow_live
 import self.borrow_shape
 import self.borrow_guard
@@ -151,6 +154,7 @@ import self.emit_closure
 import self.emit_unit
 import self.check_main.{types_command, decls_command, ir_command, flow_command, og_command, check_command, emit_c_command, exec_command}
 import self.driver.{parse_options}
+import self.timings.{new_timings}
 import self.emit_split
 import self.core
 import self.core_check
@@ -311,7 +315,7 @@ fn dump_files(phase: str, paths: [String], angle: bool) -> i32 {
 }
 
 fn usage_error(message: str) -> Never {
-    eprintln("andlang: {message}\n\n{USAGE}\nTest report options: --test-format=json|junit")
+    eprintln("andlang: {message}\n\n{USAGE}\nTest report options: --test-format=json|junit\nStage options: check --syntax-only; --timings with check, emit-c, build, run or test")
     process.exit(2)
 }
 
@@ -393,17 +397,20 @@ fn main() {
         Ok(o) => o,
         Err(e) => usage_error(e.as_str()),
     }
-    process.exit(match o.command.as_str() {
+    var t = new_timings(o.timings)
+    const status = match o.command.as_str() {
         "types" => types_command(o),
         "decls" => decls_command(o),
         "ir" => ir_command(o),
         "flow" => flow_command(o),
         "og" | "og-census" | "oc" | "oc-mir" | "oc-census" => og_command(o),
-        "check" => check_command(o),
+        "check" => check_command(o, mut t),
         "facts" => facts_command(o),
-        "emit-c" => emit_c_command(o),
+        "emit-c" => emit_c_command(o, mut t),
         "interp" | "core" => interp_command(o),
         "test" if o.test_interp => interp_test_command(o),
-        _ => exec_command(o),
-    })
+        _ => exec_command(o, mut t),
+    }
+    t.report()
+    process.exit(status)
 }

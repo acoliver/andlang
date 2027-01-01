@@ -280,7 +280,8 @@ impl Globals {
         const tr = self.resolve(t)
         const tpl = self.nominal_template(tr)
         if self.method_named(tpl, name.name.as_str()) is Some(f) {
-            if !self.method_accessible(src, f) {
+            if !self.method_accessible(src, f, name) {
+                self.skip_args(src, Some(args))
                 return self.error_expr(span)
             }
             var binds = List[(u32, Ty)].new()
@@ -315,16 +316,23 @@ impl Globals {
         }
     }
 
-    /// Whether method `f` is accessible from the current module (stage0's
-    /// `check_method_access`); E0306 is not ported (false, recorded).
-    pub fn method_accessible(mut self, src: Sources, f: u32) -> bool {
+    /// E0306 unless method or associated function `f`, called as `name`, is
+    /// accessible here (stage0's `check_method_access`).
+    pub fn method_accessible(mut self, src: Sources, f: u32, name: Ident) -> bool {
         const d = self.fns[f as usize].decl
         const vis = fn_decl(src, d, self.fns[f as usize].member).vis
-        if !self.denied(src, self.file_view(d.file), vis) {
-            return true
+        const denial = match self.denial(src, self.file_view(d.file), vis) {
+            Some(reason) => Some("method `{name.name}` is {reason}"),
+            None => None,
         }
-        self.unported("E0306 for a method")
-        false
+        match take denial {
+            Some(message) => {
+                const file = self.body.file
+                self.error("E0306", file, name.span, take message)
+                false
+            },
+            None => true,
+        }
     }
 }
 

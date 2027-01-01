@@ -93,6 +93,12 @@ pub struct Body {
     /// Types reported uninferred for a variant (E0404), not reported again
     /// for a local.
     pub uninferred: List[Ty]
+    /// Unresolved expressions in child-first order. Locals and variants
+    /// have priority over these fallback diagnostic sites.
+    pub pending_inference: List[Id[Expr]]
+    pub current_fn: usize?
+    /// A later constraint can turn a discarded value into an ignored Result.
+    pub pending_results: List[(Ty, Span)]
     /// Integer literals of magnitude 2^64: their value is held as
     /// 2^64 - 1, and the final check reports them (none fits a type).
     pub huge_literals: List[Id[Expr]]
@@ -120,6 +126,20 @@ impl Body {
             }
         }
         None
+    }
+
+    /// `pattern_binding` lowers `const P = x else ...` to `if !(x is P)`
+    /// with a moving test. Its bindings live past the statement.
+    pub fn binding_else(self, e: Id[Expr]) -> bool {
+        ref x = self.exprs.get(e)
+        if x.kind is .If(cond, _, None) {
+            ref c = self.exprs.get(cond)
+            if c.kind is .Unary(.Not, test) {
+                ref t = self.exprs.get(test)
+                return t.kind is .Is(_, _, true)
+            }
+        }
+        false
     }
 
     /// The clause check whose failure is the expression `e`.
@@ -162,6 +182,9 @@ pub fn new_body(file: u32, ret: Ty, self_ty: Ty?) -> Body {
         invariant_of: None,
         purity: None,
         uninferred: List.new(),
+        pending_inference: List.new(),
+        current_fn: None,
+        pending_results: List.new(),
         huge_literals: List.new(),
         unmarked_takes: List.new(),
         two_phase: List.new(),
@@ -432,7 +455,7 @@ impl Globals {
 
     pub fn declare_local(mut self, name: str, decl: Span, ty: Ty, kind: LocalKind) -> u32 {
         const id = self.body.locals.len() as! u32
-        self.body.locals.push(Local { name: name.to_string(), ty, kind, decl, pattern: false, hidden: false })
+        self.body.locals.push(Local { name: name.to_string(), ty, kind, decl, pattern: false, hidden: false, ref_temporary: false })
         const top = self.body.scopes.len() - 1
         self.body.scopes[top].push(id)
         id

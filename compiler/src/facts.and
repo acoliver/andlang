@@ -1,6 +1,7 @@
 // Checked facts for tooling: source declarations and the checked types of
 // retained function bodies, after the same ownership pipeline as `check`.
 
+import self.timings.{new_timings}
 import self.ast.{Span, StructKind, VariantDecl, GenericParam, FnDecl}
 import self.body.{Body, new_body}
 import self.check_main.{program_sources, owned, warned_unported}
@@ -8,7 +9,7 @@ import self.parser.{parse_u64}
 import self.diag.{json_text}
 import self.driver.{Options}
 import self.globals.{Globals, Sources, DeclRef, new_globals}
-import self.loader.{label_package}
+import self.loader.{label_package, package_path}
 import self.types.{Ty, FnTy, FnParam}
 
 struct Report {
@@ -32,7 +33,8 @@ pub fn facts_command(o: Options) -> i32 {
         },
         None => None,
     }
-    const src = match program_sources(o) {
+    var untimed = new_timings(false)
+    const src = match program_sources(o, mut untimed) {
         Ok(s) => s,
         Err(status) => return status,
     }
@@ -51,7 +53,7 @@ pub fn facts_command(o: Options) -> i32 {
     }
     var g = new_globals(src)
     var bodies = List[Body?].new()
-    match owned(mut g, src, mut bodies) {
+    match owned(mut g, src, mut bodies, mut untimed) {
         Ok(_) => {},
         Err(status) => return status,
     }
@@ -356,7 +358,7 @@ fn append_definition(mut report: Report, src: Sources, file: usize, kind: str, n
     var item = String.from("\{\"source\":")
     item.push_str(json_text(src.labels[file].as_str()).as_str())
     item.push_str(",\"path\":")
-    item.push_str(json_text(src.paths[file].as_str()).as_str())
+    item.push_str(json_text(facts_path(src, file).as_str()).as_str())
     item.push_str(",\"package\":")
     item.push_str(json_text(package_name(src, file)).as_str())
     item.push_str(",\"kind\":")
@@ -367,6 +369,14 @@ fn append_definition(mut report: Report, src: Sources, file: usize, kind: str, n
     append_json_type(mut item, ty)
     item.push_str("\}")
     report.definitions.push(take item)
+}
+
+/// The path facts name a file by. A dependency's is relative to its
+/// package, which the facts name too, so they do not depend on where the
+/// packages are.
+fn facts_path(src: Sources, file: usize) -> String {
+    const label = src.labels[file].as_str()
+    if label_package(label) > 0 { package_path(label) } else { src.paths[file].clone() }
 }
 
 /// The name of the package a user module belongs to, from its label's
@@ -387,7 +397,7 @@ fn query_json(src: Sources, file: usize, offset: usize, candidate: Candidate?) -
     var out = String.from("\{\"source\":")
     out.push_str(json_text(src.labels[file].as_str()).as_str())
     out.push_str(",\"path\":")
-    out.push_str(json_text(src.paths[file].as_str()).as_str())
+    out.push_str(json_text(facts_path(src, file).as_str()).as_str())
     out.push_str(",\"offset\":{offset},\"type\":")
     match candidate {
         Some(found) => {

@@ -81,9 +81,13 @@ impl Globals {
         match take s {
             .Expr(e) => {
                 ref x = self.body.exprs.get(e)
-                if x.kind is .Is(_, _, _) {
-                    // A destructuring binding: the pattern always matches.
+                if x.kind is .Is(_, _, true) {
                     return self.em_destructure(src, e)
+                }
+                // Discarded tests may fail. Their bindings end with the
+                // statement, except for the names declared by `const ... else`.
+                if !self.body.binding_else(e) {
+                    const _ = self.em_push_scope()
                 }
                 if self.em_expr(src, e) is .Never { Val.Never } else { Val.Unit }
             },
@@ -157,10 +161,13 @@ impl Globals {
             .Unit => String.new(),
             .Never => return Val.Never,
         }
+        const held = self.em_operands()
+        self.em_hold(v.as_str(), self.ty_of(e))
         const (place, ty) = match self.em_lvalue(src, copy_place(p)) {
             Some(x) => x,
             None => return Val.Never,
         }
+        self.em_release(held)
         if self.c_type(src, ty) is None {
             return Val.Unit
         }

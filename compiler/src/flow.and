@@ -485,6 +485,10 @@ impl Globals {
             const help = "a `ref` binding borrows its place; move out of the place itself, or copy the value"
             return Some((false, "cannot move out of `{name}`: `{local}` is a `ref` binding", help.to_string()))
         }
+        if self.body.locals[id].ref_temporary {
+            const help = "bind the value with `const` or `var` to own it, or copy the value"
+            return Some((false, "cannot move out of `{name}`: `{local}` is a `ref` binding", help.to_string()))
+        }
         if self.flow.borrowed[id] is Some((part, take_)) {
             return Some((false, "cannot move out of `{name}`, which borrows `{part}`", "{take_} to move the value into the pattern's bindings"))
         }

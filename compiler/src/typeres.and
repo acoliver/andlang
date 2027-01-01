@@ -144,6 +144,9 @@ impl Globals {
     /// `Name[T, ...]`: `Box`, an alias, or an instance of a generic struct
     /// or enum.
     fn generic_type(mut self, src: Sources, file: u32, path: [Ident], args: List[Id[TypeExpr]], span: Span, self_ty: Ty?) -> Ty {
+        if self.module_qualified(file, path, span) {
+            return Ty.Error
+        }
         var tys = List[Ty].new()
         for a in args {
             tys.push(self.resolve_type(src, file, a, self_ty))
@@ -218,8 +221,24 @@ impl Globals {
         self.tables.boxed(tys[0])
     }
 
+    /// Whether an unshadowed module name qualifies `path` (stage0's
+    /// `is_module_type_path`), which is reported: E0200.
+    fn module_qualified(mut self, file: u32, path: [Ident], span: Span) -> bool {
+        if path.len() < 2 || self.env_lookup(path[0].name.as_str()) is Some(_) {
+            return false
+        }
+        if !(self.lookup(path[0].name.as_str()) is Some(.Module(_))) {
+            return false
+        }
+        self.error("E0200", file, span, "stage0 does not support types qualified by a module".to_string())
+        true
+    }
+
     /// A named type: a parameter, a primitive, an item, or `T.Item`.
     pub fn path_type(mut self, src: Sources, file: u32, path: [Ident], span: Span, self_ty: Ty?) -> Ty {
+        if self.module_qualified(file, path, span) {
+            return Ty.Error
+        }
         if path.len() == 1 {
             const name = path[0].name.as_str()
             if self.env_lookup(name) is Some(t) {

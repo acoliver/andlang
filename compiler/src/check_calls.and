@@ -173,8 +173,7 @@ impl Globals {
     }
 
     /// After inference: the bounds of a generic call's final arguments.
-    /// A call whose arguments still mention type parameters stays generic;
-    /// making instances is not ported yet.
+    /// Template parameters may remain generic. Inference variables may not.
     pub fn finish_generic_call(mut self, src: Sources, e: Id[Expr]) {
         var (f, slot) = (0, 0)
         ref x = self.body.exprs.get(e)
@@ -204,6 +203,12 @@ impl Globals {
                 }
             }
             return
+        }
+        for t in fin {
+            if !self.concrete(t) && !self.contains_error(t) {
+                self.body.pending_inference.push(e)
+                break
+            }
         }
         self.body.call_tys[slot] = fin
     }

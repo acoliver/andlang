@@ -11,11 +11,14 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             scopes: Vec::new(),
             loops: Vec::new(),
             n_loops: 0,
+            current_fn: None,
             ret,
             const_ctx,
             self_ty: None,
             cond_names: Vec::new(),
             uninferred: Vec::new(),
+            pending_inference: Vec::new(),
+            ignored_results: Vec::new(),
             defer_barrier: None,
             mut_views: Vec::new(),
             closures: std::cell::RefCell::new(Vec::new()),
@@ -253,7 +256,15 @@ impl<'g, 'a> FnChecker<'g, 'a> {
 
     pub(super) fn declare(&mut self, name: &str, decl: Span, ty: Ty, kind: LocalKind) -> LocalId {
         let id = self.locals.len();
-        self.locals.push(LocalInfo { name: name.to_string(), ty, kind, decl, pattern: false, hidden: false });
+        self.locals.push(LocalInfo {
+            name: name.to_string(),
+            ty,
+            kind,
+            decl,
+            pattern: false,
+            hidden: false,
+            ref_temporary: false,
+        });
         self.scopes.last_mut().unwrap().push(id);
         id
     }
@@ -269,6 +280,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             decl: span,
             pattern: false,
             hidden: true,
+            ref_temporary: false,
         });
         (id, ir::Stmt::Let(id, Some(v)))
     }

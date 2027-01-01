@@ -21,19 +21,24 @@ import self.ir_types.{variant_field}
 
 pub copy enum FrameKind { Scope, Temps }
 
+/// What a temporaries frame destroys: the value in a slot, or an operand
+/// held only until the later ones are evaluated, which needs a slot only
+/// where a jump destroys it.
+pub copy enum Held { Slot(u32), Operand(u32) }
+
 /// A frame of cleanup: a scope's owned locals and deferred blocks, or a
-/// temporaries frame's slots, each in registration order.
+/// temporaries frame's values, each in registration order.
 pub struct Frame {
     pub kind: FrameKind
     pub locals: List[u32]
     pub defers: List[Id[Block]]
-    pub temps: List[(u32, Ty)]
+    pub temps: List[(Held, Ty)]
 }
 
 /// One step of leaving frames.
 enum Cleanup {
     Defer(Id[Block]),
-    Destroy(u32, Ty),
+    Destroy(Held, Ty),
 }
 
 fn frame(kind: FrameKind) -> Frame {
@@ -94,15 +99,59 @@ impl Lower {
     pub fn temp_slot(mut self, v: u32, t: Ty, span: Span) -> u32 {
         const slot = self.fb.slot()
         self.store(slot, v, span, Rule.Temp)
+        self.add_temp(Held.Slot(slot), t)
+        slot
+    }
+
+    fn add_temp(mut self, h: Held, t: Ty) {
         var k = self.frames.len()
         while k > 0 {
             k -= 1
             if self.frames[k].kind is .Temps {
-                self.frames[k].temps.push((slot, t))
-                return slot
+                self.frames[k].temps.push((h, t))
+                return
             }
         }
         panic("no temporaries frame")
+    }
+
+    /// Where the operands held from now on start, for `release`.
+    pub fn operands(self) -> usize {
+        var k = self.frames.len()
+        while k > 0 {
+            k -= 1
+            if self.frames[k].kind is .Temps {
+                return self.frames[k].temps.len()
+            }
+        }
+        0
+    }
+
+    /// Holds operand `v` of type `t` that a call, aggregate or assignment
+    /// is to own, so that a jump out of a later operand destroys it.
+    pub fn hold(mut self, g: Globals, v: u32, t: Ty) {
+        if g.needs_drop(t) {
+            self.add_temp(Held.Operand(v), t)
+        }
+    }
+
+    /// The operands held since `start` have their owner. Temporaries made
+    /// among them stay until the statement ends.
+    pub fn release(mut self, start: usize) {
+        var k = self.frames.len()
+        while k > 0 {
+            k -= 1
+            if self.frames[k].kind is .Temps {
+                var i = self.frames[k].temps.len()
+                while i > start {
+                    i -= 1
+                    if self.frames[k].temps[i].0 is .Operand(_) {
+                        const _ = self.frames[k].temps.remove(i)
+                    }
+                }
+                return
+            }
+        }
     }
 
     /// Leaves the frames from `from` up: each `defer` block lowered and
@@ -123,7 +172,7 @@ impl Lower {
             var l = f.locals.len()
             while l > 0 {
                 l -= 1
-                steps.push(Cleanup.Destroy(f.locals[l], b.locals[f.locals[l] as usize].ty))
+                steps.push(Cleanup.Destroy(Held.Slot(f.locals[l]), b.locals[f.locals[l] as usize].ty))
             }
             var t = f.temps.len()
             while t > 0 {
@@ -138,7 +187,18 @@ impl Lower {
                         return Ok(false)
                     }
                 },
-                .Destroy(slot, t) => self.destroy(g, src, slot, List.new(), t, span),
+                .Destroy(h, t) => {
+                    const slot = match h {
+                        .Slot(s) => s,
+                        .Operand(v) => {
+                            const s = self.fb.slot()
+                            const x = self.fb.here(v, span)
+                            self.store(s, x, span, Rule.Temp)
+                            s
+                        },
+                    }
+                    self.destroy(g, src, slot, List.new(), t, span)
+                },
             }
         }
         Ok(true)
