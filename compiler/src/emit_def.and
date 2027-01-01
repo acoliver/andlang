@@ -16,8 +16,11 @@ import self.loader.{label_package, package_path}
 impl Globals {
     /// Free functions are `and_<pkg>_<module>_<name>`; methods (`Type.m`)
     /// `..._<len><Type>_<m>`, whose length prefix starts with a digit, which
-    /// no free function's name does. A foreign function keeps its C name
-    /// under a prefix; the C allocator goes through the runtime.
+    /// no free function's name does. Several impls may give one type a
+    /// method of the same name, so a method of a trait impl is numbered:
+    /// `0i<n>_<len><Type>_<m>` (no length starts with 0). An instance's name
+    /// already has its number. A foreign function keeps its C name under a
+    /// prefix; the C allocator goes through the runtime.
     pub fn mangle(self, src: Sources, i: usize) -> String {
         const name = self.fn_ir_name(src, i)
         if name.as_str().starts_with("@") {
@@ -32,6 +35,9 @@ impl Globals {
             const ty = name.as_str()[0..dot]
             const m = name.as_str()[dot + 1..name.len()]
             local = "{ty.len()}{sanitize(ty)}_{sanitize(m)}"
+        }
+        if self.fns[i].implements is Some(_) && self.fns[i].inst is None {
+            local = "0i{i}_{local}"
         }
         self.qualified(src, Some(self.fns[i].decl.file), local.as_str())
     }

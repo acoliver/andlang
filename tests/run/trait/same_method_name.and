@@ -1,0 +1,26 @@
+// spec: trait.impl, expr.method
+// since: v0.09
+// stdout: 9 4\n
+// Two traits give one type a method of the same name (#47).
+trait Area {
+    fn size(self) -> i64
+}
+
+trait Mass {
+    fn size(self) -> i64
+}
+
+struct Box2 { side: i64 }
+
+impl Area for Box2 {
+    fn size(self) -> i64 { self.side * self.side }
+}
+
+impl Mass for Box2 {
+    fn size(self) -> i64 { self.side + 1 }
+}
+
+fn main() {
+    const b = Box2 { side: 3 }
+    println("{Area.size(b)} {Mass.size(b)}")
+}

@@ -560,6 +560,7 @@ impl<'a> Globals<'a> {
         let mut func = ir::Function {
             kind,
             name,
+            impl_method: c.g.impl_method(i),
             module: c.g.module_id(),
             source: f.name.span.source,
             params: param_ids,
@@ -612,6 +613,7 @@ impl<'a> Globals<'a> {
         ir::Function {
             kind,
             name: self.fn_ir_name(f, owner, kind, i),
+            impl_method: self.impl_method(i),
             module: self.module_id(),
             source: f.name.span.source,
             params: (0..locals.len()).collect(),
@@ -646,6 +648,13 @@ impl<'a> Globals<'a> {
             name = format!("@{}", f.name.name);
         }
         name
+    }
+
+    /// `i` for a method of a trait impl that is not an instance
+    /// (`ir::Function::impl_method`).
+    fn impl_method(&self, i: usize) -> Option<usize> {
+        let f = &self.fns[i];
+        (f.implements.is_some() && f.inst.is_none()).then_some(i)
     }
 
     /// An instance repeats its template's checks; the template reported
@@ -841,6 +850,7 @@ fn template_stub(f: &ast::FnDecl, module: ModuleId) -> ir::Function {
     ir::Function {
         kind: ir::FnKind::Template,
         name: f.name.name.clone(),
+        impl_method: None,
         module,
         source: f.name.span.source,
         params: Vec::new(),
