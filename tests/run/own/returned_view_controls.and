@@ -1,0 +1,75 @@
+// spec: own.excl, own.ref, own.ref.return, own.ref.where
+// since: v0.09
+// stdout-file: returned_view_controls.out
+// What a returned view and a block's value leave allowed: a change after
+// the view's last use, a change to storage the view does not read, and a
+// block value that borrows from outside the block.
+struct Doc { title: String, count: i64 }
+
+fn same(v: str) -> str { v }
+fn length(v: str) -> usize { v.len() }
+
+fn after_last_use() {
+    var doc = Doc { title: "first".to_string(), count: 1 }
+    const view = same(doc.title.as_str())
+    println(view)
+    doc.title = "second".to_string()
+    println(doc.title)
+}
+
+fn other_storage() {
+    var doc = Doc { title: "first".to_string(), count: 1 }
+    const other = Doc { title: "other".to_string(), count: 2 }
+    const view = same(doc.title.as_str())
+    doc.count = 5
+    println("{view} {doc.count}")
+    const apart = same(other.title.as_str())
+    doc.title = "second".to_string()
+    println("{apart} {doc.title}")
+}
+
+fn owned_result() {
+    var doc = Doc { title: "first".to_string(), count: 1 }
+    const owned = same(doc.title.as_str()).to_string()
+    const size = same(doc.title.as_str()).len()
+    doc.title = "second".to_string()
+    println("{owned} {size} {doc.title}")
+}
+
+fn block_values(choose: bool) {
+    const outer = "outer".to_string()
+    const size = length(if choose {
+        const inner = "inner text".to_string()
+        println("{inner.len()}")
+        outer.as_str()
+    } else { "literal" })
+    const within = {
+        const inner = "inner text".to_string()
+        length(inner.as_str())
+    }
+    println("{size} {within}")
+}
+
+fn loops() {
+    var doc = Doc { title: "first\nsecond".to_string(), count: 0 }
+    for line in same(doc.title.as_str()).lines() {
+        doc.count += 1
+        println("{line} {doc.count}")
+    }
+    doc.title = "third\nfourth".to_string()
+    for line in doc.title.as_str().lines() {
+        println(line)
+        doc.title = "fifth".to_string()
+        break
+    }
+    println(doc.title)
+}
+
+fn main() {
+    after_last_use()
+    other_storage()
+    owned_result()
+    block_values(true)
+    block_values(false)
+    loops()
+}

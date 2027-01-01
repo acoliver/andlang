@@ -37,6 +37,9 @@ impl Globals {
         var places = List[Place].new()
         self.collect_initializer_places(src, value, mut places)
         self.bw.binding_places[id as usize] = places
+        var lent = List[Place].new()
+        self.collect_value_places(src, value, mut lent)
+        self.bw.lent_places[id as usize] = lent
         ref vx = self.body.exprs.get(value)
         self.bw.direct_ref_places[id as usize] = match vx.kind {
             .AddrOf(p, _) if self.owned_storage_root(src, p) is Some(_) => Some(copy_place(p)),

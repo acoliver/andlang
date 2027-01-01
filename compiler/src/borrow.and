@@ -49,6 +49,7 @@ impl Globals {
         if self.body.blocks.get(root).tail is Some(t) {
             self.bw_check_return(src, t, self.body.exprs.get(t).span)
         }
+        self.bw_report_escape()
         self.check_live_borrows(src, root)
     }
 
@@ -252,6 +253,13 @@ impl Globals {
         o
     }
 
+    /// Whether a borrow the function returns derives from its first
+    /// parameter only ([own.ref.return]).
+    pub fn derives_from_first(self, callee: usize) -> bool {
+        const has_self = !self.sigs[callee].params.is_empty() && self.sigs[callee].params[0].name.as_str() == "self"
+        has_self || self.borrows_first(callee)
+    }
+
     /// The origins of a value built from parts: calls, aggregates and
     /// control flow (the rest of stage0's `value`).
     pub fn bw_value_parts(self, src: Sources, e: Id[Expr], mut o: List[Origin]) {
@@ -263,9 +271,7 @@ impl Globals {
                 }
             },
             .Call(t, args) | .GenericCall(t, _, args) => {
-                const callee = t as usize
-                const has_self = !self.sigs[callee].params.is_empty() && self.sigs[callee].params[0].name.as_str() == "self"
-                const first_only = has_self || self.borrows_first(callee)
+                const first_only = self.derives_from_first(t as usize)
                 for (k, a) in args.enumerate() {
                     if first_only && k > 0 {
                         break

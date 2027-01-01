@@ -812,7 +812,7 @@ impl Analyzer<'_> {
         match stmt {
             Stmt::Expr(expr) | Stmt::Let(_, Some(expr)) => (Some(expr), None),
             Stmt::Assign(place, value) | Stmt::CompoundAssign(place, _, value, _)
-                if self.storage_root(place, false).is_some() =>
+                if self.storage_root(place, false).is_some() || self.list_element_owner(place).is_some() =>
             {
                 (Some(value), Some(place))
             }
