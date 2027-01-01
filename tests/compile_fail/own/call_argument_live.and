@@ -1,14 +1,15 @@
 // spec: own.param, own.excl, expr.order, expr.closure
 // since: v0.09
-// expect-error: E0603 at 31:16
-// expect-error: E0603 at 36:33
-// expect-error: E0601 at 42:10
-// expect-error: E0601 at 48:37
-// expect-error: E0601 at 55:24
-// expect-error: E0603 at 67:18
-// expect-error: E0601 at 74:14
-// expect-error: E0601 at 83:15
-// expect-error: E0601 at 89:10
+// expect-error: E0603 at 32:16
+// expect-error: E0603 at 37:33
+// expect-error: E0601 at 43:10
+// expect-error: E0601 at 49:37
+// expect-error: E0601 at 56:24
+// expect-error: E0603 at 68:18
+// expect-error: E0601 at 75:14
+// expect-error: E0601 at 84:15
+// expect-error: E0601 at 90:10
+// expect-error: E0601 at 105:40
 // no-other-diagnostics
 // An argument, or what a closure argument captures, stays borrowed until the
 // call returns. A later argument cannot move or change it (#320, #351).
@@ -97,6 +98,13 @@ fn nested_change(n: i64) {
     println("{v}")
 }
 
+fn address(x: D, p: *mut D) {}
+
+fn address_of_mut() {
+    var x = D { n: 1 }
+    address(x, std.ptr.addr_of_mut(mut x))
+}
+
 fn main() {
     before_move()
     capture_move()
@@ -107,4 +115,5 @@ fn main() {
     var_view()
     closure_then_view()
     nested_change(2)
+    address_of_mut()
 }

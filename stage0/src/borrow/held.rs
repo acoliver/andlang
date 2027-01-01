@@ -7,6 +7,7 @@
 use super::flow::Loan;
 use super::*;
 use crate::diag::BorrowOperation;
+use crate::ir::Intrinsic;
 
 /// An argument already evaluated, of a call that has not started.
 pub(super) struct Held {
@@ -146,7 +147,7 @@ impl Analyzer<'_> {
     pub(super) fn closure_changes(&self, value: &Expr) -> Vec<Place> {
         let mut places = Vec::new();
         if let ExprKind::Closure { body, captures, .. } = &value.kind {
-            for_each_change(self.f, body, &mut |place| {
+            for_each_change(self.p, self.f, body, &mut |place| {
                 let captured = matches!(place.root, Root::Local(id) if captures.iter().any(|c| c.0 == id));
                 if captured && !places.contains(place) {
                     places.push(place.clone());
@@ -181,9 +182,16 @@ impl Analyzer<'_> {
     }
 }
 
+/// Whether `e` is `std.ptr.addr_of(x)`, which borrows nothing
+/// ([unsafe.ptr]). Its place is a `CallArg::Mut`, as for `addr_of_mut`.
+pub(super) fn is_shared_addr_of(p: &Program, e: &Expr) -> bool {
+    matches!((&e.kind, e.ty), (ExprKind::Intrinsic(Intrinsic::PtrAddrOf, _), Ty::Ptr(r)) if !p.refs[r as usize].1)
+}
+
 /// Visits each place that `e` assigns, or borrows as `mut`.
-fn for_each_change(f: &Function, e: &Expr, visit: &mut dyn FnMut(&Place)) {
+fn for_each_change(program: &Program, f: &Function, e: &Expr, visit: &mut dyn FnMut(&Place)) {
     match &e.kind {
+        _ if is_shared_addr_of(program, e) => {}
         ExprKind::AddrOf(p, true) => visit(p),
         ExprKind::Call(_, args)
         | ExprKind::CallValue(_, args)
@@ -209,7 +217,7 @@ fn for_each_change(f: &Function, e: &Expr, visit: &mut dyn FnMut(&Place)) {
         ExprKind::For { body, .. } => block_changes(f, body, visit),
         _ => {}
     }
-    e.for_each_child(&mut |c| for_each_change(f, c, visit));
+    e.for_each_child(&mut |c| for_each_change(program, f, c, visit));
 }
 
 fn block_changes(f: &Function, b: &Block, visit: &mut dyn FnMut(&Place)) {

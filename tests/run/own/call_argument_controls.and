@@ -104,6 +104,20 @@ fn two_phase() {
     println("{c.n}")
 }
 
+fn address(x: D, p: *D) { println("{x.n} {p.is_null()}") }
+fn first(v: str, p: *String) { println("{v} {p.is_null()}") }
+
+// `addr_of` makes a pointer without borrowing.
+fn address_of() {
+    const x = D { n: 9 }
+    address(x, std.ptr.addr_of(x))
+    const s = "text".to_string()
+    first(s.as_str(), std.ptr.addr_of(s))
+    const v = s.as_str()
+    call(() => println("{std.ptr.addr_of(s).is_null()}"))
+    println("{v}")
+}
+
 fn main() {
     different_owners()
     capture_other()
@@ -117,4 +131,5 @@ fn main() {
     leaves_first(false)
     var_view_replaced()
     two_phase()
+    address_of()
 }

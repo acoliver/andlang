@@ -400,8 +400,9 @@ impl Analyzer<'_> {
             | ExprKind::GenericCall(_, _, args)
             | ExprKind::Intrinsic(_, args) => {
                 for arg in args {
-                    if let CallArg::Mut(p, loc) | CallArg::MutView(_, p, loc) = arg {
-                        self.flow.change(loc.span);
+                    let (CallArg::Mut(p, loc) | CallArg::MutView(_, p, loc)) = arg else { continue };
+                    self.flow.change(loc.span);
+                    if !held::is_shared_addr_of(self.p, e) {
                         self.break_held(p, held::Change::Lend, loc.span);
                     }
                 }

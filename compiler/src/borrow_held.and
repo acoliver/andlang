@@ -205,12 +205,13 @@ impl Globals {
             return
         }
         const at = self.espan(e)
+        const shared = self.is_shared_addr_of(e)
         var k = self.take_kind(e)
         match k {
             .Move(p) | .Take(p) => self.break_held(src, p, .Move, at),
             .Call(_, args) | .CallValue(_, args) | .GenericCall(_, _, args) | .Intrinsic(_, args) => for a in args {
                 match a {
-                    .Mut(p, s) | .MutView(_, p, s) => self.break_held(src, p, .Lend, s),
+                    .Mut(p, s) | .MutView(_, p, s) => if !shared { self.break_held(src, p, .Lend, s) },
                     _ => {},
                 }
             },
@@ -242,10 +243,18 @@ impl Globals {
         out
     }
 
+    /// Whether `e` is `std.ptr.addr_of(x)`, which borrows nothing
+    /// ([unsafe.ptr]). Its place is a `Mut` argument, as for `addr_of_mut`.
+    fn is_shared_addr_of(self, e: Id[Expr]) -> bool {
+        ref x = self.body.exprs.get(e)
+        x.kind is .Intrinsic("PtrAddrOf", _) && x.ty is .Ptr(r) && !self.tables.refs[r as usize].1
+    }
+
     /// Each place that `e` assigns, or borrows as `mut`.
     fn changed_places(self, e: Id[Expr], mut out: List[Place]) {
         ref x = self.body.exprs.get(e)
         match x.kind {
+            _ if self.is_shared_addr_of(e) => {},
             .AddrOf(p, true) => out.push(copy_place(p)),
             .Call(_, args) | .CallValue(_, args) | .GenericCall(_, _, args) | .Intrinsic(_, args) => for a in args {
                 match a {
