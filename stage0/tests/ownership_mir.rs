@@ -769,14 +769,17 @@ fn var_view_pairs() {
     }
 }
 
-/// Where the source narrows a `var` view to its nearest assignment on a
-/// straight line in one block, the MIR keeps the union and rejects: these
-/// are accepted by `check`, rejected here, never the other way.
+/// Where the source narrows a `var` view to the assignments that reach a
+/// use, the MIR keeps the union and rejects: these are accepted by
+/// `check`, rejected here, never the other way.
 #[test]
 fn var_view_narrowing_is_stricter() {
     for (name, source) in [
+        ("vs_both_good", "fn main() {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    if true { v = \"x\" } else { v = \"y\" }\n    s.clear()\n    println(v)\n}\n"),
         ("vs_join_good", "fn show(n: i64) {\n    var s = \"abc\".to_string()\n    var v = \"initial\"\n    v = match n { 0 => s.as_str(), _ => \"literal\" }\n    v = \"safe\"\n    s.clear()\n    println(v)\n}\nfn main() { show(0) }\n"),
         ("vs_loop_good", "fn main() {\n    var s = \"ab\".to_string()\n    var held = \"x\"\n    var k = 0\n    while k < 3 {\n        k = k + 1\n        held = \"y\"\n        s.push_str(\"c\")\n        held = s.as_str()\n        println(held)\n    }\n    held = \"z\"\n    s.clear()\n    println(held)\n}\n"),
+        ("vs_loophead_good", "fn main() {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    v = \"safe\"\n    var r = \"r\".to_string()\n    var i = 0\n    while i < 2 {\n        s.clear()\n        println(v)\n        v = r.as_str()\n        i = i + 1\n    }\n}\n"),
+        ("vs_selfassign_good", "fn main() {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    v = \"safe\"\n    v = v\n    s.clear()\n    println(v)\n}\n"),
         ("vs_two_good", "fn main() {\n    var a = \"a\".to_string()\n    var b = \"b\".to_string()\n    var v = a.as_str()\n    println(v)\n    v = b.as_str()\n    a.clear()\n    println(v)\n    b.clear()\n}\n"),
     ] {
         let out = oc(name, source);
@@ -792,16 +795,13 @@ fn var_view_narrowing_is_stricter() {
 fn var_view_unions_never_validate() {
     for (name, source) in [
         ("vs_ref_alias_before", "fn main() {\n    var s = \"abc\".to_string()\n    var v = \"x\"\n    const w = v\n    v = s.as_str()\n    s.clear()\n    println(w)\n}\n"),
-        ("vs_ref_both", "fn main() {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    if true { v = \"x\" } else { v = \"y\" }\n    s.clear()\n    println(v)\n}\n"),
         ("vs_ref_escape", "fn main() {\n    var v = \"outer\"\n    if true {\n        var s = \"local\".to_string()\n        var w = s.as_str()\n        v = w\n    }\n}\n"),
         ("vs_ref_escape_later", "fn main() {\n    var v = \"outer\"\n    if true {\n        var s = \"local\".to_string()\n        var w = \"x\"\n        v = w\n        w = s.as_str()\n    }\n    println(v)\n}\n"),
         ("vs_ref_interp", "fn main() {\n    var v: str\n    var w = \"ok\"\n    println(\"{v} { { v = w; 1 } }\")\n}\n"),
-        ("vs_ref_loophead", "fn main() {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    v = \"safe\"\n    var r = \"r\".to_string()\n    var i = 0\n    while i < 2 {\n        s.clear()\n        println(v)\n        v = r.as_str()\n        i = i + 1\n    }\n}\n"),
         ("vs_ref_mixed_arm", "fn show(p: str) {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    const w = if true { v } else { p }\n    s.clear()\n    println(w)\n}\nfn main() {\n    var t = \"t\".to_string()\n    show(t.as_str())\n}\n"),
         ("vs_ref_mixed_arm_rev", "fn show(p: str) {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    const w = if true { p } else { v }\n    s.clear()\n    println(w)\n}\nfn main() {\n    var t = \"t\".to_string()\n    show(t.as_str())\n}\n"),
         ("vs_ref_mixed_escape", "fn main() {\n    const w = if true {\n        var s = \"abc\".to_string()\n        var v = s.as_str()\n        v\n    } else { return; }\n}\n"),
         ("vs_ref_mixed_uninit", "fn main() {\n    var v: str\n    const w = if true { v } else { return; }\n}\n"),
-        ("vs_ref_selfassign", "fn main() {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    v = \"safe\"\n    v = v\n    s.clear()\n    println(v)\n}\n"),
     ] {
         let out = oc(name, source);
         let code = out.status.code();
