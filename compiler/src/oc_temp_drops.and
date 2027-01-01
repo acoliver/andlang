@@ -9,7 +9,7 @@ import self.globals.{Globals}
 import self.ir.{Block}
 import self.oc_check.{Candidate}
 import self.oc_core_drops.{input_value, unnamed}
-import self.oc_drops.{Locals, end_expr_at, exit_at, exit_name, holds, leaving, shown}
+import self.oc_drops.{Locals, checked_exit, end_expr_at, exit_at, exit_name, holds, leaving, shown}
 import self.oc_local_drops.{Retired, retired_locals}
 import self.oc_moves.{node_moves}
 import self.oc_site.{site_at, unrun_at}
@@ -239,7 +239,10 @@ fn graph_exit(c: Candidate, l: Locals, pc: usize) -> usize {
         return l.jumps.len() + 1 + u as usize
     }
     match site_at(c.sites[..], pc) {
-        Some(s) => exit_at(l, s.file, s.span, how),
+        Some(s) if how is .One => exit_at(l, s.file, s.span),
+        // The return of a closure leaves an iteration of the closure's
+        // loop, so the kind of exit does not name the jump.
+        Some(s) => checked_exit(l, s.jump),
         None => 0,
     }
 }

@@ -504,3 +504,32 @@ fn probe(ok: bool) -> String? {
 fn main() {}"#;
     check_exits("deferred-crossing-view", source, &["1\t4\t2\t1"], 0, 1);
 }
+
+/// A closure's return leaves an iteration of the closure's loop in the graph.
+#[test]
+fn a_return_in_a_closure_destroys_its_locals_in_reverse() {
+    let apply = "fn apply(f: fn(i32) -> i64, x: i32) -> i64 { f(x) }\n";
+    let body = r#"fn g() -> i64 {
+    apply(k => {
+        const a = n(1)
+        if k > 0 {
+            const b = n(2)
+            return b.id
+        }
+        a.id
+    }, 1)
+}"#;
+    check("closure-return", &format!("{apply}{body}"), 1);
+    let nested = r#"fn g() -> i64 {
+    apply(k => {
+        const a = n(1)
+        for i in 0..3 {
+            const b = n(2)
+            if i == k { return b.id }
+            if i > k { break }
+        }
+        a.id
+    }, 1)
+}"#;
+    check("closure-loop-return", &format!("{apply}{nested}"), 1);
+}

@@ -47,8 +47,6 @@ pub struct Locals {
     pub file: u32
     pub jumps: List[Span]
     pub jump_ids: List[u32]
-    /// Whether each jump is a `return` (or a `?`), not of a loop.
-    pub returns: List[bool]
     /// Where each local is declared.
     pub decls: List[Span]
     /// The hidden iterators of loops that take their source.
@@ -530,7 +528,7 @@ fn owner_local(l: Locals, slot: usize) -> usize {
 }
 
 fn locals_of(g: Globals, b: Body, d: Descriptor) -> Locals {
-    var l = Locals { tys: List.new(), owned: List.new(), shapes: List.new(), file: b.file, jumps: List.new(), jump_ids: List.new(), returns: List.new(), decls: List.new(), iters: List.new(), holders: List.new(), activations: List.new(), ends: List.new(), statement_drops: statement_drops(b) }
+    var l = Locals { tys: List.new(), owned: List.new(), shapes: List.new(), file: b.file, jumps: List.new(), jump_ids: List.new(), decls: List.new(), iters: List.new(), holders: List.new(), activations: List.new(), ends: List.new(), statement_drops: statement_drops(b) }
     for f in b.protocol_fors {
         if f.consuming {
             l.iters.push(f.iter)
@@ -541,7 +539,6 @@ fn locals_of(g: Globals, b: Body, d: Descriptor) -> Locals {
         if x.kind is .Return(_) || x.kind is .Break(_, _) || x.kind is .Continue(_) {
             l.jumps.push(x.span)
             l.jump_ids.push(e.index() as! u32)
-            l.returns.push(x.kind is .Return(_))
         }
         match x.kind {
             .Match(s, arms, _) => {
@@ -647,27 +644,16 @@ pub fn end_expr_at(c: Candidate, l: Locals, pc: usize) -> (u32, usize)? {
     None
 }
 
-/// The innermost jump at `span`, as `Held.exit`; for a node that returns
-/// or leaves an iteration, the innermost such jump at or around it. A `for`
-/// has a `break` of its own at its span, which a return after it is not.
-pub fn exit_at(l: Locals, file: u32, span: Span, how: Leaving) -> usize {
+/// The jump at `span`, as `Held.exit`, the last in preorder if several
+/// have that span, or 0 if none has.
+pub fn exit_at(l: Locals, file: u32, span: Span) -> usize {
     var found: usize = 0
     if file != l.file {
         return found
     }
     for k in 0..l.jumps.len() {
         const j = l.jumps[k]
-        const equal = j.start == span.start && j.end == span.end
-        const kind = match how {
-            .All => l.returns[k],
-            .Loop => !l.returns[k],
-            _ => false,
-        }
-        if (how is .All || how is .Loop) && !kind {
-            continue
-        }
-        const around = kind && j.start <= span.start && span.end <= j.end
-        if (equal || around) && (found == 0 || j.end - j.start <= l.jumps[found - 1].end - l.jumps[found - 1].start) {
+        if j.start == span.start && j.end == span.end {
             found = k + 1
         }
     }
