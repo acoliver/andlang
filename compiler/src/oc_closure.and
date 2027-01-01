@@ -41,7 +41,8 @@ import self.oc_build.{Cx, Closure, temp, temp_of, owner, view_part, add, synth, 
 import self.oc_region.{open_scope, close_scope}
 import self.oc_match.{shared_access}
 import self.oc_flow.{label, closure_body}
-import self.oc_view.{is_name, check_depth, note, Origin}
+import self.oc_static.{only_text, static_read}
+import self.oc_view.{is_name, check_depth, note, static_name, Origin}
 import self.oc_slice.{slice_inert}
 import self.oc_index.{is_indexed}
 import self.oc_args.{pure, literal_arg, static_text, evaluated, owned_call_field}
@@ -96,8 +97,8 @@ pub fn define(g: Globals, src: Sources, b: Body, mut cx: Cx, c: u32, e: Id[Expr]
     }
     for p in params {
         ref l = b.locals[p as usize]
-        if direct && (!(l.kind is .Param(.Borrow)) || !(l.ty is .Int(_) || l.ty is .Bool || l.ty is .String)) {
-            return Err("oc: a closure parameter other than a borrowed integer, `bool` or `String` (not yet)".to_string())
+        if direct && (!(l.kind is .Param(.Borrow)) || !(l.ty is .Int(_) || l.ty is .Bool || l.ty is .String || l.ty is .Str)) {
+            return Err("oc: a closure parameter other than a borrowed integer, `bool`, `String` or `str` (not yet)".to_string())
         }
     }
     for k in 0..caps.len() {
@@ -226,12 +227,7 @@ pub fn call(g: Globals, src: Sources, b: Body, mut cx: Cx, callee: Id[Expr], arg
     const after = label(mut cx)
     synth(mut cx, Op.Open(Region.Block))
     open_scope(mut cx)
-    for i in 0..values.len() {
-        const p = cx.closures[k].params[i] as usize
-        cx.depths[p] = cx.scopes.len()
-        add(mut cx, Op.Declare(p))?
-        add(mut cx, Op.Assign(Dest.Init(owner(p)), Rv.Use(Value.Copy(clone_access(values[i])))))?
-    }
+    bind_params(mut cx, k, values[..])?
     var caps = List[(u32, bool, usize)].new()
     for cap in cx.closures[k].caps {
         caps.push(cap)
@@ -277,6 +273,21 @@ pub fn call(g: Globals, src: Sources, b: Body, mut cx: Cx, callee: Id[Expr], arg
     add(mut cx, Op.Assign(take dest, Rv.Use(Value.Move(owner(result)))))
 }
 
+/// Each parameter of closure `k` set to its argument (`arguments`).
+fn bind_params(mut cx: Cx, k: usize, values: [Access?]) -> Result[(), String] {
+    for i in 0..values.len() {
+        const p = cx.closures[k].params[i] as usize
+        cx.depths[p] = cx.scopes.len()
+        if values[i] is Some(a) {
+            add(mut cx, Op.Declare(p))?
+            add(mut cx, Op.Assign(Dest.Init(owner(p)), Rv.Use(Value.Copy(clone_access(a)))))?
+        } else {
+            static_name(mut cx, p)
+        }
+    }
+    Ok(())
+}
+
 /// The closure local `callee` names, at its latest definition: a closure
 /// defined in a closure's body is defined again at each call of that one.
 fn closure_of(b: Body, cx: Cx, callee: Id[Expr]) -> Result[usize, String] {
@@ -300,8 +311,10 @@ fn closure_of(b: Body, cx: Cx, callee: Id[Expr]) -> Result[usize, String] {
 /// Read places now, before evaluating later arguments. The snapshot of
 /// a leaf is not an owned String. A non-copy place is lent until the call,
 /// so later arguments must only read. Computed owners stay in the caller.
-fn arguments(g: Globals, src: Sources, b: Body, mut cx: Cx, args: List[CallArg]) -> Result[List[Access], String] {
-    var out = List[Access].new()
+/// Static text, which nothing frees or writes, has no place (`None`): the
+/// parameter is a name for it. Other text would need its source held.
+fn arguments(g: Globals, src: Sources, b: Body, mut cx: Cx, args: List[CallArg]) -> Result[List[Access?], String] {
+    var out = List[Access?].new()
     var lent = false
     for a in args {
         const e = match a {
@@ -312,6 +325,13 @@ fn arguments(g: Globals, src: Sources, b: Body, mut cx: Cx, args: List[CallArg])
             return Err("oc: a closure argument after a lent one that does something (not yet)".to_string())
         }
         ref x = b.exprs.get(e)
+        if x.ty is .Str {
+            if !static_text(b, e) && !only_text(b, cx, e) && !static_read(g, src, b, mut cx, e)? {
+                return Err("oc: a closure given text that is not static (not yet)".to_string())
+            }
+            out.push(None)
+            continue
+        }
         match place_in(b, e) {
             Some(q) => {
                 if is_indexed(g, b, q) {
@@ -321,13 +341,13 @@ fn arguments(g: Globals, src: Sources, b: Body, mut cx: Cx, args: List[CallArg])
                 const (acc, _) = shared_access(g, src, b, mut cx, q)?
                 const t = temp(mut cx, shape(g, src, x.ty)?)
                 add(mut cx, Op.Assign(Dest.Init(owner(t)), Rv.Use(Value.Copy(acc))))?
-                out.push(owner(t))
+                out.push(Some(owner(t)))
             },
             None if x.kind is .Field(_, _) && g.needs_drop(x.ty) && owned_call_field(b, e) => {
                 const (a, _) = view_part(g, src, b, mut cx, e)?
-                out.push(take a)
+                out.push(Some(take a))
             },
-            None => out.push(owner(evaluated(g, src, b, mut cx, e)?)),
+            None => out.push(Some(owner(evaluated(g, src, b, mut cx, e)?))),
         }
     }
     Ok(out)

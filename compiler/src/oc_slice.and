@@ -19,13 +19,13 @@ import self.types.{Ty}
 import self.globals.{Globals, Sources}
 import self.core_place.{place_in}
 import self.og_graph.{Tree, Access, Mode, Passing}
-import self.og_types.{shape, scoped_kind}
+import self.og_types.{shape, scoped_kind, named_text_array}
 import self.og_facts.{clone_access}
 import self.oc_scoped.{part_access}
 import self.oc_mir.{Op, Arg, Dest, Rv, Value, held}
 import self.oc_build.{Cx, add, deliver, owner, release_to, temp, view_part}
 import self.oc_args.{Pend, evaluated, hold, hold_operand, lend_part, static_text, through_call, viewed}
-import self.oc_view.{Origin, names, touch, lend}
+import self.oc_view.{Origin, names, touch, lend, granted}
 import self.oc_index.{is_indexed, literal_indices, indexed, index}
 import self.oc_match.{shared_access}
 import self.oc_static.{text_slot}
@@ -204,6 +204,9 @@ fn based(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Id[Expr], mut ps: 
         ps.push((Passing.ByBorrow, Tree.Int(())))
         return Ok(Pend.Lend(a, Mode.Shared))
     }
+    if named_texts(g, b, base) is Some(u) {
+        return texts_lent(mut cx, u, mut ps)
+    }
     if is_slice(b, base) {
         // The inner bounds run first. Pass on the same loan, not a
         // second argument or a copy of what the inner slice views.
@@ -235,6 +238,27 @@ fn based(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Id[Expr], mut ps: 
     }
     ps.push((Passing.ByBorrow, Tree.Int(())))
     lend_part(mut cx, mut earlier, p, take a)
+}
+
+/// The `const` text array the MIR names that `e` reads (oc_each.name_texts).
+fn named_texts(g: Globals, b: Body, e: Id[Expr]) -> u32? {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Local(u) if b.locals[u as usize].kind is .Const && named_text_array(g, b.locals[u as usize]) => Some(u),
+        _ => None,
+    }
+}
+
+/// A slice of named text array `u`: lent through the array's one view of
+/// all its elements, held since its declaration. Without one every element
+/// is static text, lent as the literal slot, as in `computed`.
+fn texts_lent(mut cx: Cx, u: u32, mut ps: List[(Passing, Tree[()])]) -> Result[Pend, String] {
+    ps.push((Passing.ByBorrow, Tree.Int(())))
+    if granted(cx, u as usize) is Some(h) {
+        return Ok(Pend.Ready(Arg.Held(h)))
+    }
+    const t = text_slot(mut cx)
+    Ok(Pend.Lend(owner(t), Mode.Shared))
 }
 
 /// A fresh owner, evaluated once before the bounds. Never manufacture

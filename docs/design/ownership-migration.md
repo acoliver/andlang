@@ -377,7 +377,9 @@ These choices fix the shape of the candidate.
   scoped parameter is not static, below, but never changes). A fixed array is an
   opaque leaf like a list. A slice parameter is a borrowed parameter of
   an opaque leaf, like `str`; the caller lends the list or array a slice
-  with literal bounds is of.
+  with literal bounds is of. A `const` array of `str` views is one name
+  for what all its elements view, so a slice of it lends that view whole
+  (`oc_slice.texts_lent`), or the literal slot if every element is static.
 - A pattern binding parts of an element of a type that is not copy,
   which cannot be copied whole: the element is read in place as its
   list's leaf, which has no parts, so each bound local, a copy holding
@@ -967,7 +969,9 @@ These choices fix the shape of the candidate.
   read capture, a writer for a `mut` one. A call is lowered inline in
   the caller's frame. Each argument is lent by a shared child loan of its
   place while the closure still holds its captures. A parameter holds a
-  copy of the leaf. The writers are released for the body and taken
+  copy of the leaf. A `str` parameter takes only static text, which it is
+  a name for: the body could change the source of any other text.
+  The writers are released for the body and taken
   again after it. A call's value may only go to a fresh local or be
   dropped, since the caller's write would run while the writers are
   released. A closure used other than by calling it, a `return` in its

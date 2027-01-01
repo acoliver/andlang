@@ -153,7 +153,8 @@ fn end_lent(mut cx: Cx, h: usize) -> Result[(), String] {
 /// `const w = [a.as_str(), "x"]`, or the array a `for` iterates: a name
 /// for one view of every element that is not static text, each lent as a
 /// call's argument is. An array of static text views nothing. Any use but
-/// iterating it is refused (oc_build.place_access).
+/// iterating it or lending a slice of it (oc_slice.texts_lent) is refused
+/// (oc_build.place_access).
 pub fn name_texts(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, init: Id[Expr]?) -> Result[(), String] {
     if !(b.locals[u as usize].kind is .Const) {
         return Err("oc: a text array other than a `const` (not yet)".to_string())
