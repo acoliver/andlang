@@ -92,6 +92,31 @@ fn conformance() {
 }
 
 #[test]
+fn static_none_uses_the_declared_option_type() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let valid = dir.join("static-none.and");
+    let typo = dir.join("static-none-typo.and");
+    let source = r#"static M: i64? = None
+fn main() { println("{M is None}") }
+"#;
+    std::fs::write(&valid, source).unwrap();
+    std::fs::write(&typo, source.replacen("None", "Nnoe", 1)).unwrap();
+
+    for compiler in [stage0, fixtures::compiler::self_hosted_command] {
+        let check = compiler().args(["check", "--error-format=short"]).arg(&valid).output().unwrap();
+        assert!(check.status.success(), "{}", String::from_utf8_lossy(&check.stderr));
+        let run = compiler().arg("run").arg(&valid).output().unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        assert_eq!(run.stdout, b"true\n");
+
+        let bad = compiler().args(["check", "--error-format=short"]).arg(&typo).output().unwrap();
+        let stderr = String::from_utf8(bad.stderr).unwrap();
+        assert_eq!(bad.status.code(), Some(1), "{stderr}");
+        assert!(stderr.contains(":1:18: error[E0305]: unknown name `Nnoe`"), "{stderr}");
+    }
+}
+
+#[test]
 fn library_panic_source_frame() {
     for (file, expected) in [
         (

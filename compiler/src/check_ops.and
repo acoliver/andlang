@@ -352,9 +352,6 @@ impl Globals {
         if self.type_path(src, base) is Some(t) {
             return self.assoc_call(src, t, m, args, span)
         }
-        if b.kind is .Name(n) && self.lookup_local(n.name.as_str()) is None && self.lookup(n.name.as_str()) is None {
-            return self.path_call(src, n.name.as_str(), m.name.as_str(), args, hint, span)
-        }
         // `Ord.cmp(a, b)`: a trait method by path (stage0's
         // `trait_path_call`); E0403 for a method it lacks is not ported.
         if b.kind is .Name(n) && self.lookup_local(n.name.as_str()) is None && self.lookup(n.name.as_str()) is Some(.Trait(tid)) {
