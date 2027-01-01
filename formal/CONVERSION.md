@@ -679,6 +679,56 @@ the converter. These observations do not add historical proof credit.
 
 ## Current evidence
 
+### Abrupt operand emission (2027-01-01)
+
+Upstream `410666195c85c0e4a5d79cf52083715cf72a109e` from
+`c089275ec4b48810ee4287f7796bc48b6f8ade67` (two commits, seven paths,
+[#385](https://github.com/acoliver/andlang/pull/385)). Merge
+[3efce1da](https://github.com/acoliver/andlang/commit/3efce1dae33f7355e15181eca62d6984845d19b0)
+preserves both histories and compiler-3's merged #270 work. Independent
+Git merge-tree `4470ff74142402034da57ca458c3133763e7854b` matches the GitHub tree; the seven
+upstream paths are disjoint from conversion changes. No new Rocq source,
+audit command or audit member changes.
+
+**New obligations.** If an operand's emitted result is `Val.Never`, stop
+before emitting the parent call, structure or tuple, irrespective of its
+static type. Unit is distinct from abrupt completion; already evaluated
+owned operands must be dropped exactly once during the jump, unevaluated
+operands and the enclosing operation must not be emitted. The regression
+fixture covers a returning slice bound in a call (including a single argument),
+a struct field and tuple element, plus a continuing bound in a two-iteration
+loop. Its exact expected output is five drop lines and `done`; no unreachable
+print or extra drop. Stage0 and self-hosted C must agree.
+
+[OperandNeverDelta.lean](lean/transfer/OperandNeverDelta.lean) provides
+five candidate reference lemmas for stopping, distinguishing unit, a fully
+completed prefix, abrupt completion after a prefix, and suppression of
+the enclosing operation. The held-token order is abstract; actual cleanup
+insertion, path feasibility, source-to-model correspondence and general
+emitter soundness remain unproven. Frozen statements, independent kernel
+replay, axiom allowlist and reversed completion control are required.
+[operand_never_delta.py](lean/transfer/operand_never_delta.py) pins the
+seven changed blobs and checks actual source admission, Core export
+(observation only), stage0 and self-hosted C bytes, real interpreters and
+native output. The ordinary graph exporter must return an unconditional
+true caller verdict with independent Rocq and Lean kernel replay; refusal,
+conditional evidence or disagreement is not counted.
+[Research-only CI](../.github/workflows/conversion-operand-never.yml)
+runs these checks and the existing coverage baseline check. Only the
+new formal paths and this ledger hash are added to the coverage baseline;
+all historical mappings, roots, audit claims and retirements are retained.
+Local Python syntax, YAML and exact Git tree checks passed. New runtime,
+kernel and graph results are pending CI. No new axioms, holes, solver
+witnesses or solver proof credit.
+
+**Previous exact delta:** [debit run 53147459216](https://github.com/acoliver/andlang/actions/runs/53147459216)
+at `88c5c82c` passed all 26 input pins, 19 debit, seven batch and six amounts
+root checks (two repeated), stale and relabeled evidence controls and
+real interpreter witnesses. The proof premises remain open as below.
+The #270 integration preserved these inputs and the harness; no historical
+coverage work is reassigned. Previous graph gaps and LLVM link failure
+remain open, not converted by this emitter delta.
+
 ### Debit and batch proof pilots (2027-01-01)
 
 Upstream `c089275ec4b48810ee4287f7796bc48b6f8ade67` since
