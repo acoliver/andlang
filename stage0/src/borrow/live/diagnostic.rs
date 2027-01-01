@@ -12,6 +12,9 @@ impl Analyzer<'_> {
         let mut places = Vec::new();
         self.collect_initializer_places(value, &mut places);
         self.binding_places[id] = places;
+        let mut lent = Vec::new();
+        self.collect_value_places(value, &mut lent);
+        self.lent_places[id] = lent;
         self.direct_ref_places[id] = match &value.kind {
             ExprKind::AddrOf(place, _) if self.owned_storage_root(place).is_some() => Some(place.clone()),
             _ => None,
@@ -169,12 +172,16 @@ impl Analyzer<'_> {
                 self.borrower_name(use_, owner).map(|name| (owner, use_, name.into_owned()))
             });
         }
-        let target = if self.owned_storage_root(p).is_some() {
+        let element_owner = self.list_element_owner(p);
+        let target = if element_owner.is_some() || self.owned_storage_root(p).is_some() {
             Cow::Borrowed(p)
         } else {
             Cow::Owned(self.owned_alias_place(p).or_else(|| self.direct_mut_ref_destination(p))?)
         };
-        let owner = self.owned_storage_root(&target)?;
+        let owner = element_owner.or_else(|| self.owned_storage_root(&target))?;
+        // Overwriting a copy value frees nothing a view could read. A type
+        // parameter may own storage, and is not copy.
+        let frees = !self.p.is_copy(self.p.place_ty(self.f, &target));
         let destination_alias = match (p.root, &target) {
             (Root::Local(id), Cow::Owned(_)) => Some(id),
             _ => None,
@@ -188,7 +195,10 @@ impl Analyzer<'_> {
                     let mut chain = std::iter::successors(destination_alias, |&id| self.alias_parents[id]);
                     match self.alias_places[id].as_ref() {
                         Some(place) if !chain.any(|parent| parent == id) => place.overlaps(&target),
-                        _ => self.binding_places[id].iter().any(|place| place.overlaps(&target)),
+                        _ => {
+                            self.binding_places[id].iter().any(|place| place.overlaps(&target))
+                                || frees && self.lent_places[id].iter().any(|place| place.overlaps(&target))
+                        }
                     }
                 }
                 LiveUse::Argument { slot, owner: captured, .. }
@@ -201,6 +211,10 @@ impl Analyzer<'_> {
                     if captured == owner =>
                 {
                     self.owned_capture_places.get(&slot)?.overlaps(&target)
+                }
+                LiveUse::Iterator(id) => {
+                    let iterator = self.live_loops.iter().rev().find(|target| target.id == id)?;
+                    frees && iterator.places.iter().any(|place| place.overlaps(&target))
                 }
                 _ => return None,
             };

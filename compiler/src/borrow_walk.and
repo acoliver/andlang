@@ -10,18 +10,25 @@ import self.ast.{Span}
 import self.types.{Ty}
 import self.ir.{Place, Root, Proj, Expr, ExprKind, Block, Stmt, LocalKind, IterSrc, Pat}
 import self.globals.{Globals, Sources}
-import self.borrow_types.{Origin, o_static, o_param, o_temp, o_has, o_union, is_param, is_local, o_id}
+import self.borrow_types.{Origin, o_static, o_param, o_union, has_temp, is_param, is_local, is_temp, o_id}
 import self.borrow_ir.{place_indices, iter_src_exprs}
 
 impl Globals {
     pub fn bw_block(mut self, src: Sources, b: Id[Block], depth: u32) {
         var stmts = self.take_stmts(b)
         for s in stmts {
+            self.bw_enter_temps()
             self.bw_stmt(src, s, depth)
+            self.bw_leave_temps()
+            self.bw_report_escape()
         }
         self.put_stmts(b, take stmts)
         if self.body.blocks.get(b).tail is Some(t) {
-            self.bw_expr(src, t, depth)
+            self.bw_condition(src, t, depth)
+            // The function's own result is checked as a return.
+            if depth > 1 {
+                self.bw_leaves_scope(src, t, depth)
+            }
         }
     }
 
@@ -48,6 +55,7 @@ impl Globals {
                 }
             },
             .LetRef(id, p) => {
+                self.check_temp_place(p)
                 self.bw_let_ref(src, id, p)
                 self.bw.depth[id as usize] = depth
                 self.bw_indices(src, p, depth)
@@ -96,13 +104,18 @@ impl Globals {
                 None => None,
             },
         }
+        if self.bw.report && self.bw.alias_places[i] is None {
+            var places = List[Place].new()
+            self.collect_place_backing(src, p, mut places)
+            self.bw.lent_places[i] = places
+        }
         const o = self.bw_place_origins(src, p)
         self.bw_add(id, o[..])
     }
 
     /// A borrow with origins `o` is stored in local `target`.
     pub fn bw_stored(mut self, o: [Origin], target: u32, span: Span) {
-        if o_has(o, o_temp()) {
+        if has_temp(o) {
             self.bw_error("E0614", span, "this borrows a temporary value, which is destroyed at the end of the statement".to_string(), "store the value in a binding first, and borrow from that binding")
             return
         }
@@ -175,7 +188,7 @@ impl Globals {
         if x == o_static() {
             return None
         }
-        if x == o_temp() {
+        if is_temp(x) {
             return Some(("this returns a borrow of a temporary value".to_string(), "the temporary is destroyed when the function returns; return an owned value".to_string()))
         }
         const id = o_id(x)
@@ -213,7 +226,7 @@ impl Globals {
             return
         }
         for x in self.bw_value(src, v) {
-            const msg = if x == o_temp() {
+            const msg = if is_temp(x) {
                 "this closure returns a borrow of a temporary value".to_string()
             } else if is_local(x) && o_id(x) as usize >= start && !(self.bw_local_kind(o_id(x)) is .Param(_)) {
                 "this closure returns a borrow of its local `{self.body.locals[o_id(x) as usize].name}`"

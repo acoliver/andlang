@@ -142,6 +142,129 @@ fn library_panic_source_frame() {
     }
 }
 
+#[test]
+fn discarded_pattern_tests_preserve_drop_and_defer_order() {
+    let source = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("d033_discarded_pattern_{}.and", std::process::id()));
+    std::fs::write(
+        &source,
+        r#"
+struct Guard { name: String }
+
+impl Drop for Guard {
+    fn drop(mut self) { println("drop {self.name}") }
+}
+
+fn main() {
+    const none: i64? = None
+    if true { none is Some(_) }
+    println("false test")
+    Some(Guard { name: "direct".to_string() }) is Some(g);
+    {
+        defer { println("defer nested") }
+        !(Some(Guard { name: "nested".to_string() }) is Some(h))
+    }
+    {
+        const Some(g) = Some(Guard { name: "const".to_string() }) else { return }
+        defer { println("defer {g.name}") }
+    }
+}
+"#,
+    )
+    .unwrap();
+
+    let out = stage0().args(["run", source.to_str().unwrap()]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "false test\ndrop direct\ndrop nested\ndefer nested\ndefer const\ndrop const\n"
+    );
+    assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
+}
+
+#[test]
+fn discarded_tuple_projections_evaluate_indices_and_check_bounds() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let pid = std::process::id();
+    for (name, body, expected) in [
+        ("read", "(a[index()].0, 3)", "index\n"),
+        ("alias", "ref a0 = a[index()].0; 5", "index\n"),
+        ("mut", "consume(mut a[index()].0)", "index\nconsume\n"),
+        ("borrow", "first(a[index()].0, xs)", "index\nfirst\n"),
+        ("borrow_unit", "use_ref(a[index()].0)", "index\ncalled\n"),
+        ("const_borrow_unit", "const r: ref U = a[index()].0; 5", "index\n"),
+        ("unit_temporary", "([()][index()], later())", "index\nlater\n"),
+        ("root_temporary", "(make_units()[index()], later())", "root\nindex\nlater\n"),
+        (
+            "unit_subslice",
+            "const units = [(), ()]; const s = units[1..]; (s[index()], later())",
+            "index\nlater\n",
+        ),
+        ("represented", "([1][index()], later())", "index\nlater\n"),
+    ] {
+        let expected_oob = if name == "root_temporary" { "root\nindex\n" } else { "index\n" };
+        for (tail, semi) in [("implicit", ""), ("explicit", ";")] {
+            for index in [0, 1] {
+                let case = format!("{name}_{tail}_{index}");
+                let source = dir.join(format!("discarded_tuple_{case}_{pid}.and"));
+                let text = format!(
+                    r#"
+type U = ()
+fn use_ref(x: ref U) -> i64 {{ println("called"); 7 }}
+fn index() -> usize {{ println("index"); {index} }}
+fn consume(mut x: ()) -> i64 {{ println("consume"); 1 }}
+fn make_units() -> [(); 1] {{ println("root"); [()] }}
+fn later() -> i64 {{ println("later"); 3 }}
+fn first(x: (), xs: [i64; 1]) -> ref i64 {{ println("first"); xs[0] }}
+fn main() {{
+    var a = [((), 2)]
+    const xs = [1]
+    if true {{ {body}{semi} }}
+}}
+"#
+                );
+                std::fs::write(&source, text).unwrap();
+                let out = stage0().arg("run").arg(&source).output().unwrap();
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                let stdout = String::from_utf8_lossy(&out.stdout);
+                if index == 0 {
+                    assert!(out.status.success(), "{case}: {stderr}");
+                    assert_eq!(stdout, expected, "{case}");
+                    assert!(stderr.is_empty(), "{case}: {stderr}");
+                } else {
+                    assert_eq!(out.status.code(), Some(101), "{case}: {stderr}");
+                    assert_eq!(stdout, expected_oob, "{case}");
+                    assert!(stderr.contains("index out of bounds"), "{case}: {stderr}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn discarded_tuple_projection_return_in_index_skips_later_operand() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let pid = std::process::id();
+    for (tail, semi) in [("implicit", ""), ("explicit", ";")] {
+        let case = format!("return_in_index_{tail}");
+        let source = dir.join(format!("discarded_tuple_{case}_{pid}.and"));
+        let text = format!(
+            r#"
+fn later() -> i64 {{ println("later"); 3 }}
+fn main() {{
+    if true {{ ([()][{{ println("index"); return }}], later()){semi} }}
+}}
+"#
+        );
+        std::fs::write(&source, text).unwrap();
+        let out = stage0().arg("run").arg(&source).output().unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{case}: {stderr}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "index\n", "{case}");
+        assert!(stderr.is_empty(), "{case}: {stderr}");
+    }
+}
+
 /// Emitting C twice, from different working directories and paths, gives
 /// byte-identical output (v0.01 exit criterion; v0.1 criterion 6).
 #[test]

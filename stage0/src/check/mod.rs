@@ -255,6 +255,8 @@ struct Globals<'a> {
     generic_drops: Vec<(u32, usize, Ty, Vec<u32>)>,
     /// Instances of generic functions.
     fn_instances: HashMap<(usize, Vec<Ty>), usize>,
+    /// Closure sites checked as statements in each generic template.
+    unit_closures: std::collections::HashSet<(usize, Span)>,
     sources: &'a SourceMap,
     items: HashMap<String, Item>,
     /// Where each item's name is declared, for E0301's secondary span.
@@ -348,6 +350,8 @@ struct FnChecker<'g, 'a> {
     scopes: Vec<Vec<LocalId>>,
     loops: Vec<LoopCtx>,
     n_loops: usize,
+    /// Function being checked, if this is a function body.
+    current_fn: Option<usize>,
     ret: Ty,
     /// Checking a constant initializer: no locals, no calls.
     const_ctx: bool,
@@ -358,6 +362,10 @@ struct FnChecker<'g, 'a> {
     /// Types of `None`-like values already reported as not inferred
     /// (E0404), so the local they initialize is not reported again.
     uninferred: Vec<Ty>,
+    /// Expressions with unresolved types that may already have a diagnostic on a binding.
+    pending_inference: Vec<(Vec<Ty>, Diagnostic)>,
+    /// Discarded expression types, checked for W1001 after inference settles.
+    ignored_results: Vec<(Ty, Span)>,
     /// Inside a `defer` block: the loop stack depth at its start (jumps to
     /// outer loops, `return` and `?` are E0460).
     defer_barrier: Option<usize>,
