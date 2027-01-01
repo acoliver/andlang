@@ -62,6 +62,36 @@ fn a_ref_of_a_mut_argument_is_a_use_of_it() {
             false,
         ),
         (
+            "ref_before_mut_bad",
+            "    var n = 1\n    ref r = n\n    add_first(r, mut n)\n    println(\"{n}\")",
+            false,
+        ),
+        (
+            "ref_computed_before_mut_bad",
+            "    var n = 1\n    ref r = n\n    add_first(r + 1, mut n)\n    println(\"{n}\")",
+            false,
+        ),
+        (
+            "closure_before_mut_bad",
+            "    var n = 1\n    const c = () => n + 1\n    add_first(c(), mut n)\n    println(\"{n}\")",
+            false,
+        ),
+        (
+            "element_before_mut_bad",
+            "    var l = List[i64].new(); l.push(1)\n    ref r = l[0]\n    add_first(r, mut l[0])\n    println(\"{l[0]}\")",
+            false,
+        ),
+        (
+            "ref_before_other_mut_good",
+            "    var n = 1; var m = 1\n    ref r = m\n    add_first(r, mut n)\n    println(\"{n}{r}\")",
+            true,
+        ),
+        (
+            "copy_before_mut_good",
+            "    var n = 1\n    ref r = n\n    const c = r\n    add_first(c, mut n)\n    println(\"{n}\")",
+            true,
+        ),
+        (
             "copy_beside_mut_good",
             "    var n = 1\n    ref r = n\n    const c = r\n    add(mut n, c)\n    println(\"{n}\")",
             true,
@@ -72,12 +102,12 @@ fn a_ref_of_a_mut_argument_is_a_use_of_it() {
             true,
         ),
     ] {
-        let source = format!("fn add(mut dst: i64, src: i64) {{ dst += src }}\nfn main() {{\n{body}\n}}\n");
+        let source = format!("fn add(mut dst: i64, src: i64) {{ dst += src }}\nfn add_first(src: i64, mut dst: i64) {{ dst += src }}\nfn main() {{\n{body}\n}}\n");
         let (status, text) = check(name, &source);
         assert_eq!(status, Some(if accepted { 0 } else { 1 }), "{name}: {text}");
         if !accepted {
             let last = text.trim_end().lines().last().unwrap();
-            assert!(last.contains(".and:5:") && last.ends_with("\tE0601"), "{name}: {text}");
+            assert!(last.contains(".and:6:") && last.ends_with("\tE0601"), "{name}: {text}");
         }
     }
 }

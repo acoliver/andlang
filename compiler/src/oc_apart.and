@@ -1,0 +1,88 @@
+// A place passed `mut` is not used by another argument of the same call
+// ([own.param]), not even through a `ref`, a view or a closure. An earlier
+// argument whose value is a copy is done with the names it read before the
+// `mut` loan begins at the call, so their liveness alone would let the two
+// meet. Here each later `mut` place is lent once as soon as the argument is
+// evaluated, while the names it used are still live and the loans it read
+// through still open: the graph then refuses an overlap as it does when the
+// `mut` argument comes first. Evaluating a nested call's own `mut` argument
+// is no such loan, and a two-phase receiver comes before every argument.
+
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.ir.{CallArg}
+import self.oc_args.{hold}
+import self.oc_build.{Cx, add, place_access, release_to}
+import self.oc_index.{indexed_prefix}
+import self.oc_mir.{Op}
+import self.oc_release.{views_through}
+import self.og_graph.{Mode}
+import self.og_live.{expr_uses}
+
+/// Argument `k` of a call has been evaluated by the operations from
+/// `start` on: lends each later `mut` place while what it used is live.
+pub fn apart(g: Globals, src: Sources, b: Body, mut cx: Cx, args: [CallArg], k: usize, start: usize) -> Result[(), String] {
+    if !cx.live || k + 1 >= args.len() {
+        return Ok(())
+    }
+    const used = names_used(cx.ops[start..])
+    if used.is_empty() && !through_loan(b, cx, args[k]) {
+        return Ok(())
+    }
+    for j in (k + 1)..args.len() {
+        const p = match args[j] {
+            .Mut(p, _) | .MutView(_, p, _) => indexed_prefix(g, b, p),
+            _ => continue,
+        }
+        const (a, _) = place_access(g, src, b, cx, p)?
+        const before = cx.open.len()
+        hold(mut cx, Mode.Exclusive, take a, false)?
+        for n in used {
+            add(mut cx, Op.Use(n))?
+        }
+        release_to(mut cx, before)?
+    }
+    Ok(())
+}
+
+/// The names `ops` use that were bound before them.
+fn names_used(ops: [Op]) -> List[usize] {
+    var used = List[usize].new()
+    var own = List[usize].new()
+    for op in ops {
+        match op {
+            .Touch(n) | .Use(n) | .EndMut(n) => note(mut used, own[..], n),
+            .Alias(n, m) => {
+                note(mut used, own[..], m)
+                note(mut own, used[..], n)
+            },
+            .Watch(n, _) | .WatchMut(n, _) | .Widen(n, _) => note(mut own, used[..], n),
+            _ => {},
+        }
+    }
+    used
+}
+
+fn note(mut set: List[usize], other: [usize], n: usize) {
+    if !set.contains(n) && !other.contains(n) {
+        set.push(n)
+    }
+}
+
+/// Whether argument `a` mentions a name seen through an open loan that a
+/// view or `ref` holds.
+fn through_loan(b: Body, cx: Cx, a: CallArg) -> bool {
+    var set = List[u32].new()
+    match a {
+        .Borrow(e) | .Take(e) | .MutView(e, _, _) => expr_uses(b, e, mut set),
+        .Mut(_, _) => return false,
+    }
+    for (h, u) in cx.views {
+        for w in set {
+            if w == u || views_through(cx, h, w as usize) {
+                return true
+            }
+        }
+    }
+    false
+}

@@ -9,6 +9,7 @@ import self.body.{Body}
 import self.core_place.{place_in}
 import self.globals.{Globals, SigParam, Sources, fn_decl}
 import self.ir.{CallArg, Expr, Place}
+import self.oc_apart.{apart}
 import self.oc_select.{result_apart}
 import self.oc_bind.{grant_hold, grant_shape}
 import self.oc_build.{Cx, add, deliver, owner, place_access, temp_at, temp_of, view_part}
@@ -89,41 +90,46 @@ pub fn arguments(g: Globals, src: Sources, b: Body, mut cx: Cx, args: List[CallA
         if !inert(g, src, b, a) {
             flush(mut cx, mut pend, method && !deferred, deferred, plain_read(g, src, b, a))?
         }
-        const whole = if closure_given(b, a) is Some(e) { Some(callback(g, src, b, mut cx, e, mut ps, mut pend)?) } else { mut_view(g, src, b, mut cx, consumer, args[..i], a, mut ps)? }
-        if whole is Some(_) {
-            pend.push(whole.unwrap())
-            continue
-        }
-        if (predicate || (consumer is .TextRead && pend.is_empty())) && a is .Borrow(e) {
-            const field = text_field(g, src, b, cx, e)?
-            if field is Some(access) {
-                ps.push((Passing.ByBorrow, Tree.Int(())))
-                pend.push(Pend.Lend(clone_access(access), Mode.Shared))
-                continue
-            }
-        }
-        if consumer is .Function(f, result) {
-            const special = function_input(g, src, b, mut cx, f, result, a, mut ps, mut pend)?
-            if special is Some(_) {
-                pend.push(special.unwrap())
-                continue
-            }
-        }
-        var p = operand(g, src, b, mut cx, a, mut ps, mut pend)?
-        if p is .Static && consumer is .Function(f, _) {
-            const k = pend.len()
-            if !(g.sigs[f as usize].params[k].mode is .Borrow && g.sigs[f as usize].params[k].ty is .Str) {
-                return Err("oc: static text lent to other than a `str` parameter".to_string())
-            }
-            const t = text_slot(mut cx)
-            ps.push((Passing.ByBorrow, Tree.Int(())))
-            p = Pend.Ready(Arg.Lend(owner(t)))
-        }
+        const start = cx.ops.len()
+        const p = argument(g, src, b, mut cx, args[..], i, consumer, predicate, mut ps, mut pend)?
         pend.push(take p)
+        apart(g, src, b, mut cx, args[..], i, start)?
     }
     result_apart(g, src, cx, consumer, selected)?
     const out = finish_args(mut cx, mut pend)?
     Ok((out, ps))
+}
+
+/// Evaluates argument `i`; `pend` are those before it.
+fn argument(g: Globals, src: Sources, b: Body, mut cx: Cx, args: [CallArg], i: usize, consumer: Consumer, predicate: bool, mut ps: List[(Passing, Tree[()])], mut pend: List[Pend]) -> Result[Pend, String] {
+    ref a = args[i]
+    const whole = if closure_given(b, a) is Some(e) { Some(callback(g, src, b, mut cx, e, mut ps, mut pend)?) } else { mut_view(g, src, b, mut cx, consumer, args[..i], a, mut ps)? }
+    if whole is Some(_) {
+        return Ok(whole.unwrap())
+    }
+    if (predicate || (consumer is .TextRead && pend.is_empty())) && a is .Borrow(e) {
+        const field = text_field(g, src, b, cx, e)?
+        if field is Some(access) {
+            ps.push((Passing.ByBorrow, Tree.Int(())))
+            return Ok(Pend.Lend(clone_access(access), Mode.Shared))
+        }
+    }
+    if consumer is .Function(f, result) {
+        const special = function_input(g, src, b, mut cx, f, result, a, mut ps, mut pend)?
+        if special is Some(_) {
+            return Ok(special.unwrap())
+        }
+    }
+    const p = operand(g, src, b, mut cx, a, mut ps, mut pend)?
+    if p is .Static && consumer is .Function(f, _) {
+        if !(g.sigs[f as usize].params[i].mode is .Borrow && g.sigs[f as usize].params[i].ty is .Str) {
+            return Err("oc: static text lent to other than a `str` parameter".to_string())
+        }
+        const t = text_slot(mut cx)
+        ps.push((Passing.ByBorrow, Tree.Int(())))
+        return Ok(Pend.Ready(Arg.Lend(owner(t))))
+    }
+    Ok(p)
 }
 
 /// Argument `a` has been evaluated, and the next one is about to be.
