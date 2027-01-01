@@ -251,19 +251,24 @@ impl<'a> Globals<'a> {
 impl<'g, 'a> FnChecker<'g, 'a> {
     /// Whether `t` still contains unresolved inference variables.
     pub(super) fn has_infer(&self, t: Ty) -> bool {
+        self.any_infer(t, &mut |_| true)
+    }
+
+    /// Visit unresolved variables by identity, including those in type arguments.
+    pub(super) fn any_infer(&self, t: Ty, visit: &mut impl FnMut(u32) -> bool) -> bool {
         let t = self.resolve(t);
         match t {
-            Ty::Infer(_) => true,
-            Ty::Tuple(id) => self.g.tuples[id as usize].clone().iter().any(|&e| self.has_infer(e)),
-            Ty::Array(a) => self.has_infer(self.g.arrays[a as usize].0),
-            Ty::Slice(s) => self.has_infer(self.g.slices[s as usize]),
-            Ty::Boxed(b) => self.has_infer(self.g.boxes[b as usize]),
-            Ty::Ref(r) | Ty::Ptr(r) => self.has_infer(self.g.refs[r as usize].0),
+            Ty::Infer(v) => visit(v),
+            Ty::Tuple(id) => self.g.tuples[id as usize].iter().any(|&e| self.any_infer(e, visit)),
+            Ty::Array(a) => self.any_infer(self.g.arrays[a as usize].0, visit),
+            Ty::Slice(s) => self.any_infer(self.g.slices[s as usize], visit),
+            Ty::Boxed(b) => self.any_infer(self.g.boxes[b as usize], visit),
+            Ty::Ref(r) | Ty::Ptr(r) => self.any_infer(self.g.refs[r as usize].0, visit),
             Ty::Fn(f) => {
-                let ft = self.g.fn_types[f as usize].clone();
-                self.has_infer(ft.ret) || ft.params.iter().any(|&(_, t)| self.has_infer(t))
+                let ft = &self.g.fn_types[f as usize];
+                self.any_infer(ft.ret, visit) || ft.params.iter().any(|&(_, t)| self.any_infer(t, visit))
             }
-            Ty::Struct(_) | Ty::Enum(_) => self.g.type_args(t).1.iter().any(|&a| self.has_infer(a)),
+            Ty::Struct(_) | Ty::Enum(_) => self.g.type_args(t).1.iter().any(|&a| self.any_infer(a, visit)),
             _ => false,
         }
     }

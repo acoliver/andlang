@@ -390,12 +390,10 @@ fn impure_clause_call_is_rejected_before_core() {
         CALL_PROBE.replace("pure fn same", "fn same").replace("GUARD", "true").replace("BODY", "false"),
     )
     .unwrap();
-    for exe in [Path::new(env!("CARGO_BIN_EXE_andlang")), compiler()] {
-        let checked = invoke(exe, &["check"], &p);
-        assert!(!checked.status.success());
-        let error = fixtures::show(&checked.stderr);
-        assert!(error.contains("E1101") && error.contains("not a `pure fn`"), "{error}");
-    }
+    let checked = invoke(compiler(), &["check"], &p);
+    assert!(!checked.status.success());
+    let error = fixtures::show(&checked.stderr);
+    assert!(error.contains("E1101") && error.contains("not a `pure fn`"), "{error}");
 }
 
 #[test]

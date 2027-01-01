@@ -1,0 +1,6 @@
+fn same(x: u64) -> u64 {
+    x
+}
+fn main() {
+    std.process.exit(same(18446744073709551615u64) as! i32)
+}

@@ -1,0 +1,11 @@
+fn main() {
+    const low: i64 = 0 - 9223372036854775807 - 1
+    const high: i64 = 9223372036854775807
+    const zero: i64 = 0
+    const one: i64 = 1
+    const sums = ((low + zero) ^ low) | ((high + zero) ^ high) | ((low - zero) ^ low) | ((high - zero) ^ high)
+    const products = ((low * one) ^ low) | ((high * one) ^ high) | (low * zero)
+    const quotients = ((low / one) ^ low) | (low % one)
+    const shifts = ((low << zero) ^ low) | ((low >> zero) ^ low) | ((one << one) ^ 2)
+    std.process.exit(((sums | products | quotients | shifts) + 7) as! i32)
+}

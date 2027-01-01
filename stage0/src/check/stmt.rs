@@ -2,6 +2,12 @@
 
 use super::*;
 
+// An expected type (even unit) does not turn a value block into a statement.
+enum Tail {
+    Value(Option<Ty>),
+    Statement,
+}
+
 impl<'g, 'a> FnChecker<'g, 'a> {
     // ---------------------------------------------------------------- blocks
 
@@ -12,16 +18,23 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     /// A block whose value is expected to have type `hint` (which guides
     /// `.Variant` and `None` in its tail).
     pub(super) fn block_hint(&mut self, b: &ast::Block, hint: Option<Ty>) -> ir::Block {
+        self.block_mode(b, Tail::Value(hint))
+    }
+
+    pub(super) fn block_statement(&mut self, b: &ast::Block) -> ir::Block {
+        self.block_mode(b, Tail::Statement)
+    }
+
+    fn block_mode(&mut self, b: &ast::Block, mode: Tail) -> ir::Block {
         self.scopes.push(Vec::new());
         let mut stmts = Vec::new();
         let mut tail = None;
         let mut diverges = false;
         let n = b.stmts.len();
         for (i, s) in b.stmts.iter().enumerate() {
-            if let ast::Stmt::Expr { expr, semi: false } = s {
+            if let (Tail::Value(hint), ast::Stmt::Expr { expr, semi: false }) = (&mode, s) {
                 if i + 1 == n {
-                    let e = self.expr_hint(expr, hint);
-                    tail = Some(Box::new(e));
+                    tail = Some(Box::new(self.expr_hint(expr, *hint)));
                     continue;
                 }
             }
@@ -45,6 +58,97 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             None => Ty::Unit,
         };
         ir::Block { stmts, tail, ty }
+    }
+
+    /// Type the whole expression without a result hint. Only a block
+    /// statement passes statement context on to its own tail ([stmt.expr]).
+    fn statement_expr(&mut self, expr: &ast::Expr) -> ir::Expr {
+        let mut inner = expr;
+        while let A::Paren(value) = &inner.kind {
+            inner = value;
+        }
+        match &inner.kind {
+            A::Block(b) => {
+                let block = self.block_statement(b);
+                ir::Expr { ty: block.ty, kind: ir::ExprKind::Block(block), loc: self.loc(expr.span) }
+            }
+            _ => {
+                let e = self.expr(expr);
+                // A later statement can still constrain a discarded value to Result.
+                if matches!(self.resolve(e.ty), Ty::Infer(_) | Ty::Enum(_)) {
+                    self.ignored_results.push((e.ty, expr.span));
+                }
+                e
+            }
+        }
+    }
+
+    /// In a closure expected to return unit, `=> e` means `=> { e; }`.
+    pub(super) fn unit_closure_body(&mut self, body: &ast::Expr) -> ir::Expr {
+        let e = self.statement_expr(body);
+        if matches!(self.resolve(e.ty), Ty::Unit | Ty::Never | Ty::Error) {
+            return e;
+        }
+        let loc = e.loc;
+        let block = ir::Block { stmts: vec![ir::Stmt::Expr(e)], tail: None, ty: Ty::Unit };
+        ir::Expr { kind: ir::ExprKind::Block(block), ty: Ty::Unit, loc }
+    }
+
+    /// Use the declared result, not a generic result instantiated as `()`.
+    pub(super) fn function_block(&mut self, f: &ast::FnDecl, b: &ast::Block, ret: Ty) -> ir::Block {
+        let unit_decl = matches!(f.ret, None | Some(ast::TypeExpr::Unit(_)));
+        let body = if unit_decl { self.block_statement(b) } else { self.block_hint(b, Some(ret)) };
+        if f.ret.is_none() && body.ty != Ty::Never {
+            if let (Some(ast::Stmt::Expr { expr, semi: false }), Some(ir::Stmt::Expr(typed))) =
+                (b.stmts.last(), body.stmts.last())
+            {
+                self.warn_discarded_value(expr, typed);
+            }
+        }
+        self.check_body_type(&body, b.span, &f.name.name);
+        body
+    }
+
+    fn warn_discarded_value(&mut self, mut expr: &ast::Expr, typed: &ir::Expr) {
+        let ty = typed.ty;
+        if matches!(self.resolve(ty), Ty::Unit | Ty::Never | Ty::Error) {
+            return;
+        }
+        while let A::Paren(inner) = &expr.kind {
+            expr = inner;
+        }
+        // Tuple structs and payload variants also use call syntax.
+        let constructor = matches!(expr.kind, A::Call { .. })
+            && matches!(typed.kind, ir::ExprKind::Struct(..) | ir::ExprKind::Variant(..));
+        if constructor
+            || matches!(
+                expr.kind,
+                A::Int { .. }
+                    | A::Float { .. }
+                    | A::Bool(_)
+                    | A::Str(_)
+                    | A::CStr(_)
+                    | A::Char(_)
+                    | A::Name(_)
+                    | A::Field { .. }
+                    | A::TupleField { .. }
+                    | A::Index { .. }
+                    | A::Unary { .. }
+                    | A::Binary { .. }
+                    | A::Cast { .. }
+                    | A::StructLit { .. }
+                    | A::Tuple(_)
+                    | A::Array(_)
+                    | A::Repeat { .. }
+                    | A::InferredVariant(_)
+            )
+        {
+            let message = format!(
+                "this `{}` is discarded; add an explicit return type if it should be returned",
+                self.show(ty)
+            );
+            self.push(Diagnostic::warning("W0501", expr.span, message));
+        }
     }
 
     /// The body's value is the function's return value ([items.fn]).
@@ -86,22 +190,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     pub(super) fn stmt(&mut self, s: &ast::Stmt, out: &mut Vec<ir::Stmt>) {
         match s {
             // The value of an expression statement is discarded.
-            ast::Stmt::Expr { expr, .. } => {
-                let e = self.expr(expr);
-                if matches!(self.generic_of(e.ty), Some((_, ir::Generic::Result, _))) {
-                    self.push(
-                        Diagnostic::warning(
-                            "W1001",
-                            expr.span,
-                            "this `Result` is ignored; its error is lost",
-                        )
-                        .with_help(
-                            "handle it with `match` or `?`, or discard it explicitly: `const _ = ...`",
-                        ),
-                    );
-                }
-                out.push(ir::Stmt::Expr(e));
-            }
+            ast::Stmt::Expr { expr, .. } => out.push(ir::Stmt::Expr(self.statement_expr(expr))),
             ast::Stmt::Bind { mutable, pat, ty, init, else_, span } => {
                 let (annotated, init) = self.typed_init(ty.as_ref(), init.as_ref());
                 let kind = if *mutable { LocalKind::Var } else { LocalKind::Const };

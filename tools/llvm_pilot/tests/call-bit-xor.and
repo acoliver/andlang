@@ -1,0 +1,6 @@
+fn xor_value(x: i64, y: i64) -> i64 {
+    x ^ y
+}
+fn main() {
+    std.process.exit((xor_value(-1, 1152921504606846975) / 1152921504606846976) as! i32)
+}

@@ -1,0 +1,27 @@
+// spec: stmt.expr, types.infer, expr.loop, gen.compile, expr.closure
+// since: v0.09
+// no-other-diagnostics
+// Explicit arguments, later uses and genuine result contexts still constrain T.
+fn make[T]() -> T { loop {} }
+fn discard() { make[i64]() }
+
+// A nested block statement only reads the borrowed place, with or without `;`.
+fn implicit(x: String) { { x } }
+fn explicit(x: String) { { x }; }
+fn grouped(x: String) { ({ x }) }
+
+fn wrap[T](x: T) {
+    const f: fn() -> T = () => make()
+    const g: fn() = () => 42
+    g()
+    f()
+}
+
+fn main() {
+    var xs = List.new()
+    if true { loop { break () } }
+    if false { make[i64]() }
+    if false { xs.pop().expect("empty") }
+    xs.push(1)
+    wrap(())
+}

@@ -13,8 +13,8 @@
 //! `tools/bootstrap` on POSIX and pins `ANDLANG_STD_DIR` and
 //! `ANDLANG_RUNTIME_DIR` to this checkout's root `std/` and
 //! `runtime/`; fixture commands pin the same variables, so they do
-//! not inherit the caller's overrides. The Rust-only checks below
-//! stay pinned to the Rust binary under every selection.
+//! not inherit the caller's overrides. The panic
+//! frame and determinism checks run the same selection.
 //!
 //! `cargo test --test conformance conformance`
 //! `ANDLANG_TEST_COMPILER=rust cargo test --test conformance conformance`
@@ -24,8 +24,8 @@ mod common;
 mod fixtures;
 
 use common::spec_labels;
-use fixtures::compiler::{command_for, selected, stage0, Selection};
-use fixtures::{applies, applies_at, check_diagnostics, check_run, collect, headers, rel};
+use fixtures::compiler::{command_for, selected, selected_at, selected_command, stage0, Selection};
+use fixtures::{applies_at, check_diagnostics, check_run, collect, headers, rel};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -92,6 +92,31 @@ fn conformance() {
 }
 
 #[test]
+fn static_none_uses_the_declared_option_type() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let valid = dir.join("static-none.and");
+    let typo = dir.join("static-none-typo.and");
+    let source = r#"static M: i64? = None
+fn main() { println("{M is None}") }
+"#;
+    std::fs::write(&valid, source).unwrap();
+    std::fs::write(&typo, source.replacen("None", "Nnoe", 1)).unwrap();
+
+    for compiler in [stage0, fixtures::compiler::self_hosted_command] {
+        let check = compiler().args(["check", "--error-format=short"]).arg(&valid).output().unwrap();
+        assert!(check.status.success(), "{}", String::from_utf8_lossy(&check.stderr));
+        let run = compiler().arg("run").arg(&valid).output().unwrap();
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        assert_eq!(run.stdout, b"true\n");
+
+        let bad = compiler().args(["check", "--error-format=short"]).arg(&typo).output().unwrap();
+        let stderr = String::from_utf8(bad.stderr).unwrap();
+        assert_eq!(bad.status.code(), Some(1), "{stderr}");
+        assert!(stderr.contains(":1:18: error[E0305]: unknown name `Nnoe`"), "{stderr}");
+    }
+}
+
+#[test]
 fn library_panic_source_frame() {
     for (file, expected) in [
         (
@@ -107,13 +132,136 @@ fn library_panic_source_frame() {
             "panic: load failed: -7\n  at expect_err.and:9:15\n  in std/prelude.and:68:19\n",
         ),
     ] {
-        let out = stage0()
+        let out = selected_command()
             .args(["run", &format!("tests/run/panic/{file}")])
             .env("ANDLANG_BACKTRACE", "1")
             .output()
             .unwrap();
         assert_eq!(out.status.code(), Some(101), "{file}");
         assert_eq!(String::from_utf8_lossy(&out.stderr), expected, "{file}");
+    }
+}
+
+#[test]
+fn discarded_pattern_tests_preserve_drop_and_defer_order() {
+    let source = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("d033_discarded_pattern_{}.and", std::process::id()));
+    std::fs::write(
+        &source,
+        r#"
+struct Guard { name: String }
+
+impl Drop for Guard {
+    fn drop(mut self) { println("drop {self.name}") }
+}
+
+fn main() {
+    const none: i64? = None
+    if true { none is Some(_) }
+    println("false test")
+    Some(Guard { name: "direct".to_string() }) is Some(g);
+    {
+        defer { println("defer nested") }
+        !(Some(Guard { name: "nested".to_string() }) is Some(h))
+    }
+    {
+        const Some(g) = Some(Guard { name: "const".to_string() }) else { return }
+        defer { println("defer {g.name}") }
+    }
+}
+"#,
+    )
+    .unwrap();
+
+    let out = stage0().args(["run", source.to_str().unwrap()]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "false test\ndrop direct\ndrop nested\ndefer nested\ndefer const\ndrop const\n"
+    );
+    assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
+}
+
+#[test]
+fn discarded_tuple_projections_evaluate_indices_and_check_bounds() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let pid = std::process::id();
+    for (name, body, expected) in [
+        ("read", "(a[index()].0, 3)", "index\n"),
+        ("alias", "ref a0 = a[index()].0; 5", "index\n"),
+        ("mut", "consume(mut a[index()].0)", "index\nconsume\n"),
+        ("borrow", "first(a[index()].0, xs)", "index\nfirst\n"),
+        ("borrow_unit", "use_ref(a[index()].0)", "index\ncalled\n"),
+        ("const_borrow_unit", "const r: ref U = a[index()].0; 5", "index\n"),
+        ("unit_temporary", "([()][index()], later())", "index\nlater\n"),
+        ("root_temporary", "(make_units()[index()], later())", "root\nindex\nlater\n"),
+        (
+            "unit_subslice",
+            "const units = [(), ()]; const s = units[1..]; (s[index()], later())",
+            "index\nlater\n",
+        ),
+        ("represented", "([1][index()], later())", "index\nlater\n"),
+    ] {
+        let expected_oob = if name == "root_temporary" { "root\nindex\n" } else { "index\n" };
+        for (tail, semi) in [("implicit", ""), ("explicit", ";")] {
+            for index in [0, 1] {
+                let case = format!("{name}_{tail}_{index}");
+                let source = dir.join(format!("discarded_tuple_{case}_{pid}.and"));
+                let text = format!(
+                    r#"
+type U = ()
+fn use_ref(x: ref U) -> i64 {{ println("called"); 7 }}
+fn index() -> usize {{ println("index"); {index} }}
+fn consume(mut x: ()) -> i64 {{ println("consume"); 1 }}
+fn make_units() -> [(); 1] {{ println("root"); [()] }}
+fn later() -> i64 {{ println("later"); 3 }}
+fn first(x: (), xs: [i64; 1]) -> ref i64 {{ println("first"); xs[0] }}
+fn main() {{
+    var a = [((), 2)]
+    const xs = [1]
+    if true {{ {body}{semi} }}
+}}
+"#
+                );
+                std::fs::write(&source, text).unwrap();
+                let out = stage0().arg("run").arg(&source).output().unwrap();
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                let stdout = String::from_utf8_lossy(&out.stdout);
+                if index == 0 {
+                    assert!(out.status.success(), "{case}: {stderr}");
+                    assert_eq!(stdout, expected, "{case}");
+                    assert!(stderr.is_empty(), "{case}: {stderr}");
+                } else {
+                    assert_eq!(out.status.code(), Some(101), "{case}: {stderr}");
+                    assert_eq!(stdout, expected_oob, "{case}");
+                    assert!(stderr.contains("index out of bounds"), "{case}: {stderr}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn discarded_tuple_projection_return_in_index_skips_later_operand() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let pid = std::process::id();
+    for (tail, semi) in [("implicit", ""), ("explicit", ";")] {
+        let case = format!("return_in_index_{tail}");
+        let source = dir.join(format!("discarded_tuple_{case}_{pid}.and"));
+        let text = format!(
+            r#"
+fn later() -> i64 {{ println("later"); 3 }}
+fn main() {{
+    if true {{ ([()][{{ println("index"); return }}], later()){semi} }}
+}}
+"#
+        );
+        std::fs::write(&source, text).unwrap();
+        let out = stage0().arg("run").arg(&source).output().unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{case}: {stderr}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "index\n", "{case}");
+        assert!(stderr.is_empty(), "{case}: {stderr}");
     }
 }
 
@@ -125,12 +273,12 @@ fn deterministic_c_output() {
     let mut run = Vec::new();
     collect(&root.join("tests/run"), &mut run);
     collect(&root.join("tests/maturity"), &mut run);
-    // A library package has no program, so stage0 has no C to emit for it.
+    // A library package has no program, so there is no C to emit for it.
     run.retain(|p| !fixtures::library_package(p));
-    for p in run.iter().filter(|p| headers(p).is_ok_and(|h| applies(&h))) {
-        let a = stage0().args(["emit-c", &rel(p)]).output().unwrap();
-        let b = Command::new(env!("CARGO_BIN_EXE_andlang"))
-            .current_dir(p.parent().unwrap())
+    let milestone = selected().milestone;
+    for p in run.iter().filter(|p| headers(p).is_ok_and(|h| applies_at(&h, milestone))) {
+        let a = selected_command().args(["emit-c", &rel(p)]).output().unwrap();
+        let b = selected_at(p.parent().unwrap())
             .args(["emit-c", p.file_name().unwrap().to_str().unwrap()])
             .env("ANDLANG_HASH_SEED", "different")
             .output()

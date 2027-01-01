@@ -321,7 +321,7 @@ impl FnChecker<'_, '_> {
     pub(super) fn defer_stmt(&mut self, body: &ast::Block, out: &mut Vec<ir::Stmt>) {
         let saved = self.defer_barrier;
         self.defer_barrier = Some(self.loops.len());
-        let b = self.block(body);
+        let b = self.block_statement(body);
         self.defer_barrier = saved;
         out.push(ir::Stmt::Defer(b));
     }
