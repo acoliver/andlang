@@ -107,6 +107,7 @@ import self.borrow_expr
 import self.borrow_views
 import self.borrow_capture
 import self.borrow_places
+import self.borrow_flow
 import self.borrow_escape
 import self.borrow_temps
 import self.borrow_live

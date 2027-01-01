@@ -1,0 +1,124 @@
+// spec: own.excl, own.ref
+// since: v0.09
+// expect-error: E0601 at 29:5
+// expect-error: E0601 at 41:5
+// expect-error: E0601 at 49:5
+// expect-error: E0601 at 61:5
+// expect-error: E0601 at 73:5
+// expect-error: E0601 at 83:9
+// expect-error: E0601 at 98:5
+// expect-error: E0601 at 111:5
+// no-other-diagnostics
+// A `var` reference borrows what its last assignment stored, on every path
+// that reaches the view, so that place cannot change while a view through
+// the reference is live (#217).
+struct Data { text: String, other: String }
+struct Outer { d: Data, n: i64 }
+
+fn make() -> Outer {
+    Outer { d: Data { text: "deep".to_string(), other: "side".to_string() }, n: 1 }
+}
+
+fn reassigned_outer() {
+    var o = make()
+    var p = make()
+    var q: ref Outer = o
+    q = p
+    const r: ref Data = q.d
+    const v = r.text.as_str()
+    p.d.text.push_str(" and enough more text to move the buffer somewhere else")
+    println(v)
+}
+
+fn reassigned_field() {
+    var o = make()
+    var p = make()
+    const q: ref Outer = o
+    const s: ref Outer = p
+    var r: ref Data = q.d
+    r = s.d
+    const v = r.text.as_str()
+    p.d.text.push_str(" and enough more text to move the buffer somewhere else")
+    println(v)
+}
+
+fn first_target() {
+    var o = make()
+    var q: ref Outer = o
+    const v = q.d.text.as_str()
+    o.d.text.push_str(" and enough more text to move the buffer somewhere else")
+    println(v)
+}
+
+fn assigned_in_branch(second: bool) {
+    var o = make()
+    var p = make()
+    var q: ref Outer = o
+    if second {
+        q = p
+    }
+    const v = q.d.text.as_str()
+    p.d.text.push_str(" and enough more text to move the buffer somewhere else")
+    println(v)
+}
+
+fn kept_by_branch(second: bool) {
+    var o = make()
+    var p = make()
+    var q: ref Outer = o
+    if second {
+        q = p
+    }
+    const v = q.d.text.as_str()
+    o.d.text.push_str(" and enough more text to move the buffer somewhere else")
+    println(v)
+}
+
+fn assigned_by_last_pass() {
+    var o = make()
+    var p = make()
+    var q: ref Outer = o
+    for i in 0..2 {
+        const v = q.d.text.as_str()
+        p.d.text.push_str(" and enough more text to move the buffer somewhere else")
+        println(v)
+        q = p
+    }
+}
+
+fn assigned_before_break() {
+    var o = make()
+    var p = make()
+    var q: ref Outer = o
+    loop {
+        q = p
+        break
+    }
+    const v = q.d.text.as_str()
+    p.d.text.push_str(" and enough more text to move the buffer somewhere else")
+    println(v)
+}
+
+fn assigned_in_arm(n: i64) {
+    var o = make()
+    var p = make()
+    var q: ref Outer = o
+    match n {
+        0 => { q = p },
+        _ => {},
+    }
+    const v = q.d.text.as_str()
+    p.d.text.push_str(" and enough more text to move the buffer somewhere else")
+    println(v)
+}
+
+fn main() {
+    reassigned_outer()
+    reassigned_field()
+    first_target()
+    assigned_in_branch(true)
+    kept_by_branch(true)
+    assigned_by_last_pass()
+    assigned_before_break()
+    assigned_in_arm(0)
+}

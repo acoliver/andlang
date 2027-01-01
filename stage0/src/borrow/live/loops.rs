@@ -213,10 +213,10 @@ impl Analyzer<'_> {
             }
             _ => [None; 2],
         };
-        let mut places = Vec::new();
-        if let LoopHead::Finite { source: Some(src), .. } = kind {
-            self.collect_iterator_places(src, &mut places);
-        }
+        let places = match kind {
+            LoopHead::Finite { source: Some(_), .. } => self.iterator_places[&id].clone(),
+            _ => Vec::new(),
+        };
         self.live_loops.push(LoopTargets {
             id,
             span,
