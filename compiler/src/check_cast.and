@@ -248,7 +248,9 @@ impl Globals {
             },
         }
         const name = self.body.locals[l as usize].name.clone()
+        const ref_temporary = self.body.locals[l as usize].ref_temporary
         const (code, msg, help) = match self.body.locals[l as usize].kind {
+            _ if ref_temporary => ("E0530", "cannot move out of `{name}`, which is a `ref` binding", "bind the value with `const` or `var` to own it"),
             // Any binding that owns its value can be moved out of (D027);
             // only assigning to it again needs `var`.
             .Var | .Const | .Param(.Take) => return self.add_expr(ExprKind.Take(p), ty, span),
