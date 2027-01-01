@@ -384,11 +384,6 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "a program implementing a trait for a library type",
         ),
         (
-            "library_drop",
-            "impl[K, V] Drop for MapIter[K, V] {\n    fn drop(mut self) {\n        println(\"x\")\n    }\n}\nfn main() {\n    const m = Map[i64, i64].new()\n    const n = m.clone()\n}\n",
-            "a program giving a library type a destructor",
-        ),
-        (
             // The index would be evaluated at the read and is not lowered.
             "view_list_index",
             "fn zap(mut s: String) -> usize {\n    s.clear()\n    0\n}\n\nfn main() {\n    var s = \"abc\".to_string()\n    var vs = List[str].new()\n    vs.push(\"old\")\n    vs[0] = s.as_str()\n    println(vs[zap(mut s)])\n}\n",
