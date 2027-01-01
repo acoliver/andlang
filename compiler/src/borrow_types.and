@@ -284,6 +284,9 @@ pub struct BorrowCtx {
     /// declared in each and its result type.
     pub closures: List[(usize, Ty)]
     pub live_loops: List[LoopTargets]
+    /// What a `return` leaves live: in a closure body, the captured borrows
+    /// that the next call reads.
+    pub closure_exit: List[LiveUse]
     pub enclosing_defers: List[Id[Block]]
     pub loop_input_defer_base: usize
     pub prepared_split: List[(u32, List[Origin])]
@@ -332,7 +335,7 @@ pub fn new_borrow_ctx(n: usize) -> BorrowCtx {
         alias_parents: List.new(), alias_box_owner: List.new(), alias_borrow_source: List.new(),
         depth: List.new(), report: false, changed: false, reported: false, closures: List.new(),
         exclusive_captures: List.new(), changes: List.new(),
-        live_loops: List.new(), enclosing_defers: List.new(), loop_input_defer_base: 0,
+        live_loops: List.new(), closure_exit: List.new(), enclosing_defers: List.new(), loop_input_defer_base: 0,
         prepared_split: List.new(), capture_slots: 0, owned_capture_places: List.new(),
         aggregate_limit: None, pending_view_uses: List.new(), binding_captures: List.new(),
         binding_places: List.new(), loans: List.new(), direct_ref_places: List.new(), escape: None,

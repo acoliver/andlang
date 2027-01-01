@@ -1,0 +1,15 @@
+local abc
+local abcd
+nested text
+replaced abc
+replaced abcd
+deferred [abc]
+deferred []
+loop 0 a
+loop 1 ax
+return 3 3 0
+read abc
+read abc
+cleared []
+parameter other
+parameter other
