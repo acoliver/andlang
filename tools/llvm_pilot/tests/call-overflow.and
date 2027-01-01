@@ -1,0 +1,6 @@
+fn next(x: i64) -> i64 {
+    x + 1
+}
+fn main() {
+    std.process.exit(next(9223372036854775807) as! i32)
+}

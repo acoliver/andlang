@@ -346,3 +346,9 @@ pub fn self_hosted_command() -> Command {
     let exe = STAGE1.get_or_init(|| super::build_stage1("andlang-selector-stage1"));
     command_for(&self_hosted_selection(exe.clone()))
 }
+
+/// The Rust stage0 binary under every selection, for tests that check
+/// both compilers.
+pub fn stage0() -> Command {
+    command_for(&rust_selection())
+}

@@ -4,6 +4,7 @@
 // `pat_binds_ref`).
 
 import self.ast.{Span}
+import self.types.{Ty}
 import self.ir.{Expr, ExprKind, Place, Proj, Block, Pat, LocalKind, IterSrc, copy_place}
 import self.globals.{Globals, Sources}
 import self.flow.{St, FlowState, LoopAcc, clone_state, clone_path, join, kill, dead, new_acc, state_eq}
@@ -35,7 +36,7 @@ impl Globals {
             .Block(b) => self.flow_block(src, b, mut s, true),
             .Is(x, pat, moves) => {
                 const from = self.scrutinee(src, x, moves, mut s)
-                self.flow_bind(src, pat, from, moves, mut s)
+                self.flow_bind(src, pat, self.ty_of(x), from, moves, mut s)
             },
             .Match(scrutinee, arms, moves) => {
                 // A moving match (`?`, `unwrap`, `expect`) consumes the
@@ -49,11 +50,13 @@ impl Globals {
                 var out = dead()
                 for arm in arms {
                     var st = clone_state(s)
-                    self.flow_bind(src, arm.pat, from, moves, mut st)
+                    self.flow_bind(src, arm.pat, self.ty_of(scrutinee), from, moves, mut st)
                     if arm.guard is Some(g) {
                         const outer = self.flow.guard
                         self.flow.guard = Some(self.body.exprs.get(g).span)
-                        self.flow_expr(src, g, mut st, false)
+                        // The body runs only when the guard is true.
+                        const (passed, _) = self.cond_states(src, g, st)
+                        st = passed
                         self.flow.guard = outer
                     }
                     // An arm's value is the match's value.
@@ -194,11 +197,22 @@ impl Globals {
     /// the left side of `||` is false ([expr.is]).
     pub fn cond_states(mut self, src: Sources, c: Id[Expr], s: FlowState) -> (FlowState, FlowState) {
         var and_or: (bool, Id[Expr], Id[Expr])? = None
+        var negated: Id[Expr]? = None
+        var is_test = false
         ref x = self.body.exprs.get(c)
         match x.kind {
             .Binary(.And, l, r) => { and_or = Some((true, l, r)) },
             .Binary(.Or, l, r) => { and_or = Some((false, l, r)) },
+            .Unary(.Not, inner) => { negated = Some(inner) },
+            .Is(_, _, _) => { is_test = true },
             _ => {},
+        }
+        if negated is Some(inner) {
+            const (t, f) = self.cond_states(src, inner, s)
+            return (f, t)
+        }
+        if is_test {
+            return self.is_states(src, c, s)
         }
         match and_or {
             Some((true, l, r)) => {
@@ -217,6 +231,22 @@ impl Globals {
                 (clone_state(st), st)
             },
         }
+    }
+
+    /// The states of an `is` test. A pattern that does not match moves and
+    /// binds nothing ([own.move]).
+    fn is_states(mut self, src: Sources, c: Id[Expr], s: FlowState) -> (FlowState, FlowState) {
+        var k = ExprKind.Unit
+        self.swap_kind(c, mut k)
+        var st = clone_state(s)
+        var unmatched = dead()
+        if k is .Is(x, pat, moves) {
+            const from = self.scrutinee(src, x, moves, mut st)
+            unmatched = clone_state(st)
+            self.flow_bind(src, pat, self.ty_of(x), from, moves, mut st)
+        }
+        self.swap_kind(c, mut k)
+        (st, unmatched)
     }
 
     /// Evaluates the value a pattern matches. Returns its place if it is
@@ -243,7 +273,7 @@ impl Globals {
 
     /// Initializes the bindings of `pat`, which matches `from` (a place)
     /// or a temporary.
-    fn flow_bind(mut self, src: Sources, pat: Pat, from: Place?, moves: bool, mut s: FlowState) {
+    fn flow_bind(mut self, src: Sources, pat: Pat, value: Ty, from: Place?, moves: bool, mut s: FlowState) {
         var binds = List[(u32, List[u32], bool)].new()
         var path = List[u32].new()
         self.pat_binds_ref(pat, mut path, false, mut binds)
@@ -266,10 +296,31 @@ impl Globals {
                 if !mv && !self.ir_is_copy(src, ty) {
                     self.borrowing_bind(src, id, part, place)
                 }
+            } else if !through {
+                self.check_temporary_bind(src, value, id, bpath[..])
             }
             if s.live {
                 s.st[id as usize] = St.Init
             }
+        }
+    }
+
+    /// A binding moves its part out of a matched temporary ([pat.bind]):
+    /// no type on the way to it may have a destructor ([own.move]).
+    fn check_temporary_bind(mut self, src: Sources, value: Ty, id: u32, path: [u32]) {
+        if self.ir_is_copy(src, self.body.locals[id as usize].ty) {
+            return
+        }
+        var t = value
+        for i in path {
+            if self.has_drop_impl(t) {
+                const name = self.body.locals[id as usize].name.clone()
+                const span = self.body.locals[id as usize].decl
+                const msg = "cannot move `{name}` out of a value whose type implements `Drop`"
+                self.flow_report(.Local(id), "E0532", span, take msg, "bind the whole value, or match on a place to borrow its parts")
+                return
+            }
+            t = self.ir_field_ty(t, i)
         }
     }
 
