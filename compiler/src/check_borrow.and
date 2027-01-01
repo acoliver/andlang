@@ -264,6 +264,7 @@ impl Globals {
             None => {
                 const kind = if mutable { LocalKind.Var } else { LocalKind.Const }
                 const id = self.declare_local(name.name.as_str(), name.span, self.ty_of(v), kind)
+                self.body.locals[id as usize].ref_temporary = true
                 out.push(Stmt.Let(id, Some(v)))
             },
         }

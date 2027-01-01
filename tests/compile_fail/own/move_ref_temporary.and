@@ -1,0 +1,41 @@
+// spec: own.move.explicit, own.move, stmt.ref
+// since: v0.09
+// expect-error: E0530 at 18:10
+// expect-error: E0530 at 23:20
+// expect-error: E0530 at 28:20
+// expect-error: E0530 at 33:14
+// expect-error: E0530 at 38:20
+// no-other-diagnostics
+// A `ref` binding owns nothing to move, also when it was initialized from
+// a temporary (#373).
+struct Name { text: String }
+
+fn make() -> Name { Name { text: "a".to_string() } }
+fn eat(take n: Name) {}
+
+fn scalar() {
+    ref r = 1
+    take r
+}
+
+fn explicit() {
+    ref r = make()
+    const x = take r
+}
+
+fn exclusive() {
+    mut ref r = make()
+    const x = take r
+}
+
+fn argument() {
+    ref r = make()
+    eat(take r)
+}
+
+fn part() {
+    ref r = make()
+    const x = take r.text
+}
+
+fn main() {}

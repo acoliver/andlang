@@ -606,6 +606,7 @@ impl<'a> Globals<'a> {
                 kind: LocalKind::Param(p.mode),
                 decl: p.span,
                 pattern: false,
+                ref_temporary: false,
             })
             .collect();
         ir::Function {
