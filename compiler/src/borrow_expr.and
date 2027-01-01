@@ -139,7 +139,7 @@ impl Globals {
             if a.guard is Some(g) {
                 self.bw_condition(src, g, depth)
             }
-            self.bw_expr(src, a.body, depth)
+            self.bw_condition(src, a.body, depth)
             self.bw_leaves_scope(src, a.body, depth + 1)
         }
     }

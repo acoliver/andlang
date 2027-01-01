@@ -1,0 +1,42 @@
+// spec: own.drop, own.ref.where, expr.block
+// since: v0.09
+// stdout-file: result_temporary_controls.out
+// Values that may leave a block, branch or arm: views of a named value or
+// of a `match` scrutinee that lives through the arms, and values that no
+// longer view the temporary they were made from (#367).
+fn make() -> String { "a string long enough to be on the heap".to_string() }
+fn some(v: str) -> str? { Some(v) }
+fn same(v: str) -> str { v }
+fn yes() -> bool { true }
+
+struct Table { name: String }
+
+impl Table {
+    fn find(self, key: str) -> str {
+        if key.is_empty() { "" } else { self.name.as_str() }
+    }
+}
+
+fn main() {
+    const held = "held".to_string()
+    println({ same(held.as_str()) })
+    println(match yes() {
+        true => same(held.as_str()),
+        false => "no",
+    })
+    println(if yes() { same(held.as_str()) } else { "no" })
+    println(if !yes() { "no" } else { same(held.as_str()) })
+    println(loop { break same(held.as_str()) })
+    println({ held[0..2] })
+    println(match some(make().as_str()) {
+        Some(text) => if yes() { text } else { "no" },
+        None => "none",
+    })
+    println(same(make().as_str()))
+    println({ same(make().as_str()).to_string() })
+    const length = { same(make().as_str()).len() }
+    println("{length}")
+    // The result borrows from the table, not from the key.
+    const table = Table { name: "table".to_string() }
+    println({ table.find(make().as_str()) })
+}
