@@ -1,0 +1,7 @@
+fn same(x: u8) -> u8 {
+    x
+}
+fn main() {
+    const x: i64 = 300
+    std.process.exit(same(x as! u8) as! i32)
+}

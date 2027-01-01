@@ -1,0 +1,6 @@
+fn choose(a: i64, b: i64) -> i64 {
+    return a + a + b
+}
+fn main() {
+    std.process.exit(choose(10, 3) as! i32)
+}

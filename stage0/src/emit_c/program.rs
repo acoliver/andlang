@@ -79,8 +79,11 @@ fn type_def(p: &Program, t: Ty, done: &mut Vec<Ty>, out: &mut String) {
             let _ = writeln!(out, "struct {} {{ {} a[{}]; }};", ct, c_type(p, et).unwrap(), n.max(1));
         }
         Ty::Slice(s) => {
-            let et = c_type(p, p.slices[s as usize]).unwrap();
-            let _ = writeln!(out, "struct {} {{ {} *ptr; size_t len; }};", ct, et);
+            if let Some(et) = c_type(p, p.slices[s as usize]) {
+                let _ = writeln!(out, "struct {} {{ {} *ptr; size_t len; }};", ct, et);
+            } else {
+                let _ = writeln!(out, "struct {} {{ size_t len; }};", ct);
+            }
         }
         _ => fields_def(p, t, &ct, done, out),
     }

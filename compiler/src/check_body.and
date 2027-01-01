@@ -14,6 +14,9 @@ import self.finish_body.{parse_f32}
 import self.value.{wide}
 import self.token.{clone_opt}
 
+// A unit hint is still a value context; only a statement discards its tail.
+enum Tail { Value(Ty?), Statement }
+
 fn stmt_ty_never(g: Globals, s: Stmt) -> bool {
     const t = match s {
         .Let(_, Some(e)) | .Assign(_, e) | .Expr(e) | .CompoundAssign(_, _, e, _) => g.ty_of(e),
@@ -25,17 +28,21 @@ fn stmt_ty_never(g: Globals, s: Stmt) -> bool {
 impl Globals {
     pub fn block_ty(self, b: Id[Block]) -> Ty { self.body.blocks.get(b).ty }
 
-    pub fn block(mut self, src: Sources, b: AstBlock) -> Id[Block] { self.block_hint(src, b, None) }
+    pub fn block(mut self, src: Sources, b: AstBlock) -> Id[Block] { self.block_mode(src, b, .Value(None)) }
 
     /// A block whose value is expected to have type `hint`.
-    pub fn block_hint(mut self, src: Sources, b: AstBlock, hint: Ty?) -> Id[Block] {
+    pub fn block_hint(mut self, src: Sources, b: AstBlock, hint: Ty?) -> Id[Block] { self.block_mode(src, b, .Value(hint)) }
+
+    pub fn block_statement(mut self, src: Sources, b: AstBlock) -> Id[Block] { self.block_mode(src, b, .Statement) }
+
+    fn block_mode(mut self, src: Sources, b: AstBlock, mode: Tail) -> Id[Block] {
         self.push_scope()
         var stmts = List[Stmt].new()
         var tail: Id[Expr]? = None
         var diverges = false
         const n = b.stmts.len()
         for i in 0..n {
-            if i + 1 == n && b.stmts[i] is .Expr(x, false) {
+            if i + 1 == n && mode is .Value(hint) && b.stmts[i] is .Expr(x, false) {
                 tail = Some(self.expr_hint(src, x, hint))
                 continue
             }
@@ -52,26 +59,14 @@ impl Globals {
 
     fn stmt(mut self, src: Sources, s: AstStmt, mut out: List[Stmt]) {
         match s {
-            .Expr(x, _) => {
-                const e0 = self.expr(src, x)
-                // A block statement has type `()` ([stmt.expr]).
-                ref xe = cexpr(src, self.body.file, x)
-                const e = if xe.kind is .Block(_) { self.discard_value(e0, xe.span) } else { e0 }
-                if self.is_result(self.ty_of(e)) {
-                    const span = cexpr(src, self.body.file, x).span
-                    const help = "handle it with `match` or `?`, or discard it explicitly: `const _ = ...`"
-                    self.error_help("W1001", self.body.file, span, "this `Result` is ignored; its error is lost".to_string(), help)
-                }
-                out.push(Stmt.Expr(e))
-            },
+            .Expr(x, _) => out.push(Stmt.Expr(self.statement_expr(src, x))),
             .Bind(mutable, pat, ty, init, else_, span) => self.bind_stmt(src, mutable, pat, ty, init, else_, span, mut out),
             .Assign(place, op, op_span, value) => self.assign(src, place, op, op_span, value, mut out),
             .Ref(mutable, name, init, _) => self.ref_stmt(src, mutable, name, init, mut out),
             .Defer(b, _) => {
                 const saved = self.body.defer_barrier
                 self.body.defer_barrier = Some(self.body.loops.len())
-                const block = self.block(src, b)
-                const _ = self.discard_tail(block)
+                const block = self.block_statement(src, b)
                 self.body.defer_barrier = saved
                 out.push(Stmt.Defer(block))
             },

@@ -472,8 +472,9 @@ CompCert backend nor the command below is a release requirement.
 - **Compatibility:** programs stage0 rejected with E0401 are accepted. A
   block statement ending in a value that needs dropping now drops it
   before the block's `defer`s rather than after them (a `defer` body
-  already dropped its value first). Stage0 keeps the v0.09 rule;
-  `tests/compile_fail/loop/body_not_unit.and` is marked `until: v0.1`.
+  already dropped its value first). Stage0 keeps the v0.09 rule
+  **(stage0 exception superseded by D033)**;
+  `tests/compile_fail/loop/body_not_unit.and` was marked `until: v0.1`.
 
 ## D025. Rust interop: selectable providers and API-driven generation (#17)
 
@@ -816,3 +817,18 @@ on an issue or in the interpreter's design note.
 - **How.** `.github/workflows/release.yml` calls andlang-build's release
   workflow at a pinned commit, and `publish.yml` publishes what that run
   verified ([#121](https://github.com/acoliver/andlang/issues/121)).
+
+## D033. Apply the discarded-tail rule in stage0 (#233)
+
+- **Decision:** Supersede only D024's exception for stage0. Both checkers
+  must apply [stmt.expr] to the whole final expression in a block whose own
+  type is `()`. An expected type alone does not make a value block a
+  statement. The branches of an `if` or `match` must still agree.
+- **Why:** A unit function can end in `seen.insert(x)`. Requiring a
+  semicolon only in stage0 made the same source fail one checker and
+  pass the other. Keep the requirement that both checkers accept every
+  program the ownership pilot accepts in the kept corpus.
+- **Scope:** The unchanged program is now in `tests/check/body_not_unit.and`.
+  Both checkers must accept it without diagnostics. This decision changes
+  neither the gates nor the production checker. Revisit it if the language
+  changes which contexts discard a value.

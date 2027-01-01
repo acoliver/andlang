@@ -69,8 +69,14 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             }
             None => expected.as_ref().map(|f| f.ret).unwrap_or_else(|| self.fresh(Class::Any)),
         };
+        let unit_expected =
+            ret.is_none() && expected.as_ref().is_some_and(|f| self.resolve(f.ret) == Ty::Unit);
         self.ret = rt;
-        let b = self.expr_hint(body, Some(rt));
+        let b = if unit_expected && self.discards_closure_tail(span) {
+            self.unit_closure_body(body)
+        } else {
+            self.expr_hint(body, Some(rt))
+        };
         let (b, _) = self.coerce_expr(b, rt, body.span, "the closure returns");
         self.ret = saved_ret;
         self.loops = saved_loops;
@@ -85,6 +91,20 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             ty,
             loc,
         }
+    }
+
+    /// The worklist checks a template before its instances. Substituting
+    /// `()` for `T` must not turn `fn() -> T` into a discard context.
+    fn discards_closure_tail(&mut self, span: Span) -> bool {
+        if let Some(i) = self.current_fn {
+            if let Some((template, _)) = &self.g.fns[i].inst {
+                return self.g.unit_closures.contains(&(*template, span));
+            }
+            if self.g.fns[i].kind() == ir::FnKind::Template {
+                self.g.unit_closures.insert((i, span));
+            }
+        }
+        true
     }
 
     /// A function item used as a value ([types.fn]).

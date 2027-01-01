@@ -13,8 +13,19 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             std::mem::replace(&mut f.body, ir::Block { stmts: Vec::new(), tail: None, ty: Ty::Unit });
         self.zonk_block(&mut body);
         f.body = body;
+        for (ty, span) in std::mem::take(&mut self.ignored_results) {
+            if matches!(self.generic_of(ty), Some((_, ir::Generic::Result, _))) {
+                self.push(
+                    Diagnostic::warning("W1001", span, "this `Result` is ignored; its error is lost")
+                        .with_help(
+                            "handle it with `match` or `?`, or discard it explicitly: `const _ = ...`",
+                        ),
+                );
+            }
+        }
         f.loops = self.n_loops;
         let mut locals = Vec::new();
+        let mut reported_locals = Vec::new();
         for i in 0..self.locals.len() {
             let ty = self.final_ty(self.locals[i].ty);
             let uninferred = std::mem::take(&mut self.uninferred);
@@ -27,6 +38,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                     Diagnostic::error("E0404", decl, format!("the type of `{}` cannot be inferred", name))
                         .with_help(format!("add a type: `var {}: i64`", name)),
                 );
+                reported_locals.push(ty);
             }
             let l = &self.locals[i];
             locals.push(ir::Local {
@@ -38,6 +50,34 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             });
         }
         f.locals = locals;
+        self.report_uninferred(&reported_locals);
+    }
+
+    /// An unresolved expression can be the only evidence of an unknown type.
+    /// Prefer existing variant and binding sites, even when the variable is nested.
+    fn report_uninferred(&mut self, locals: &[Ty]) {
+        if self.pending_inference.is_empty() {
+            return;
+        }
+        let mut reported = std::collections::HashSet::new();
+        for &ty in self.uninferred.iter().chain(locals) {
+            self.any_infer(ty, &mut |v| {
+                reported.insert(v);
+                false
+            });
+        }
+        for (tys, diagnostic) in std::mem::take(&mut self.pending_inference) {
+            let mut missing = false;
+            for ty in tys {
+                self.any_infer(ty, &mut |v| {
+                    missing |= reported.insert(v);
+                    false
+                });
+            }
+            if missing {
+                self.push(diagnostic);
+            }
+        }
     }
 
     pub(super) fn final_ty(&mut self, t: Ty) -> Ty {
@@ -204,6 +244,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             ir::ExprKind::GenericCall(..) => self.zonk_generic_call(e),
             _ => self.zonk_node(e),
         }
+        self.zonk_unresolved_value(e);
     }
 
     /// The types and checks of `e` itself, after its children.
@@ -243,6 +284,24 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         }
     }
 
+    /// Any typed value that survives checking needs a concrete representation
+    /// before lowering. Keep variant and generic-call diagnostics at their
+    /// specific locations, and leave template parameters alone.
+    fn zonk_unresolved_value(&mut self, e: &ir::Expr) {
+        if matches!(e.kind, ir::ExprKind::Variant(..) | ir::ExprKind::GenericCall(..)) {
+            return;
+        }
+        let ty = e.ty;
+        if self.g.concrete(ty) || self.contains_error(ty) {
+            return;
+        }
+        let msg = format!("the type of this `{}` cannot be inferred", self.show(ty));
+        self.pending_inference.push((
+            vec![ty],
+            Diagnostic::error("E0404", e.loc.span, msg).with_help("add a type annotation to this expression"),
+        ));
+    }
+
     /// `-x` of an unsigned type, known once the type is final.
     fn unsigned_neg(&mut self, ty: Ty, span: Span) {
         if let Ty::Int(t) = ty {
@@ -264,7 +323,9 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         for a in args {
             if let CallArg::MutView(_, p, _) = a {
                 let reported = self.g.diags.items.len();
+                let pending = self.pending_inference.len();
                 p.for_each_index_mut(&mut |i| self.zonk(i));
+                self.pending_inference.truncate(pending);
                 self.g.diags.items.truncate(reported);
             }
         }
@@ -283,13 +344,26 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         // generic; otherwise it calls a specialized instance. Arguments
         // left uninferred after an error (a call of an unknown function)
         // make no instance: its body would see the caller's variables.
-        if ok && tys.iter().all(|&t| self.instantiable(t)) {
+        if !ok {
+            return;
+        }
+        if tys.iter().all(|&t| self.instantiable(t)) {
             let target = self.g.instantiate(f, tys, e.loc.span);
             let ir::ExprKind::GenericCall(_, _, args) = std::mem::replace(&mut e.kind, ir::ExprKind::Unit)
             else {
                 unreachable!()
             };
             e.kind = ir::ExprKind::Call(target, args);
+        } else {
+            let unresolved: Vec<_> =
+                tys.into_iter().filter(|&t| !self.g.concrete(t) && !self.contains_error(t)).collect();
+            if !unresolved.is_empty() {
+                let name = &self.g.fns[f].decl.name.name;
+                let msg = format!("the type arguments of `{name}` cannot be inferred");
+                let diagnostic = Diagnostic::error("E0404", e.loc.span, msg)
+                    .with_help("provide the generic type arguments explicitly");
+                self.pending_inference.push((unresolved, diagnostic));
+            }
         }
     }
 

@@ -154,15 +154,13 @@ fn the_kind_of_a_package_is_decided_the_same_way_by_both_compilers() {
     // it for an entry point.
     let dir = package(group, "libmain", "", &[("lib.and", LIBRARY_MAIN)]);
     assert_eq!(both("check", &dir), (Some(0), String::new(), String::new()));
-    // `kind` says program and there is no `main.and`: both fail to find it
-    // (E0003; they word the path differently, as for any missing file).
+    // `kind` says program and there is no `main.and`, which is not
+    // found (E0003; the compilers word the path differently).
     let dir = package(group, "kindbin", "kind = [\"bin\"]\n", &[("lib.and", LIBRARY)]);
-    for compiler in [stage0(), self_hosted()] {
-        let out = run(compiler, &["check"], &dir);
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(out.status.code() == Some(1) && stderr.starts_with("error[E0003]: "), "{stderr}");
-        assert!(stderr.contains("src/main.and"), "{stderr}");
-    }
+    let out = run(&fixtures::compiler::selected().exe, &["check"], &dir);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.code() == Some(1) && stderr.starts_with("error[E0003]: "), "{stderr}");
+    assert!(stderr.contains("src/main.and"), "{stderr}");
 }
 
 /// Under `andlang test` the harness's `main` replaces the root module's.
@@ -291,22 +289,17 @@ fn a_dependencys_test_code_is_not_compiled_when_its_dependent_is_tested() {
     let one = package(group, "one", "", &files);
     let refused =
         "src/helper.and:4:4: error[E0200]: stage0 runs only the `@test` functions of the entry module\n";
-    for (name, compiler) in [("stage0", stage0()), ("self-hosted", self_hosted())] {
-        let out = run(compiler, &["test"], &one);
-        let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-        if out.status.success() {
-            assert!(
-                stdout.contains("helper_test ... ok\n") && stdout.contains(" 1 passed; 0 failed"),
-                "{stdout}"
-            );
-            continue;
-        }
-        assert_eq!((out.status.code(), &*stdout, &*stderr), (Some(1), "", refused), "{name}");
-        eprintln!(
-            "pending #247 {name}, `@test` in a module: required: 1 passed; actual: {}",
-            stderr.trim_end()
+    let out = run(&fixtures::compiler::selected().exe, &["test"], &one);
+    let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    if out.status.success() {
+        assert!(
+            stdout.contains("helper_test ... ok\n") && stdout.contains(" 1 passed; 0 failed"),
+            "{stdout}"
         );
+        return;
     }
+    assert_eq!((out.status.code(), &*stdout, &*stderr), (Some(1), "", refused));
+    eprintln!("pending #247, `@test` in a module: required: 1 passed; actual: {}", stderr.trim_end());
 }
 
 /// `emit-c --test` (self-hosted compiler only) writes a library's test

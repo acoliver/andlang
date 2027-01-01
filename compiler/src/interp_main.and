@@ -4,6 +4,7 @@
 // lowered to the core, validated and run, or with `core` printed.
 
 import std.env
+import self.timings.{new_timings}
 import self.driver.{Options, unit_name}
 import self.globals.{new_globals}
 import self.body.{Body}
@@ -65,13 +66,14 @@ fn contract_name(level: i32) -> str {
 }
 
 pub fn interp_command(o: Options) -> i32 {
-    const src = match program_sources(o) {
+    var untimed = new_timings(false)
+    const src = match program_sources(o, mut untimed) {
         Ok(s) => s,
         Err(status) => return status,
     }
     var g = new_globals(src)
     var bodies = List[Body?].new()
-    const main = match owned(mut g, src, mut bodies) {
+    const main = match owned(mut g, src, mut bodies, mut untimed) {
         Ok(m) => m,
         Err(status) => return status,
     }

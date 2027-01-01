@@ -1,0 +1,22 @@
+// spec: expr.is, stmt.expr, stmt.defer, own.drop
+// since: v0.09
+// stdout: drop 1\ndrop 2\ninner defer\nkept 3 4\ndrop 4\ndrop 3\nouter defer\n
+struct Guard { n: i64 }
+impl Drop for Guard {
+    fn drop(mut self) { println("drop {self.n}") }
+}
+
+fn main() {
+    defer { println("outer defer") }
+    {
+        defer { println("inner defer") }
+        Some(Guard { n: 1 }) is None;
+        !(Some(Guard { n: 2 }) is Some(g))
+    }
+    {
+        const (a, _) = (Guard { n: 3 }, 0)
+        const Some(b) = Some(Guard { n: 4 }) else { return }
+        defer { println("kept {a.n} {b.n}") }
+    }
+    { Some(1) is None }
+}

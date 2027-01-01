@@ -84,15 +84,18 @@ all available cores, and fails above 10 seconds. It runs in CI as
 of it lexing, parsing and checking the prelude, which every compilation
 repeats.
 
-## Stage0 timing baseline
+## Stage timings
 
 `--timings` reports elapsed wall time as `timing STAGE N ns` on stderr,
 one line per stage that ran, even if a stage returned diagnostics. No
-clock is sampled without the flag. The stage boundaries are:
+clock is sampled without the flag. Both compilers take it with `check`,
+`emit-c`, `build`, `run` and `test`. The stage boundaries are:
 
 | Stage | Includes |
 |---|---|
 | `load`, `lex`, `parse` | Read/decode/index the user source, lex it, parse it |
+| `load-manifests`, `load-package` | A package, in place of the three above: read the manifests, then read, lex and parse its modules |
+| `resolve` | Stage0 only: bind the imports of a package, or of a file with imports. The self-hosted compiler binds them in `check` |
 | `expand` | Generate derives, lex and parse derives and prelude, index the combined source |
 | `check`, `flow`, `borrow` | Type checking and typed IR construction (including exhaustiveness), then the two ownership passes |
 | `emit-c` | C generation, not writing or printing the result |
