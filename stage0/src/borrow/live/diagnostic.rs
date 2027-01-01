@@ -15,6 +15,7 @@ impl Analyzer<'_> {
         let mut lent = Vec::new();
         self.collect_value_places(value, &mut lent);
         self.lent_places[id] = lent;
+        self.ref_targets[id] = self.reference_target(value);
         self.direct_ref_places[id] = match &value.kind {
             ExprKind::AddrOf(place, _) if self.owned_storage_root(place).is_some() => Some(place.clone()),
             _ => None,

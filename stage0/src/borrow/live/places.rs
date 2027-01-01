@@ -95,7 +95,7 @@ impl Analyzer<'_> {
     /// The owned storage behind `place`, or what its root's view borrows.
     pub(in crate::borrow) fn collect_place_backing(&self, place: &Place, places: &mut Vec<Place>) {
         let place = self.inline_prefix(place);
-        let owned = self.owned_alias_place(&place).or_else(|| self.direct_ref_target(&place));
+        let owned = self.named_place(&place);
         let found = match (&owned, place.root) {
             (Some(place), _) => std::slice::from_ref(place),
             (None, Root::Local(id)) => self.lent_places[id].as_slice(),
@@ -105,6 +105,43 @@ impl Analyzer<'_> {
             if !places.contains(place) {
                 places.push(place.clone());
             }
+        }
+    }
+
+    /// The one owned place that `place` names, through any references.
+    fn named_place(&self, place: &Place) -> Option<Place> {
+        if let Some(owned) = self.owned_alias_place(place) {
+            return Some(owned);
+        }
+        let Root::Local(id) = place.root else { return None };
+        let rest = match (self.f.locals[id].ty, place.path.as_slice()) {
+            (Ty::Ref(_), [Proj::Deref, rest @ ..]) => rest,
+            (Ty::Ref(_), _) => return None,
+            (_, path) => path,
+        };
+        let mut target = self.ref_targets[id].clone()?;
+        target.path.extend(rest.iter().cloned());
+        self.owned_storage_root(&target)?;
+        Some(target)
+    }
+
+    /// The place a reference made by `value` refers to.
+    pub(super) fn reference_target(&self, value: &Expr) -> Option<Place> {
+        match &value.kind {
+            ExprKind::AddrOf(place, _) => self.named_place(place),
+            ExprKind::Local(id) if matches!(value.ty, Ty::Ref(_)) => self.ref_targets[*id].clone(),
+            _ => None,
+        }
+    }
+
+    /// What `ref name = place` names. An alias of a reference shares its
+    /// target.
+    pub(in crate::borrow) fn alias_target(&self, place: &Place) -> Option<Place> {
+        match (place.root, place.path.as_slice()) {
+            (Root::Local(id), []) if matches!(self.f.locals[id].ty, Ty::Ref(_)) => {
+                self.ref_targets[id].clone()
+            }
+            _ => self.named_place(place),
         }
     }
 

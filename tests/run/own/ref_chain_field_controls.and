@@ -1,0 +1,77 @@
+// spec: own.excl, own.ref
+// since: v0.09
+// stdout-file: ref_chain_field_controls.out
+// A view of a field reached through several references borrows only that
+// field, so a sibling field can change while the view is live (#371).
+struct Data { text: String, other: String }
+struct Outer { d: Data, n: i64 }
+struct Top { o: Outer }
+
+fn make() -> Outer {
+    Outer { d: Data { text: "deep".to_string(), other: "side".to_string() }, n: 1 }
+}
+
+fn two_refs() {
+    var o = make()
+    const q: ref Outer = o
+    const r: ref Data = q.d
+    const v = r.text.as_str()
+    o.d.other.push_str(" two")
+    o.n = 3
+    println("{v} {o.d.other} {o.n}")
+}
+
+fn three_refs() {
+    var t = Top { o: make() }
+    const a: ref Top = t
+    const b: ref Outer = a.o
+    const c: ref Data = b.d
+    const v = (c.text.as_str(), 2)
+    t.o.d.other.push_str(" three")
+    println("{v.0} {t.o.d.other}")
+}
+
+fn mut_refs() {
+    var o = make()
+    const q: mut ref Outer = o
+    const r: mut ref Data = q.d
+    const v = r.text.as_str()
+    o.d.other.push_str(" mut")
+    println("{v} {o.d.other}")
+}
+
+fn alias_of_ref() {
+    var o = make()
+    const q: ref Outer = o
+    ref r = q.d
+    const v = r.text.as_str()
+    o.d.other.push_str(" alias")
+    println("{v} {o.d.other}")
+}
+
+fn ref_of_alias() {
+    var o = make()
+    ref q = o
+    const r: ref Data = q.d
+    const v = r.text.as_str()
+    o.d.other.push_str(" ref")
+    println("{v} {o.d.other}")
+}
+
+fn copied_ref() {
+    var o = make()
+    const q: ref Data = o.d
+    const r = q
+    const v = r.text.as_str()
+    o.d.other.push_str(" copy")
+    println("{v} {o.d.other}")
+}
+
+fn main() {
+    two_refs()
+    three_refs()
+    mut_refs()
+    alias_of_ref()
+    ref_of_alias()
+    copied_ref()
+}
