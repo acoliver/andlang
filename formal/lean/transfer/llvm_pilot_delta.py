@@ -14,19 +14,20 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[3]
 HERE = Path(__file__).resolve().parent
-UPSTREAM = "08a5a03b8f1c92431e892e7ede276b03236639cb"
+UPSTREAM = "d93fd88dc6cd1de5b10a98eaf0e5f13de940ed8e"
+# Previous LLVM fixture census retained; shared source pins advanced for the new upstream delta.
 PINS = {
     "compiler/src/check_user_calls.and": "c7fa69b4446a99ee3b581357ba4dd5f210cfe8ef",
     "compiler/src/check_user_methods.and": "63eead3b18b7dcd3a1a133365cef263729cf195c",
-    "compiler/src/driver.and": "bfd128a83a4bd8ada168b1a4c077894c7f15a387",
+    "compiler/src/driver.and": "b7da0e8e2e3f1f7013c410cb6e5afde3f5c5479c",
     "compiler/src/emit_def.and": "6f41e9775d3a8bcdfff76e7fd75cabe0f8c09ff8",
-    "compiler/src/facts.and": "e60654335351e20e5db208b32c8f1d71db34c17b",
-    "compiler/src/loader.and": "872f2dcb68f3edafca8d48cff6a480a025429198",
+    "compiler/src/facts.and": "43f7ffc3e2752d5fda75639d6c516f7a28f803d6",
+    "compiler/src/loader.and": "1c3b0e7d4cb1ee1b58fb1b03d988691bf62d8782",
     "compiler/src/modules.and": "38ddea3442714e388634c219ab9e75e95516455a",
     "compiler/src/packages.and": "62e6d431b71d693e70eb2bb5cad1263f0e2a5e7a",
     "compiler/src/typeres.and": "37383462d0b55f04004cb83f53e01b84977ecdfd",
     "docs/design/llvm-pilot-status.md": "e727187029b15d6792b2fda7dd1971f2195ba4ba",
-    "stage0/tests/module_parity.rs": "fbaa917df33e5d9e54d24e79583aeb40327754ae",
+    "stage0/tests/module_parity.rs": "2340b58ab7d92296520efe0e345ca0856f8e180d",
     "stage0/tests/package_deps.rs": "d9fd32d726c49fb8901a7c1faed49a71dbb91649",
     "stage0/tests/package.rs": "a996aa8c595f04a9fbe81ba0c18f0b0ab92d34e3",
     "stage0/tests/package/module_aliases.rs": "1dc3f0591b9019ac04e4d73ac3718d1221d248b8",

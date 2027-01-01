@@ -138,7 +138,11 @@ def main():
             row["graph_sha256"] = digest(oc.stdout) if oc.stdout else None
             verdicts = re.findall(rb"main_rows result after = (true|false)\.", oc.stdout)
             row["compiler_verdicts"] = [v.decode() for v in verdicts]
-            if not valid or oc.returncode != 0 or oc.stderr or verdicts != [want.encode()]:
+            # A rejected graph exports the graph on stdout and one located
+            # rejection on stderr. Never accept arbitrary diagnostics.
+            stderr_ok = (not oc.stderr if want == "true" else
+                         re.fullmatch(rb"ownership: rejected at PC [0-9]+ \(function [0-9]+\)\n", oc.stderr) is not None)
+            if not valid or oc.returncode != 0 or not stderr_ok or verdicts != [want.encode()]:
                 errors.append(name+": graph unavailable, conditional or not agreeing")
             else:
                 graphs.append((name,want,oc.stdout))

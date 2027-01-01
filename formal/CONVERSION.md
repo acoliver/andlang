@@ -6,6 +6,80 @@ reference working unchanged. Do not publish these changes to main.
 
 ## Current evidence
 
+### Driver stage boundary, timing, and constant-name resolution (2027-01-01)
+
+Upstream `d93fd88dc6cd1de5b10a98eaf0e5f13de940ed8e` from
+`08a5a03b8f1c92431e892e7ede276b03236639cb` (nine commits, 27
+changed paths, PRs #356, #360 and #362). Merge
+[cbdfb78b](https://github.com/acoliver/andlang/commit/cbdfb78b947e44f31620e957ccaa25123e566a85)
+preserves both histories; all three original root trees and the clean Git
+merge tree `13dde3426746be3ffecf17fd881d468362f40a6c` were independently
+reconstructed and checked. No new Rocq proof source or direct proof
+inventory mapping is introduced; no historical #268 work is performed.
+
+**New obligations, not yet discharged:**
+
+- Syntax-only standalone checking stops at lex/parse, and package checking
+  parses the loaded module graph but remains before expansion, semantic
+  checking, flow, borrow and codegen. Prove correspondence for loader order,
+  import traversal, syntax warnings and diagnostics, fixes, generated AST
+  and manifest errors. The loader moved entry expansion after import
+  collection; its resulting AST, identity, diagnostics and generated
+  test/derive obligations need correspondence, not just acceptance.
+- Timing records stage order and a nonnegative duration on stderr without
+  changing the returned result, emitted C, runtime observations, or
+  diagnostics. Timing-disabled mode must not read the clock. The
+  clock/FFI contract, POSIX/Windows conversion into u64 (including
+  overflow, wrap, failures and clock monotonicity), and full trace
+  noninterference are unproved.
+- Constant lookup gives a declared item precedence over the bare prelude
+  name; otherwise the exact spelling `None` requires the expected generic
+  Option enum instance and its zero-field variant. The correspondence
+  from compiler lookup and expected-type instance to constant evaluation,
+  Core value and C/interpreter static representation remains open.
+  Unknown method receiver resolution must retain the exact E0305 name
+  span after built-in, module and type paths, not produce a path refusal.
+- New selected-compiler test routing, including formal examples, is an
+  execution check, not a proof. The upstream release gates are unchanged
+  relative to this main; its no-fail-fast changes are preserved.
+
+[DriverDelta.lean](lean/transfer/DriverDelta.lean) gives seven candidate
+reference lemmas for exact expected-instance fallback, shadowing,
+misspelled names, stage boundaries and attempted-stage traces, and
+conditional mathematical duration. It does not extract or certify compiler
+code. Frozen statement checks, an incompatible shadowing negative control
+and independent kernel replay are required; actual elaboration/replay is
+pending. No holes or new assumptions are introduced, and no solver witness
+or proof credit is claimed.
+
+[driver_delta.py](lean/transfer/driver_delta.py) validates all 27 exact
+upstream Git blob identities and extracts the actual generated Rust
+constant/receiver/path cases. Local pin comparison, source extraction,
+Python syntax and workflow YAML checks passed. Fresh compiler bootstrap,
+located rejection diagnostics, checked Core exports, real interpreter
+and C-native observations, exact stage traces and the focused upstream
+tests are queued via [research-only CI](../.github/workflows/conversion-driver-delta.yml);
+no runtime, Core or theorem claim is credited before these checks execute.
+
+**Retries of outstanding new upstream deltas (not #268):** on the previous
+tip the 38 interpreter and C-native LLVM pilot cases matched, 46 Core
+exports were observed and 77 focused package tests passed. This does not
+prove backend equivalence. Four arithmetic candidates left an unsolved
+branch: use explicit nested tactic cases without changing the statements.
+The prior LLVM native run selected an x86 host triple despite only
+initializing AArch64; retry on an AArch64 runner requiring the same LLVM
+21.1.8, with all 38 execution cases, eight refusal cases, five name checks
+and the damage control still required. Exact newer pins replace only
+the four shared source/test inputs changed in this interval; the previous
+LLVM case census and corpus are unchanged. The original ownership retry
+replayed four concrete graph roots, leaving 27 pending. Some false
+exports were incorrectly excluded because the compiler prints the normal
+located rejection on stderr: the retry accepts exactly one such line for
+a false graph, still requiring exact source diagnostics, status, verdict
+and independent replay. It does not remedy disagreeing or missing graphs.
+The previous green source/runtime checks are not automatically promoted
+to current-tip proof credit.
+
 ### Isolated LLVM checked-integer pilot and module diagnostics (2026-12-31)
 
 Upstream `08a5a03b8f1c92431e892e7ede276b03236639cb` from

@@ -26,28 +26,36 @@ theorem add_sign_guard (a b : Int) (ha : inRange a) (hb : inRange b) :
   unfold inRange at *
   unfold addSignGuard wrapOne
   unfold low high modulus at *
-  split <;> try split <;> omega
+  split
+  · omega
+  · split <;> omega
 
 theorem sub_sign_guard (a b : Int) (ha : inRange a) (hb : inRange b) :
     subSignGuard a b (wrapOne (a - b)) ↔ ¬ inRange (a - b) := by
   unfold inRange at *
   unfold subSignGuard wrapOne
   unfold low high modulus at *
-  split <;> try split <;> omega
+  split
+  · omega
+  · split <;> omega
 
 theorem add_wrap_range (a b : Int) (ha : inRange a) (hb : inRange b) :
     inRange (wrapOne (a+b)) := by
   unfold inRange at *
   unfold wrapOne
   unfold low high modulus at *
-  split <;> try split <;> omega
+  split
+  · omega
+  · split <;> omega
 
 theorem sub_wrap_range (a b : Int) (ha : inRange a) (hb : inRange b) :
     inRange (wrapOne (a-b)) := by
   unfold inRange at *
   unfold wrapOne
   unfold low high modulus at *
-  split <;> try split <;> omega
+  split
+  · omega
+  · split <;> omega
 
 def signed64 (x : Int) : Int :=
   (x + 9223372036854775808) % modulus - 9223372036854775808

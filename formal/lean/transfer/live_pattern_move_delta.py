@@ -124,7 +124,9 @@ def main():
                 row["graph_sha256"] = sha(o.stdout) if o.stdout else None
                 verdict = re.findall(rb"main_rows result after = (true|false)\.", o.stdout)
                 row["compiler_verdict"] = [v.decode() for v in verdict]
-                if o.returncode != 0 or o.stderr or verdict != [want.encode()]:
+                stderr_ok = (not o.stderr if want == "true" else
+                             re.fullmatch(rb"ownership: rejected at PC [0-9]+ \(function [0-9]+\)\n", o.stderr) is not None)
+                if o.returncode != 0 or not stderr_ok or verdict != [want.encode()]:
                     blockers.append(name + ": missing, conditional or disagreeing graph")
                     continue
                 if not match:
