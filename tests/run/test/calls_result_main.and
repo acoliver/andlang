@@ -1,0 +1,16 @@
+// spec: items.test, err.result
+// since: v0.09
+// command: test
+// stdout: running 1 test\ntest main_fails ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 filtered out\n
+// A `main` that returns a `Result` keeps its type under `andlang test`.
+fn main() -> Result[(), str] {
+    Err("no")
+}
+
+@test
+fn main_fails() {
+    match main() {
+        Ok(_) => assert(false),
+        Err(e) => assert_eq(e, "no"),
+    }
+}

@@ -1,0 +1,40 @@
+// spec: items.test
+// since: v0.09
+// command: test
+// exit: 1
+// stdout: running 4 tests\ntest calls_main ... ok\ntest calls_helper ... ok\ntest shows_main ... FAILED\ntest beside ... ok\n\n---- shows_main ----\nprogram main\nprogram main\nerror: after main\n\ntest result: FAILED. 3 passed; 1 failed; 0 filtered out\n
+// Under `andlang test` the program's own `main` is an ordinary function:
+// a test that calls it, directly or through a helper, reaches it and not
+// the test harness. `shows_main` fails so that its output is shown.
+// and_test_main is the name the harness takes when the file does not
+// contain it, so here it must take another.
+fn main() {
+    println("program main")
+}
+
+fn and_test_main() -> i32 {
+    main()
+    1
+}
+
+@test
+fn calls_main() {
+    main()
+}
+
+@test
+fn calls_helper() {
+    assert_eq(and_test_main(), 1)
+}
+
+@test
+fn shows_main() -> Result[(), str] {
+    main()
+    assert_eq(and_test_main(), 1)
+    Err("after main")
+}
+
+@test
+fn beside() {
+    assert(true)
+}

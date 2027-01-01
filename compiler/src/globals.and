@@ -68,10 +68,10 @@ pub struct Sources {
     /// Built as a library (`--lib`): no `main`; the `@export` functions
     /// are its roots.
     pub library: bool
-    /// A library package ([pkg.manifest]) being checked on its own: it
-    /// has no `main` and needs none. Not set for its tests, whose harness
-    /// is the `main`.
-    pub no_main: bool
+    /// The name of the entry point: `main`, or under `andlang test` the
+    /// harness's function. None for a library package ([pkg.manifest])
+    /// being checked on its own, which has none and needs none.
+    pub root: String?
 }
 
 /// The source number stage0 gives file `f`.
