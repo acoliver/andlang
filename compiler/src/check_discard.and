@@ -3,9 +3,7 @@
 // statement, the body of a function returning `()`, the body of a closure
 // whose expected type returns `()`) ends with a statement, as if its final
 // expression had a `;`. The value is dropped when that statement ends, so
-// before the block's `defer`s run, as with an explicit `;`. Stage0 does
-// not have this rule: it reported E0401 for most of these blocks, and kept
-// the value of a block statement until after the block's `defer`s.
+// before the block's `defer`s run, as with an explicit `;`.
 
 import self.ast.{Block as AstBlock, Expr as AstExpr, Span}
 import self.types.{Ty}
@@ -14,81 +12,91 @@ import self.globals.{Globals, Sources}
 import self.const_expr.{cexpr}
 
 impl Globals {
-    /// The tail of block `b`, which is in a context of type `()`, becomes
-    /// a statement if it has another type. Returns it if so.
-    pub fn discard_tail(mut self, b: Id[Block]) -> Id[Expr]? {
-        const bt = self.block_ty(b)
-        const t = self.resolve(bt)
-        if t is .Unit || t is .Never || t is .Error || self.unify(bt, Ty.Unit) {
-            return None
-        }
-        const e = self.body.blocks.get(b).tail?
-        self.warn_ignored_result(e)
-        mut ref blk = self.body.blocks.get_mut(b)
-        blk.stmts.push(Stmt.Expr(e))
-        blk.tail = None
-        blk.ty = Ty.Unit
-        Some(e)
+    /// Discard is not a coercion. Unifying with unit here would constrain
+    /// later uses and hide missing type arguments from finalization.
+    fn needs_discard(self, ty: Ty) -> bool {
+        const t = self.resolve(ty)
+        !(t is .Unit || t is .Never || t is .Error)
     }
 
-    /// A value whose type must be `()`: a block statement's block, or a
-    /// closure body, which behaves as `{ e; }` if it is not a block.
-    pub fn discard_value(mut self, e: Id[Expr], span: Span) -> Id[Expr] {
-        ref ex = self.body.exprs.get(e)
-        const kind_block = if ex.kind is .Block(b) { Some(b) } else { None }
-        if kind_block is Some(b) {
-            if self.discard_tail(b) is Some(_) {
-                self.body.exprs.get_mut(e).ty = Ty.Unit
+    fn ungroup(self, src: Sources, x: Id[AstExpr]) -> Id[AstExpr] {
+        var inner = x
+        loop {
+            ref ast = cexpr(src, self.body.file, inner)
+            match ast.kind {
+                .Paren(y) => { inner = y },
+                _ => return inner,
             }
+        }
+    }
+
+    /// Only a block statement passes statement context to its own tail.
+    /// An `if` or `match` still joins its branches as a single value.
+    pub fn statement_expr(mut self, src: Sources, x: Id[AstExpr]) -> Id[Expr] {
+        const span = cexpr(src, self.body.file, x).span
+        const id = self.ungroup(src, x)
+        ref inner = cexpr(src, self.body.file, id)
+        if inner.kind is .Block(b) {
+            const block = self.block_statement(src, b)
+            return self.add_expr(ExprKind.Block(block), self.block_ty(block), span)
+        }
+        const e = self.expr(src, x)
+        self.discard_result(e, span)
+        e
+    }
+
+    /// For an expected-unit closure, `=> e` behaves like `=> { e; }`.
+    pub fn unit_closure_body(mut self, src: Sources, x: Id[AstExpr], span: Span) -> Id[Expr] {
+        const e = self.statement_expr(src, x)
+        if !self.needs_discard(self.ty_of(e)) {
             return e
         }
-        const et = self.ty_of(e)
-        const t = self.resolve(et)
-        if t is .Unit || t is .Never || t is .Error || self.unify(et, Ty.Unit) {
-            return e
-        }
-        self.warn_ignored_result(e)
         var stmts = List[Stmt].new()
         stmts.push(Stmt.Expr(e))
-        const b = self.add_block(Block { stmts, tail: None, ty: Ty.Unit })
-        self.add_expr(ExprKind.Block(b), Ty.Unit, span)
+        const block = self.add_block(Block { stmts, tail: None, ty: Ty.Unit })
+        self.add_expr(ExprKind.Block(block), Ty.Unit, span)
     }
 
-    /// A value written out rather than computed for its effect: a
-    /// literal, an operator, a name, a field or index, or a constructor
-    /// (not a call, block, `if`, `match` or loop).
-    fn is_plain_value(self, src: Sources, x: Id[AstExpr]) -> bool {
-        ref xe = cexpr(src, self.body.file, x)
-        match xe.kind {
-            .Paren(y) => self.is_plain_value(src, y),
+    /// W1001 for a discarded `Result`, as for an expression statement.
+    fn discard_result(mut self, e: Id[Expr], span: Span) {
+        const t = self.resolve(self.ty_of(e))
+        // Emit both known and inferred results in encounter order.
+        if t is .Infer(_) || self.is_result(t) {
+            self.body.pending_results.push((t, span))
+        }
+    }
+
+    pub fn ignored_result(mut self, span: Span) {
+        const help = "handle it with `match` or `?`, or discard it explicitly: `const _ = ...`"
+        self.error_help("W1001", self.body.file, span, "this `Result` is ignored; its error is lost".to_string(), help)
+    }
+
+    pub fn warn_fn_statement_tail(mut self, src: Sources, body: Id[Block], ast: AstBlock) {
+        if ast.stmts.last() is Some(.Expr(x, false)) && self.body.blocks.get(body).stmts.last() is Some(.Expr(e)) {
+            self.warn_discarded_value(src, x, e)
+        }
+    }
+
+    /// W0501 is for plain values, not calls made for their effects. Tuple
+    /// structs and payload variants have call syntax but construct values.
+    fn warn_discarded_value(mut self, src: Sources, x: Id[AstExpr], e: Id[Expr]) {
+        const ty = self.ty_of(e)
+        if !self.needs_discard(ty) {
+            return
+        }
+        const id = self.ungroup(src, x)
+        ref ast = cexpr(src, self.body.file, id)
+        ref typed = self.body.exprs.get(e)
+        const plain = match ast.kind {
+            .Call(..) => typed.kind is .Struct(..) || typed.kind is .Variant(..),
             .Int(..) | .Float(..) | .Bool(_) | .Str(_) | .CStr(_) | .Char(_) | .Name(_) | .Field(..)
                 | .TupleField(..) | .Index(..) | .Unary(..) | .Binary(..) | .Cast(..) | .StructLit(..)
                 | .Tuple(_) | .Array(_) | .Repeat(..) | .InferredVariant(_) => true,
             _ => false,
         }
-    }
-
-    /// W1001 for a discarded `Result`, as for an expression statement.
-    fn warn_ignored_result(mut self, e: Id[Expr]) {
-        if self.is_result(self.ty_of(e)) {
-            const span = self.body.exprs.get(e).span
-            self.error("W1001", self.body.file, span, "this `Result` is ignored; its error is lost".to_string())
+        if plain {
+            const t = self.show_ty(src, ty)
+            self.error("W0501", self.body.file, ast.span, "this `{t}` is discarded; add an explicit return type if it should be returned")
         }
-    }
-
-    /// The body of a function that returns `()`: its tail is discarded.
-    /// If the function omits `->` and the tail is a plain value, the
-    /// author probably meant to return it (W0501).
-    pub fn discard_fn_tail(mut self, src: Sources, body: Id[Block], b: AstBlock, omitted_ret: bool) -> bool {
-        const e = match self.discard_tail(body) {
-            Some(e) => e,
-            None => return false,
-        }
-        if omitted_ret && b.stmts.last() is Some(.Expr(x, false)) && self.is_plain_value(src, x) {
-            const t = self.show_ty(src, self.ty_of(e))
-            const span = self.body.exprs.get(e).span
-            self.error("W0501", self.body.file, span, "this `{t}` is discarded; to return it, declare `-> {t}`")
-        }
-        true
     }
 }

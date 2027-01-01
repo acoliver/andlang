@@ -38,8 +38,9 @@ pub fn clamp(x: i64, lo: i64, hi: i64) -> i64 {
 
 - Every parameter and the return type are written explicitly. Omitting
   `->` means the return type is `()`.
-- The body's final expression (with no terminator) is the return value.
-  `return expr` returns early.
+- The body's final expression (with no terminator) is the return value,
+  except that a function declared without `->` or with `-> ()` discards
+  it ([stmt.expr]). `return expr` returns early.
 - Parameter modes ([own.param]): none (borrow, read-only), `mut` (exclusive
   borrow), `take` (ownership transferred).
 - There is no overloading: one name, one function per scope (E0301).
@@ -49,8 +50,7 @@ pub fn clamp(x: i64, lo: i64, hi: i64) -> i64 {
   `connect(host: "a", port: 80)`. Labels must match and must be in order
   (E0430); labeled and unlabeled arguments may be mixed
   (`clamp(x, lo: 0, hi: 9)`).
-- A body that ends in an expression without `;` returns that value; a
-  function returning `T` other than `()` whose body can reach its end
+- A function returning `T` other than `()` whose body can reach its end
   without a value is an error (E0401). Functions may call each other in any
   order, including mutual recursion.
 - `main` is the program entry point. It has signature `fn main()` or
