@@ -7,7 +7,7 @@ import self.types.{Ty, IntTy}
 import self.ir.{Pat}
 import self.value.{int_min, int_max}
 import self.globals.{Globals, Sources, struct_decl}
-import self.exhaust.{Ctor, Pats, new_pats}
+import self.exhaust.{Ctor, Pats, ctor_fields, new_pats}
 import self.diag.{debug_str}
 
 impl Globals {
@@ -71,7 +71,7 @@ impl Globals {
                 if info.variants[v as usize].fields.is_empty() {
                     return name
                 }
-                const tys = self.ctor_fields(t, Ctor.Variant(v))
+                const tys = ctor_fields(self, t, Ctor.Variant(v))
                 "{name}({self.witness_list(src, pats, args[..], tys[..])})"
             },
             .Bool(b) => if b { "true".to_string() } else { "false".to_string() },
@@ -99,7 +99,7 @@ impl Globals {
         match t {
             .Tuple(id) => "({self.witness_list(src, pats, args, self.tables.tuples[id as usize][..])})",
             .Struct(sid) => {
-                const tys = self.ctor_fields(t, Ctor.Single)
+                const tys = ctor_fields(self, t, Ctor.Single)
                 var parts = List[String].new()
                 for k in 0..args.len() {
                     if k < tys.len() {
