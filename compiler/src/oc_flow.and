@@ -9,6 +9,7 @@
 // grants (oc_live.flow_ok). An owned return, including the failure arm
 // of `?`, unwinds through the holds without reaching the enclosing call.
 
+import self.oc_statval.{return_shape}
 import self.oc_scoped.{touch_site}
 import self.oc_release.{operand_start, operand_slots, end_args, if_scoped_ref, view_chain, if_view_chain, return_departs, block_departs, depart, returned}
 import self.ir.{Stmt, Expr, ExprKind, Block}
@@ -197,7 +198,8 @@ fn ret_past(g: Globals, src: Sources, b: Body, mut cx: Cx, v: Id[Expr]?) -> Resu
         if !cx.defers.is_empty() && cx.defers[0].3 < depth {
             depth = cx.defers[0].3
         }
-        const t = temp_at(mut cx, shape(g, src, b.exprs.get(r).ty)?, depth)
+        const sh = return_shape(g, src, b, cx, r)?
+        const t = temp_at(mut cx, take sh, depth)
         cx.sites.temps.push((cx.i, t, b.exprs.get(r).ty))
         deliver(g, src, b, mut cx, r, Dest.Init(owner(t)))?
         if !cx.live {
@@ -439,7 +441,8 @@ fn deferred_tail(g: Globals, src: Sources, b: Body, mut cx: Cx, blk: Id[Block], 
                 const _ = ended(mut cx, mark)?
                 run_end(g, src, b, mut cx, mark, blk)?
             } else {
-                const v = temp_of(mut cx, shape(g, src, b.exprs.get(t).ty)?, b.exprs.get(t).ty)
+                const sh = return_shape(g, src, b, cx, t)?
+                const v = temp_of(mut cx, take sh, b.exprs.get(t).ty)
                 tail_eval(g, src, b, mut cx, t, Dest.Init(owner(v)))?
                 const _ = ended(mut cx, mark)?
                 run_end(g, src, b, mut cx, mark, blk)?

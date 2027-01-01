@@ -498,7 +498,12 @@ These choices fix the shape of the candidate.
   sets it is given only fixed views. It is then held as the parameter
   above is held, under the same refusals. It is also never moved,
   returned or stored whole, and is lent whole only to functions of the
-  graph. `andlang
+  graph. A program function returning such a tuple or enum of `str` and
+  slice views, none of whose parameters can lend storage or holds a view,
+  returns static text only (`og_static`). Its result is owned in the
+  fixed shape and holds no loan, and every value it returns is checked to
+  be static where it is returned. A `ref` part is excluded, since it can
+  view a scalar parameter. `andlang
   og-census` lowers each function it can on its own, standing in for the
   rest, to measure coverage; it is never a verdict.
 - Raw pointers and host bindings: a raw pointer is a copy scalar

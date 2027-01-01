@@ -7,6 +7,7 @@
 // built into a temporary of integer leaves with no loans
 // (og_types.fixed_shape). A view of a local is never fixed: the local
 // can change or die while the view is held.
+import self.oc_statval.{static_call, static_temp}
 import self.oc_fixlocal.{fixed_slot}
 import self.body.{Body}
 import self.ir.{Expr, Block, CallArg}
@@ -362,6 +363,13 @@ pub fn note_origins(g: Globals, src: Sources, b: Body, mut cx: Cx, at: Access, e
     Ok(())
 }
 
+/// A static value put at `dest` in a fixed slot views static text.
+pub fn static_part(mut cx: Cx, dest: Dest) {
+    if dest is .Init(a) && text_temp(cx, a) is Some(k) && a is .Owner(q) {
+        cx.text_temps[k].1.push((clone_path(q.path), Origin.Text))
+    }
+}
+
 /// Collects into `os` the origin of every scoped leaf of fixed value `e`
 /// if each is a text literal, a frozen slice or a view of a still slot, with
 /// its path in the temporary (`e` is at `at`), so a `str` or slice part of
@@ -561,7 +569,7 @@ fn forwarded(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr]) -> bool {
 /// `s is p` with no bindings, of fixed value `s` (`fixed_view`): the test
 /// reads the fixed temporary it is built into, whose views need no loan.
 pub fn fixed_test(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], ty: Ty) -> Result[Rv, String] {
-    const t = fixed_temp(g, src, b, mut cx, s)?
+    const t = if static_call(g, src, b, s) { static_temp(g, src, b, mut cx, s, b.exprs.get(s).ty)? } else { fixed_temp(g, src, b, mut cx, s)? }
     var ps = List[(Passing, Tree[()])].new()
     ps.push((Passing.ByBorrow, fixed_shape(g, src, b.exprs.get(s).ty)?))
     const k = stand(mut cx, Descriptor { params: ps, returns: Returns.Owned(shape(g, src, ty)?), locals: List.new() })

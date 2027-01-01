@@ -7,7 +7,8 @@ import self.ir.{Expr, Place}
 import self.types.{Ty}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Tree, Access, Field}
-import self.og_types.{project, returns_static}
+import self.og_types.{project}
+import self.og_static.{returns_static}
 import self.oc_mir.{Value, Rv, Dest, Op}
 import self.oc_build.{Cx, add, temp, owner, deliver, temp_at}
 import self.oc_args.{plain_place}
@@ -16,6 +17,7 @@ import self.oc_fnval.{names_static}
 import self.oc_index.{is_indexed, indexed, index}
 import self.oc_slice.{bounds}
 import self.oc_match.{shared_access}
+import self.oc_fixlocal.{fixed_dest}
 import self.oc_view.{Origin, names, is_name}
 import self.core_place.{place_in}
 
@@ -59,7 +61,10 @@ pub fn static_read(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -
 /// text, given to a `ref(static) str` field, stores that text as a text
 /// literal does.
 pub fn field_into(g: Globals, src: Sources, b: Body, mut cx: Cx, static_ref: bool, e: Id[Expr], take dest: Dest) -> Result[(), String] {
-    if static_ref && (only_text(b, cx, e) || static_read(g, src, b, mut cx, e)?) {
+    const text = only_text(b, cx, e)
+    // A fixed local records what its parts view (oc_fixlocal.fixed_into).
+    const plain = text && names(b, e) is Some(u) && b.locals[u as usize].kind is .Const && fixed_dest(cx, dest) is None
+    if plain || (static_ref && (text || static_read(g, src, b, mut cx, e)?)) {
         return add(mut cx, Op.Assign(take dest, Rv.Use(Value.Lit(Tree.Int(0)))))
     }
     deliver(g, src, b, mut cx, e, take dest)

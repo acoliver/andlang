@@ -17,7 +17,8 @@ import self.oc_lent.{param_part, ended_view}
 import self.oc_index.{is_indexed, indexed}
 import self.oc_match.{shared_access}
 import self.oc_slice.{viewable, bounds, untrimmed}
-import self.og_types.{signature, returns_static}
+import self.og_types.{signature}
+import self.og_static.{returns_static}
 import self.oc_static.{static_read, only_text}
 import self.og_views_ok.{first_selector}
 import self.oc_hand.{handing, hand}

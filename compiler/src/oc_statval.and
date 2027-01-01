@@ -8,15 +8,17 @@
 // (oc_fixed.named_part).
 
 import self.body.{Body}
-import self.globals.{Globals, Sources}
-import self.ir.{Block, Expr}
-import self.oc_args.{static_text}
+import self.globals.{Globals, Sources, SigParam}
+import self.ir.{Block, Expr, CallArg}
+import self.oc_args.{Pend, static_text}
 import self.oc_build.{Cx, deliver, owner, temp_of}
 import self.oc_fixlocal.{FixedLocal}
 import self.oc_mir.{Dest}
 import self.oc_view.{Origin}
-import self.og_graph.{Field}
-import self.og_types.{fixed_shape, scoped_kind, shape}
+import self.og_graph.{Field, Mode, Passing, Tree}
+import self.oc_static.{only_text}
+import self.og_static.{static_scoped}
+import self.og_types.{fixed_scoped, fixed_shape, scoped_kind, shape}
 import self.types.{Ty}
 
 /// Whether every view in the value of `e` is a text literal: `e` has no
@@ -45,6 +47,7 @@ pub fn static_value(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> bool {
             }
             true
         },
+        .Call(_, _) => static_call(g, src, b, e),
         .Block(blk) => static_block(g, src, b, blk),
         .If(_, t, Some(els)) => static_block(g, src, b, t) && static_block(g, src, b, els),
         .Match(_, arms, _) => {
@@ -66,6 +69,63 @@ fn static_block(g: Globals, src: Sources, b: Body, blk: Id[Block]) -> bool {
     }
 }
 
+/// Whether `e` calls a function whose scoped result is static.
+pub fn static_call(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Call(f, _) => static_scoped(g, src, f as usize),
+        _ => false,
+    }
+}
+
+/// `static_value`, where `e` is built now: a part may also be a `const`
+/// name every view of which is static text, as the error `?` returns is.
+pub fn static_now(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr]) -> bool {
+    if static_value(g, src, b, e) {
+        return true
+    }
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Local(u) => b.locals[u as usize].kind is .Const && only_text(b, cx, e),
+        .Tuple(es) => {
+            for y in es {
+                if !static_now(g, src, b, cx, y) {
+                    return false
+                }
+            }
+            true
+        },
+        .Variant(_, _, fs) => {
+            for f in fs {
+                if !static_now(g, src, b, cx, f.1) {
+                    return false
+                }
+            }
+            true
+        },
+        _ => false,
+    }
+}
+
+/// Whether the function being built returns values of type `t` that view
+/// only static text (og_static.static_scoped).
+pub fn returning_static(g: Globals, src: Sources, cx: Cx, t: Ty) -> bool {
+    t == g.sigs[cx.i].ret && static_scoped(g, src, cx.i)
+}
+
+/// The shape of `e`, a value built whole before it is stored or returned:
+/// its own, or the fixed one of a static value this function returns.
+pub fn return_shape(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr]) -> Result[Tree[()], String] {
+    const t = b.exprs.get(e).ty
+    if returning_static(g, src, cx, t) {
+        if !static_now(g, src, b, cx, e) {
+            return Err("oc: a scoped result that may view other than static text (not yet)".to_string())
+        }
+        return fixed_shape(g, src, t)
+    }
+    shape(g, src, t)
+}
+
 /// Static value `e` of type `t` (`static_value`) built into a fresh
 /// temporary, each view part of which is a name of static text.
 pub fn static_temp(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], t: Ty) -> Result[usize, String] {
@@ -75,6 +135,19 @@ pub fn static_temp(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], t
     os.push((List.new(), Origin.Text))
     cx.text_temps.push((k, take os))
     Ok(k)
+}
+
+/// Argument `a`, a call returning a static scoped value, run into a fixed
+/// temporary lent to parameter `formal`. Only the first argument: it runs
+/// before any other is lent, so the call meets no hold.
+pub fn static_input(g: Globals, src: Sources, b: Body, mut cx: Cx, formal: SigParam, a: CallArg, mut ps: List[(Passing, Tree[()])]) -> Result[Pend?, String] {
+    const .Borrow(e) = a else { return Ok(None) }
+    if !static_call(g, src, b, e) || !fixed_scoped(g, src, formal.mode, formal.ty) {
+        return Ok(None)
+    }
+    const t = static_temp(g, src, b, mut cx, e, formal.ty)?
+    ps.push((Passing.ByBorrow, fixed_shape(g, src, formal.ty)?))
+    Ok(Some(Pend.Lend(owner(t), Mode.Shared)))
 }
 
 /// Scrutinee `s` built into a fresh temporary: of its own shape, or, for a

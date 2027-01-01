@@ -43,6 +43,7 @@ import self.oc_leaf.{tuple_lets}
 import self.oc_slice.{viewable, bounds, untrimmed}
 import self.oc_view.{is_name, touch, check_depth, shared_grant}
 import self.oc_store.{read_whole}
+import self.oc_statval.{static_call, static_temp}
 import self.oc_static.{text_slot, static_field, static_read, in_static, static_steps}
 import self.oc_flow.{is_control, control, break_values}
 import self.oc_fixed.{fixed_param}
@@ -221,6 +222,7 @@ fn value_places(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr], mut seen
             Ok(())
         },
         .Loop(id, _) => all_places(g, src, b, cx, break_values(b, id)[..], mut seen, mut out),
+        .Call(_, _) if static_call(g, src, b, untrimmed(b, e)) => Ok(()),
         .Call(f, args) if scoped_scrutinee(g, src, b, cx, untrimmed(b, e)) => call_places(g, src, b, cx, f as usize, args[..], mut out),
         _ => Err("oc: a scoped tuple set to this kind of expression (not yet)".to_string()),
     }
@@ -455,6 +457,11 @@ fn build(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr], m
                 watch(mut cx, a, mut parts)
             },
             _ => Err("oc: a scoped tuple of a view from a built-in (not yet)".to_string()),
+        },
+        // Its result views only static text: run for its effects.
+        .Call(_, _) if static_call(g, src, b, v) => {
+            const _ = static_temp(g, src, b, mut cx, v, x.ty)?
+            Ok(())
         },
         .Call(_, _) if scoped_scrutinee(g, src, b, cx, v) => build_call(g, src, b, mut cx, v, mut parts),
         _ => Err("oc: a scoped tuple set to this kind of expression (not yet)".to_string()),

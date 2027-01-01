@@ -17,7 +17,7 @@ import self.oc_mir.{Value, Rv, Dest, Op}
 import self.oc_build.{Cx, add, temp_of, owner}
 import self.oc_fixlocal.{fixed_at}
 import self.oc_match.{extend}
-import self.oc_statval.{static_value}
+import self.oc_statval.{static_now, return_shape}
 import self.oc_static.{field_into}
 import self.oc_unwritten.{expr_jumps}
 
@@ -37,7 +37,7 @@ pub fn build_struct(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], 
     // destination keeps its old value until every field is evaluated
     // ([expr.order]): the struct is built in a temporary and moved.
     if !(dest is .Init(_)) {
-        var st = shape(g, src, x.ty)?
+        var st = return_shape(g, src, b, cx, e)?
         const t = temp_of(mut cx, take st, x.ty)
         build_struct(g, src, b, mut cx, e, Dest.Init(owner(t)))?
         add(mut cx, Op.Assign(take dest, Rv.Use(Value.Move(owner(t)))))?
@@ -137,7 +137,7 @@ fn set_tag(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], base: Acc
             tag.push(Field.Fst)
             const sh = match shape(g, src, x.ty) {
                 Ok(t) => t,
-                Err(_) if fixed_at(cx, base) is Some(_) || static_value(g, src, b, e) => fixed_shape(g, src, x.ty)?,
+                Err(_) if fixed_at(cx, base) is Some(_) || static_now(g, src, b, cx, e) => fixed_shape(g, src, x.ty)?,
                 Err(m) => return Err(m),
             }
             const skeleton = put(default_value(sh), tag[..], Tree.Int(g.enums[en as usize].variants[v as usize].tag))

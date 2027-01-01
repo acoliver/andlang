@@ -5,6 +5,7 @@
 // `Via 0`, and a borrowed parameter's position moves out by one for each
 // open hold. Nothing renumbers the graph afterwards.
 
+import self.og_static.{static_scoped}
 import self.oc_touch.{no_slots}
 import self.types.{Ty}
 import self.body.{Body}
@@ -13,7 +14,7 @@ import self.core_mem.{place_type}
 import self.emit_walk.{preorder}
 import self.globals.{Globals, Sources, fn_decl}
 import self.og_graph.{Job, Tree, Atom, Expression, Argument, Sink, Node, Program, Descriptor, Access, Boundary, Returns, Field, Mode, Place as GPlace}
-import self.og_types.{shape, described}
+import self.og_types.{shape, described, fixed_shape}
 import self.og_views_ok.{selectable, first_selector}
 import self.og_facts.{clone_ty, clone_place, clone_path, clone_value, clone_access, get_fields_ty}
 import self.og_values.{default_value}
@@ -100,8 +101,13 @@ pub fn oc_program(g: Globals, src: Sources, bodies: List[Body?], main: u32, mut 
     stand_ins(mut cx, mut functions, mut code)
     sites = std.mem.replace(mut cx.sites, no_sites())
     var receive = receive_table(code.len(), take recv)
-    const result = if src.no_main { Tree.Unit(()) } else { shape(g, src, g.sigs[main as usize].ret)? }
+    const result = if src.no_main { Tree.Unit(()) } else { main_shape(g, src, main as usize)? }
     Ok(Lowered { program: Program { functions, code, receive }, result })
+}
+
+fn main_shape(g: Globals, src: Sources, main: usize) -> Result[Tree[()], String] {
+    const t = g.sigs[main].ret
+    if static_scoped(g, src, main) { fixed_shape(g, src, t) } else { shape(g, src, t) }
 }
 
 /// The builder's state for a program whose graph functions are `index`

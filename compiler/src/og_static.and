@@ -1,0 +1,58 @@
+// Results that view only static text. No parameter of such a function can
+// lend what its result views, so the caller gets an owned value and no loan;
+// each value the function returns is checked to be static where it is
+// returned (oc_give.give_static, oc_statval.return_shape).
+import self.ast.{ParamMode}
+import self.globals.{Globals, Sources}
+import self.og_graph.{Tree, Descriptor, Returns}
+import self.og_types.{signature, scoped_kind, fixed_scoped, fixed_shape}
+import self.og_views_ok.{selectable}
+import self.types.{Ty}
+
+/// Whether a parameter of function `i` can lend storage or holds a view.
+fn lends(g: Globals, src: Sources, i: usize) -> bool {
+    for p in g.sigs[i].params {
+        if g.can_lend(p.ty) || scoped_kind(g, src, p.ty) {
+            return true
+        }
+    }
+    false
+}
+
+/// A `str` result that no part of a parameter can hold is static text,
+/// owned by nothing: the graph returns a scalar for it. A scalar has the
+/// shape of text but nothing in it to view. A scoped tuple or enum of such
+/// text is owned in its fixed shape.
+pub fn static_result(g: Globals, src: Sources, i: usize, mut d: Descriptor) {
+    if static_scoped(g, src, i) {
+        if fixed_shape(g, src, g.sigs[i].ret) is Ok(s) {
+            d.returns = Returns.Owned(s)
+        }
+        return
+    }
+    if !(g.sigs[i].ret is .Str) || g.is_std(g.fns[i].decl.file) {
+        return
+    }
+    if !lends(g, src, i) || !selectable(d) {
+        d.returns = Returns.Owned(Tree.Int(()))
+    }
+}
+
+/// Whether every `str` function `i` returns is static text (static_result).
+pub fn returns_static(g: Globals, src: Sources, i: usize) -> bool {
+    if !(g.sigs[i].ret is .Str) {
+        return false
+    }
+    match signature(g, src, i) {
+        Ok(d) => d.returns is .Owned(_),
+        Err(_) => false,
+    }
+}
+
+/// Whether function `i` returns a scoped tuple or enum, such as
+/// `Result[i64, str]`, every view of which is static text. A `ref` part is
+/// excluded: it can view a scalar parameter, which `lends` does not count.
+pub fn static_scoped(g: Globals, src: Sources, i: usize) -> bool {
+    const t = g.sigs[i].ret
+    fixed_scoped(g, src, ParamMode.Borrow, t) && !g.is_std(g.fns[i].decl.file) && !lends(g, src, i) && fixed_shape(g, src, t) is Ok(_)
+}

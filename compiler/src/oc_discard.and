@@ -18,6 +18,7 @@ import self.oc_match.{shared_access, destructures, destructure}
 import self.oc_index.{is_indexed, inside_owner, indexed, discard_element}
 import self.oc_args.{hold}
 import self.oc_scoped.{is_temp}
+import self.oc_statval.{static_call, static_temp}
 import self.oc_build.{Cx, deliver, release_to, owner, temp_of}
 
 pub fn expr_stmt(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(), String] {
@@ -55,6 +56,10 @@ pub fn effect(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Res
             }
             if is_temp(g, src, b, e) {
                 return deliver(g, src, b, mut cx, e, Dest.Discard)
+            }
+            if static_call(g, src, b, e) {
+                const _ = static_temp(g, src, b, mut cx, e, x.ty)?
+                return Ok(())
             }
             const t = shape(g, src, x.ty)?
             // Both `d;` and `const _ = d` read the place, even when a
