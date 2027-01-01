@@ -190,11 +190,13 @@ impl<'a> FnEmitter<'a> {
                 let held = self.operands();
                 let mut vals = Vec::new();
                 for (i, f) in fields {
-                    if let Val::C(c) = self.expr(f) {
-                        self.hold(&c, f.ty);
-                        vals.push((*i, c));
-                    } else if f.ty == Ty::Never {
-                        return Val::Never;
+                    match self.expr(f) {
+                        Val::C(c) => {
+                            self.hold(&c, f.ty);
+                            vals.push((*i, c));
+                        }
+                        Val::Never => return Val::Never,
+                        Val::Unit => {}
                     }
                 }
                 self.release(held);

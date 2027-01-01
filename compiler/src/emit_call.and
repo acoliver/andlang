@@ -44,7 +44,8 @@ impl Globals {
                         }
                         out.push(take c)
                     },
-                    _ => if self.ty_of(v) == Ty.Never { return Val.Never },
+                    .Unit => {},
+                    .Never => return Val.Never,
                 }
             },
             .Mut(p, _) => {
