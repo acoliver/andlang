@@ -679,6 +679,55 @@ the converter. These observations do not add historical proof credit.
 
 ## Current evidence
 
+### Temporary pattern ownership guard (2027-01-01)
+
+Upstream `c480c436868e4369d27ac2d83f9e8b5308efcd8b` since
+`2c677d4c2242733bda2d5b47ead1da52572ba097` (five commits, nine paths,
+[#380](https://github.com/acoliver/andlang/pull/380)). Pure merge
+[9822ce01](https://github.com/acoliver/andlang/commit/9822ce01b2e628abd99462cfdeb8c72d8b4e58b4)
+has the prior conversion as first parent and main as second; independently
+reconstructed Git merge-tree `e5cced7f359bd5d40591cb24977f4e4b78399bc6`
+matches GitHub. All nine paths are disjoint from conversion-only changes.
+No new Rocq formal source, audit command, historical pair or release gate
+change.
+
+Both compilers now enforce the one-owner condition while visiting pattern
+bindings on temporaries, tracking an enclosing non-copy owner through
+nested bindings and sibling visits. Borrows terminate traversal; matches
+on places retain their existing separate checks. The old graph-refusal
+test is moved upstream to prior checker rejection, without crediting a
+graph proof. The [new abstract model](lean/transfer/AtBindingDelta.lean)
+has eight candidate roots for exactness relative to an inductive binding
+condition, skip on places, preservation under copying, owner propagation,
+borrow boundaries and sibling traversal. This abstracts resolved
+copy/borrow classification and pattern shape, not local IDs, full
+compiler soundness, source-to-Core correspondence or destructor safety.
+
+[Focused checks](lean/transfer/at_binding_delta.py) pin all nine upstream
+blobs, require eight E0505 diagnostic rows on both compilers without
+executing rejected fixtures, compare accepted fixture output using the
+real self-hosted interpreter and both native compilers, check C parity
+and observe Core. The graph job distinguishes rejection before export
+from a concrete accepted graph independently replayed in Rocq/Lean;
+unsupported or disagreeing exports remain pending. [Research workflow](../.github/workflows/conversion-at-binding.yml)
+requires frozen statements, independent Lean 4.10.0 kernel replay and
+two reversed control statements. Python syntax and YAML structure
+checked locally; Lean and compiler executables are unavailable locally.
+Kernel, runtime and graph results remain pending until CI completes.
+No new proof assumptions or solver credit are claimed.
+
+**Prior delta verification (at 759819f8).**
+[Drop orphan checks and reference-flow retry](https://github.com/acoliver/andlang/actions/runs/53212597898)
+replayed 10 orphan roots without assumptions and 14 reference-flow
+roots with propext; negative controls were rejected. Orphan runtime
+checks and standard Ubuntu stage0 passed; macOS was queued when checked.
+The ordinary graph rejects the five orphan diagnostics prior to export;
+the accepted destructor case still lacks an ordinary graph (status 3).
+The six reference-flow graphs and earlier destructor graph remained
+unsupported. These are outstanding graph conversion obligations, not
+discharged by the model roots or runtime checks.
+
+
 ### Library Drop orphan guard (2027-01-01)
 
 Upstream `2c677d4c2242733bda2d5b47ead1da52572ba097` since
