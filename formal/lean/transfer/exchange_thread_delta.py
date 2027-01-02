@@ -39,12 +39,27 @@ PINS = {
 BAD = ROOT / "tests/compile_fail/ref/exchange_escape.and"
 GOOD = ROOT / "tests/run/ref/exchange_allowed.and"
 
+PRIOR_MAIN = "726d3a06b6faf384409a3473c4e83a67ab83b647"
+SUPERSEDING = {
+    "compiler/src/borrow_flow.and": "d8c976e3bd34b47c73f92df30a699858a87bb477",
+    "compiler/src/borrow_types.and": "5e4ac2e5c842cf1b24e487df4414c8b28d5aa3dc",
+    "stage0/src/borrow.rs": "4bd834daa1f1827f3153d769618fcb7d8868547c",
+    "stage0/src/borrow/flow.rs": "4c56fb06e4eb55aae2c25c6103fc8ca1a1c28cdd",
+    "stage0/tests/interpreter.rs": "170b07fdef7278e19fc534b130375aef41c6710e",
+    "stage0/tests/module_parity.rs": "3f253f7f4702c93e936ad38015bd32ba7fee686b",
+    "stage0/tests/self_host.rs": "0fd3598bbfaf26723328f86247ba86dc752098c6"
+}
+
 def check_pins():
+    # Check the historical exact input separately from the newer reviewed blobs.
     for name, want in PINS.items():
+        old = subprocess.check_output(
+            ["git", "-c", f"safe.directory={ROOT}", "rev-parse", f"{PRIOR_MAIN}:{name}"],
+            cwd=ROOT, text=True).strip()
         got = blob_id((ROOT / name).read_bytes())
-        if got != want:
-            raise ValueError(f"upstream input drift: {name}: {got} != {want}")
-    print(f"MATCH {len(PINS)} exact new upstream path identities", flush=True)
+        if old != want or got != SUPERSEDING.get(name, want):
+            raise ValueError(f"exchange/thread retry pin drift: {name}")
+    print(f"MATCH {len(PINS)} exact exchange/thread inputs and reviewed replacements", flush=True)
 
 def lean_check():
     source = HERE / "ExchangeThreadDelta.lean"

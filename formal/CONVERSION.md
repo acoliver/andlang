@@ -679,6 +679,63 @@ the converter. These observations do not add historical proof credit.
 
 ## Current evidence
 
+### Span-indexed variable borrower liveness (2027-01-02)
+
+Upstream `5dae1b9a03af86ba866ec12464062371903b4c77` since
+`726d3a06b6faf384409a3473c4e83a67ab83b647` (eight commits, 26 paths;
+[#376](https://github.com/acoliver/andlang/pull/376), part of #217).
+Pure merge [`f0c3ea8c`](https://github.com/acoliver/andlang/commit/f0c3ea8c55b66c506f8ee7cc9d2c7a7c88d6a44f)
+has the prior conversion first and main second. Independent Git merge-tree
+`e28eeed69ddf4895685f8e9cc6f95a68f0424c2b` agrees with GitHub; no changed
+upstream path overlaps conversion-only changes. This interval changes two
+ownership case files, not Rocq proof declarations or upstream release gates.
+
+Both checkers record reaching loan states at the spans of moves, assignments
+and mutable arguments and query them during backward liveness. Replacing an
+entire var borrower kills the old binding's live use; writes into projections
+do not. Closure loans include used captured places and the backing loans of
+captured views; exact overlapping loans prevent writes even without freeing,
+while inexact overlaps prevent freeing. Name and span resolution, loan
+exactness joins, control-flow fixed points, alias/projection resolution,
+closure capture traversal and source-to-MIR correspondence remain unproved.
+Upstream also documents the still-unchecked closure-body conflicts, the
+mut-ref case in #296 and two trailing-argument challenges. These remain open;
+the historical audit and declaration inventory are untouched.
+
+[VarBorrowerDelta.lean](lean/transfer/VarBorrowerDelta.lean) provides 12
+candidate finite membership/live-use/overlap roots for the new guard.
+Frozen statements, separate kernel replay and two reversed controls are
+wired in [the research workflow](../.github/workflows/conversion-var-borrower.yml).
+These are abstract guard lemmas, not a formal model of the compiler walk or
+full ownership soundness proof. No kernel credit until replay succeeds.
+
+[The focused runner](lean/transfer/var_borrower_delta.py) pins all 26 paths;
+checks 17 exact diagnostics (13 E0601, 4 E0603) in both checkers, never
+executes the rejected fixture, checks nine legal functions via the actual
+self-hosted interpreter, both native compilers and C/Core observations, and
+checks the two newly closed stage0 ownership cases (`join`, `reassign`) plus
+the three newly closed returned-view challenges, using the upstream checker.
+The runner also extracts `vs_both_good`, `vs_loophead_good`, and
+`vs_selfassign_good` directly from the pinned MIR test table. These have
+changed from source refusal to source acceptance with conservative graph
+refusal; the runner requires the concrete false graph verdict and separate
+Rocq/Lean replay for each. Graph refusal is not source unsafety and the
+accepted-control graph may still be unsupported. Upstream MIR regression
+tests run separately. No solver evidence or solver proof credit claimed.
+
+**Prior owned delta retries.** #380 [kernel](https://github.com/acoliver/andlang/actions/runs/53249850159)
+replayed eight roots; the exchange/thread [runtime](https://github.com/acoliver/andlang/actions/runs/53249850283)
+passed. Exchange Lean's two product projection case splits failed; the retry
+destructs the entire pair before splitting its Boolean fields, without
+changing any statements. Both older runners now pin the original history
+and the exact current superseding blobs (seven exchange, three pattern).
+The graph retry's ownership check uses an invocation-scoped safe.directory
+for the known checkout, not a global Git configuration. Nested pattern
+exports and the exchange graph are still pending; no credit for refusal.
+Local Python compilation, YAML structure, exact merge tree and MIR literal
+extraction passed; no local Lean/compiler executable is available.
+Research workflows must supply the kernel and real runtime evidence.
+
 ### Exchange assignment and library thread state (2027-01-02)
 
 Upstream `726d3a06b6faf384409a3473c4e83a67ab83b647` since

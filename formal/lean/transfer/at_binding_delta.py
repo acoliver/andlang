@@ -27,9 +27,9 @@ BAD = ROOT / "tests/compile_fail/own/at_binding_moves.and"
 GOOD = ROOT / "tests/run/own/at_binding_controls.and"
 
 SUPERSEDING = {
-    "stage0/tests/interpreter.rs": "87c1f070a74e8579906322796ed4912555fc118a",
-    "stage0/tests/module_parity.rs": "5b54091d73bd4690783a2640e6b4beb35e859609",
-    "stage0/tests/self_host.rs": "7cf905ffdea49638fc4cb85b1242aef73ca17ab4",
+    "stage0/tests/interpreter.rs": "170b07fdef7278e19fc534b130375aef41c6710e",
+    "stage0/tests/module_parity.rs": "3f253f7f4702c93e936ad38015bd32ba7fee686b",
+    "stage0/tests/self_host.rs": "0fd3598bbfaf26723328f86247ba86dc752098c6"
 }
 PRIOR_MAIN = "c480c436868e4369d27ac2d83f9e8b5308efcd8b"
 
@@ -37,7 +37,7 @@ def check_pins():
     # A retry verifies the original #380 blobs in history, plus the exact
     # current reviewed replacements for the aggregate fixture-count files.
     for name, want in PINS.items():
-        old = subprocess.check_output(["git", "rev-parse", f"{PRIOR_MAIN}:{name}"],
+        old = subprocess.check_output(["git", "-c", f"safe.directory={ROOT}", "rev-parse", f"{PRIOR_MAIN}:{name}"],
                                       cwd=ROOT, text=True).strip()
         got = blob_id((ROOT / name).read_bytes())
         if old != want or got != SUPERSEDING.get(name, want):

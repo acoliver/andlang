@@ -53,14 +53,16 @@ def exchangeAdd (prior : Bool × Bool) (incoming : Bool) : Bool × Bool :=
 
 theorem ordinary_add_marks_lent (prior : Bool × Bool) :
     (ordinaryAdd prior true).2 = true := by
-  cases prior.2 <;> rfl
+  rcases prior with ⟨origins, lent⟩
+  cases origins <;> cases lent <;> rfl
 
 theorem exchange_does_not_mark_lent (prior : Bool × Bool) (incoming : Bool) :
     (exchangeAdd prior incoming).2 = prior.2 := rfl
 
 theorem exchange_preserves_origin (prior : Bool × Bool) :
     (exchangeAdd prior true).1 = true := by
-  cases prior.1 <;> rfl
+  rcases prior with ⟨origins, lent⟩
+  cases origins <;> cases lent <;> rfl
 
 /-- Abstract location of the caller slot. None denotes the single program
     slot, some denotes a thread-specific library slot. This models slot
