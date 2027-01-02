@@ -250,3 +250,25 @@ fn a_result_may_view_a_field_of_its_argument() {
         ("src_tuplefield_write_bad", "fn swap(t: (str, bool)) -> (bool, str) { (t.1, t.0) }\nfn main() {\n    var s = String.from(\"a long enough string to live on the heap\")\n    const (flag, word) = swap((s.as_str(), false))\n    s.push_str(\"more text to make the buffer move to a new place\")\n    println(\"{flag} {word}\")\n}\n", IllegalUnbuilt, "main"),
     ]);
 }
+
+/// A `ref` or text a call returns from a `take` view keeps what that view borrows.
+#[test]
+fn a_view_from_a_call_keeps_what_it_took() {
+    pins(&[
+        ("src_still_call_copied_then_written_good", "fn first(take xs: [i32]) -> ref i32 { xs[0] }\nfn bump(mut xs: [i32; 3]) -> i32 { xs[0] = 9; 1 }\nfn both(a: i32, b: i32) -> i32 { a * 10 + b }\nfn main() {\n    var xs = [1i32, 2, 3]\n    println(\"{both(first(xs[..]), bump(mut xs))}\")\n}\n", Legal, "main"),
+        ("src_still_forward_param_good", "fn first(take xs: [i32]) -> ref i32 { xs[0] }\nfn pass(xs: [i32]) -> i32 {\n    const r = first(xs)\n    r + 1\n}\nfn main() {\n    const xs = [1i32, 2, 3]\n    println(\"{pass(xs[..])}\")\n}\n", Legal, "main"),
+        ("src_still_list_free_bad", "fn first(take xs: [String]) -> ref String { xs[0] }\nfn eat(take xs: List[String]) {}\nfn main() {\n    var xs = List[String].new()\n    xs.push(String.from(\"a long enough text to be on the heap\"))\n    const r = first(xs[..])\n    eat(take xs)\n    println(\"{r}\")\n}\n", Illegal, "main"),
+        ("src_still_list_grow_bad", "fn first(take xs: [i32]) -> ref i32 { xs[0] }\nfn main() {\n    var xs = List[i32].new()\n    xs.push(1)\n    const r = first(xs[..])\n    xs.push(2)\n    println(\"{r}\")\n}\n", Illegal, "main"),
+        ("src_still_shared_copied_then_written_good", "fn first(xs: [i32]) -> ref i32 { xs[0] }\nfn bump(mut xs: [i32; 3]) -> i32 { xs[0] = 9; 1 }\nfn main() {\n    var xs = [1i32, 2, 3]\n    println(\"{first(xs[..])} {bump(mut xs)}\")\n}\n", Legal, "main"),
+        ("src_still_shared_string_write_bad", "fn first(xs: [String]) -> ref String { xs[0] }\nfn bump(mut xs: [String; 1]) -> i32 { xs[0] = String.from(\"another long text that replaces the old one\"); 1 }\nfn main() {\n    var xs = [String.from(\"a long enough text to be on the heap\")]\n    println(\"{first(xs[..])} {bump(mut xs)}\")\n}\n", IllegalHole, "main"),
+        ("src_still_slice_copied_then_written_good", "fn first(take xs: [i32]) -> ref i32 { xs[0] }\nfn bump(mut xs: [i32; 3]) -> i32 { xs[0] = 9; 1 }\nfn main() {\n    var xs = [1i32, 2, 3]\n    println(\"{first(xs[..])} {bump(mut xs)}\")\n}\n", Legal, "main"),
+        ("src_still_slice_named_write_bad", "fn first(take xs: [i32]) -> ref i32 { xs[0] }\nfn main() {\n    var xs = [1i32, 2, 3]\n    const r = first(xs[..])\n    xs[0] = 9\n    println(\"{r}\")\n}\n", IllegalHole, "main"),
+        ("src_still_slice_shared_good", "fn first(xs: [i32]) -> ref i32 { xs[0] }\nfn main() {\n    const xs = [1i32, 2, 3]\n    println(\"{first(xs[..])}\")\n}\n", Legal, "main"),
+        ("src_still_slice_temp_good", "fn first(take xs: [i32]) -> ref i32 { xs[0] }\nfn main() {\n    const xs = [1i32, 2, 3]\n    println(\"{first(xs[..])}\")\n}\n", Legal, "main"),
+        ("src_still_slice_var_good", "fn first(take xs: [i32]) -> ref i32 { xs[0] }\nfn main() {\n    var xs = [1i32, 2, 3]\n    println(\"{first(xs[..])}\")\n    xs[0] = 9\n    println(\"{xs[0]}\")\n}\n", Legal, "main"),
+        ("src_still_str_take_good", "struct Name { text: String }\nfn same(take s: str) -> str { s }\nfn main() {\n    const n = Name { text: String.from(\"a long enough text to be on the heap\") }\n    println(\"{same(n.text.as_str())}\")\n}\n", Legal, "main"),
+        ("src_still_take_str_move_bad", "fn same(take s: str) -> str { s }\nfn eat(take s: String) -> i32 { 1 }\nfn main() {\n    var s = String.from(\"a long enough text to be on the heap\")\n    println(\"{same(s.as_str())} {eat(take s)}\")\n}\n", IllegalHole, "main"),
+        ("src_still_take_string_write_bad", "fn first(take xs: [String]) -> ref String { xs[0] }\nfn bump(mut xs: [String; 1]) -> i32 { xs[0] = String.from(\"another long text that replaces the old one\"); 1 }\nfn main() {\n    var xs = [String.from(\"a long enough text to be on the heap\")]\n    println(\"{first(xs[..])} {bump(mut xs)}\")\n}\n", IllegalHole, "main"),
+        ("src_still_temp_list_bad", "fn first(take xs: [String]) -> ref String { xs[0] }\nfn make() -> List[String] {\n    var xs = List[String].new()\n    xs.push(String.from(\"a long enough text to be on the heap\"))\n    xs\n}\nfn main() {\n    const r = first(make()[..])\n    println(\"{r}\")\n}\n", IllegalUnbuilt, "main"),
+    ]);
+}
