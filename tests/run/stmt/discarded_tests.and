@@ -1,0 +1,93 @@
+// spec: expr.is, stmt.expr, stmt.defer, own.drop
+// since: v0.09
+// stdout-file: discarded_tests.out
+// What a discarded `is` test binds is destroyed when its statement ends,
+// before the block's `defer`s: with `;` and without, in a chain, in the
+// condition of an `if` whose value is discarded, in a loop body, a
+// deferred block and a closure, and when a jump leaves the statement.
+// A name declared by `const ... else` or by destructuring stays until its
+// block ends, so a `defer` can still read it.
+struct G { n: i64 }
+
+impl Drop for G {
+    fn drop(mut self) { println("drop {self.n}") }
+}
+
+fn g(n: i64) -> G? { Some(G { n: n }) }
+
+fn statement() {
+    defer { println("defer statement") }
+    g(1) is Some(a)
+    println("after 1")
+}
+
+fn tail() -> () {
+    defer { println("defer tail") }
+    g(2) is Some(a)
+}
+
+fn chain() -> () {
+    defer { println("defer chain") }
+    g(3) is Some(a) && g(4) is Some(b) && a.n < b.n
+}
+
+fn condition() {
+    defer { println("defer condition") }
+    if !(g(5) is Some(a)) { println("none") }
+    println("after 5")
+}
+
+fn iterations() {
+    for i in 0..3 {
+        defer { println("defer iteration {i}") }
+        g(10 + i) is Some(a) && (if i == 1 { break } else { true })
+    }
+}
+
+fn deferred() {
+    defer {
+        defer { println("defer inner") }
+        g(20) is Some(a)
+    }
+    println("body")
+}
+
+fn closure() {
+    const f: fn() -> () = () => g(21) is Some(a)
+    f()
+    println("after closure")
+}
+
+fn early(c: bool) -> i64 {
+    defer { println("defer early") }
+    g(30) is Some(a) && (if c { return a.n } else { true })
+    println("late")
+    0
+}
+
+fn borrowed() -> () {
+    const o = g(40)
+    defer { println("defer borrowed") }
+    o is Some(a)
+    o is Some(a) && a.n > 0
+}
+
+fn declared() {
+    const Some(a) = g(50) else { return }
+    const (b, _) = (G { n: 51 }, 0)
+    defer { println("defer declared {a.n} {b.n}") }
+    println("declared")
+}
+
+fn main() {
+    statement()
+    tail()
+    chain()
+    condition()
+    iterations()
+    deferred()
+    closure()
+    println("{early(true)} {early(false)}")
+    borrowed()
+    declared()
+}

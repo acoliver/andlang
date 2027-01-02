@@ -1,0 +1,157 @@
+// Values with a destructor in the MIR lowering (oc_build).
+//
+// A destructor reaches only the value it destroys: it takes `mut self`,
+// its body is a function of the graph like any other, and a scoped type
+// with one has no shape (og_types). So destroying a value asks nothing of
+// other storage that destroying a `String` does not, and the graph has no
+// node for the call. What the graph does not say is that such a value is
+// moved whole or not at all, since its destructor needs every part
+// ([own.drop], E0532). A move of a part is therefore written as a move of
+// the whole value and then of the part, which the validator rejects: the
+// part is gone by then.
+//
+// A temporary bound by `ref` has a slot of its own like a `const`, but the
+// name owns nothing to move ([own.move.explicit], E0530), so a move out of
+// that slot is refused here.
+import self.body.{Body}
+import self.globals.{Globals}
+import self.og_facts.{clone_place}
+import self.og_graph.{Access, Field, Place}
+import self.oc_build.{Cx}
+import self.oc_mir.{Arg, Dest, Op, Rv, Value}
+import self.types.{Ty}
+
+/// Writes the move of the whole before each move of a part of a value
+/// with a destructor, in the function just built.
+pub fn moved_whole(g: Globals, b: Body, mut cx: Cx) -> Result[(), String] {
+    var k: usize = 0
+    while k < cx.ops.len() {
+        var wholes = List[Place].new()
+        for p in places_moved(cx.ops[k]) {
+            if p.slot < b.locals.len() && b.locals[p.slot].ref_temporary {
+                return Err("oc: a move out of a `ref` binding".to_string())
+            }
+            if p.path.is_empty() {
+                continue
+            }
+            const ty = match slot_ty(b, cx, p.slot) {
+                Some(t) => t,
+                None => return Err("oc: a move of a part of a value of unknown type".to_string()),
+            }
+            if destroyed_around(g, ty, p.path[..])? is Some(n) {
+                var whole = clone_place(p)
+                whole.path.truncate(n)
+                wholes.push(take whole)
+            }
+        }
+        for w in take wholes {
+            cx.ops.insert(k, Op.Assign(Dest.Discard, Rv.Use(Value.Move(Access.Owner(w)))))
+            k += 1
+        }
+        k += 1
+    }
+    Ok(())
+}
+
+/// Whether local `u` is declared without a value.
+pub fn declared_unset(b: Body, u: u32) -> bool {
+    for (_, blk) in b.blocks {
+        for st in blk.stmts {
+            if st is .Let(v, None) && v == u {
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// The slots, and parts of slots, that `op` moves.
+pub fn places_moved(op: Op) -> List[Place] {
+    var out = List[Place].new()
+    match op {
+        .Assign(_, .Use(v)) => place_moved(v, mut out),
+        .Assign(_, .Call(_, args)) => {
+            for a in args {
+                if a is .Give(v) {
+                    place_moved(v, mut out)
+                }
+            }
+        },
+        _ => {},
+    }
+    out
+}
+
+fn place_moved(v: Value, mut out: List[Place]) {
+    match v {
+        .Move(.Owner(p)) | .From(.Owner(p), _) => out.push(clone_place(p)),
+        _ => {},
+    }
+}
+
+/// The source type of slot `slot` of the function being built.
+fn slot_ty(b: Body, cx: Cx, slot: usize) -> Ty? {
+    if slot < b.locals.len() {
+        return Some(b.locals[slot].ty)
+    }
+    var k = cx.sites.temps.len()
+    while k > 0 && cx.sites.temps[k - 1].0 == cx.i {
+        k -= 1
+        if cx.sites.temps[k].1 == slot {
+            return Some(cx.sites.temps[k].2)
+        }
+    }
+    None
+}
+
+/// How much of `path`, in a value of type `ty`, leads to the outermost
+/// value with a destructor that the place at `path` is a part of.
+fn destroyed_around(g: Globals, ty: Ty, path: [Field]) -> Result[usize?, String] {
+    var at = ty
+    var k: usize = 0
+    while k < path.len() {
+        if g.has_drop_impl(at) {
+            return Ok(Some(k))
+        }
+        match at {
+            .Boxed(_) => return Err("oc: a move out of a box".to_string()),
+            .Struct(s) => {
+                // Without a destructor: the fields are all its parts.
+                const i = part_at(path, g.structs[s as usize].fields.len(), mut k)?
+                at = g.structs[s as usize].fields[i].ty
+            },
+            .Tuple(id) => {
+                const i = part_at(path, g.tables.tuples[id as usize].len(), mut k)?
+                at = g.tables.tuples[id as usize][i]
+            },
+            .Enum(e) if path[k] is .Snd => {
+                k += 1
+                const v = part_at(path, g.enums[e as usize].variants.len(), mut k)?
+                const f = part_at(path, g.enums[e as usize].variants[v].fields.len(), mut k)?
+                at = g.enums[e as usize].variants[v].fields[f].ty
+            },
+            _ => return Err(no_part()),
+        }
+    }
+    Ok(None)
+}
+
+/// Which of `n` nested parts `path` goes to from step `k` on, and the
+/// step after it (og_types.index_path).
+fn part_at(path: [Field], n: usize, mut k: usize) -> Result[usize, String] {
+    if n == 0 {
+        return Err(no_part())
+    }
+    for i in 0..n - 1 {
+        if k >= path.len() {
+            return Err(no_part())
+        }
+        k += 1
+        if path[k - 1] is .Fst {
+            return Ok(i)
+        }
+    }
+    Ok(n - 1)
+}
+
+fn no_part() -> String { "oc: a move of something other than a field, element or payload".to_string() }

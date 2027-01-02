@@ -48,6 +48,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          # The first parent of the PR merge commit is the base under review.
+          fetch-depth: 2
       - name: Toolchain
         run: rustup show && cc --version
       - name: Format
@@ -67,6 +70,26 @@ jobs:
             echo "ANDLANG_TEST_STAGE1=$work/andlang3"
             echo "ANDLANG_TEST_COMPILER=$work/andlang3"
           } >> "$GITHUB_ENV"
+      - name: Check ownership projections with the PR base expectations
+        if: github.event_name == 'pull_request' && runner.os == 'Linux'
+        timeout-minutes: 5
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          guard=stage0/tests/ownership_projection.rs
+          work=$(mktemp -d "$RUNNER_TEMP/projections.XXXXXXXX")
+          test "$(git rev-parse HEAD^1)" = "$BASE_SHA"
+          entry=$(git ls-tree --name-only "$BASE_SHA" -- "$guard")
+          if [[ -n "$entry" ]]; then
+            git show "$BASE_SHA:$guard" > "$work/projection.rs"
+          else
+            # First introduction. The normal Cargo suite also tests the PR copy.
+            cp "$guard" "$work/projection.rs"
+          fi
+          rustc --edition=2021 "$work/projection.rs" -o "$work/check"
+          "$work/check"
       - name: Generated package mappings (stage3)
         run: sh tests/package-dir.sh "$ANDLANG_TEST_STAGE1"
       - name: Hello world (stage3)

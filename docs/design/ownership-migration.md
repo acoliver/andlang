@@ -113,9 +113,18 @@ it to the existing graph and `validate10`.
   conditional origin is a different watch on each path. A view is lent by
   its origin, which needs the name's one definition to fix every place it
   may view, so only names that cannot be reassigned are lent.
+- **A box's fields are separate.** A box owns its contents alone, so the
+  candidate gives a box of a struct or tuple, or a box of such a box, the
+  shape of its contents and one more leaf for the box itself (`og_box`).
+  Two fields of it are then as separate as without the box, and a use of
+  the whole box still conflicts with a loan of any part. A move of a part
+  out of a box is refused. A box of any other type is one leaf, and so is
+  a box of a type that contains itself, whose shape would not end: a legal
+  use of two fields of a recursive box is still rejected. The older
+  lowering keeps every box one leaf.
 - **An element is its list.** The graph keeps a list, an array or a box
-  as one leaf. An element, a part of one and a `for` or pattern binding of
-  one are the whole list. Lent to a function, the list is lent to a
+  that is one leaf the same way. An element, a part of one and a `for`
+  or pattern binding of one are the whole list. Lent to a function, the list is lent to a
   stand-in with the function's signature and the leaf at that parameter;
   the function itself is checked with its own parameters. Once an element
   has been found, its list may not change while the element is still to
@@ -260,7 +269,7 @@ These choices fix the shape of the candidate.
 
   *Status (2026-12-19): settled by the first option, with no new proof
   obligation.* The pilot (`oc_index`) never puts an index value in the
-  graph. A list, array or box is one leaf, so an element is a loan of the
+  graph. A list or array is one leaf, so an element is a loan of the
   whole list, which the validator checks. Each index expression is
   evaluated into a temporary where the source evaluates it, with its
   reads and effects. The bounds failure is not a path of its own: it
@@ -293,19 +302,34 @@ These choices fix the shape of the candidate.
   names end: it is computed while they are live, like any call. An
   instance of a generic function of the program is lowered like a
   concrete function, with its type arguments substituted (its body is
-  the template's, checked for those types); a template itself is not, as
-  only its instances run. This trusts the library to keep its
+  the template's, checked for those types). A template is checked by its
+  instance with `String` for every type parameter, since a parameter is
+  never a copy type and `String` is an owned type of one opaque leaf.
+  Where the program has no such instance, the candidate makes it
+  (`oc_string`), with the instances it calls; the program's own code does
+  not change. A template that holds no value of a type parameter is
+  checked by any instance of it. Refused: a template with a bound
+  `String` does not meet, such as a trait of the program's own, and one
+  that calls itself at ever larger types, whose instances have no end.
+  This trusts the library to keep its
   signatures, and the library is checked separately. A stand-in must run
   no code of the program, which the graph leaves out (`og_trust`): every
   function a library body calls is trusted in turn, no value it may
-  destroy has a destructor of the program, and it applies no operator,
-  formatting or indexing to a value that is not built in. An instance's
-  calls are resolved, so a trait method of the program that it reaches
-  is such a call. For the same reason a program that implements a trait,
-  or `Drop`, for a library type is refused. `String` is an opaque
-  integer leaf, and so are floats and characters. A `List` or `Box` is
-  one too: indexing, or reaching into the box, collapses to the whole
-  value, so a borrow of an element protects the list and writing an
+  destroy holds a borrow and has a destructor of the program, and it
+  applies no operator, formatting or indexing to a value that is not
+  built in. An instance's calls are resolved, so a trait method of the
+  program that it reaches is such a call. For the same reason a program that implements a trait,
+  or `Drop`, for a library type is refused. A destructor's body is checked
+  as any function's. The graph has no node for the call: a destructor
+  reaches only its own value, and a scoped type with one is refused. A
+  value with a destructor is moved whole or not at all (E0532), so the
+  candidate writes a move of a part as a move of the whole and then of
+  the part, which is rejected (`oc_whole`). A rejection by `oc-check`
+  ends with the code of the rule it breaks (`oc_rule`), which is named
+  after the verdict and changes none. `String` is an opaque
+  integer leaf, and so are floats and characters. A `List` is one too,
+  and so is a `Box` the candidate does not open (above): indexing, or
+  reaching into the box, collapses to the whole value, so a borrow of an element protects the list and writing an
   element writes the list, whichever element it is. A copy or test of an
   element (or of a part of one) reads that leaf: the stand-in it is lent
   to takes the leaf, not the element's shape (`og_frozen.collapses`).
@@ -480,9 +504,10 @@ These choices fix the shape of the candidate.
   definitions whoever declares them. Taking a pointer
   (`std.ptr.addr_of_mut(mut x)`) lends its place for that call only;
   what is later read or written through the pointer, in `unsafe` code,
-  is not checked, as in the source ([own.excl]), and a place that
-  dereferences a pointer is refused (`og_frozen.through_pointer` for a
-  frozen `ref`). Trusting a host binding, that it runs no code of the
+  is not checked, as in the source ([own.excl]). Copies are read and
+  written through one (`oc_raw`); an owned value is refused, and so is a
+  borrow of a place that dereferences a pointer
+  (`og_frozen.through_pointer` for a frozen `ref`). Trusting a host binding, that it runs no code of the
   program, including that no function it calls is interposed by an
   export of the program, and what it does with the pointers it is given,
   is the runtime's row of the trusted base (#211, formal-plan section
@@ -709,11 +734,24 @@ These choices fix the shape of the candidate.
   test or such a chain used as a `bool` value is lowered as `if c
   { true } else { false }`, each outcome a region of its own storing the
   literal to the destination.
+  In the ownership MIR (`oc_cond.chain_condition`) the value a chain or a
+  guard tests, and the parts of it no pattern binds, last until the
+  condition is decided, or until the right operand of `&&` or `||` that
+  tests it is, and are destroyed before the code that leads to runs
+  ([own.drop]). The bindings are declared outside that region and set
+  where their test succeeds. This needs every binding to be a copy or a
+  part moved out of a fresh value. A chain in which some operand's
+  binding borrows a place still ends each tested value with its own
+  operand, which can be earlier than the core destroys it; `oc-drops`
+  reports the difference.
 - A destructuring statement (`const (a, b) = e`, `const S { x, y } =
   e`), which the IR keeps as a moving `is` statement whose tuple or
   struct pattern cannot fail (`og_let`): the value is a place or a fresh
   temporary; each binding is a local of its own, its part moved into it
-  or, for a copy value, copied. A discarded `is` test that does not move
+  or, for a copy value, copied. In the ownership MIR a place the function
+  owns is taken apart where it is (`oc_cond.split_scrutinee`), as is that
+  of a `const ... else`: the parts the pattern does not bind stay usable
+  and lent as they were. A discarded `is` test that does not move
   reads the whole value and is refused.
 - A `match` that moves its bindings out of its scrutinee: one the IR
   marks moving (the `match` that `?` becomes), or one of a temporary,
@@ -977,10 +1015,20 @@ These choices fix the shape of the candidate.
   returns a unit, but a path through it that returns is refused. An
   implementation returns `Never` exactly where its trait's method does
   (E0716), so a trait method's call is lowered the same way. A stored
-  value of type `Never` (a parameter, a local, a temporary) is refused. A
-  `Never`-typed call nested in an owned argument, a condition or a
-  built value is lowered as returning a unit and does not end its path,
-  so what follows it is still checked. `std.process.exit(code)`
+  value of type `Never` (a parameter, a temporary) is refused; a local of
+  one is never initialized and has an empty slot. An operand that never
+  finishes ends the path of the expression it is in (`oc_dead`): the
+  operands before it are evaluated and held while it runs, and nothing
+  after it is reached. So does a condition, a scrutinee, an initializer
+  or a guard. The source also checks the code no path reaches, which the
+  graph has no node for. Such code is left out only where it does
+  nothing but read, which the source accepts in any state; a write, a
+  move, a `mut` loan or a definition there is refused. A `while` whose
+  condition never finishes, a `&&` or `||` value whose right side does
+  not, and an arm after a guard that cannot fail are refused.
+  The graph rejects a change of an owner followed by a read of its view
+  inside an operand that never finishes, which `check` accepts today
+  ([#15](https://github.com/acoliver/andlang/issues/15)). `std.process.exit(code)`
   (`ExprKind.Exit`) ends its path in the MIR pilot since d697a4a8: the
   code is evaluated and discarded, then the path stops like a panic
   (`Op.Stop`), with no deferred block and no destination on that edge.

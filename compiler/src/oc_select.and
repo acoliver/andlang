@@ -1,0 +1,86 @@
+// A view that selects one of several places, by the path taken, lent to a
+// call. No one place can be lent for it, so the call is lent the literal
+// slot, and a name of its own watches what the view does on this path until
+// the call has run. The call's result would be known to view only the
+// literal, so a call whose result may view an argument is refused.
+
+import self.oc_touch.{lends_slot}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.og_graph.{Tree, Passing}
+import self.oc_mir.{Op, Arg, Dest, Rv, Value}
+import self.oc_build.{Cx, add, finish, owner, temp_of}
+import self.og_types.{shape}
+import self.types.{Ty}
+import self.oc_args.{Pend, Consumer}
+import self.oc_hand.{returns_scoped}
+import self.oc_leaf.{viewing}
+import self.oc_static.{text_slot}
+import self.oc_view.{touch}
+
+/// Whether name `u` views one of several places, which one depending on
+/// the path, and each is a place or a part of a shared parameter.
+pub fn several_places(cx: Cx, u: usize) -> bool {
+    for o in cx.origins[u] {
+        if !(o is .Place(_) || o is .Param(_)) {
+            return false
+        }
+    }
+    cx.origins[u].len() > 1 && !cx.dynamic[u]
+}
+
+/// Lends name `u` of `several_places`. Parameters need no watch.
+pub fn lend_selected(b: Body, mut cx: Cx, u: u32, mut ps: List[(Passing, Tree[()])]) -> Result[Pend, String] {
+    var watched = false
+    for o in cx.origins[u as usize] {
+        watched = watched || o is .Place(_)
+    }
+    if watched {
+        touch(b, mut cx, u)?
+        const n = cx.names
+        cx.names += 1
+        add(mut cx, Op.Alias(n, u as usize))?
+        const depth = cx.scopes.len()
+        cx.selected.push((n, depth))
+    }
+    const t = text_slot(mut cx)
+    ps.push((Passing.ByBorrow, Tree.Int(())))
+    Ok(Pend.Ready(Arg.Lend(owner(t))))
+}
+
+/// Refuses a call lent a selected view (one past `before`) that its result
+/// may view.
+pub fn result_apart(g: Globals, src: Sources, cx: Cx, consumer: Consumer, before: usize) -> Result[(), String] {
+    if consumer is .Function(f, result) && cx.selected.len() > before {
+        if viewing(g, result) || returns_scoped(g, src, f as usize) || g.is_scoped_in(src, result) || g.bw_scoped(src, result) {
+            return Err("oc: a result that may view one of several places (not yet)".to_string())
+        }
+    }
+    Ok(())
+}
+
+/// Puts result `rv` of a call at `dest`, then ends the selected views past
+/// `selected`. A returned value ends the path, so they, and a scoped slot
+/// the call was lent, are used before it.
+pub fn finish_selected(g: Globals, src: Sources, mut cx: Cx, ty: Ty, take dest: Dest, take rv: Rv, before: usize, selected: usize) -> Result[(), String] {
+    if dest is .Return && (cx.selected.len() > selected || lends_slot(cx, rv)) {
+        const t = temp_of(mut cx, shape(g, src, ty)?, ty)
+        finish(g, src, mut cx, ty, Dest.Init(owner(t)), take rv, before)?
+        end_selected(mut cx, selected)?
+        return add(mut cx, Op.Assign(take dest, Rv.Use(Value.Move(owner(t)))))
+    }
+    finish(g, src, mut cx, ty, take dest, take rv, before)?
+    end_selected(mut cx, selected)
+}
+
+/// The call lent the selected views past `before` has run.
+pub fn end_selected(mut cx: Cx, before: usize) -> Result[(), String] {
+    while cx.selected.len() > before {
+        const (n, depth) = cx.selected.remove(cx.selected.len() - 1)
+        if depth != cx.scopes.len() {
+            return Err("oc: a view of one of several places lent in an inner region (not yet)".to_string())
+        }
+        add(mut cx, Op.Touch(n))?
+    }
+    Ok(())
+}

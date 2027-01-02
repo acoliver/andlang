@@ -1,0 +1,531 @@
+// `andlang oc-moves FILE`: for a program `oc-check` accepts, whether the
+// moves in its validated graph are the ones move checking marks for the
+// backends (`flow_fn`). A move is a function, a source local, the part of
+// it moved, and where. Only rows of the accepted tables count, so a node
+// no path reaches moves nothing. The graph's own temporaries have no
+// source name and are left out.
+//
+// This compares; it decides nothing and nothing is emitted from it.
+
+import self.diag.{line_col}
+import self.driver.{Options}
+import self.globals.{Globals, Sources}
+import self.ir.{Place, Proj}
+import self.ir_types.{field_prefix}
+import self.oc_check.{BUDGET, Candidate, accepted, candidate, request}
+import self.oc_mir.{Site}
+import self.oc_site.{site_at, site_of, unrun_at}
+import self.og_evidence.{evidence_each}
+import self.og_graph.{Argument, Atom, Expression, Field, Node, Place as GPlace, Row}
+import self.og_types.{project}
+
+/// A move of a part of local `slot`. A node without a source matches no
+/// mark.
+pub struct Moved {
+    pub slot: usize
+    pub path: List[Field]
+    pub site: Site?
+    pub expr: u32?
+    pub edge: usize?
+}
+
+/// Runs `andlang oc-moves FILE`. Each difference is a line `MOVE`, which
+/// side has it, the function, the place and the source; the last line is
+/// the counts. Before it, `CONTROL` counts the moves which, taken from
+/// their side alone, would show as a difference. Status 0 if both sides
+/// agree and every removal shows, 1 if not, 3 if the program is not
+/// accepted.
+pub fn oc_moves_command(o: Options) -> i32 {
+    const made = match candidate(o) {
+        Ok(c) => c,
+        Err(status) => return status,
+    }
+    var c = Box.into_inner(take made)
+    const req = request(c)
+    const (ev, built) = evidence_each(c.lowered.program, req, BUDGET)
+    if !accepted(c.lowered.program, req, ev, built[..]) {
+        eprintln("oc-moves needs a program that oc-check accepts")
+        return 3
+    }
+    var same: usize = 0
+    var flow_only: usize = 0
+    var graph_only: usize = 0
+    var tried: usize = 0
+    var noticed: usize = 0
+    var skipped: usize = 0
+    var edge_tried: usize = 0
+    var edge_noticed: usize = 0
+    for k in 0..c.order.len() {
+        const i = c.order[k]
+        var b = c.bodies[i].take_out()
+        if b is None {
+            skipped += 1
+            println("SKIP\tmove body missing\t{c.names[k]}")
+            continue
+        }
+        c.g.body = b.unwrap()
+        c.g.flow_fn(c.src, i)
+        const marks = match flow_moves(c.g, c.src) {
+            Ok(m) => m,
+            Err(why) => {
+                eprintln("oc-moves: {why} (in {c.names[k]})")
+                return 3
+            },
+        }
+        const moves = match graph_moves(c, ev.functions[k][..], c.g.body.locals.len()) {
+            Ok(ms) => ms,
+            Err(why) => { eprintln("oc-moves: {why} (in {c.names[k]})")
+                return 1 },
+        }
+        tried += marks.len() + moves.len()
+        const pairs = pairing(marks[..], moves[..], None, None)
+        const count = pair_count(pairs[..])
+        const (et, en) = edge_controls(marks[..], moves[..])
+        edge_tried += et
+        edge_noticed += en
+        same += count
+        noticed += removal_count(marks[..], moves[..], count)
+        flow_only += marks.len() - count
+        graph_only += moves.len() - count
+        unmatched(c.g, c.src, c.names[k].as_str(), marks[..], moves[..], pairs[..])
+    }
+    println("CONTROL\tmove removed\t{noticed} of {tried} noticed")
+    println("EDGES\t{edge_noticed} of {edge_tried} noticed")
+    println("MOVES\t{same} same\t{flow_only} flow-only\t{graph_only} graph-only\t{skipped} skipped")
+    if skipped == 0 && flow_only + graph_only == 0 && noticed == tried && edge_noticed == edge_tried { 0 } else { 1 }
+}
+
+fn unmatched(g: Globals, src: Sources, name: str, marks: [Moved], moves: [Moved], pairs: [usize?]) {
+    for j in 0..marks.len() {
+        if !paired_flow(pairs, j) {
+            difference(g, src, "flow-only", name, marks[j])
+        }
+    }
+    for j in 0..moves.len() {
+        if pairs[j] is None {
+            difference(g, src, "graph-only", name, moves[j])
+        }
+    }
+}
+
+/// The moves move checking left in the current body: `Move` and `Take`
+/// nodes, and the parts a moving pattern binds.
+fn flow_moves(g: Globals, src: Sources) -> Result[List[Moved], String] {
+    var out = List[Moved].new()
+    for occurrence in g.flow.occurrences {
+        const e = occurrence.0
+        const edge = occurrence.1
+        ref x = g.body.exprs.get(g.move_mark(e))
+        var site = site_of(g.body, e)
+        site.edge = edge
+        match x.kind {
+            .Move(p) | .Take(p) => add_place(g, p, [][..], site, site.expr, Some(edge), mut out)?,
+            .Is(s, pat, true) => {
+                if g.place_of(s) is Some(p) {
+                    for b in g.pat_binds(pat) {
+                        if !g.ir_is_copy(src, g.body.locals[b.0 as usize].ty) {
+                            add_place(g, p, b.1[..], site, site.expr, Some(edge), mut out)?
+                        }
+                    }
+                }
+            },
+            _ => {},
+        }
+    }
+    Ok(out)
+}
+
+/// The move of part `extra` of `p`. The path stops at a list, box or
+/// array, which the graph keeps as one leaf (og_types.stored_access).
+fn add_place(g: Globals, p: Place, extra: [u32], site: Site, expr: u32?, edge: usize?, mut out: List[Moved]) -> Result[(), String] {
+    const id = match p.root {
+        .Local(l) => l as usize,
+        .Static(_) => return Ok(()),
+    }
+    var fields = field_prefix(p)
+    if fields.len() == p.path.len() {
+        for f in extra {
+            fields.push(f)
+        }
+    }
+    var ty = g.body.locals[id].ty
+    var path = List[Field].new()
+    for f in fields {
+        if g.list_elem(ty) is Some(_) {
+            break
+        }
+        ty = project(g, ty, f, mut path)?
+    }
+    add(Moved { slot: id, path, site: Some(site), expr, edge }, mut out)
+    Ok(())
+}
+
+/// The moves of source locals in the nodes `rows` reach. A closure or a
+/// `defer` body is built once for each place it runs, so one source move
+/// may be several nodes.
+fn graph_moves(c: Candidate, rows: [Row], locals: usize) -> Result[List[Moved], String] {
+    var pcs = List[usize].new()
+    for r in rows {
+        if unrun_at(c.unrun[..], r.pc) || seen_pc(pcs[..], r.pc) { continue }
+        var at = pcs.len()
+        while at > 0 && pcs[at - 1] > r.pc { at -= 1 }
+        pcs.insert(at, r.pc)
+    }
+    var out = List[Moved].new()
+    var stack = List[Expansion].new()
+    var pos: usize = 0
+    for boundary in c.alternatives {
+        while pos < pcs.len() && pcs[pos] < boundary.0 {
+            moves_at(c, pcs[pos], locals, mut out)
+            pos += 1
+        }
+        check_alternative(boundary, mut stack, mut out)?
+    }
+    if !stack.is_empty() { return Err("unterminated binding alternatives".to_string()) }
+    while pos < pcs.len() {
+        moves_at(c, pcs[pos], locals, mut out)
+        pos += 1
+    }
+    Ok(out)
+}
+
+fn moves_at(c: Candidate, pc: usize, locals: usize, mut out: List[Moved]) {
+    const at = site_at(c.sites[..], pc)
+    const places = node_moves(c.lowered.program.code[pc])
+    for index in 0..places.len() {
+        ref p = places[index]
+        if p.slot >= locals { continue }
+        var path = List[Field].new()
+        for f in p.path { path.push(f) }
+        const site = operand_site(c.operands[..], pc, index, at)
+        out.push(Moved { slot: p.slot, path, site, expr: if site is Some(s) { s.expr } else { None }, edge: if at is Some(s) { Some(s.edge) } else { None } })
+    }
+}
+
+/// Core joins the successful tests before one arm body. MIR specializes
+/// that body under each binding environment. Check each specialization
+/// against the first before representing the arm once in the pairing.
+struct Expansion {
+    body: usize
+    count: usize
+    next: usize
+    start: usize
+    split: usize
+}
+
+fn check_alternative(boundary: (usize, usize, usize, usize), mut stack: List[Expansion], mut out: List[Moved]) -> Result[(), String] {
+    const (_, body, ordinal, count) = boundary
+    if ordinal == 0 {
+        stack.push(Expansion { body, count, next: 1, start: out.len(), split: out.len() })
+        return Ok(())
+    }
+    var group = match stack.pop() {
+        Some(g) => g,
+        None => return Err("missing first binding alternative".to_string()),
+    }
+    if group.body != body || group.next != ordinal || group.count != count {
+        return Err("inconsistent binding alternatives for body {body}")
+    }
+    if ordinal == 1 {
+        group.split = out.len()
+    } else {
+        const width = group.split - group.start
+        if out.len() - group.split != width {
+            return Err("unequal move counts in alternative {ordinal} of body {body}")
+        }
+        for j in 0..width {
+            ref first = out[group.start + j]
+            ref other = out[group.split + j]
+            if !compatible(first, other) || !compatible(other, first) {
+                return Err("move {j} differs in alternative {ordinal} of body {body}")
+            }
+        }
+        if removal_count(out[group.start..group.split], out[group.split..], width) != 2 * width {
+            return Err("binding alternative removal went unnoticed in body {body}")
+        }
+        out.truncate(group.split)
+    }
+    if ordinal < count {
+        group.next += 1
+        stack.push(take group)
+    }
+    Ok(())
+}
+
+/// A call can move several distinct checked operands at the same PC.
+/// The executing edge belongs to the operation, not to its argument site.
+fn operand_site(operands: [(usize, usize, Site)], pc: usize, index: usize, at: Site?) -> Site? {
+    var lo: usize = 0
+    var hi = operands.len()
+    while lo < hi {
+        const mid = lo + (hi - lo) / 2
+        const (p, i, _) = operands[mid]
+        if p < pc || (p == pc && i < index) { lo = mid + 1 } else { hi = mid }
+    }
+    if lo < operands.len() && operands[lo].0 == pc && operands[lo].1 == index {
+        return Some(operands[lo].2)
+    }
+    at
+}
+
+fn seen_pc(seen: [usize], pc: usize) -> bool {
+    for old in seen { if old == pc { return true } }
+    false
+}
+
+/// The places node `n` moves out of.
+pub fn node_moves(n: Node) -> List[GPlace] {
+    var places = List[GPlace].new()
+    match n {
+        .Eval(e, _) => expression_moves(e, mut places),
+        .PassCallback(_, _, _, _, args, _) | .ApplyCallback(args, _) => argument_moves(args[..], mut places),
+        _ => {},
+    }
+    places
+}
+
+fn expression_moves(e: Expression, mut out: List[GPlace]) {
+    match e {
+        .Atom(a) => {
+            if a is .Move(p) {
+                out.push(copied(p))
+            }
+        },
+        .Call(_, args) => argument_moves(args[..], mut out),
+    }
+}
+
+fn argument_moves(args: [Argument], mut out: List[GPlace]) {
+    for a in args {
+        match a {
+            .TakeMove(p) => out.push(copied(p)),
+            .TakeExpr(e) => expression_moves(e, mut out),
+            _ => {},
+        }
+    }
+}
+
+fn copied(p: GPlace) -> GPlace {
+    var path = List[Field].new()
+    for f in p.path {
+        path.push(f)
+    }
+    GPlace { slot: p.slot, path }
+}
+
+fn add(take m: Moved, mut out: List[Moved]) {
+    for o in out {
+        if same_place(o, m) && o.expr == m.expr && o.edge == m.edge && inside(o.site, m.site) && inside(m.site, o.site) {
+            return
+        }
+    }
+    out.push(take m)
+}
+
+/// A graph witness has at most one flow mark. Reassigning a witness along
+/// an augmenting path makes the number of pairs independent of visit order.
+fn pairing(marks: [Moved], moves: [Moved], skip_mark: usize?, skip_move: usize?) -> List[usize?] {
+    var owner = List[usize?].new()
+    for _ in moves { owner.push(None) }
+    for i in 0..marks.len() {
+        if skip_mark == Some(i) { continue }
+        var seen = List[bool].new()
+        for _ in moves { seen.push(false) }
+        const _ = augment(i, marks, moves, skip_move, mut owner, mut seen)
+    }
+    owner
+}
+
+/// Relabel actual source and graph occurrences to another edge for the same
+/// operation; each substitution must reduce the maximum pairing.
+fn edge_controls(marks: [Moved], moves: [Moved]) -> (usize, usize) {
+    var tried: usize = 0
+    var noticed: usize = 0
+    const baseline = pair_count(pairing(marks, moves, None, None)[..])
+    for i in 0..marks.len() {
+        if marks[i].edge is None { continue }
+        const altered = relabel(marks, i)
+        if altered is Some(changed) {
+            tried += 1
+            if pair_count(pairing(changed[..], moves, None, None)[..]) < baseline { noticed += 1 }
+        }
+    }
+    for i in 0..moves.len() {
+        if moves[i].edge is None { continue }
+        const altered = relabel(moves, i)
+        if altered is Some(changed) {
+            tried += 1
+            if pair_count(pairing(marks, changed[..], None, None)[..]) < baseline { noticed += 1 }
+        }
+    }
+    (tried, noticed)
+}
+
+fn relabel(items: [Moved], at: usize) -> List[Moved]? {
+    const Some(edge) = items[at].edge else { return None }
+    var other: usize? = None
+    for i in 0..items.len() {
+        if i != at && items[i].expr == items[at].expr && items[i].edge is Some(next) && next != edge {
+            other = Some(next)
+            break
+        }
+    }
+    const Some(next) = other else { return None }
+    Some(on_edge(items, at, next))
+}
+
+fn on_edge(items: [Moved], at: usize, next: usize) -> List[Moved] {
+    var out = List[Moved].new()
+    for i in 0..items.len() {
+        var path = List[Field].new()
+        for f in items[i].path { path.push(f) }
+        out.push(Moved { slot: items[i].slot, path, site: items[i].site, expr: items[i].expr, edge: if i == at { Some(next) } else { items[i].edge } })
+    }
+    out
+}
+
+pub struct CoreMoves {
+    pub same: usize
+    pub core_only: usize
+    pub graph_only: usize
+    pub removed: usize
+    pub tried: usize
+    pub relabelled: usize
+    pub edges: usize
+}
+
+pub fn no_core_moves() -> CoreMoves {
+    CoreMoves { same: 0, core_only: 0, graph_only: 0, removed: 0, tried: 0, relabelled: 0, edges: 0 }
+}
+
+/// Damage each directed pair of reached Core edges without changing the
+/// number of moves. Require the original edge to go missing and the other
+/// to have one excess operation.
+pub fn compare_core_moves(c: Candidate, k: usize, rows: [Row], locals: usize, core: [Moved], mut t: CoreMoves) -> Result[(), String] {
+    const graph = graph_moves(c, rows, locals)?
+    const pairs = pairing(core, graph[..], None, None)
+    const n = pair_count(pairs[..])
+    t.same += n
+    t.core_only += core.len() - n
+    t.graph_only += graph.len() - n
+    t.tried += core.len() + graph.len()
+    t.removed += removal_count(core, graph[..], n)
+    for i in 0..core.len() {
+        if !paired_flow(pairs[..], i) {
+            println("MOVE\tcore-only\t{c.names[k]}\t{core[i].slot}")
+        }
+        for j in 0..core.len() {
+            if core[i].expr != core[j].expr || core[i].edge == core[j].edge || !same_place(core[i], core[j]) { continue }
+            const Some(next) = core[j].edge else { continue }
+            t.edges += 1
+            const damaged = on_edge(core, i, next)
+            const after = pairing(damaged[..], graph[..], None, None)
+            if one_displaced(k, core[i], core[j], damaged[..], graph[..], after[..], n) {
+                t.relabelled += 1
+            }
+        }
+    }
+    for j in 0..pairs.len() {
+        if pairs[j] is None { println("MOVE\tgraph-only\t{c.names[k]}\t{graph[j].slot}") }
+    }
+    Ok(())
+}
+
+fn one_displaced(k: usize, old: Moved, new: Moved, core: [Moved], graph: [Moved], pairs: [usize?], n: usize) -> bool {
+    const after = pair_count(pairs)
+    if core.len() != n || graph.len() != n || after + 1 != n { return false }
+    const Some(expr) = old.expr else { return false }
+    const Some(missing) = old.edge else { return false }
+    const Some(excess) = new.edge else { return false }
+    for j in 0..pairs.len() {
+        if pairs[j] is None && !compatible(old, graph[j]) { return false }
+    }
+    for i in 0..core.len() {
+        if !paired_flow(pairs, i) && !compatible(core[i], new) { return false }
+    }
+    var path = String.new()
+    if old.path.is_empty() { path.push_str("root") }
+    for f in old.path { path.push_str(if f is .Fst { "0" } else { "1" }) }
+    println("COREEDGE	{k}	{old.slot}	{path}	{expr}	{missing}	{excess}	{n}	{after}	{core.len() - after}	{graph.len() - after}")
+    true
+}
+
+fn augment(i: usize, marks: [Moved], moves: [Moved], skip_move: usize?, mut owner: List[usize?], mut seen: List[bool]) -> bool {
+    for j in 0..moves.len() {
+        if skip_move == Some(j) || seen[j] || !compatible(marks[i], moves[j]) { continue }
+        seen[j] = true
+        const previous = owner[j]
+        if previous is Some(k) && !augment(k, marks, moves, skip_move, mut owner, mut seen) {
+            continue
+        }
+        owner[j] = Some(i)
+        return true
+    }
+    false
+}
+
+/// Each operand must match its checked expression and executing edge.
+fn compatible(mark: Moved, movement: Moved) -> bool {
+    if !same_place(mark, movement) { return false }
+    if mark.expr is None || mark.expr != movement.expr { return false }
+    if mark.edge is None || mark.edge != movement.edge { return false }
+    inside(mark.site, movement.site)
+}
+
+fn pair_count(owner: [usize?]) -> usize {
+    var count: usize = 0
+    for mark in owner { if mark is Some(_) { count += 1 } }
+    count
+}
+
+fn paired_flow(owner: [usize?], mark: usize) -> bool {
+    for i in owner { if i == Some(mark) { return true } }
+    false
+}
+
+/// A pre-existing mismatch cannot count as noticing a removal. Recompute
+/// the maximum without each witness and compare to the original count.
+fn removal_count(marks: [Moved], moves: [Moved], baseline: usize) -> usize {
+    var noticed: usize = 0
+    for i in 0..marks.len() {
+        if pair_count(pairing(marks, moves, Some(i), None)[..]) < baseline { noticed += 1 }
+    }
+    for j in 0..moves.len() {
+        if pair_count(pairing(marks, moves, None, Some(j))[..]) < baseline { noticed += 1 }
+    }
+    noticed
+}
+
+fn inside(a: Site?, b: Site?) -> bool {
+    const Some(x) = a else { return false }
+    const Some(y) = b else { return false }
+    x.file == y.file && y.span.start <= x.span.start && x.span.end <= y.span.end
+}
+
+fn same_place(a: Moved, b: Moved) -> bool {
+    if a.slot != b.slot || a.path.len() != b.path.len() {
+        return false
+    }
+    for k in 0..a.path.len() {
+        if (a.path[k] is .Fst) != (b.path[k] is .Fst) {
+            return false
+        }
+    }
+    true
+}
+
+/// Prints a move only one side has. A part is shown as its steps in the
+/// graph's nested pairs.
+fn difference(g: Globals, src: Sources, side: str, name: str, m: Moved) {
+    var place = g.body.locals[m.slot].name.clone()
+    for f in m.path {
+        place.push_str(if f is .Fst { ".fst" } else { ".snd" })
+    }
+    const Some(s) = m.site else {
+        println("MOVE\t{side}\t{name}\t{place}\tno source")
+        return
+    }
+    const file = s.file as usize
+    const (line, col) = line_col(src.texts[file].as_str(), s.span.start)
+    println("MOVE\t{side}\t{name}\t{place}\t{src.paths[file]}:{line}:{col}")
+}

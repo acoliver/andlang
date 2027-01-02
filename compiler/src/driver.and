@@ -74,7 +74,7 @@ pub copy enum Model { LibcAbsI32 }
 /// `--lib=static`), or a shared library the loader binds (`--lib=shared`).
 pub copy enum LibKind { Static, Shared }
 
-const COMMANDS: [str; 17] = ["run", "build", "check", "emit-c", "test", "ir", "decls", "types", "flow", "interp", "core", "facts", "og", "og-census", "oc", "oc-mir", "oc-census"]
+const COMMANDS: [str; 21] = ["run", "build", "check", "emit-c", "test", "ir", "decls", "types", "flow", "interp", "core", "facts", "og", "og-census", "oc", "oc-mir", "oc-census", "oc-check", "oc-controls", "oc-moves", "oc-drops"]
 
 /// The options in `args` (after the program name), or the usage error.
 pub fn parse_options(args: [String]) -> Result[Options, String] {
@@ -428,8 +428,8 @@ fn usage_problem(o: Options, have_file: bool) -> String? {
     if stage_usage_problem(o, c) is Some(msg) {
         return Some(msg)
     }
-    if o.test && c != "emit-c" && c != "check" && c != "interp" && c != "facts" {
-        return Some("`--test` applies to emit-c and check, and to facts, not `{c}`")
+    if o.test && c != "emit-c" && c != "check" && c != "interp" && c != "facts" && c != "oc-check" && c != "oc-controls" {
+        return Some("`--test` applies to emit-c and check, and to facts, oc-check and oc-controls, not `{c}`")
     }
     if !(o.test_format is .Text) && c != "test" {
         return Some("--test-format applies only to test".to_string())

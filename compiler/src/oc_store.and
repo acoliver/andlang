@@ -4,22 +4,37 @@
 
 import self.ir.{Place, copy_place}
 import self.body.{Body}
+import self.core_place.{place_in}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Access, Mode, Field, Place as GPlace}
-import self.oc_mir.{Op}
-import self.oc_build.{Cx, add, place_access}
+import self.og_facts.{path_overlap, clone_path, clone_place}
+import self.oc_build.{Cx, place_access, release_to}
+import self.oc_args.{hold}
+import self.oc_mir.{Op, Site, Value}
+import self.oc_whole.{declared_unset}
+
+/// Why a program is refused whose only fault is a loan marked `Unsure`.
+pub const BOTH_MOVES: str = "oc: a store into a part of a local moved both whole and in part (not yet)"
+
+/// A loan `whole_ready` made: its number, the place it lends, the place
+/// about to be stored, in the graph and as the source names it, and
+/// whether it lends a sibling of that place.
+pub struct Readied {
+    hold: usize
+    lent: GPlace
+    to: GPlace
+    source: Place
+    sibling: bool
+}
 
 /// Lends the local part `a` is of, shared, and ends the loan: the graph
 /// then knows the local holds all of its value. With `parts`, it lends
 /// each sibling on the path to `a` instead, so the part itself may have
 /// been moved out: a local, or a part on the way, moved whole has no
-/// sibling left to lend.
-pub fn whole_ready(mut cx: Cx, a: Access, parts: bool) -> Result[(), String] {
+/// sibling left to lend. The source names the part `p`.
+pub fn whole_ready(mut cx: Cx, a: Access, p: Place, parts: bool) -> Result[(), String] {
     if a is .Owner(q) && !parts {
-        const h = cx.holds
-        cx.holds += 1
-        add(mut cx, Op.Hold(h, Mode.Shared, Access.Owner(GPlace { slot: q.slot, path: List.new() }), false))?
-        add(mut cx, Op.Release(h))?
+        lend_around(mut cx, q, p, false, List.new())?
     } else if a is .Owner(q) {
         for k in 0..q.path.len() {
             var path = List[Field].new()
@@ -27,13 +42,168 @@ pub fn whole_ready(mut cx: Cx, a: Access, parts: bool) -> Result[(), String] {
                 path.push(q.path[j])
             }
             path.push(if q.path[k] is .Fst { Field.Snd } else { Field.Fst })
-            const h = cx.holds
-            cx.holds += 1
-            add(mut cx, Op.Hold(h, Mode.Shared, Access.Owner(GPlace { slot: q.slot, path }), false))?
-            add(mut cx, Op.Release(h))?
+            lend_around(mut cx, q, p, true, take path)?
         }
     }
     Ok(())
+}
+
+/// Lends part `path` of the local that `to`, about to be stored, is in,
+/// shared for a moment, except what an open loan already lends `mut`:
+/// that part held a value when it was lent, and nothing can move it out
+/// while the loan is open.
+fn lend_around(mut cx: Cx, to: GPlace, source: Place, parts: bool, take path: List[Field]) -> Result[(), String] {
+    const slot = to.slot
+    var within = false
+    for h in cx.open {
+        if cx.levels[h].2 is Some(p) && p.slot == slot && path_overlap(p.path[..], path[..]) {
+            if p.path.len() <= path.len() {
+                return Ok(())
+            }
+            within = true
+        }
+    }
+    if within {
+        var first = clone_path(path)
+        var second = clone_path(path)
+        first.push(Field.Fst)
+        second.push(Field.Snd)
+        lend_around(mut cx, to, source, parts, take first)?
+        return lend_around(mut cx, to, source, parts, take second)
+    }
+    cx.readied.push(Readied { hold: cx.holds, lent: GPlace { slot, path: clone_path(path) }, to: clone_place(to), source: copy_place(source), sibling: parts })
+    read_whole(mut cx, Access.Owner(GPlace { slot, path }))
+}
+
+/// Settles the loans `whole_ready` made, once the function is built. The
+/// source asks only that no value the stored part is in was moved whole
+/// ([own.init]): another part may have been. So a loan is dropped if the
+/// local always had a value and nothing moves one around the part. If
+/// something does, and something else moves what is lent, the loan still
+/// shows the store is allowed where it is accepted, but its rejection may
+/// be for either move: it is marked, and the program is then refused.
+pub fn settle_stores(b: Body, mut cx: Cx) {
+    if cx.readied.is_empty() {
+        return
+    }
+    var moved = List[(GPlace, Place?)].new()
+    for op in cx.ops {
+        moves_of(b, op, mut moved)
+    }
+    var dropped = List[usize].new()
+    var unsure = List[usize].new()
+    for r in cx.readied {
+        ref to = r.to
+        var around = to.slot < b.locals.len() && declared_unset(b, to.slot as! u32)
+        var apart = false
+        for each in moved {
+            ref m = each.0
+            if m.slot != to.slot {
+                continue
+            }
+            const over = path_overlap(m.path[..], to.path[..])
+            if over && m.path.len() < to.path.len() {
+                around = true
+            } else if over && !r.sibling && m.path.len() == to.path.len() {
+                // The part, or a struct it is the one field of.
+                const (outer, inner) = sides(each.1, r.source)
+                around = around || outer
+                apart = apart || inner
+            } else if path_overlap(m.path[..], r.lent.path[..]) {
+                apart = true
+            }
+        }
+        if !around {
+            dropped.push(r.hold)
+        } else if apart {
+            unsure.push(r.hold)
+        }
+    }
+    var k: usize = 0
+    while k < cx.ops.len() {
+        const (gone, doubtful) = match cx.ops[k] {
+            .Hold(h, _, _, _) => (dropped.contains(h), unsure.contains(h)),
+            .Release(h) => (dropped.contains(h), false),
+            _ => (false, false),
+        }
+        if gone {
+            const _ = cx.ops.remove(k)
+            continue
+        }
+        if doubtful {
+            cx.ops.insert(k, Op.Unsure)
+            k += 1
+        }
+        k += 1
+    }
+}
+
+/// Adds the parts of slots `op` moves to `out`, each with the place the
+/// source names where that is known.
+fn moves_of(b: Body, op: Op, mut out: List[(GPlace, Place?)]) {
+    match op {
+        .Assign(_, .Use(v)) => move_of(b, v, mut out),
+        .Assign(_, .Call(_, args)) => {
+            for a in args {
+                if a is .Give(v) {
+                    move_of(b, v, mut out)
+                }
+            }
+        },
+        _ => {},
+    }
+}
+
+fn move_of(b: Body, v: Value, mut out: List[(GPlace, Place?)]) {
+    match v {
+        .Move(.Owner(p)) => out.push((clone_place(p), None)),
+        .From(.Owner(p), from) => out.push((clone_place(p), named_at(b, from))),
+        _ => {},
+    }
+}
+
+/// The place the expression at `from` names or takes.
+fn named_at(b: Body, from: Site) -> Place? {
+    const at = from.expr?
+    for (e, x) in b.exprs {
+        if e.index() as! u32 == at {
+            return if x.kind is .Take(p) { Some(copy_place(p)) } else { place_in(b, e) }
+        }
+    }
+    None
+}
+
+/// Of a move and a store of one graph place, whether the source moves a
+/// value the stored part is in, and whether it moves no more than the
+/// part. Both may be so if what it moves is not known.
+fn sides(moved: Place?, stored: Place) -> (bool, bool) {
+    match moved {
+        Some(m) if leads_to(stored, m) => (false, true),
+        Some(m) if leads_to(m, stored) => (true, false),
+        _ => (true, true),
+    }
+}
+
+/// Whether `q` is `p` or a part of it.
+fn leads_to(p: Place, q: Place) -> bool {
+    const same = match p.root {
+        .Local(u) => q.root is .Local(v) && u == v,
+        .Static(_) => false,
+    }
+    if !same || p.path.len() > q.path.len() {
+        return false
+    }
+    for k in 0..p.path.len() {
+        const step = match p.path[k] {
+            .Field(i) => q.path[k] is .Field(j) && i == j,
+            .Deref => q.path[k] is .Deref,
+            .Index(_, _) => false,
+        }
+        if !step {
+            return false
+        }
+    }
+    true
 }
 
 /// Whether each field of place `p` adds a step to its graph path, so a
@@ -43,7 +213,7 @@ pub fn whole_ready(mut cx: Cx, a: Access, parts: bool) -> Result[(), String] {
 pub fn stepwise(g: Globals, src: Sources, b: Body, cx: Cx, p: Place) -> bool {
     var last = 0
     for k in 0..p.path.len() {
-        if !(p.path[k] is .Field(_)) {
+        if p.path[k] is .Index(_, _) {
             return false
         }
         var q = copy_place(p)
@@ -60,4 +230,11 @@ pub fn stepwise(g: Globals, src: Sources, b: Body, cx: Cx, p: Place) -> bool {
         last = n
     }
     true
+}
+
+/// Reads place `a` whole: a shared loan of it begins and ends at once.
+pub fn read_whole(mut cx: Cx, take a: Access) -> Result[(), String] {
+    const before = cx.open.len()
+    hold(mut cx, Mode.Shared, take a, false)?
+    release_to(mut cx, before)
 }

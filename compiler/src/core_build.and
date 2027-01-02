@@ -11,13 +11,16 @@ import self.core.{CoreBlock, CoreOp, CoreTerm, Site, Rule, Input}
 pub copy struct SiteOrigin {
     pub anchor: u32?
     pub synthetic: bool
+    pub end_expr: u32?
+    pub expr: u32?
+    pub edge: usize
 }
 
-pub fn local_origin() -> SiteOrigin { SiteOrigin { anchor: None, synthetic: false } }
+pub fn local_origin() -> SiteOrigin { SiteOrigin { anchor: None, synthetic: false, end_expr: None, expr: None, edge: 0 } }
 
 impl SiteOrigin {
     pub fn site(self, file: u32, span: Span, rule: Rule) -> Site {
-        Site { file, span, rule, anchor: self.anchor, synthetic: self.synthetic }
+        Site { file, span, rule, anchor: self.anchor, synthetic: self.synthetic, end_expr: self.end_expr, expr: self.expr, edge: self.edge }
     }
 }
 
@@ -58,7 +61,7 @@ impl FnBuilder {
     }
 
     pub fn new_block(mut self) -> u32 {
-        self.blocks.push(CoreBlock { ops: List.new(), sites: List.new(), term: CoreTerm.Unreachable })
+        self.blocks.push(CoreBlock { ops: List.new(), due: List.new(), sites: List.new(), term: CoreTerm.Unreachable })
         self.open_origins.push(Some(self.origin))
         (self.blocks.len() - 1) as! u32
     }
@@ -72,6 +75,18 @@ impl FnBuilder {
         mut ref blk = self.blocks[self.current as usize]
         blk.ops.push(take op)
         blk.sites.push(take site)
+    }
+
+    /// Records the source-local retirements expected at the current operation positions.
+    pub fn due_locals(mut self, locals: [u32], edge: usize) {
+        const k = self.current as usize
+        var at = self.blocks[k].ops.len()
+        var i = locals.len()
+        while i > 0 {
+            i -= 1
+            self.blocks[k].due.push((at, locals[i], edge))
+            at += 1
+        }
     }
 
     /// Ends the current block.

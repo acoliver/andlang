@@ -21,12 +21,15 @@ import self.core_place.{place_in}
 import self.og_graph.{Tree, Access, Mode, Passing}
 import self.og_types.{shape, scoped_kind}
 import self.og_facts.{clone_access}
-import self.oc_mir.{Arg, Dest, held}
-import self.oc_build.{Cx, deliver, owner, temp, view_part}
-import self.oc_args.{Pend, evaluated, hold_operand, hold_parent, static_text, text_slot, through_call, viewed}
+import self.oc_scoped.{part_access}
+import self.oc_mir.{Op, Arg, Dest, Rv, Value, held}
+import self.oc_build.{Cx, add, deliver, owner, release_to, temp, view_part}
+import self.oc_args.{Pend, evaluated, hold, hold_operand, lend_part, static_text, through_call, viewed}
 import self.oc_view.{Origin, names, touch, lend}
-import self.oc_index.{is_indexed, literal_indices, indexed}
+import self.oc_index.{is_indexed, literal_indices, indexed, index}
 import self.oc_match.{shared_access}
+import self.oc_static.{text_slot}
+import self.oc_payload.{payload}
 
 /// Whether a range of a place of type `t` can be viewed: text, a list or
 /// an array, or the slice of one.
@@ -70,7 +73,7 @@ pub fn is_slice(b: Body, e: Id[Expr]) -> bool {
 }
 
 /// Whether a bound computes nothing: absent, or an integer literal.
-fn literal(b: Body, bound: Id[Expr]?) -> bool {
+pub fn literal(b: Body, bound: Id[Expr]?) -> bool {
     match bound {
         Some(x) => {
             ref y = b.exprs.get(x)
@@ -78,6 +81,13 @@ fn literal(b: Body, bound: Id[Expr]?) -> bool {
         },
         None => true,
     }
+}
+
+/// The base of slice `e`, if its bounds are literals: evaluating them does
+/// nothing, and the slice views a part of what its base does.
+pub fn literal_slice(b: Body, e: Id[Expr]) -> Id[Expr]? {
+    const (base, lo, hi) = parts(b, e)?
+    if literal(b, lo) && literal(b, hi) { Some(base) } else { None }
 }
 
 /// Whether evaluating slice `e` does nothing before its view is used:
@@ -115,8 +125,58 @@ pub fn slice_lent(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mu
         },
         other => other,
     }
-    bounds(g, src, b, mut cx, lo, hi)?
+    // based keeps a binding alias through the consumer. A typed reference
+    // only needs its parent while forming the first array address. An
+    // exit from a bound skips the final Use, so give it a loan to unwind.
+    const before = cx.open.len()
+    if bound_parent(b, cx, base) is Some(parent) {
+        const _ = hold(mut cx, Mode.Shared, take parent, false)?
+    }
+    slice_bounds(g, src, b, mut cx, base, lo, hi)?
+    release_to(mut cx, before)?
     Ok(take held)
+}
+
+fn bound_parent(b: Body, cx: Cx, base: Id[Expr]) -> Access? {
+    if b.exprs.get(base).ty is .Array(_) && place_in(b, base) is Some(p) && p.root is .Local(u) {
+        if cx.stills[u as usize] && cx.aliases[u as usize] is Some(alias) {
+            return Some(clone_access(alias.0))
+        }
+    }
+    None
+}
+
+/// A scalar read `xs[lo..hi][i]`. Keep the slice's loan through the
+/// index and copy. `finish` releases any new holds before the store.
+pub fn slice_element(g: Globals, src: Sources, b: Body, mut cx: Cx, slice: Id[Expr], i: Id[Expr]) -> Result[Rv, String] {
+    const a = slice_source(g, src, b, mut cx, slice)?
+    index(g, src, b, mut cx, i)?
+    Ok(Rv.Use(Value.Copy(a)))
+}
+
+/// Open the slice's loan before evaluating the index. A jump unwinds
+/// the same loan without reading an element.
+pub fn slice_source(g: Globals, src: Sources, b: Body, mut cx: Cx, slice: Id[Expr]) -> Result[Access, String] {
+    var ps = List[(Passing, Tree[()])].new()
+    var earlier = List[Pend].new()
+    var loan = slice_lent(g, src, b, mut cx, slice, mut ps, mut earlier)?
+    const a = match take loan {
+        .Lend(a, .Shared) => held(hold_operand(mut cx, mut earlier, take a)?, List.new()),
+        .Ready(.Held(h)) => held(h, List.new()),
+        .Ready(.Lend(a)) => a,
+        _ => return Err("oc: indexing a slice without a shared loan (not yet)".to_string()),
+    }
+    Ok(a)
+}
+
+/// Use the immediate base, not its backing place: an array still needs
+/// its parent to form the address, but a subview already has it.
+pub fn slice_bounds(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Id[Expr], lo: Id[Expr]?, hi: Id[Expr]?) -> Result[(), String] {
+    bounds(g, src, b, mut cx, lo, hi)?
+    if b.exprs.get(base).ty is .Array(_) && place_in(b, base) is Some(p) && p.root is .Local(r) && cx.aliases[r as usize] is Some(_) {
+        add(mut cx, Op.Use(r as usize))?
+    }
+    Ok(())
 }
 
 /// The caller already protects the base. Bounds have effects even when
@@ -138,7 +198,11 @@ fn bound(g: Globals, src: Sources, b: Body, mut cx: Cx, limit: Id[Expr]?) -> Res
 /// place lends the leaf it is or is an element of.
 fn based(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Id[Expr], mut ps: List[(Passing, Tree[()])], mut earlier: List[Pend]) -> Result[Pend, String] {
     if names(b, base) is Some(u) {
-        return lend(g, src, b, mut cx, u, mut ps)
+        return lend(g, src, b, mut cx, u, mut ps, mut earlier)
+    }
+    if part_access(g, src, b, mut cx, base)? is Some(a) {
+        ps.push((Passing.ByBorrow, Tree.Int(())))
+        return Ok(Pend.Lend(a, Mode.Shared))
     }
     if is_slice(b, base) {
         // The inner bounds run first. Pass on the same loan, not a
@@ -165,13 +229,12 @@ fn based(g: Globals, src: Sources, b: Body, mut cx: Cx, base: Id[Expr], mut ps: 
         Some(p) => p,
         None => return computed(g, src, b, mut cx, y, mut ps),
     }
-    const (a, t) = if is_indexed(b, p) { indexed(g, src, b, mut cx, p, true)? } else { shared_access(g, src, b, mut cx, p)? }
+    const (a, t) = if is_indexed(g, b, p) { indexed(g, src, b, mut cx, p, true)? } else { shared_access(g, src, b, mut cx, p)? }
     if !viewable(g, src, a, t)? {
         return Err("oc: a slice of this kind of value (not yet)".to_string())
     }
-    hold_parent(mut cx, mut earlier, p, a)?
     ps.push((Passing.ByBorrow, Tree.Int(())))
-    Ok(Pend.Lend(a, Mode.Shared))
+    lend_part(mut cx, mut earlier, p, take a)
 }
 
 /// A fresh owner, evaluated once before the bounds. Never manufacture
@@ -208,6 +271,9 @@ pub fn slice_access(b: Body, mut cx: Cx, u: u32) -> Result[(Access, Ty), String]
         return Err("oc: an element of a `var` slice (not yet)".to_string())
     }
     touch(b, mut cx, u)?
+    if payload(cx, u) is Some(a) {
+        return Ok((a, b.locals[u as usize].ty))
+    }
     if cx.origins[u as usize].len() != 1 {
         return Err("oc: an element of a slice of more than one place (not yet)".to_string())
     }
@@ -231,4 +297,25 @@ pub fn static_texts(b: Body, e: Id[Expr]) -> bool {
         return true
     }
     false
+}
+
+/// What a chain of built-in trims, or of slices of a slice with literal
+/// bounds, `e` views a part of: `e` if it is neither.
+pub fn untrimmed(b: Body, e: Id[Expr]) -> Id[Expr] {
+    var at = e
+    while true {
+        ref x = b.exprs.get(at)
+        if x.kind is .Intrinsic(name, args) {
+            if (name == "Trim" || name == "TrimStart" || name == "TrimEnd") && args.len() == 1 && args[0] is .Borrow(y) {
+                at = y
+                continue
+            }
+        }
+        if literal_slice(b, at) is Some(inner) && is_slice(b, inner) {
+            at = inner
+            continue
+        }
+        return at
+    }
+    at
 }

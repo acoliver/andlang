@@ -22,11 +22,13 @@ import self.ir.{Expr, Pat}
 import self.types.{Ty}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Access, Descriptor, Field}
-import self.og_types.{signature, shape, scoped_shape, scoped_kind, index_path, named_kind}
+import self.og_types.{signature, shape, field_path, scoped_shape, scoped_kind, index_path}
+import self.og_slots.{named_kind}
 import self.og_views_ok.{origin_indices}
-import self.og_facts.{clone_access, clone_path}
-import self.oc_mir.{Rv, Op, Dest, Value, Released, held_of}
-import self.oc_build.{Cx, add, release_to, temp, owner, copied}
+import self.og_facts.{clone_access, clone_path, get_fields_ty}
+import self.oc_mir.{Arg, Rv, Op, Dest, Value, Released, held_of}
+import self.oc_build.{Cx, add, release_to, temp_of, owner, copied}
+import self.oc_release.{operand_start, operand_slots, end_args}
 import self.oc_bind.{scoped_call, open_binding, unbind, scoped_scrutinee, bound, own_hold, lends_temporary}
 import self.oc_match.{Source, extend}
 import self.oc_lent.{ended_view, may_hold}
@@ -36,7 +38,7 @@ import self.oc_view.{Origin, is_name, note, check_depth, shared_grant}
 /// `before` open for its arguments, as a fixed or named result if it is
 /// one; else gives `rv` back.
 pub fn bound_result(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr], take rv: Rv, before: usize) -> Result[Rv?, String] {
-    const (a, leaf) = match origin_arg(g, src, b, cx, e, rv)? {
+    const (a, path) = match origin_arg(g, src, b, cx, e, rv)? {
         Some(o) => o,
         None => return Ok(Some(take rv)),
     }
@@ -45,7 +47,7 @@ pub fn bound_result(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: 
     // needs one. Text of a shared parameter's part is fixed, never
     // watched, and read only whole (oc_format.text_part).
     const text = is_name(b, u as! u32) && b.locals[u].ty is .Str
-    if !leaf && !(text && fixed_part(g, b, cx, a)) {
+    if path is None && !(text && fixed_part(g, b, cx, a)) {
         return Ok(Some(take rv))
     }
     if fixed_part(g, b, cx, a) {
@@ -69,7 +71,11 @@ pub fn bound_result(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: 
         return Ok(None)
     }
     cx.depths[u] = cx.scopes.len()
-    cx.aliases[u] = Some((a, true))
+    const leaf = path.unwrap()
+    if a is .Via(_, _) {
+        note(mut cx, u, Origin.Derived(clone_access(a), clone_path(leaf)))
+    }
+    cx.aliases[u] = Some((extend(a, leaf), true))
     cx.derefs[u] = true
     Ok(None)
 }
@@ -96,7 +102,7 @@ fn fixed_result(b: Body, mut cx: Cx, u: usize, a: Access) -> Result[Rv?, String]
 
 /// Whether `a` is a part of a parameter passed shared, reached through
 /// its own grant.
-fn fixed_part(g: Globals, b: Body, cx: Cx, a: Access) -> bool {
+pub fn fixed_part(g: Globals, b: Body, cx: Cx, a: Access) -> bool {
     if a is .Via(n, _) {
         return held_of(n) is None && shared_grant(g, b, cx, n)
     }
@@ -106,7 +112,7 @@ fn fixed_part(g: Globals, b: Body, cx: Cx, a: Access) -> bool {
 /// Whether `a` is a place a name may watch: a local's place
 /// (not a temporary's), or a part of a parameter passed `mut` reached
 /// through its own grant (WatchAt).
-fn named_place(b: Body, cx: Cx, a: Access) -> bool {
+pub fn named_place(b: Body, cx: Cx, a: Access) -> bool {
     const watchable = match a {
         .Owner(q) => q.slot < cx.first_temp,
         .Via(n, _) => held_of(n) is None && n < b.locals.len() && b.locals[n].kind is .Param(.Mut),
@@ -115,9 +121,9 @@ fn named_place(b: Body, cx: Cx, a: Access) -> bool {
 }
 
 /// The place the shared view call `e` (`rv`) keeps borrowed: the whole
-/// argument its one origin was lent from at the call; and whether that
-/// is one leaf.
-fn origin_arg(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr], rv: Rv) -> Result[(Access, bool)?, String] {
+/// argument its one origin was lent from at the call, and the path
+/// to the leaf read by the name, if there is one.
+fn origin_arg(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr], rv: Rv) -> Result[(Access, List[Field]?)?, String] {
     ref x = b.exprs.get(e)
     const f = match x.kind {
         .Call(f, _) => f as usize,
@@ -128,15 +134,15 @@ fn origin_arg(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr], rv: Rv) ->
     match rv {
         .Call(.Graph(_), _) => {
             const d = signature(g, src, f)?
-            Ok(lent_part(b, e, d, rv))
+            Ok(lent_part(g, b, cx, e, d, rv))
         },
-        .Call(.Stand(s), _) | .Call(.Adapted(_, s), _) => Ok(lent_part(b, e, cx.stands[s], rv)),
+        .Call(.Stand(s), _) | .Call(.Adapted(_, s), _) => Ok(lent_part(g, b, cx, e, cx.stands[s], rv)),
         _ => Ok(None),
     }
 }
 
 /// `origin_arg` for the call `rv` of `e`, whose callee has descriptor `d`.
-fn lent_part(b: Body, e: Id[Expr], d: Descriptor, rv: Rv) -> (Access, bool)? {
+fn lent_part(g: Globals, b: Body, cx: Cx, e: Id[Expr], d: Descriptor, rv: Rv) -> (Access, List[Field]?)? {
     ref x = b.exprs.get(e)
     const ns = match d.returns {
         .View(.Shared, _, o) => origin_indices(d.params[..], o),
@@ -151,11 +157,43 @@ fn lent_part(b: Body, e: Id[Expr], d: Descriptor, rv: Rv) -> (Access, bool)? {
     }
     // The view keeps the whole argument borrowed ([own.ref.return]).
     if rv is .Call(_, out) && k < out.len() {
-        if out[k] is .Lend(l) {
-            return Some((clone_access(l), d.params[k].1 is .Int(_)))
+        if lent_place(cx, out[k]) is Some(l) {
+            const path = if d.params[k].1 is .Int(_) {
+                Some(List[Field].new())
+            } else if l is .Via(n, _) && held_of(n) is None && b.locals[n].kind is .Param(.Mut) {
+                element_path(g, x, d, k)
+            } else { None }
+            return Some((take l, path))
         }
     }
     None
+}
+
+/// A shared reference to an element inside a record that has only one
+/// place the element can live. Watch the whole argument, as for any
+/// returned view, but read through the list leaf, not the record.
+fn element_path(g: Globals, x: Expr, d: Descriptor, k: usize) -> List[Field]? {
+    const .Call(f, _) = x.kind else { return None }
+    const .Ref(r) = x.ty else { return None }
+    const (target, write) = g.tables.refs[r as usize]
+    if write || !g.can_lend(target) || !(d.returns is .View(.Shared, .Int(_), _)) {
+        return None
+    }
+    const .Struct(s) = g.sigs[f as usize].params[k].ty else { return None }
+    ref fields = g.structs[s as usize].fields
+    var found: u32? = None
+    for i in 0..fields.len() {
+        const ty = fields[i].ty
+        if g.can_lend(ty) {
+            if found is Some(_) || g.list_elem(ty) != Some(target) {
+                return None
+            }
+            found = Some(i as! u32)
+        }
+    }
+    var path = List[Field].new()
+    field_path(g, s, found?, mut path)
+    if get_fields_ty(d.params[k].1, path[..]) is Some(.Int(_)) { Some(take path) } else { None }
 }
 
 /// `const (x, y, ..) = s`, of call `s` returning a scoped tuple. The value
@@ -187,14 +225,14 @@ pub fn split_result(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], 
         } else if !scoped_kind(g, src, part) && g.ir_is_copy(src, part) {
             var path = List[Field].new()
             index_path(k, ps.len(), mut path)
-            copies.push((u, temp(mut cx, shape(g, src, part)?), path))
+            copies.push((u, temp_of(mut cx, shape(g, src, part)?, part), path))
         } else {
             return Err("oc: a part of a scoped call result that is neither text, a slice nor a copy (not yet)".to_string())
         }
     }
     const before = cx.open.len()
     const (rv, origin, ns) = scoped_call(g, src, b, mut cx, s)?
-    const from = lent_origins(g, b, s, ns[..], rv)?
+    const from = lent_origins(g, b, cx, s, ns[..], rv)?
     const (slot, h) = open_binding(g, src, mut cx, ty, before, take rv, take origin, None)?
     for c in copies {
         const part = extend(owner(slot), clone_path(c.2))
@@ -276,7 +314,7 @@ pub fn named_grant(g: Globals, b: Body, mut cx: Cx, u: usize, h: usize) -> Resul
 /// What scoped call `rv` of `e` was lent for each of its result's origins
 /// `ns` that text or a slice may view: the value keeps each whole argument
 /// borrowed. Plain data (`plain`) has no storage such a part could view.
-pub fn lent_origins(g: Globals, b: Body, e: Id[Expr], ns: [usize], rv: Rv) -> Result[List[Access], String] {
+pub fn lent_origins(g: Globals, b: Body, cx: Cx, e: Id[Expr], ns: [usize], rv: Rv) -> Result[List[Access], String] {
     ref x = b.exprs.get(e)
     var from = List[Access].new()
     if x.kind is .Intrinsic(_, _) && rv is .Call(_, out) {
@@ -293,21 +331,41 @@ pub fn lent_origins(g: Globals, b: Body, e: Id[Expr], ns: [usize], rv: Rv) -> Re
             if k < g.sigs[f as usize].params.len() && plain(g, g.sigs[f as usize].params[k].ty) {
                 continue
             }
-            if !(k < args.len() && k < out.len() && args[k] is .Borrow(_)) {
+            // The value's loan on an argument passed `mut` is shared too,
+            // once the call has ended (GraphHandoff.origin_locks).
+            if !(k < args.len() && k < out.len() && (args[k] is .Borrow(_) || args[k] is .Mut(_, _))) {
                 return Err("oc: a scoped call result of an argument that is not borrowed (not yet)".to_string())
             }
-            match out[k] {
-                .Lend(l) => from.push(clone_access(l)),
-                _ => return Err("oc: a scoped call result of a held argument (not yet)".to_string()),
+            match lent_place(cx, out[k]) {
+                Some(a) => from.push(take a),
+                None => return Err("oc: a scoped call result of a held argument (not yet)".to_string()),
             }
         }
     }
     Ok(from)
 }
 
+/// The place argument `a` lends: at the call, or since a later argument
+/// was evaluated (oc_args.flush). A view an inner call returned is held
+/// too, but lends no place of its own.
+fn lent_place(cx: Cx, a: Arg) -> Access? {
+    match a {
+        .Lend(l) => Some(clone_access(l)),
+        .Held(h) => {
+            for op in cx.ops {
+                if op is .Hold(k, _, l, _) && k == h {
+                    return Some(clone_access(l))
+                }
+            }
+            None
+        },
+        .Give(_) => None,
+    }
+}
+
 /// Whether a value of type `t` is numbers, flags and tags only: no text,
 /// array, box, pointer, function or view at any depth.
-fn plain(g: Globals, t: Ty) -> bool {
+pub fn plain(g: Globals, t: Ty) -> bool {
     !may_hold(g, t, Ty.Str, 0) && !g.can_lend(t)
 }
 
@@ -323,16 +381,19 @@ pub fn names_call(g: Globals, src: Sources, b: Body, cx: Cx, u: u32, e: Id[Expr]
 /// as a returned view's does, after the last statement that mentions `u`
 /// or a name made through it (oc_view.end_views).
 pub fn name_scoped(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, e: Id[Expr]) -> Result[(), String] {
+    const start = operand_start(cx)
     const kept = cx.open.len()
     const ty = b.exprs.get(e).ty
     const (rv, origin, ns) = scoped_call(g, src, b, mut cx, e)?
-    lends_temporary(cx, ns[..], rv)?
-    const from = match lent_origins(g, b, e, ns[..], rv) {
+    lends_temporary(g, src, cx, ns[..], rv)?
+    const from = match lent_origins(g, b, cx, e, ns[..], rv) {
         Ok(l) => Some(l),
         Err(_) => None,
     }
     const place = if ns.len() == 1 && origin is .Int(_) { watched_origin(b, cx, from) } else { None }
+    const slots = operand_slots(g, cx, start, None)
     const (slot, h) = open_binding(g, src, mut cx, ty, kept, take rv, take origin, take from)?
+    end_args(mut cx, e, slots[..])
     cx.depths[u as usize] = cx.scopes.len()
     cx.named.push((u, h))
     if place is Some(a) {
@@ -353,7 +414,7 @@ fn watched_origin(b: Body, cx: Cx, from: List[Access]?) -> Access? {
 /// Ends the loan `h` of the value of type `ty` in `slot` that `u` names:
 /// what it owns is copied out, and `u` watches `a`, which it views.
 fn release_named(g: Globals, src: Sources, mut cx: Cx, u: usize, ty: Ty, slot: usize, h: usize, a: Access) -> Result[(), String] {
-    const to = temp(mut cx, scoped_shape(g, src, ty)?)
+    const to = temp_of(mut cx, scoped_shape(g, src, ty)?, ty)
     const rv = copied(mut cx, owner(slot), scoped_shape(g, src, ty)?)
     add(mut cx, Op.Assign(Dest.Init(owner(to)), rv))?
     cx.ops.push(Op.Release(h))

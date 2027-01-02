@@ -8,10 +8,10 @@
 //
 // A call is built inline, where it is made: a closure cannot escape, and
 // its body reaches only its captures, its parameters and its own locals,
-// which are locals of the enclosing body. The call's region declares the
-// parameters and evaluates the arguments into them, each a copy of the
-// leaf a borrowed parameter reads, while the writers still hold, so an
-// argument overlapping a `mut` capture is a conflict. The writers are
+// which are locals of the enclosing body. Arguments are evaluated while
+// the writers still hold, so an argument overlapping a `mut` capture is
+// a conflict. Each borrowed parameter reads a leaf without taking the
+// caller's ownership of a computed argument. The writers are
 // then released for the body, which reaches the captures directly, and
 // taken again after it. The body's value goes to a temporary that the
 // destination takes after the writers are back.
@@ -22,24 +22,52 @@
 // ends). The MIR refuses a move of any local a closure of the function
 // captures or has as a parameter, anywhere in the function (`frozen`).
 //
-// A closure that is never called is refused, since its body would never
-// be checked, as are a closure value used other than by calling it, a
-// `return` in a body, and captures of a parameter, view or closure.
+// A closure that is neither called nor given to a call (oc_callback) is
+// refused, since its body would never be checked, as are any other use of
+// a closure value, a nonterminal `return` in a body, and captures of a
+// view or closure. A borrowed integer parameter can be captured through
+// its existing grant.
 
 import self.ir.{Expr, CallArg, Place, Root}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.core_place.{place_in}
-import self.og_graph.{Tree}
+import self.og_graph.{Access}
 import self.og_types.{shape}
 import self.og_facts.{clone_access}
 import self.oc_mir.{Value, Rv, Dest, Op, Region}
-import self.oc_build.{Cx, Closure, deliver, temp, owner, unit_to, open_scope, close_scope, add, synth, place_access}
+import self.oc_mutview.{mut_slice}
+import self.oc_build.{Cx, Closure, temp, temp_of, owner, view_part, add, synth, place_access}
+import self.oc_region.{open_scope, close_scope}
 import self.oc_match.{shared_access}
-import self.oc_flow.{label}
-import self.oc_view.{is_name}
+import self.oc_flow.{label, closure_body}
+import self.oc_view.{is_name, check_depth, note, Origin}
+import self.oc_slice.{slice_inert}
 import self.oc_index.{is_indexed}
-import self.oc_args.{pure, literal_arg, static_text}
+import self.oc_args.{pure, literal_arg, static_text, evaluated, owned_call_field}
+import self.oc_site.{site_of}
+import self.oc_callback.{given_away}
+
+/// A closure whose entire body slices its borrowed argument's only
+/// field. The array and the whole argument are the same graph leaf.
+fn array_slice(g: Globals, b: Body, params: [u32], body: Id[Expr]) -> bool {
+    if params.len() != 1 || !slice_inert(b, body) {
+        return false
+    }
+    ref l = b.locals[params[0] as usize]
+    if !(l.kind is .Param(.Borrow) && l.ty is .Struct(s) && g.structs[s as usize].fields.len() == 1) {
+        return false
+    }
+    ref x = b.exprs.get(body)
+    if x.ty is .Slice(_) && x.kind is .Slice(base, _, _, _) {
+        ref field = b.exprs.get(base)
+        if field.ty is .Array(_) && field.kind is .Field(root, _) {
+            ref y = b.exprs.get(root)
+            return y.kind is .Local(u) && u == params[0]
+        }
+    }
+    false
+}
 
 /// `const c = closure`: a name for each capture.
 pub fn define(g: Globals, src: Sources, b: Body, mut cx: Cx, c: u32, e: Id[Expr]) -> Result[(), String] {
@@ -58,23 +86,31 @@ pub fn define(g: Globals, src: Sources, b: Body, mut cx: Cx, c: u32, e: Id[Expr]
         },
         _ => return Err("oc: a closure value from this kind of expression (not yet)".to_string()),
     }
-    if !called(b, c) {
+    const direct = called(b, c)
+    if !direct && !given_away(b, c) {
         return Err("oc: a closure that is never called".to_string())
+    }
+    if caps.is_empty() && array_slice(g, b, params[..], body) {
+        cx.closures.push(Closure { local: c, caps, params, body })
+        return Ok(())
     }
     for p in params {
         ref l = b.locals[p as usize]
-        if !(l.kind is .Param(.Borrow)) || !(l.ty is .Int(_) || l.ty is .Bool || l.ty is .String) {
+        if direct && (!(l.kind is .Param(.Borrow)) || !(l.ty is .Int(_) || l.ty is .Bool || l.ty is .String)) {
             return Err("oc: a closure parameter other than a borrowed integer, `bool` or `String` (not yet)".to_string())
         }
     }
     for k in 0..caps.len() {
         const (u, exclusive, _) = caps[k]
         ref l = b.locals[u as usize]
-        if is_name(b, u) || l.pattern || l.ty is .Fn(_) || l.ty is .Ref(_) || cx.aliases[u as usize] is Some(_) {
+        if is_name(b, u) || mut_slice(b, u) || l.pattern || l.ty is .Fn(_) || l.ty is .Ref(_) || cx.aliases[u as usize] is Some(_) {
             return Err("oc: a closure capturing a view, a binding or a closure (not yet)".to_string())
         }
         const (a, _) = place_access(g, src, b, cx, Place { root: Root.Local(u), path: List.new() })?
-        if !(a is .Owner(_)) {
+        // Writers are restored from owner slots after each call. Only a
+        // shared capture can keep the parameter's grant across the call.
+        const borrowed = !exclusive && l.kind is .Param(.Borrow) && l.ty is .Int(_) && a is .Via(_, _)
+        if !(a is .Owner(_)) && !borrowed {
             return Err("oc: a closure capturing a parameter (not yet)".to_string())
         }
         const n = cx.names
@@ -125,10 +161,10 @@ pub fn moves_frozen(frozen: [bool], op: Op) -> bool {
 }
 
 fn moved_root(frozen: [bool], v: Value) -> bool {
-    if v is .Move(.Owner(p)) {
-        return p.slot < frozen.len() && frozen[p.slot]
+    match v {
+        .Move(.Owner(p)) | .From(.Owner(p), _) => p.slot < frozen.len() && frozen[p.slot],
+        _ => false,
     }
-    false
 }
 
 /// Whether closure local `c` is called somewhere in the body.
@@ -144,14 +180,49 @@ fn called(b: Body, c: u32) -> bool {
     false
 }
 
-/// A call of the closure `callee` names, its value put at `dest`.
-pub fn call(g: Globals, src: Sources, b: Body, mut cx: Cx, callee: Id[Expr], args: List[CallArg], e: Id[Expr], take dest: Dest) -> Result[(), String] {
+/// Unlike a scalar closure call, a slice result borrows the caller's
+/// storage. There are no captures or bound effects to inline here.
+pub fn bind_slice(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, callee: Id[Expr], args: List[CallArg]) -> Result[(), String] {
     const k = closure_of(b, cx, callee)?
-    if cx.closures[k].params.len() != args.len() {
+    ref c = cx.closures[k]
+    if !c.caps.is_empty() || !array_slice(g, b, c.params[..], c.body) || args.len() != 1 {
+        return Err("oc: a closure returning a view of this kind (not yet)".to_string())
+    }
+    const arg = match args[0] {
+        .Borrow(e) => e,
+        _ => return Err("oc: a closure argument that is not borrowed".to_string()),
+    }
+    ref x = b.exprs.get(arg)
+    if x.kind is .Local(w) && cx.aliases[w as usize] is None && x.ty == b.locals[c.params[0] as usize].ty {
+        const (a, _) = place_access(g, src, b, cx, Place { root: Root.Local(w), path: List.new() })?
+        if a is .Owner(_) && shape(g, src, x.ty)? is .Int(_) {
+            check_depth(cx, u, a)?
+            add(mut cx, Op.Watch(u, clone_access(a)))?
+            note(mut cx, u, Origin.Place(a))
+            return Ok(())
+        }
+    }
+    Err("oc: a closure slice borrowing other than an owned local (not yet)".to_string())
+}
+
+/// A slice must go through `bind_slice`, never through a copied parameter.
+fn value_closure(b: Body, cx: Cx, callee: Id[Expr], arity: usize) -> Result[usize, String] {
+    const k = closure_of(b, cx, callee)?
+    if b.exprs.get(cx.closures[k].body).ty is .Slice(_) {
+        return Err("oc: a closure slice not bound to a name (not yet)".to_string())
+    }
+    if cx.closures[k].params.len() != arity {
         return Err("oc: a closure call with a different number of arguments".to_string())
     }
-    const result = temp(mut cx, shape(g, src, b.exprs.get(e).ty)?)
+    Ok(k)
+}
+
+/// A call of the closure `callee` names, its value put at `dest`. Declare
+/// the result last so an unused result retires before its arguments.
+pub fn call(g: Globals, src: Sources, b: Body, mut cx: Cx, callee: Id[Expr], args: List[CallArg], e: Id[Expr], take dest: Dest) -> Result[(), String] {
+    const k = value_closure(b, cx, callee, args.len())?
     const values = arguments(g, src, b, mut cx, args)?
+    const result = temp_of(mut cx, shape(g, src, b.exprs.get(e).ty)?, b.exprs.get(e).ty)
     const after = label(mut cx)
     synth(mut cx, Op.Open(Region.Block))
     open_scope(mut cx)
@@ -159,7 +230,7 @@ pub fn call(g: Globals, src: Sources, b: Body, mut cx: Cx, callee: Id[Expr], arg
         const p = cx.closures[k].params[i] as usize
         cx.depths[p] = cx.scopes.len()
         add(mut cx, Op.Declare(p))?
-        add(mut cx, Op.Assign(Dest.Init(owner(p)), Rv.Use(Value.Move(owner(values[i])))))?
+        add(mut cx, Op.Assign(Dest.Init(owner(p)), Rv.Use(Value.Copy(clone_access(values[i])))))?
     }
     var caps = List[(u32, bool, usize)].new()
     for cap in cx.closures[k].caps {
@@ -182,7 +253,7 @@ pub fn call(g: Globals, src: Sources, b: Body, mut cx: Cx, callee: Id[Expr], arg
     const guarded = std.mem.replace(mut cx.guarded, List.new())
     cx.bodies += 1
     const body = cx.closures[k].body
-    const r = deliver(g, src, b, mut cx, body, Dest.Init(owner(result)))
+    const r = closure_body(g, src, b, mut cx, body, Dest.Init(owner(result)))
     cx.bodies -= 1
     cx.loops = loops
     cx.defers = defers
@@ -200,6 +271,7 @@ pub fn call(g: Globals, src: Sources, b: Body, mut cx: Cx, callee: Id[Expr], arg
         add(mut cx, Op.WatchMut(w.0, owner(w.1 as usize)))?
     }
     if dest is .Discard {
+        cx.sites.made.push((cx.i, result, site_of(b, e)))
         return Ok(())
     }
     add(mut cx, Op.Assign(take dest, Rv.Use(Value.Move(owner(result)))))
@@ -225,12 +297,11 @@ fn closure_of(b: Body, cx: Cx, callee: Id[Expr]) -> Result[usize, String] {
     }
 }
 
-/// Evaluates each argument into a temporary of its own: a place is
-/// copied (the leaf a borrowed parameter reads), and any other value
-/// computed. The source lends a non-copy place until the call, which a
-/// copy does not show, so every later argument must only read.
-fn arguments(g: Globals, src: Sources, b: Body, mut cx: Cx, args: List[CallArg]) -> Result[List[usize], String] {
-    var out = List[usize].new()
+/// Read places now, before evaluating later arguments. The snapshot of
+/// a leaf is not an owned String. A non-copy place is lent until the call,
+/// so later arguments must only read. Computed owners stay in the caller.
+fn arguments(g: Globals, src: Sources, b: Body, mut cx: Cx, args: List[CallArg]) -> Result[List[Access], String] {
+    var out = List[Access].new()
     var lent = false
     for a in args {
         const e = match a {
@@ -241,19 +312,23 @@ fn arguments(g: Globals, src: Sources, b: Body, mut cx: Cx, args: List[CallArg])
             return Err("oc: a closure argument after a lent one that does something (not yet)".to_string())
         }
         ref x = b.exprs.get(e)
-        const t = temp(mut cx, shape(g, src, x.ty)?)
         match place_in(b, e) {
             Some(q) => {
-                if is_indexed(b, q) {
+                if is_indexed(g, b, q) {
                     return Err("oc: an indexed closure argument (not yet)".to_string())
                 }
                 lent = lent || !g.ir_is_copy(src, x.ty)
                 const (acc, _) = shared_access(g, src, b, mut cx, q)?
+                const t = temp(mut cx, shape(g, src, x.ty)?)
                 add(mut cx, Op.Assign(Dest.Init(owner(t)), Rv.Use(Value.Copy(acc))))?
+                out.push(owner(t))
             },
-            None => deliver(g, src, b, mut cx, e, Dest.Init(owner(t)))?,
+            None if x.kind is .Field(_, _) && g.needs_drop(x.ty) && owned_call_field(b, e) => {
+                const (a, _) = view_part(g, src, b, mut cx, e)?
+                out.push(take a)
+            },
+            None => out.push(owner(evaluated(g, src, b, mut cx, e)?)),
         }
-        out.push(t)
     }
     Ok(out)
 }
@@ -265,7 +340,7 @@ fn reads_only(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> bool {
         return true
     }
     match place_in(b, e) {
-        Some(q) => !is_indexed(b, q),
+        Some(q) => !is_indexed(g, b, q),
         None => false,
     }
 }

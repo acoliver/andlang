@@ -14,12 +14,12 @@ import self.og_facts.{clone_ty, clone_path, get_fields_ty}
 import self.core_place.{place_in}
 import self.borrow_shape.{copy_args}
 import self.oc_mir.{Value, Rv, Dest, Op, Callee, Arg, held_of}
-import self.oc_build.{Cx, add, stand, release_to, view_part, temp, owner, stmt, deliver, copied}
+import self.oc_build.{Cx, add, stand, release_to, view_part, scalar, temp_of, owner, stmt, deliver, copied}
 import self.oc_elem.{leaf_copy}
 import self.oc_view.{touch, is_name, same_place}
 import self.oc_pat.{spread_parts}
 import self.oc_args.{Consumer, arguments, through_call}
-import self.oc_index.{is_indexed, indexed_prefix}
+import self.oc_index.{is_indexed, indexed_prefix, index}
 import self.oc_match.{shared_access}
 import self.oc_taken.{taken_copy}
 
@@ -31,6 +31,15 @@ pub fn held_leaf(cx: Cx, h: usize) -> bool {
         }
     }
     false
+}
+
+/// Whether grant `n`, not a parameter lent shared, lets the function
+/// write: a parameter's own, or a loan that lends a name `mut`.
+pub fn writable(cx: Cx, n: usize) -> bool {
+    match held_of(n) {
+        None => true,
+        Some(h) => cx.writers.contains(h),
+    }
 }
 
 /// Whether `a` reaches through a view declared as a collapsed leaf.
@@ -92,7 +101,7 @@ pub fn forwarded(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> 
         Some(p) => p,
         None => return Ok(None),
     }
-    const pre = if is_indexed(b, p) { indexed_prefix(b, p) } else { p }
+    const pre = if is_indexed(g, b, p) { indexed_prefix(g, b, p) } else { p }
     const (n, fs) = match shared_access(g, src, b, mut cx, pre)? {
         (.Via(n, fs), _) => if held_of(n) is None { (n, clone_path(fs)) } else { return Ok(None) },
         _ => return Ok(None),
@@ -179,7 +188,7 @@ pub fn copied_test(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], t
     var ps = List[(Passing, Tree[()])].new()
     ps.push((Passing.ByBorrow, sh))
     const k = stand(mut cx, Descriptor { params: ps, returns: Returns.Owned(clone_ty(out_sh)), locals: List.new() })
-    const t = temp(mut cx, take out_sh)
+    const t = temp_of(mut cx, take out_sh, ty)
     var args = List[Arg].new()
     args.push(Arg.Lend(a))
     add(mut cx, Op.Assign(Dest.Init(owner(t)), Rv.Call(Callee.Stand(k), args)))?
@@ -363,6 +372,61 @@ pub fn rebound(b: Body, u: u32) -> bool {
     false
 }
 
+/// A shared reference returned by a call already protects the array
+/// before the first index runs. Every further fixed-array projection
+/// stays inside that same opaque leaf (og_types.shape). Discover the
+/// whole path first so falling back never evaluates part of it twice.
+fn read_source(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(Access, Ty), String] {
+    const ty = b.exprs.get(e).ty
+    if !scalar(ty) {
+        return view_part(g, src, b, mut cx, e)
+    }
+    ref expr = b.exprs.get(e)
+    if expr.kind is .Index(base, i) && b.exprs.get(base).ty is .Array(_) {
+        if returned_array(g, src, b, mut cx, base)? is Some(a) {
+            reached_index(g, src, b, mut cx, i)?
+            return Ok((a, ty))
+        }
+    }
+    view_part(g, src, b, mut cx, e)
+}
+
+/// Evaluate just the base of the next index. Both a scalar read and a
+/// stopping index need the producer's loans through that index.
+pub fn returned_array(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[Access?, String] {
+    var root = e
+    var indices = List[Id[Expr]].new()
+    loop {
+        ref x = b.exprs.get(root)
+        if x.kind is .Index(base, i) && b.exprs.get(base).ty is .Array(_) {
+            indices.push(i)
+            root = base
+        } else {
+            break
+        }
+    }
+    ref base_expr = b.exprs.get(root)
+    if base_expr.kind is .Deref(y) {
+        ref call = b.exprs.get(y)
+        if call.kind is .Call(_, _) && call.ty is .Ref(r) && !g.tables.refs[r as usize].1 {
+            const (a, _) = view_part(g, src, b, mut cx, root)?
+            while indices.pop() is Some(i) {
+                reached_index(g, src, b, mut cx, i)?
+            }
+            return Ok(Some(a))
+        }
+    }
+    Ok(None)
+}
+
+fn reached_index(g: Globals, src: Sources, b: Body, mut cx: Cx, i: Id[Expr]) -> Result[(), String] {
+    index(g, src, b, mut cx, i)?
+    if !cx.live {
+        return Err("oc: an index that exits a returned array read (not yet)".to_string())
+    }
+    Ok(())
+}
+
 /// Copy a part of a returned view before releasing its loan. As for a
 /// local, a record or unit must be read whole, not as an integer leaf.
 pub fn read_through(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[Rv, String] {
@@ -370,7 +434,7 @@ pub fn read_through(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) 
         return Ok(rv)
     }
     const before = cx.open.len()
-    const (a, ty) = view_part(g, src, b, mut cx, e)?
+    const (a, ty) = read_source(g, src, b, mut cx, e)?
     if !g.ir_is_copy(src, ty) {
         if through_call(b, e) {
             return Err("oc: a move out of a view a call returned".to_string())
@@ -384,7 +448,7 @@ pub fn read_through(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) 
     if !(sh is .Int(_)) && !(b.exprs.get(e).ty == ty) {
         return Err("oc: a non-scalar view used without a copy".to_string())
     }
-    const t = temp(mut cx, clone_ty(sh))
+    const t = temp_of(mut cx, clone_ty(sh), ty)
     const rv = if sh is .Int(_) { Rv.Use(Value.Copy(a)) } else if leafy(cx, a) { leaf_copy(mut cx, take a, take sh) } else { copied(mut cx, take a, take sh) }
     add(mut cx, Op.Assign(Dest.Init(owner(t)), rv))?
     release_to(mut cx, before)?

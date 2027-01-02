@@ -164,7 +164,7 @@ fn review_counterexamples_never_validate() {
         // E0507: a named move needs `take`.
         ("unmarked_take", "fn eat(take a: String) {}\n\nfn main() {\n    const x = \"x\".to_string()\n    eat(x)\n}\n".to_string(), "3"),
         // A generic definition is checked as written, not only per instance.
-        ("generic_twice", "fn bad[T](take p: T) {\n    const y = p\n    const z = p\n}\n\nfn main() {\n    bad(1)\n}\n".to_string(), "3"),
+        ("generic_twice", "fn bad[T](take p: T) {\n    const y = p\n    const z = p\n}\n\nfn main() {\n    bad(1)\n}\n".to_string(), "false"),
         // A borrowed array stays lent for the call.
         ("array_nested", format!("{arr}fn h(mut a: [i64; 2]) {{\n    f(a, g(mut a))\n}}\n\nfn main() {{}}\n"), "false"),
     ] {
@@ -623,75 +623,6 @@ fn closure_moves_are_refused() {
     }
 }
 
-/// `defer` (oc_defer): a deferred block is built as code on every exit
-/// of its block (its end, `break`, `continue`, `return`), after the
-/// block's or the returned value is computed, later defers first. Each
-/// program is decided as `check` decides it.
-#[test]
-fn defer_pairs() {
-    for (name, source) in [
-        ("defer_dc_good", "fn work(mut log: List[String], name: String) -> i64 {\n    defer { log.push(\"done\".to_string()) }\n    const v = name.as_str()\n    log.push(v.to_string())\n    v.len() as! i64\n}\n\nfn main() {\n    var log = List[String].new()\n    const n = \"n\".to_string()\n    const k = work(mut log, n)\n    println(\"{k} {log.len()}\")\n}\n"),
-        ("defer_end_good", "fn eat(take s: String) {}\nfn see(s: String) {}\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn main() {\n    var s = \"a\".to_string()\n    defer { see(s) }\n    grow(mut s)\n}\n"),
-        ("defer_jump_break_good", "fn main() {\n    var n: i64\n    var k = 0\n    loop {\n        defer { n = 1 }\n        if k == 1 {\n            break\n        }\n        k += 1\n    }\n    println(\"{n}\")\n}\n"),
-        ("defer_jump_cont_good", "fn main() {\n    var s = \"a\".to_string()\n    for i in 0..2 {\n        defer { s = \"x\".to_string() }\n        const y = s\n        if i == 0 {\n            continue\n        }\n    }\n}\n"),
-        ("defer_jump_move_break_bad", "fn eat(take s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    var k = 0\n    loop {\n        s = \"b\".to_string()\n        defer { eat(take s) }\n        if k == 1 {\n            break\n        }\n        k += 1\n    }\n    println(s)\n}\n"),
-        ("defer_jump_move_cont_bad", "fn eat(take s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    for i in 0..2 {\n        {\n            defer { eat(take s) }\n            if i == 0 {\n                continue\n            }\n        }\n        s = \"b\".to_string()\n    }\n}\n"),
-        ("defer_jump_outer_good", "fn eat(take s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    var k = 0\n    defer { eat(take s) }\n    loop {\n        defer { println(s) }\n        if k == 1 {\n            break\n        }\n        k += 1\n    }\n    println(s)\n}\n"),
-        ("defer_jump_read_moved_bad", "fn eat(take s: String) {}\nfn see(s: String) {}\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn main() {\n    var s = \"a\".to_string()\n    var n = 0\n    while n < 3 {\n        defer { see(s) }\n        if n == 1 {\n            eat(take s)\n            break\n        }\n        n = n + 1\n    }\n}\n"),
-        ("defer_moved_bad", "fn eat(take s: String) {}\nfn see(s: String) {}\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn main() {\n    var s = \"a\".to_string()\n    defer { see(s) }\n    eat(take s)\n}\n"),
-        ("defer_moved_ret_bad", "fn eat(take s: String) {}\nfn see(s: String) {}\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn f(c: bool) -> i64 {\n    var s = \"a\".to_string()\n    defer { see(s) }\n    if c {\n        eat(take s)\n        return 1\n    }\n    2\n}\nfn main() { println(\"{f(true)}\") }\n"),
-        ("defer_nested_good", "fn eat(take s: String) {}\nfn see(s: String) {}\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn main() {\n    var s = \"a\".to_string()\n    {\n        defer { grow(mut s) }\n        see(s)\n    }\n    eat(take s)\n}\n"),
-        ("defer_order_bad", "fn eat(take s: String) {}\nfn see(s: String) {}\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn main() {\n    var s = \"a\".to_string()\n    defer { see(s) }\n    defer { eat(take s) }\n}\n"),
-        ("defer_order_good", "fn eat(take s: String) {}\nfn see(s: String) {}\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn main() {\n    var s = \"a\".to_string()\n    defer { eat(take s) }\n    defer { see(s) }\n}\n"),
-        ("defer_reinit_ret_good", "fn eat(take s: String) {}\nfn see(s: String) {}\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn f(c: bool) -> i64 {\n    var s = \"a\".to_string()\n    defer { see(s) }\n    if c {\n        eat(take s)\n        s = \"b\".to_string()\n        return 1\n    }\n    2\n}\nfn main() { println(\"{f(true)}\") }\n"),
-        ("defer_ret_value_bad", "fn eat(take s: String) {}\nfn see(s: String) {}\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn f() -> String {\n    var s = \"a\".to_string()\n    defer { see(s) }\n    s\n}\nfn main() { see(f()) }\n"),
-        ("defer_ret_value_good", "fn eat(take s: String) {}\nfn see(s: String) {}\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn f() -> String {\n    var s = \"a\".to_string()\n    defer { see(s) }\n    s.clone()\n}\nfn main() { see(f()) }\n"),
-        ("defer_twice_moved_bad", "fn eat(take s: String) {}\nfn see(s: String) {}\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn main() {\n    var s = \"a\".to_string()\n    defer { eat(take s) }\n    var n = 0\n    while n < 2 {\n        n = n + 1\n    }\n    eat(take s)\n}\n"),
-        ("defer_value_block_bad", "fn eat(take s: String) {}\nfn see(s: String) {}\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn main() {\n    var x: String\n    x = {\n        defer { see(x) }\n        \"a\".to_string()\n    }\n}\n"),
-        ("defer_view_bad", "fn eat(take s: String) {}\nfn see(s: String) {}\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn main() {\n    var s = \"a\".to_string()\n    const v = s.as_str()\n    defer { println(v) }\n    grow(mut s)\n}\n"),
-        ("defer_view_good", "fn eat(take s: String) {}\nfn see(s: String) {}\nfn grow(mut s: String) { s.push_str(\"!\") }\nfn main() {\n    var s = \"a\".to_string()\n    grow(mut s)\n    const v = s.as_str()\n    defer { println(v) }\n}\n"),
-    ] {
-        let out = oc(name, source);
-        let want = if name.ends_with("_bad") { "false" } else { "true" };
-        assert_eq!(verdict(&out), want, "{name}: {}", String::from_utf8_lossy(&out.stderr));
-        assert_eq!(check(name).status.success(), want == "true", "{name}: check disagrees");
-    }
-}
-
-/// Where the source checks a defer in more states than the runs the MIR
-/// builds, the MIR refuses (status 3): a block with defers whose end is
-/// not reached, a defer that does not finish, one registered where no
-/// path reaches, code after a call that never returns, a closure body
-/// that never finishes, a `&&` or `||` whose right side never finishes,
-/// a deferred `match` whose guard moves a value ([own.move]),
-/// and an expression of type `Never` whose lowering finishes (an empty
-/// `match`). Each program is rejected by `check`.
-#[test]
-fn defer_unbuilt_checks_are_refused() {
-    for (name, source) in [
-        ("defer_jump_guard_bad", "fn eat(take s: String) { println(\"ate {s}\") }\nfn main() {\n    var s = \"original long enough string for heap storage\".to_string()\n    var k = 0\n    loop {\n        defer {\n            s = \"replacement long enough string for heap storage\".to_string()\n            match 1 {\n                1 if { eat(take s); false } => { s = \"guard true\".to_string() },\n                _ => {},\n            }\n        }\n        eat(take s)\n        if k == 0 { break }\n        k += 1\n    }\n    println(s)\n}\n"),
-        ("defer_ref_and_return", "fn test(c: bool) {\n    var n: i64\n    defer { println(\"{n}\") }\n    n = 1\n    if c && { return } {} else { return };\n}\nfn main() { test(false) }\n"),
-        ("defer_ref_clo_loop", "fn main() {\n    var s = \"a\".to_string()\n    defer { println(s) }\n    const f: fn() = () => loop {}\n    if true { const y = s; f(); }\n}\n"),
-        ("defer_ref_clo_never", "fn stop() -> Never { loop {} }\nfn main() {\n    var n: i64\n    defer { println(\"{n}\") }\n    const f: fn() = () => stop()\n    if true { f(); return; } else { n = 1 }\n}\n"),
-        ("defer_ref_dead_defer", "fn eat(take s: String) {}\nfn main() {\n    var s = \"a\".to_string()\n    const f = () => { eat(take s) }\n    return\n    defer { f() }\n}\n"),
-        ("defer_ref_defer_loop", "fn main() {\n    var s: String\n    defer { println(s) }\n    defer { loop {} }\n}\n"),
-        ("defer_ref_empty_match", "enum Void {}\n\nfn f(x: Void) {\n    var n: i64\n    defer { println(\"{n}\") }\n    n = 1\n    match x {};\n}\n\nfn main() {}\n"),
-        ("defer_ref_empty_match_defer", "enum Void {}\n\nfn f(x: Void) {\n    var n: i64\n    defer { println(\"{n}\") }\n    defer { n = 1; match x {}; }\n}\n\nfn main() {}\n"),
-        ("defer_ref_empty_match_or", "enum Void {}\n\nfn f(x: Void, c: bool) {\n    var n: i64\n    defer { println(\"{n}\") }\n    n = 1\n    while c || (match x {}) {};\n}\n\nfn main() {}\n"),
-        ("defer_ref_empty_view", "enum Void {}\n\nfn f(x: Void) {\n    var n: i64\n    defer { println(\"{n}\") }\n    n = 1\n    const v: str = match x {}\n}\n\nfn main() {}\n"),
-        ("defer_ref_empty_view_defer", "enum Void {}\n\nfn f(x: Void) {\n    var n: i64\n    defer { println(\"{n}\") }\n    defer { n = 1; const v: str = match x {} }\n}\n\nfn main() {}\n"),
-        ("defer_ref_empty_view_loop", "enum Void {}\n\nfn f(x: Void) {\n    var n: i64\n    defer { println(\"{n}\") }\n    n = 1\n    loop {\n        const v: str = match x {}\n        break\n    };\n}\n\nfn main() {}\n"),
-        ("defer_ref_end_loop", "fn main() {\n    var s: String\n    defer { println(s) }\n    loop {};\n}\n"),
-        ("defer_ref_end_return", "fn main() {\n    var s: String\n    defer { println(s) }\n    s = \"b\".to_string()\n    return;\n}\n"),
-        ("defer_ref_never_call", "fn stop() -> Never { loop {} }\nfn main() {\n    var s: String\n    defer { println(s) }\n    stop();\n    s = \"b\".to_string()\n}\n"),
-        ("defer_ref_or_loop", "fn test(c: bool) {\n    var n: i64\n    defer { println(\"{n}\") }\n    defer { n = 1; while c || loop {} {} }\n}\nfn main() { test(true) }\n"),
-    ] {
-        let out = oc(name, source);
-        assert_eq!(out.status.code(), Some(3), "{name}: {}", String::from_utf8_lossy(&out.stderr));
-        assert!(!check(name).status.success(), "{name}: check accepts it");
-    }
-}
-
 /// Parts of the view a call returns, read or lent through the call's loan
 /// for the statement (`pick(p, 0).tag`, `see(pick(p, 0).name)`), and
 /// assignments to a part of a local, which lend the whole local for a
@@ -745,10 +676,11 @@ fn view_part_moves_are_refused() {
     }
 }
 
-/// `var` views (oc_var): the source's origins are flow-insensitive, so a
-/// `var` view keeps every place it may ever view from any assignment to
-/// its last use, as the MIR's shadow names do. Each program is decided as
-/// `check` decides it.
+/// `var` views (oc_var): the source's origins are flow-insensitive, so
+/// except on a straight line (`var_view_narrowing_pairs`) a `var` view
+/// keeps every place it may ever view from any assignment to its last use,
+/// as the MIR's shadow names do. Each program is decided as `check`
+/// decides it.
 #[test]
 fn var_view_pairs() {
     for (name, source) in [
@@ -769,19 +701,38 @@ fn var_view_pairs() {
     }
 }
 
-/// Where the source narrows a `var` view to its nearest assignment on a
-/// straight line in one block, the MIR keeps the union and rejects: these
-/// are accepted by `check`, rejected here, never the other way.
+/// On a straight line in one block a `var` view is only of what its nearest
+/// assignment views (oc_narrow); where the line ends it may again be of any
+/// place assigned to it. In `vs_nr_widen_keeps_bad` that point is between
+/// the change and the use, and the view must still be live at the change.
+/// A block's discarded final call is on its line, so in
+/// `vs_nr_inner_after_good` the change comes before the line ends.
+/// Each program is decided as `check` decides it.
 #[test]
-fn var_view_narrowing_is_stricter() {
+fn var_view_narrowing_pairs() {
     for (name, source) in [
         ("vs_join_good", "fn show(n: i64) {\n    var s = \"abc\".to_string()\n    var v = \"initial\"\n    v = match n { 0 => s.as_str(), _ => \"literal\" }\n    v = \"safe\"\n    s.clear()\n    println(v)\n}\nfn main() { show(0) }\n"),
         ("vs_loop_good", "fn main() {\n    var s = \"ab\".to_string()\n    var held = \"x\"\n    var k = 0\n    while k < 3 {\n        k = k + 1\n        held = \"y\"\n        s.push_str(\"c\")\n        held = s.as_str()\n        println(held)\n    }\n    held = \"z\"\n    s.clear()\n    println(held)\n}\n"),
         ("vs_two_good", "fn main() {\n    var a = \"a\".to_string()\n    var b = \"b\".to_string()\n    var v = a.as_str()\n    println(v)\n    v = b.as_str()\n    a.clear()\n    println(v)\n    b.clear()\n}\n"),
+        ("vs_nr_field_good", "struct P { a: String, b: String }\nfn main() {\n    var p = P { a: \"a\".to_string(), b: \"b\".to_string() }\n    var v = p.b.as_str()\n    println(v)\n    v = p.a.as_str()\n    p.b.clear()\n    println(v)\n}\n"),
+        ("vs_nr_field_bad", "struct P { a: String, b: String }\nfn main() {\n    var p = P { a: \"a\".to_string(), b: \"b\".to_string() }\n    var v = p.b.as_str()\n    println(v)\n    v = p.a.as_str()\n    p.a.clear()\n    println(v)\n}\n"),
+        ("vs_nr_move_then_if_good", "fn eat(take s: String) {}\nfn f(c: bool) {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    v = \"safe\"\n    eat(take s)\n    if c { println(v) }\n}\nfn main() { f(true) }\n"),
+        ("vs_nr_inner_good", "fn eat(take s: String) {}\nfn f(c: bool) {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    if c {\n        v = \"safe\"\n        s.clear()\n        println(v)\n    }\n}\nfn main() { f(true) }\n"),
+        ("vs_nr_inner_after_good", "fn eat(take s: String) {}\nfn f(c: bool) {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    if c {\n        v = \"safe\"\n        s.clear()\n    }\n    println(v)\n}\nfn main() { f(true) }\n"),
+        ("vs_nr_inner_else_clears_bad", "fn f(c: bool) {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    if c {\n        s.clear()\n        v = \"safe\"\n    } else {\n        s.clear()\n    }\n    println(v)\n}\nfn main() { f(true) }\n"),
+        ("vs_nr_inner_then_clear_bad", "fn f(c: bool) {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    if c {\n        v = \"safe\"\n    }\n    s.clear()\n    println(v)\n}\nfn main() { f(true) }\n"),
+        ("vs_nr_inner_view_again_bad", "fn f(c: bool) {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    if c {\n        v = \"safe\"\n        s.clear()\n        v = s.as_str()\n        s.clear()\n    }\n    println(v)\n}\nfn main() { f(true) }\n"),
+        ("vs_nr_if_between_bad", "fn eat(take s: String) {}\nfn f(c: bool) {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    v = \"safe\"\n    if c { println(\"x\") }\n    s.clear()\n    println(v)\n}\nfn main() { f(true) }\n"),
+        ("vs_nr_change_in_if_bad", "fn eat(take s: String) {}\nfn f(c: bool) {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    v = \"safe\"\n    if c { s.clear() }\n    println(v)\n}\nfn main() { f(true) }\n"),
+        ("vs_nr_copy_bad", "fn eat(take s: String) {}\nfn f(c: bool) {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    v = \"safe\"\n    const w = v\n    s.clear()\n    println(w)\n}\nfn main() { f(true) }\n"),
+        ("vs_nr_defer_good", "fn eat(take s: String) {}\nfn f(c: bool) {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    v = \"safe\"\n    defer { println(\"d\") }\n    s.clear()\n    println(v)\n}\nfn main() { f(true) }\n"),
+        ("vs_nr_widen_keeps_bad", "fn eat(take s: String) {}\nfn f(c: bool) {\n    var t = \"t\".to_string()\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    v = s.as_str()\n    s.clear()\n    if c { t.clear() }\n    println(v)\n}\nfn main() { f(true) }\n"),
+        ("vs_nr_widen_keeps_good", "fn eat(take s: String) {}\nfn f(c: bool) {\n    var t = \"t\".to_string()\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    v = s.as_str()\n    println(v)\n    if c { t.clear() }\n    println(v)\n    s.clear()\n}\nfn main() { f(true) }\n"),
     ] {
         let out = oc(name, source);
-        assert_eq!(verdict(&out), "false", "{name}: {}", String::from_utf8_lossy(&out.stderr));
-        assert!(check(name).status.success(), "{name}: check rejects it");
+        let want = if name.ends_with("_bad") { "false" } else { "true" };
+        assert_eq!(verdict(&out), want, "{name}: {}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(check(name).status.success(), want == "true", "{name}: check disagrees");
     }
 }
 
@@ -960,22 +911,30 @@ fn printed_string_moved_before_formatting() {
     assert_eq!(verdict(&out), "false", "{}", String::from_utf8_lossy(&out.stderr));
 }
 
-/// Jumps the graph cannot follow faithfully are refused (status 3): one
-/// in a `while` condition, which the source evaluates outside the loop
-/// but the graph inside its region, and source code no path reaches,
-/// which the graph would never check. Each program is rejected by the
-/// self-hosted `check`.
+/// A jump in a `while` condition leaves the loop around the `while`, as in
+/// the source, so what that loop moved is still moved where it goes on.
 #[test]
-fn unfaithful_jumps_are_refused() {
+fn condition_jumps_keep_the_outer_moves() {
     for (name, source) in [
         ("cond_break_bad", "fn eat(take s: String) {}\nfn main() {\n    const s = \"a\".to_string()\n    loop {\n        eat(take s)\n        while { if true { break }; false } {}\n        return\n    }\n    eat(take s)\n}\n"),
         ("cond_cont_bad", "fn eat(take s: String) {}\nfn main() {\n    const s = \"a\".to_string()\n    loop {\n        eat(take s)\n        while { if true { continue }; false } {}\n        return\n    }\n}\n"),
-        ("dead_bad", "fn see(s: String, b: bool) {}\nfn reset(mut s: String) -> bool { true }\nfn main() {\n    var s = \"a\".to_string()\n    return\n    see(s, reset(mut s))\n}\n"),
     ] {
         let out = oc(name, source);
-        assert_eq!(out.status.code(), Some(3), "{name}: {}", String::from_utf8_lossy(&out.stderr));
-        assert!(!check(name).status.success(), "{name}: check accepts it");
+        assert_eq!(verdict(&out), "false", "{name}: {}", String::from_utf8_lossy(&out.stderr));
+        let checked = check(name);
+        let text = String::from_utf8_lossy(&checked.stderr);
+        assert!(!checked.status.success() && text.contains("error[E0505]"), "{name}: check: {text}");
     }
+}
+
+/// Source code no path reaches, which the graph would never check, is
+/// refused (status 3). The self-hosted `check` rejects the program.
+#[test]
+fn unreached_code_is_refused() {
+    let name = "dead_bad";
+    let out = oc(name, "fn see(s: String, b: bool) {}\nfn reset(mut s: String) -> bool { true }\nfn main() {\n    var s = \"a\".to_string()\n    return\n    see(s, reset(mut s))\n}\n");
+    assert_eq!(out.status.code(), Some(3), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(!check(name).status.success(), "check accepts it");
 }
 
 /// A form the pilot does not build yet is refused with status 3.
@@ -988,3 +947,21 @@ fn unbuilt_forms_are_refused() {
     assert_eq!(out.status.code(), Some(3), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(String::from_utf8_lossy(&out.stderr).contains("not yet ported: oc: "));
 }
+
+#[path = "ownership_mir/defers.rs"]
+mod defers;
+
+#[path = "ownership_mir/destructors.rs"]
+mod destructors;
+
+#[path = "ownership_mir/boxes.rs"]
+mod boxes;
+
+#[path = "ownership_mir/patterns.rs"]
+mod patterns;
+
+#[path = "ownership_mir/generics.rs"]
+mod generics;
+
+#[path = "ownership_mir/never.rs"]
+mod never;

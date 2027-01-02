@@ -33,7 +33,7 @@ import self.globals.{Globals, Sources}
 import self.core_place.{place_in}
 import self.og_graph.{Tree, Atom, Expression, Argument, Sink, Node, Program, Descriptor, Access, Boundary,
     Passing, Returns, Job, Field, Place as GPlace}
-import self.og_types.{shape, descriptor, access, passing, field_path, param_shape}
+import self.og_types.{shape, no_destructors, descriptor, access, passing, field_path, param_shape}
 import self.og_facts.{shape_eqb, clone_access, clone_ty}
 import self.og_live.{is_name, has, add, stmt_uses, stmt_binds, expr_uses, block_uses, last_reads, live_after}
 import self.og_flow.{Dest, deliver, while_stmt, for_stmt}
@@ -248,6 +248,7 @@ pub fn lower_program(g: Globals, src: Sources, bodies: List[Body?], main: u32, c
 /// Function `f.i`'s descriptor, with the literal slot and temporaries
 /// after its locals, and its entry PC.
 fn lower_one(g: Globals, src: Sources, mut f: Fn, b: Body, mut code: List[Node]) -> Result[(Descriptor, usize), String] {
+    no_destructors(g, src, b)?
     var d = descriptor(g, src, f.i, b)?
     if !selectable(d) {
         return Err("a view result no part of a parameter it may come from can hold".to_string())

@@ -1,0 +1,193 @@
+// Uses of scoped slots in the ownership MIR (oc_build.add). A scoped local
+// (oc_scoped) is a slot of integer leaves, and what its parts view is kept
+// by its shadow names (Cx.shadows). A scoped value is one borrow of all its
+// parts view ([own.origin]), so every operation that reads any part of the
+// slot, a scalar one included, uses every shadow. The lowering reads places
+// in many modules; each operation they build goes through `add`, which asks
+// here which slots it uses.
+//
+// A call lent the slot may read what it views until it returns, while its
+// other arguments write: the shadows are used before the call and after it.
+// A hold of the slot may stand for a view read out of it (oc_fixed.held_part),
+// which lasts until the hold ends, so its release is a use too. The slot is
+// not set while it is held, so its shadows are still those of the hold. A
+// loop or `match` over a slot is refused: what it reads between its arms or
+// iterations is not an operation that names the slot.
+
+import self.og_graph.{Access, Mode}
+import self.oc_mir.{Op, Rv, Dest, Value, held_of}
+import self.oc_build.{Cx}
+
+/// The scoped slots of the function being built.
+pub struct Slots {
+    /// For each local, whether it is one.
+    pub of: List[bool]
+    /// The holds of a slot or a part of one, each with its slot.
+    pub holds: List[(usize, usize)]
+    /// The slot whose binding is being built, which alone may be written.
+    pub binding: usize?
+    /// The branching parts built so far (oc_scoped.branch).
+    pub sites: List[Site]
+    /// The payload names bound so far, each with the part of a slot's copy
+    /// it stands for (oc_payload).
+    pub payloads: List[(usize, Access)]
+}
+
+/// A part of a scoped value computed by a branch, block or jump: the name it
+/// is delivered to, the slot it is built for, and its own shadow names, for
+/// the same places as the slot's. Each path binds them all.
+pub struct Site {
+    pub name: usize
+    pub slot: usize
+    pub shadows: List[(usize, Access)]
+}
+
+pub fn no_slots() -> Slots {
+    Slots { of: List.new(), holds: List.new(), binding: None, sites: List.new(), payloads: List.new() }
+}
+
+/// The scoped slots an operation uses, before it and again after it.
+pub struct Uses {
+    pub before: List[usize]
+    pub after: List[usize]
+}
+
+/// The scoped slot access `a` reaches, directly or through a hold of it.
+pub fn slot_of(cx: Cx, a: Access) -> usize? {
+    match a {
+        .Owner(q) => if q.slot < cx.slots.of.len() && cx.slots.of[q.slot] { Some(q.slot) } else { None },
+        .Via(n, _) => match held_of(n) {
+            Some(h) => held_slot(cx, h),
+            None => None,
+        },
+    }
+}
+
+fn held_slot(cx: Cx, h: usize) -> usize? {
+    for (k, s) in cx.slots.holds {
+        if k == h {
+            return Some(s)
+        }
+    }
+    None
+}
+
+/// The scoped slots `op` uses. Refuses a write of one other than by the
+/// binding of its local, an exclusive loan of one, a region lending one, a
+/// name watching one, and a call lent one whose result may view it.
+pub fn uses(cx: Cx, op: Op) -> Result[Uses, String] {
+    var u = Uses { before: List.new(), after: List.new() }
+    match op {
+        .Assign(d, rv) => assigned(cx, d, rv, mut u)?,
+        .Hold(_, m, a, _) => {
+            const s = slot_of(cx, a)
+            if s is Some(_) && m is .Exclusive {
+                return Err("oc: a scoped local lent `mut` (not yet)".to_string())
+            }
+            note(mut u.before, s)
+        },
+        .Open(.Lent(_, _, a)) => if slot_of(cx, a) is Some(_) {
+            return Err("oc: a loop or `match` over a scoped local (not yet)".to_string())
+        },
+        .Release(h) => note(mut u.before, held_slot(cx, h)),
+        .Branch(a, _, _) => note(mut u.before, slot_of(cx, a)),
+        .Watch(_, a) | .WatchMut(_, a) => if slot_of(cx, a) is Some(_) {
+            return Err("oc: a view of a scoped local's own storage (not yet)".to_string())
+        },
+        _ => {},
+    }
+    Ok(u)
+}
+
+/// Whether call `rv` is lent a scoped slot, which it uses until it returns.
+pub fn lends_slot(cx: Cx, rv: Rv) -> bool {
+    if rv is .Call(_, args) {
+        for a in args {
+            const s = match a {
+                .Lend(p) => slot_of(cx, p),
+                .Held(h) => held_slot(cx, h),
+                .Give(_) => None,
+            }
+            if s is Some(_) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+fn assigned(cx: Cx, d: Dest, rv: Rv, mut u: Uses) -> Result[(), String] {
+    match rv {
+        .Use(v) => value(cx, v, mut u),
+        .Call(_, args) => {
+            for a in args {
+                match a {
+                    .Lend(p) => note(mut u.after, slot_of(cx, p)),
+                    .Held(h) => note(mut u.after, held_slot(cx, h)),
+                    .Give(v) => value(cx, v, mut u),
+                }
+            }
+        },
+    }
+    for s in u.after {
+        note(mut u.before, Some(s))
+    }
+    match d {
+        .To(a) | .Init(a) => if slot_of(cx, a) is Some(s) {
+            if !(cx.slots.binding is Some(k) && k == s) {
+                return Err("oc: a write of a scoped local other than by its assignment (not yet)".to_string())
+            }
+        },
+        .Return | .View(_) | .Bind(_, _) | .Name(_) => if !u.after.is_empty() {
+            return Err("oc: a scoped local lent to a call whose result is returned or a view (not yet)".to_string())
+        },
+        .Discard => {},
+    }
+    Ok(())
+}
+
+fn value(cx: Cx, v: Value, mut u: Uses) {
+    match v {
+        .Copy(a) | .Move(a) | .From(a, _) => note(mut u.before, slot_of(cx, a)),
+        .Lit(_) => {},
+    }
+}
+
+fn note(mut out: List[usize], s: usize?) {
+    if s is Some(k) {
+        if !out.contains(k) {
+            out.push(k)
+        }
+    }
+}
+
+/// The uses `op` makes, before it; a hold of a slot is remembered.
+pub fn use_before(mut cx: Cx, u: Uses, op: Op) {
+    if op is .Hold(h, _, a, _) && slot_of(cx, a) is Some(s) {
+        cx.slots.holds.push((h, s))
+    }
+    touch_slots(mut cx, u.before[..])
+}
+
+/// Of the operations oc_build.synth takes, only a branch, on a variant's
+/// tag (oc_pat), may read a scoped slot; no branch is refused.
+pub fn use_branch(mut cx: Cx, op: Op) {
+    if op is .Branch(a, _, _) && slot_of(cx, a) is Some(s) {
+        const one: [usize; 1] = [s]
+        touch_slots(mut cx, one[..])
+    }
+}
+
+/// The uses a call makes until it returns.
+pub fn use_after(mut cx: Cx, u: Uses) {
+    touch_slots(mut cx, u.after[..])
+}
+
+pub fn touch_slots(mut cx: Cx, slots: [usize]) {
+    for s in slots {
+        for k in 0..cx.shadows[s].len() {
+            const n = cx.shadows[s][k].0
+            cx.ops.push(Op.Touch(n))
+        }
+    }
+}

@@ -23,15 +23,39 @@ fn pins(rows: &[Row]) {
 
 #[path = "ownership_batches/calls.rs"]
 mod calls;
+#[path = "ownership_batches/enums.rs"]
+mod enums;
+#[path = "ownership_batches/exits.rs"]
+mod exits;
+#[path = "ownership_batches/handoffs.rs"]
+mod handoffs;
+#[path = "ownership_batches/jumps.rs"]
+mod jumps;
 #[path = "ownership_batches/loops.rs"]
 mod loops;
+#[path = "ownership_batches/loopvals.rs"]
+mod loopvals;
+#[path = "ownership_batches/mutrefs.rs"]
+mod mutrefs;
+#[path = "ownership_batches/mutviews.rs"]
+mod mutviews;
 #[path = "ownership_batches/params.rs"]
 mod params;
 #[path = "ownership_batches/patterns.rs"]
 mod patterns;
+#[path = "ownership_batches/rawptrs.rs"]
+mod rawptrs;
+#[path = "ownership_batches/scalars.rs"]
+mod scalars;
 #[path = "ownership_batches/scoped.rs"]
 mod scoped;
+#[path = "ownership_batches/slots.rs"]
+mod slots;
+#[path = "ownership_batches/statics.rs"]
+mod statics;
 #[path = "ownership_batches/text.rs"]
 mod text;
+#[path = "ownership_batches/textloops.rs"]
+mod textloops;
 #[path = "ownership_batches/views.rs"]
 mod views;

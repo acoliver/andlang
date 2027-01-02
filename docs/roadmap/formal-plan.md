@@ -1013,6 +1013,14 @@ compiler checks neither.
 - It runs no code of the program, during the call or later, on this
   thread or another, including code that then aborts. Rule 3 removes the
   declared ways only.
+- A raw pointer passed to it points into storage that is still live, for
+  as long as the function uses it. The graph and the core do not record
+  which local a raw pointer came from. `span` in
+  `compiler/src/interp_host.and` returns a pointer into its argument's
+  text, and nothing checks that its callers keep that text until the
+  call. `oc-drops` compares what each owned local holds at every such
+  call (`HELD`), so the two sides must agree on what is live there. It
+  does not say which of those locals the pointer needs.
 
 Status. By 2.5 such a call is neither a binding nor a model, so every
 claim that reaches it is unsupported, and the verdict is the checker's
@@ -1281,7 +1289,17 @@ callers out of the closed total. In the compiler 18 rows carry it. The
 pilot answers true, under that premise, for programs that read freed
 memory, read through null or read past an allocation. Both checkers
 accept those programs too. Reads of other types and writes through a raw
-pointer are refused.
+pointer were refused then.
+
+**Copies through a raw pointer.** The pilot also admits any copy value read
+or written through a raw pointer, by a place such as `(*p).a` or `(*p)[i]`
+or by `std.ptr.read`, `write`, `copy_overlapping` and `copy_nonoverlapping`,
+and `std.mem.realloc`. The pointer, the indices and the value stored are
+checked as operands. The premise `raw-pointer` then also covers writes: no
+live borrow of the place is broken ([ub.alias]) and the place is not in an
+immutable `static` ([ub.immutable]). Owned values read or written through a
+pointer, and borrows of what one reaches, are refused. Refusals in `tests/`
+and `std/` drop from 101 to 97.
 
 **Found by review (152 programs, fixed in cf225aae and 0f5e5aaa).** The
 pilot answered true for a program that reads freed text:

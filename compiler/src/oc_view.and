@@ -15,31 +15,39 @@
 // keeps every place it may ever view, and is printed but not lent or
 // returned.
 
-import self.ir.{Expr, Place, Root, Block}
+import self.ir.{Expr, ExprKind, Place, Root, Block}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Tree, Access, Mode, Passing, Descriptor, Returns, Field}
 import self.og_rows.{access_eqb}
-import self.og_facts.{clone_access}
+import self.og_facts.{clone_access, clone_path, path_eqb}
+import self.og_types.{signature}
+import self.og_views_ok.{origin_indices}
 import self.core_place.{place_in}
-import self.oc_mir.{Rv, Dest, Op, Arg, Callee, held_of}
+import self.oc_select.{several_places, lend_selected}
+import self.oc_mir.{Rv, Dest, Op, Arg, Callee, held_of, held}
 import self.oc_build.{Cx, add, place_access, stand, owner, release_to}
+import self.oc_mutview.{mut_slice, protect_variable}
+import self.oc_mutref.{mut_addr}
 import self.oc_call.{view_call}
+import self.oc_closure.{bind_slice}
 import self.oc_leaf.{leaf_view}
 import self.oc_still.{still_call}
-import self.oc_args.{viewed, Pend, hold, scoped_param}
+import self.oc_args.{viewed, Pend, hold, hold_operand, scoped_param}
 import self.oc_static.{static_read}
 import self.oc_lent.{param_part, ended_view}
 import self.oc_named.{bound_result, named_grant, named_local}
-import self.oc_index.{is_indexed, indexed}
+import self.oc_index.{is_indexed, indexed, literal_indices, selection}
 import self.og_live.{stmt_uses, expr_uses}
+import self.oc_defer.{deferred}
 import self.oc_flow.{is_control, control}
-import self.oc_bind.{own_hold, unbind}
+import self.oc_bind.{check_hold, own_hold, unbind}
 import self.oc_match.{shared_access, bind_addr}
 import self.oc_var.{bind_leaf, touch_all}
-import self.oc_slice.{slice_inert, viewable, bounds}
+import self.oc_slice.{slice_inert, viewable, bounds, slice_bounds, literal, literal_slice, is_slice, untrimmed}
 import self.oc_bind.{grant_shape}
 import self.oc_release.{views_through}
+import self.oc_payload.{payload, touch_payload}
 
 /// What a view may be of: text that cannot change, a parameter's part
 /// the caller lent shared, or an owned place the name watches.
@@ -51,6 +59,9 @@ pub enum Origin {
     Element,
     Param(Access),
     Place(Access),
+    /// A returned element or a view through it. Its name watches the
+    /// whole argument; the relative path selects the leaf for reads.
+    Derived(Access, List[Field]),
     /// The view a call returned, held as loan `h` (`Dest.View`).
     Grant(usize),
 }
@@ -85,7 +96,7 @@ pub fn param_origins(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[()
     cx.origins = List.new()
     for k in 0..b.locals.len() {
         var os = List[Origin].new()
-        if k < g.sigs[cx.i].params.len() && (b.locals[k].ty is .Str || b.locals[k].ty is .Slice(_)) {
+        if k < g.sigs[cx.i].params.len() && is_name(b, k as! u32) {
             const (a, _) = place_access(g, src, b, cx, Place { root: Root.Local(k as! u32), path: List.new() })?
             os.push(Origin.Param(a))
         }
@@ -106,7 +117,7 @@ fn bind_text(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr
         return control(g, src, b, mut cx, e, Dest.Name(u))
     }
     if cx.dynamic[u] {
-        return bind_leaf(b, mut cx, u, e)
+        return bind_leaf(g, src, b, mut cx, u, e)
     }
     if static_read(g, src, b, mut cx, e)? {
         note(mut cx, u, Origin.Text)
@@ -129,21 +140,63 @@ fn bind_text(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr
         },
         // `p[lo..hi]` views all of `p`, read before its bounds run.
         .Slice(base, lo, hi, _) => {
+            if x.ty is .Str && literal(b, lo) && literal(b, hi) && text_subslice(b, cx, base) {
+                return bind(g, src, b, mut cx, u, base)
+            }
             if slice_inert(b, e) && names(b, base) is None {
                 return watch(g, src, b, mut cx, u, base)
             }
             slice_name(g, src, b, mut cx, u, base, lo, hi)
         },
         .Call(_, _) => returned(g, src, b, mut cx, u, e),
+        .CallValue(callee, args) if x.ty is .Slice(_) => bind_slice(g, src, b, mut cx, u, callee, args),
         _ => Err("oc: a view from this kind of expression (not yet)".to_string()),
     }
 }
 
-/// Name `u` views place `y`: an owned place is watched, and a part of a
-/// parameter lent shared needs no watch.
+/// A further literal slice of `s.as_str()[lo..hi]` watches the same
+/// string. A binding alias may need its parent watched through cleanup.
+/// For a `const ref`, the origin remembers only the underlying place.
+/// Depth one keeps the reference alive for every copy and excludes
+/// functions returning views, whose body starts at depth two (oc_state).
+fn text_subslice(b: Body, cx: Cx, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    if x.kind is .Slice(base, lo, hi, _) && literal(b, lo) && literal(b, hi) {
+        const s = viewed(b, base)
+        if b.exprs.get(s).ty is .String && place_in(b, s) is Some(p) && p.root is .Local(r) {
+            const k = r as usize
+            return literal_indices(b, p) && (cx.aliases[k] is None || (cx.stills[k] && cx.depths[k] == 1))
+        }
+    }
+    false
+}
+
+/// A returned element's one origin and read path. A test may instead
+/// have a synthetic watch name, with no local or recorded origin.
+pub fn derived(cx: Cx, u: usize) -> (Access, List[Field])? {
+    if u < cx.origins.len() && cx.origins[u].len() == 1 && cx.origins[u][0] is .Derived(a, fs) {
+        return Some((clone_access(a), clone_path(fs)))
+    }
+    None
+}
+
+/// A pattern alias of a returned element already watches the entire
+/// argument. Inherit that watch rather than starting one on its leaf.
 fn watch(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, y: Id[Expr]) -> Result[(), String] {
-    if exclusive_param(b, y) || through_view(b, cx, y) {
+    if exclusive_param(g, b, y) || through_view(g, b, cx, y) {
         return reborrowed(g, src, b, mut cx, u, y)
+    }
+    if b.locals[u].ty is .Str && place_in(b, y) is Some(p) && p.root is .Local(r) && !is_indexed(g, b, p) {
+        const w = r as usize
+        if cx.aliases[w] is Some((_, true)) && derived(cx, w) is Some((parent, fs)) {
+            const (a, t) = shared_access(g, src, b, mut cx, p)?
+            if !viewable(g, src, a, t)? {
+                return Err("oc: a view through a non-text element".to_string())
+            }
+            add(mut cx, Op.Alias(u, w))?
+            note(mut cx, u, Origin.Derived(parent, fs))
+            return Ok(())
+        }
     }
     const o = of_place(g, src, b, mut cx, y)?
     outlives(cx, u, o)?
@@ -165,6 +218,9 @@ pub fn returned(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[E
     if ex.kind is .AddrOf(p, false) {
         return bind_addr(g, src, b, mut cx, u as! u32, p)
     }
+    if ex.kind is .AddrOf(p, true) {
+        return mut_addr(g, src, b, mut cx, u as! u32, p)
+    }
     // A `ref` of what cannot change needs no loan: `u` is the slot
     // holding it (oc_still).
     const still = still_call(g, src, b, mut cx, e)?
@@ -175,25 +231,7 @@ pub fn returned(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[E
     }
     const before = cx.open.len()
     const rv = view_call(g, src, b, mut cx, e)?
-    // A computed argument lives in a temporary the statement retires
-    // ([own.drop]), so a view derived from it may not outlive the
-    // statement (E0614). The result derives from every borrowed argument,
-    // so any one lent from a temporary is refused, except a value that
-    // owns no storage (a number, a plain record) where the result is a
-    // `ref` to a value that does: it cannot be inside the temporary.
-    if rv is .Call(_, args) {
-        for k in 0..args.len() {
-            if args[k] is .Lend(.Owner(q)) && q.slot >= cx.first_temp && !beside(g, src, b, e, k) {
-                // Literal storage lasts for the function, not the statement;
-                // a still `ref` slot (oc_still) lives for its binding's scope.
-                const lit = cx.lit
-                if (lit is Some(t) && t == q.slot) || (still_slot(cx, q.slot) && cx.depths[q.slot] <= cx.depths[u]) {
-                    continue
-                }
-                return Err("oc: a view a call returned that borrows a temporary".to_string())
-            }
-        }
-    }
+    const lent = origin_holds(g, src, b, cx, u, e, rv)?
     // A view of a part of a parameter lent shared needs no loan (watch).
     if cx.open.len() == before && param_part(g, src, b, cx, e, rv)? is Some((n, fs)) {
         ended_view(mut cx, take rv)?
@@ -205,13 +243,66 @@ pub fn returned(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[E
         Some(r) => r,
         None => return Ok(()),
     }
-    if cx.open.len() != before {
-        return Err("oc: a view call whose arguments are held (not yet)".to_string())
+    for k in before..cx.open.len() {
+        if !lent.contains(cx.open[k]) {
+            return Err("oc: a view call whose arguments are held (not yet)".to_string())
+        }
     }
     if cx.depths[u] != cx.scopes.len() {
         return Err("oc: a view a call returned, bound in an inner region (not yet)".to_string())
     }
+    // The view is of what these holds lend, so they end just after it.
+    for k in before..cx.open.len() {
+        cx.views.push((cx.open[k], u as! u32))
+    }
     bind_view(mut cx, u, take kept, leaf_view(g, src, b, e))
+}
+
+/// The holds of the arguments the view call `e` (`rv`) returns may derive
+/// from. A computed argument lives in a temporary the statement retires
+/// ([own.drop]), so a view derived from it may not outlive the statement
+/// (E0614): such an argument is refused, except a value that owns no
+/// storage (a number, a plain record) where the result is a `ref` to a
+/// value that does, as it cannot be inside the temporary.
+fn origin_holds(g: Globals, src: Sources, b: Body, cx: Cx, u: usize, e: Id[Expr], rv: Rv) -> Result[List[usize], String] {
+    var out = List[usize].new()
+    const from = result_origins(g, src, b.exprs.get(e).kind)?
+    if rv is .Call(_, args) {
+        for k in 0..args.len() {
+            if !from.contains(k) {
+                continue
+            }
+            if args[k] is .Held(h) {
+                // A view an inner call returned may itself be of a temporary.
+                check_hold(g, src, cx, h)?
+                out.push(h)
+            }
+            if args[k] is .Lend(.Owner(q)) && q.slot >= cx.first_temp && !beside(g, src, b, e, k) {
+                // Literal storage lasts for the function, not the statement;
+                // a still `ref` slot (oc_still) lives for its binding's scope.
+                const lit = cx.lit
+                if (lit is Some(t) && t == q.slot) || (still_slot(cx, q.slot) && cx.depths[q.slot] <= cx.depths[u]) {
+                    continue
+                }
+                return Err("oc: a view a call returned that borrows a temporary".to_string())
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The parameters the view that call `k` returns may derive from, by the
+/// signature of the function called, which its body is checked against.
+fn result_origins(g: Globals, src: Sources, k: ExprKind) -> Result[List[usize], String] {
+    const f = match k {
+        .Call(f, _) => f as usize,
+        _ => return Err("oc: a view from this kind of call (not yet)".to_string()),
+    }
+    const d = signature(g, src, f)?
+    match d.returns {
+        .View(_, _, o) | .Scoped(_, o) => Ok(origin_indices(d.params[..], o)),
+        .Owned(_) => Err("oc: a view call with an owned result".to_string()),
+    }
 }
 
 /// Name `u` bound to name `w`: it views what `w` views, and where `w`
@@ -227,6 +318,9 @@ fn named_again(g: Globals, b: Body, mut cx: Cx, u: usize, w: usize) -> Result[()
     // name here could not keep what that may view.
     if cx.dynamic[w] {
         return Err("oc: a fixed name for a `var` view (not yet)".to_string())
+    }
+    if payload(cx, w as! u32) is Some(_) {
+        return Err("oc: a name for a view bound from a scoped local (not yet)".to_string())
     }
     const watched = watches(cx, w)
     var k = 0
@@ -331,7 +425,7 @@ pub fn end_views(b: Body, mut cx: Cx, blk: Id[Block], next: usize) {
     while !cx.views.is_empty() && !cx.open.is_empty() {
         const (h, u) = cx.views[cx.views.len() - 1]
         // A view of an outer region ends there, not above an open block.
-        if cx.open[cx.open.len() - 1] != h || cx.depths[u as usize] != cx.scopes.len() || mentioned(b, blk, next, u) || viewed_later(b, cx, blk, next, h, u) {
+        if cx.open[cx.open.len() - 1] != h || cx.depths[u as usize] != cx.scopes.len() || mentioned(b, blk, next, u) || deferred(b, cx, u) || viewed_later(b, cx, blk, next, h, u) {
             return
         }
         release_one_view(mut cx, h)
@@ -377,7 +471,7 @@ pub fn release_unused(b: Body, mut cx: Cx, arms: [Id[Block]], rest: [Id[Expr]]) 
     }
     while !cx.views.is_empty() && !cx.open.is_empty() {
         const (h, u) = cx.views[cx.views.len() - 1]
-        if cx.open[cx.open.len() - 1] != h || cx.depths[u as usize] != cx.scopes.len() || mentioned(b, blk, next, u) || viewed_through(cx, h, u) {
+        if cx.open[cx.open.len() - 1] != h || cx.depths[u as usize] != cx.scopes.len() || mentioned(b, blk, next, u) || deferred(b, cx, u) || viewed_through(cx, h, u) {
             return
         }
         for x in arms {
@@ -409,10 +503,23 @@ pub fn arm_view(b: Body, cx: Cx, s: Id[Expr]) -> (usize, u32)? {
     if named_local(cx, u) is Some(_) {
         return None
     }
-    if cx.open[cx.open.len() - 1] != h || cx.depths[u as usize] != cx.scopes.len() || mentioned(b, blk, next, u) || viewed_through(cx, h, u) {
+    if cx.open[cx.open.len() - 1] != h || cx.depths[u as usize] != cx.scopes.len() || mentioned(b, blk, next, u) || deferred(b, cx, u) || viewed_through(cx, h, u) {
         return None
     }
     Some((h, u))
+}
+
+/// Whether `e` mentions a view of this block. A call in `e` may have to
+/// end the loan of one its arguments read before it runs
+/// (oc_release.release_before_call), which cannot be done from inside
+/// another region.
+pub fn reads_view(b: Body, cx: Cx, e: Id[Expr]) -> bool {
+    for v in cx.views {
+        if cx.depths[v.1 as usize] == cx.scopes.len() && uses_name(b, e, v.1) {
+            return true
+        }
+    }
+    false
 }
 
 /// Whether expression `e` mentions name `u`.
@@ -454,7 +561,7 @@ pub fn viewed_through(cx: Cx, h: usize, u: u32) -> bool {
 /// later read through it is refused when the graph is emitted.
 fn viewed_later(b: Body, cx: Cx, blk: Id[Block], next: usize, h: usize, u: u32) -> bool {
     for w in 0..b.locals.len() {
-        if w != u as usize && views_through(cx, h, w) && mentioned(b, blk, next, w as! u32) {
+        if w != u as usize && views_through(cx, h, w) && (mentioned(b, blk, next, w as! u32) || deferred(b, cx, w as! u32)) {
             return true
         }
     }
@@ -503,24 +610,47 @@ pub fn mentioned(b: Body, blk: Id[Block], next: usize, u: u32) -> bool {
     false
 }
 
-/// A name for `base[lo..hi]` with computed bounds. A name base is a
-/// name too: its own watch protects what it views while the bounds run.
+/// A name for `base[lo..hi]` with computed bounds. A fixed name's own
+/// watch protects its base. A slice variable needs a separate hold.
 /// A place base is held shared while they run, then watched, keeping the
 /// source's order (the base is read first). Indices in the base itself
 /// must be literal: they would run inside the hold.
 fn slice_name(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, base: Id[Expr], lo: Id[Expr]?, hi: Id[Expr]?) -> Result[(), String] {
     ref y = b.exprs.get(base)
-    if names(b, base) is Some(_) {
+    // `xs[..][lo..hi]` has no inner bounds. A direct place can be
+    // held and watched as for `xs[lo..hi]`. A projection through a
+    // binding alias may also need its parent held during the bounds.
+    const storage = if y.ty is .Slice(_) && y.kind is .Slice(inner, None, None, _) && place_in(b, inner) is Some(p) {
+        // A slice name may already have lost an intermediate `ref`.
+        if !(b.exprs.get(inner).ty is .Array(_)) || !literal_indices(b, p) {
+            return Err("oc: naming a subslice of other than a direct array (not yet)".to_string())
+        }
+        if p.root is .Local(r) && cx.aliases[r as usize] is Some(_) {
+            // The origin forgets the intermediate reference. Only depth
+            // one survives all copies and excludes functions returning
+            // views, whose body starts at depth two (oc_state).
+            if !cx.stills[r as usize] || cx.depths[r as usize] != 1 {
+                return Err("oc: naming a subslice through this alias (not yet)".to_string())
+            }
+        }
+        inner
+    } else { base }
+    if names(b, base) is Some(w) {
         if !(y.kind is .Local(_)) {
             return Err("oc: a name for a slice of a view of this kind (not yet)".to_string())
         }
+        const before = cx.open.len()
+        if !literal(b, lo) || !literal(b, hi) {
+            protect_variable(b, mut cx, w)?
+        }
         bounds(g, src, b, mut cx, lo, hi)?
+        release_to(mut cx, before)?
         return bind(g, src, b, mut cx, u, base)
     }
     if frozen_field(g, src, b, cx, base) {
         return frozen_slice(g, src, b, mut cx, u, base, lo, hi)
     }
-    const target = viewed(b, base)
+    const target = viewed(b, storage)
     const p = match place_in(b, target) {
         Some(p) => p,
         None => return Err("oc: a name for a slice of a computed value (not yet)".to_string()),
@@ -530,12 +660,17 @@ fn slice_name(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, base: Id[
     outlives(cx, u, o)?
     if o is .Place(a) {
         const before = cx.open.len()
-        hold(mut cx, Mode.Shared, clone_access(a), false)?
-        bounds(g, src, b, mut cx, lo, hi)?
+        const selected = if b.exprs.get(base).ty is .Array(_) {
+            selection(cx, p, clone_access(a))
+        } else {
+            clone_access(a)
+        }
+        hold(mut cx, Mode.Shared, take selected, false)?
+        slice_bounds(g, src, b, mut cx, base, lo, hi)?
         release_to(mut cx, before)?
         add(mut cx, Op.Watch(u, clone_access(a)))?
     } else {
-        bounds(g, src, b, mut cx, lo, hi)?
+        slice_bounds(g, src, b, mut cx, base, lo, hi)?
     }
     note(mut cx, u, take o)
     Ok(())
@@ -547,7 +682,7 @@ fn slice_name(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, base: Id[
 /// the text the field views stays fixed for the call, however the
 /// parameter's owned fields change.
 pub fn frozen_field(g: Globals, src: Sources, b: Body, cx: Cx, y: Id[Expr]) -> bool {
-    if !exclusive_param(b, y) || !(b.exprs.get(y).ty is .Str) {
+    if !exclusive_param(g, b, y) || !(b.exprs.get(y).ty is .Str) {
         return false
     }
     const p = place_in(b, y).unwrap()
@@ -571,41 +706,24 @@ fn frozen_slice(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, base: I
     Ok(())
 }
 
-/// The text a chain of built-in trims of `e` views a part of: `e` if
-/// it is not a trim.
-pub fn untrimmed(b: Body, e: Id[Expr]) -> Id[Expr] {
-    var at = e
-    while true {
-        ref x = b.exprs.get(at)
-        if x.kind is .Intrinsic(name, args) {
-            if (name == "Trim" || name == "TrimStart" || name == "TrimEnd") && args.len() == 1 && args[0] is .Borrow(y) {
-                at = y
-                continue
-            }
-        }
-        return at
-    }
-    at
-}
-
 /// Whether grant `n` is that of a parameter lent shared.
 pub fn shared_grant(g: Globals, b: Body, cx: Cx, n: usize) -> bool {
     n < g.sigs[cx.i].params.len() && g.sigs[cx.i].params[n].mode is .Borrow && b.locals[n].kind is .Param(.Borrow)
 }
 
 /// Whether `y` is a part of a parameter passed `mut`, reached by fields.
-pub fn exclusive_param(b: Body, y: Id[Expr]) -> bool {
+pub fn exclusive_param(g: Globals, b: Body, y: Id[Expr]) -> bool {
     match place_in(b, y) {
-        Some(p) => p.root is .Local(r) && b.locals[r as usize].kind is .Param(.Mut) && !is_indexed(b, p),
+        Some(p) => p.root is .Local(r) && b.locals[r as usize].kind is .Param(.Mut) && !is_indexed(g, b, p),
         None => false,
     }
 }
 
 /// Whether `y` is reached by fields from an alias of a part of a view a
 /// call returned, through the loan holding that view.
-fn through_view(b: Body, cx: Cx, y: Id[Expr]) -> bool {
+fn through_view(g: Globals, b: Body, cx: Cx, y: Id[Expr]) -> bool {
     match place_in(b, y) {
-        Some(p) => p.root is .Local(r) && !is_indexed(b, p)
+        Some(p) => p.root is .Local(r) && !is_indexed(g, b, p)
             && cx.aliases[r as usize] is Some((a, _)) && a is .Via(n, _) && held_of(n) is Some(_),
         None => false,
     }
@@ -647,7 +765,7 @@ pub fn of_place(g: Globals, src: Sources, b: Body, mut cx: Cx, y: Id[Expr]) -> R
             return Err("oc: a view of an element of a slice local (not yet)".to_string())
         }
     }
-    const (a, t) = if is_indexed(b, p) { indexed(g, src, b, mut cx, p, true)? } else { shared_access(g, src, b, mut cx, p)? }
+    const (a, t) = if is_indexed(g, b, p) { indexed(g, src, b, mut cx, p, true)? } else { shared_access(g, src, b, mut cx, p)? }
     if t is .Slice(_) || !viewable(g, src, a, t)? {
         return Err("oc: a view of a part that is not text, a list or an array (not yet)".to_string())
     }
@@ -688,6 +806,7 @@ pub fn copy_origin(o: Origin) -> Origin {
         .Element => Origin.Element,
         .Param(a) => Origin.Param(clone_access(a)),
         .Place(a) => Origin.Place(clone_access(a)),
+        .Derived(a, fs) => Origin.Derived(clone_access(a), clone_path(fs)),
         .Grant(h) => Origin.Grant(h),
     }
 }
@@ -733,6 +852,7 @@ fn same(a: Origin, b: Origin) -> bool {
         .Element => b is .Element,
         .Param(x) => b is .Param(y) && access_eqb(x, y),
         .Place(x) => b is .Place(y) && access_eqb(x, y),
+        .Derived(a, fs) => b is .Derived(x, ys) && access_eqb(a, x) && path_eqb(fs, ys),
         .Grant(h) => b is .Grant(k) && h == k,
     }
 }
@@ -742,7 +862,7 @@ fn same(a: Origin, b: Origin) -> bool {
 /// touch reads something on every path.
 fn watches(cx: Cx, u: usize) -> bool {
     for o in cx.origins[u] {
-        if o is .Place(_) {
+        if o is .Place(_) || o is .Derived(_, _) {
             return true
         }
     }
@@ -757,6 +877,9 @@ pub fn touch(b: Body, mut cx: Cx, u: u32) -> Result[(), String] {
     // Every binding of a `var` view watches; one never bound fails here.
     if cx.dynamic[u as usize] {
         return touch_all(mut cx, u as usize)
+    }
+    if touch_payload(mut cx, u) {
+        return Ok(())
     }
     if cx.origins[u as usize].is_empty() {
         return Err("oc: a view used before it is bound".to_string())
@@ -782,17 +905,32 @@ pub fn touch(b: Body, mut cx: Cx, u: u32) -> Result[(), String] {
 /// Name `u` lent to a call's `str` parameter: touched now, and its one
 /// origin lent at the call or held until it (oc_build.flush). Nothing
 /// runs between the two that could change what it views.
-pub fn lend(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, mut ps: List[(Passing, Tree[()])]) -> Result[Pend, String] {
+pub fn lend(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, mut ps: List[(Passing, Tree[()])], mut earlier: List[Pend]) -> Result[Pend, String] {
+    if mut_slice(b, u) {
+        ps.push((Passing.ByBorrow, Tree.Int(())))
+        return Ok(Pend.Lend(Access.Via(u as usize, List.new()), Mode.Shared))
+    }
     if cx.dynamic[u as usize] {
         return Err("oc: a `var` view lent (not yet)".to_string())
     }
     touch(b, mut cx, u)?
+    if payload(cx, u) is Some(a) {
+        ps.push((Passing.ByBorrow, Tree.Int(())))
+        return Ok(Pend.Lend(a, Mode.Shared))
+    }
+    if several_places(cx, u as usize) {
+        return lend_selected(b, mut cx, u, mut ps)
+    }
     const chosen = single_origin(cx.origins[u as usize][..])?
     match chosen {
         None => Ok(Pend.Static),
         Some(.Param(a)) | Some(.Place(a)) => {
             ps.push((Passing.ByBorrow, Tree.Int(())))
             Ok(Pend.Lend(clone_access(a), Mode.Shared))
+        },
+        Some(.Derived(parent, fs)) => {
+            ps.push((Passing.ByBorrow, Tree.Int(())))
+            lend_derived(mut cx, mut earlier, parent, fs)
         },
         Some(.Grant(h)) => {
             // A scoped binding's grant lends its whole first origin,
@@ -807,9 +945,17 @@ pub fn lend(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, mut ps: List[
     }
 }
 
+/// For both an inline projection and a named view, keep the whole
+/// argument held through later operands and the call. The callee reads
+/// only the projected leaf through that grant.
+pub fn lend_derived(mut cx: Cx, mut earlier: List[Pend], parent: Access, fs: List[Field]) -> Result[Pend, String] {
+    const h = hold_operand(mut cx, mut earlier, clone_access(parent))?
+    Ok(Pend.Ready(Arg.Lend(held(h, clone_path(fs)))))
+}
+
 /// The one non-static origin in `os`, `None` if all are static/element,
 /// or an error if more than one real origin is present.
-fn single_origin(os: [Origin]) -> Result[Origin?, String] {
+pub fn single_origin(os: [Origin]) -> Result[Origin?, String] {
     var found: Origin? = None
     for o in os {
         if !(o is .Text || o is .Element) {

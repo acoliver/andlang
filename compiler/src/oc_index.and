@@ -1,106 +1,164 @@
 // Indexed places in the ownership MIR (oc_build). The graph keeps a list,
-// array or box as one leaf, so an element, and any part of one, is the
-// whole list: reading it reads the list, lending it lends the list, and
-// writing it writes the list. Which element an index selects does not
-// matter to the graph, but evaluating it does: the source evaluates each
-// index where it occurs, before the element is reached ([expr.order]),
-// so the MIR evaluates it there too, into a temporary, and its reads and
-// effects are checked like any other.
+// an array, or a box that is not open (og_box) as one leaf, so an
+// element, and any part of one, is the whole list: reading it reads the
+// list, lending it lends the list, and writing it writes the list. Which
+// element an index selects does not matter to the graph, but evaluating
+// it does: the source evaluates each index where it occurs, before the
+// element is reached ([expr.order]), so the MIR evaluates it there too,
+// into a temporary, and its reads and effects are checked like any other.
 
-import self.ir.{Place, Proj, Root, Expr}
+import self.ir.{Place, Proj, Expr, copy_prefix}
 import self.body.{Body}
 import self.types.{Ty}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Tree, Access, Field, Passing, Descriptor, Returns, Mode}
 import self.og_types.{shape, project}
+import self.og_box.{opaque_step}
 import self.og_facts.{clone_ty, clone_access}
 import self.oc_texts.{text_place, store_text}
 import self.oc_mir.{Value, Arg, Callee, Rv, Dest, Op}
-import self.oc_build.{Cx, deliver, temp, owner, stand, place_access, read_whole, add, release_to}
+import self.oc_build.{Cx, deliver, temp, temp_of, owner, stand, place_access, add, release_to}
+import self.oc_mutview.{whole_view, protect_variable}
 import self.oc_args.{hold, evaluated}
 import self.oc_match.{shared_access}
 import self.oc_leaf.{leafy}
+import self.oc_store.{read_whole}
+import self.oc_static.{text_slot}
+import self.oc_select.{several_places}
+import self.oc_view.{is_name, touch}
 
-/// Whether reaching `p` goes through an element of a list, array or box
-/// (a dereference that starts a `ref` local's place does not).
-pub fn is_indexed(b: Body, p: Place) -> bool {
-    const lead = through_ref(b, p)
-    for k in 0..p.path.len() {
-        if p.path[k] is .Index(_, _) || (p.path[k] is .Deref && !(lead && k == 0)) {
+/// Whether reaching `p` goes through an element of a list or array or the
+/// contents of a box the graph keeps as one leaf (og_box; a dereference
+/// that starts a `ref` local's place is neither).
+pub fn is_indexed(g: Globals, b: Body, p: Place) -> bool { first_opaque(g, b, p) < p.path.len() }
+
+/// The step that selects storage. A leading reference already names its
+/// referent, but dereferencing an opaque box selects the box's leaf.
+pub fn first_opaque(g: Globals, b: Body, p: Place) -> usize {
+    opaque_step(g, b, p, lead_steps(b, p))
+}
+
+/// Whether reaching `p` goes through an element or any box, open or not.
+pub fn inside_owner(b: Body, p: Place) -> bool {
+    for k in lead_steps(b, p)..p.path.len() {
+        if !(p.path[k] is .Field(_)) {
             return true
         }
     }
     false
 }
 
-fn through_ref(b: Body, p: Place) -> bool {
-    if p.root is .Local(u) { b.locals[u as usize].ty is .Ref(_) } else { false }
+/// 1 where `p` starts by dereferencing a `ref` local, else 0.
+fn lead_steps(b: Body, p: Place) -> usize {
+    const through = if p.root is .Local(u) { b.locals[u as usize].ty is .Ref(_) } else { false }
+    if through && !p.path.is_empty() && p.path[0] is .Deref { 1 } else { 0 }
+}
+
+/// The prefix of indexed place `p` before its first element step (without
+/// evaluating any index expression).
+pub fn indexed_prefix(g: Globals, b: Body, p: Place) -> Place {
+    copy_prefix(p, first_opaque(g, b, p))
+}
+
+/// Type of one projection inside an opaque leaf. Access and storage
+/// checks use the same steps but differ on which edges they permit.
+fn projected(g: Globals, ty: Ty, pr: Proj) -> Result[Ty, String] {
+    match pr {
+        .Index(_, _) => element(g, ty),
+        .Field(f) => {
+            var ignored = List[Field].new()
+            project(g, ty, f, mut ignored)
+        },
+        .Deref => boxed(g, ty),
+    }
+}
+
+/// A discarded aggregate in a local array or list is read, not moved.
+/// Test the path without running its indices: only `indexed` evaluates
+/// them, holding the selected storage while later indices run.
+pub fn discard_element(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) -> Result[bool, String] {
+    const u = match p.root {
+        .Local(u) => u as usize,
+        _ => return Ok(false),
+    }
+    ref l = b.locals[u]
+    const owner = l.kind is .Const || l.kind is .Var || l.kind is .Param(.Take)
+    if !owner || cx.aliases[u] is Some(_) || !is_indexed(g, b, p) {
+        return Ok(false)
+    }
+    const (own, _) = own_storage(g, b, p)?
+    if !own {
+        return Ok(false)
+    }
+    const (a, _) = indexed(g, src, b, mut cx, p, true)?
+    if cx.live {
+        read_whole(mut cx, take a)?
+    }
+    Ok(true)
 }
 
 /// The access of indexed place `p`, which is the list (array, box) its
 /// first element step is of, and the type of `p`. Evaluates each index,
 /// left to right. `shared`: `p` is only read, so a pattern binding's part
 /// may be the list.
-/// The field-only prefix of indexed place `p` before its first element
-/// step (without evaluating any index expression).
-pub fn indexed_prefix(b: Body, p: Place) -> Place {
-    const lead = through_ref(b, p)
-    var k = 0
-    while k < p.path.len() && (p.path[k] is .Field(_) || (lead && k == 0)) {
-        k += 1
-    }
-    var pre = Place { root: root_of(p.root), path: List.new() }
-    for j in 0..k {
-        pre.path.push(step_of(p.path[j]))
-    }
-    pre
-}
-
 pub fn indexed(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, shared: bool) -> Result[(Access, Ty), String] {
-    const lead = through_ref(b, p)
-    var k = 0
-    while k < p.path.len() && (p.path[k] is .Field(_) || (lead && k == 0)) {
-        k += 1
-    }
-    // The first index runs before anything is selected; the element,
-    // and with it the list or the pattern binding it is reached through,
-    // is used after it.
-    if k < p.path.len() {
-        if p.path[k] is .Index(x, _) {
-            index(g, src, b, mut cx, x)?
-        }
-    }
-    var pre = Place { root: root_of(p.root), path: List.new() }
-    for j in 0..k {
-        pre.path.push(step_of(p.path[j]))
-    }
-    // A slice is a shared view: nothing is written or lent `mut` through
-    // one here (a `mut` slice parameter has no descriptor yet).
-    if !shared && k == 0 {
-        if pre.root is .Local(u) {
-            if b.locals[u as usize].ty is .Slice(_) || b.locals[u as usize].ty is .Str {
-                return Err("oc: a write through a slice (not yet)".to_string())
-            }
-        }
-    }
+    const pre = select_prefix(g, src, b, mut cx, p)?
+    const k = pre.path.len()
+    const lent_mut = whole_view(b, pre)
     var (a, ty) = if shared { shared_access(g, src, b, mut cx, pre)? } else { place_access(g, src, b, cx, pre)? }
     inner_indices(g, src, b, mut cx, p, k, a)?
     for j in k..p.path.len() {
         ref pr = p.path[j]
-        match pr {
-            .Index(_, _) => {
-                ty = element(g, ty)?
-            },
-            .Field(f) => {
-                var ignored = List[Field].new()
-                ty = project(g, ty, f, mut ignored)?
-            },
-            .Deref => {
-                ty = boxed(g, ty)?
-            },
+        // Only the first step can use the mutable slice parameter's grant.
+        if pr is .Index(_, _) && !shared && (ty is .Slice(_) || ty is .Str) && !(lent_mut && j == k) {
+            return Err("oc: a write through a slice (not yet)".to_string())
         }
+        ty = projected(g, ty, pr)?
     }
     Ok((a, ty))
+}
+
+/// The first index runs before selection. An opaque dereference selects
+/// without evaluating an index, so every following index needs the hold.
+fn select_prefix(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) -> Result[Place, String] {
+    const pre = indexed_prefix(g, b, p)
+    const k = pre.path.len()
+    if k < p.path.len() && p.path[k] is .Index(x, _) {
+        const before = cx.open.len()
+        if k == 0 && !literal(b, x) && p.root is .Local(u) {
+            protect_variable(b, mut cx, u)?
+        }
+        index(g, src, b, mut cx, x)?
+        release_to(mut cx, before)?
+    }
+    Ok(pre)
+}
+
+/// Select as for an ordinary read, up to but not including the index at
+/// `stop`. The jump unwinds the hold. There is no last Use after it to
+/// keep a wider alias live, so hold the alias's whole place in that case.
+pub fn before_jump(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, stop: usize) -> Result[(), String] {
+    const pre = select_prefix(g, src, b, mut cx, p)?
+    const (a, _) = shared_access(g, src, b, mut cx, pre)?
+    const selected = selection(cx, p, take a)
+    hold(mut cx, Mode.Shared, take selected, false)?
+    remaining(g, src, b, mut cx, p, pre.path.len() + 1, stop)
+}
+
+pub fn selection(cx: Cx, p: Place, take a: Access) -> Access {
+    if p.root is .Local(u) && cx.aliases[u as usize] is Some(base) {
+        return clone_access(base.0)
+    }
+    a
+}
+
+fn remaining(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, start: usize, end: usize) -> Result[(), String] {
+    for j in start..end {
+        if p.path[j] is .Index(x, _) {
+            index(g, src, b, mut cx, x)?
+        }
+    }
+    Ok(())
 }
 
 /// The indices of `p` after its first element step `k`. That step has
@@ -110,34 +168,39 @@ pub fn indexed(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, shared: 
 /// checkers allow a later index to replace the list, and the element is
 /// then read from storage that was freed (#217).
 fn inner_indices(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, k: usize, a: Access) -> Result[(), String] {
-    var computed = false
-    var j = k + 1
-    while j < p.path.len() {
-        if p.path[j] is .Index(x, _) {
-            if !literal(b, x) {
-                computed = true
-            }
-        }
-        j += 1
-    }
-    if !computed {
+    if literal_from(b, p, k + 1) {
         return Ok(())
     }
     const before = cx.open.len()
-    hold(mut cx, Mode.Shared, clone_access(a), false)?
-    j = k + 1
-    while j < p.path.len() {
-        if p.path[j] is .Index(x, _) {
-            index(g, src, b, mut cx, x)?
-        }
-        j += 1
-    }
-    // The list hold covers only the projection. An alias used to reach
-    // it can borrow a larger place, still needed through the last index.
+    const selected = selection(cx, p, clone_access(a))
+    hold(mut cx, Mode.Shared, take selected, false)?
+    remaining(g, src, b, mut cx, p, k + 1, p.path.len())?
+    // Keep an alias's grant through the final index, not just the selected list.
     if p.root is .Local(u) && cx.aliases[u as usize] is Some(_) {
         add(mut cx, Op.Use(u as usize))?
     }
     release_to(mut cx, before)
+}
+
+/// Whether every step of `p` stays in its local's own storage, going through
+/// no view, reference or box, and whether the last is a `ref(static)` field.
+pub fn own_storage(g: Globals, b: Body, p: Place) -> Result[(bool, bool), String] {
+    var ty = match p.root {
+        .Local(u) => b.locals[u as usize].ty,
+        _ => return Ok((false, false)),
+    }
+    var fixed = false
+    for pr in p.path {
+        if ty is .Slice(_) || ty is .Str || ty is .Ref(_) || pr is .Deref {
+            return Ok((false, false))
+        }
+        fixed = false
+        if pr is .Field(f) && ty is .Struct(s) {
+            fixed = g.structs[s as usize].fields[f as usize].static_ref
+        }
+        ty = projected(g, ty, pr)?
+    }
+    Ok((true, fixed))
 }
 
 /// The type a box of type `t` owns.
@@ -178,12 +241,13 @@ fn literal(b: Body, x: Id[Expr]) -> bool {
 }
 
 /// Whether evaluating the indices of `p` does nothing: each is a literal.
-pub fn literal_indices(b: Body, p: Place) -> bool {
-    for pr in p.path {
-        if pr is .Index(x, _) {
-            if !literal(b, x) {
-                return false
-            }
+pub fn literal_indices(b: Body, p: Place) -> bool { literal_from(b, p, 0) }
+
+fn literal_from(b: Body, p: Place, start: usize) -> bool {
+    for j in start..p.path.len() {
+        match p.path[j] {
+            .Index(x, _) => if !literal(b, x) { return false },
+            .Field(_) | .Deref => {},
         }
     }
     true
@@ -192,6 +256,9 @@ pub fn literal_indices(b: Body, p: Place) -> bool {
 /// The value of copy element place `p`: a scalar is copied from the list
 /// leaf; an aggregate is made by a stand-in that reads the list.
 pub fn element_read(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) -> Result[Rv, String] {
+    if selected_element(g, src, b, mut cx, p)? is Some(rv) {
+        return Ok(rv)
+    }
     const (a, ty) = indexed(g, src, b, mut cx, p, true)?
     if !g.ir_is_copy(src, ty) {
         return Err("oc: a move out of a list element".to_string())
@@ -199,9 +266,35 @@ pub fn element_read(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) -> 
     read_element(g, src, mut cx, take a, ty)
 }
 
-/// `f(..)[i]`, a copy element of the list a call returns: the call's own
-/// value is evaluated into a fresh temporary, then the index, and the
-/// element is read from that temporary's list leaf as from a local's.
+/// `u[i]`, a copy element of a slice name that views one of several
+/// places. The touch reads whichever it watches on this path, and nothing
+/// runs between it and the copy, whose value the graph does not track.
+fn selected_element(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) -> Result[Rv?, String] {
+    const u = match p.root {
+        .Local(u) => u,
+        .Static(_) => return Ok(None),
+    }
+    if !is_name(b, u) || p.path.len() != 1 || !several_places(cx, u as usize) {
+        return Ok(None)
+    }
+    const ty = match b.locals[u as usize].ty {
+        .Slice(_) => projected(g, b.locals[u as usize].ty, p.path[0])?,
+        _ => return Ok(None),
+    }
+    if !g.ir_is_copy(src, ty) {
+        return Ok(None)
+    }
+    if p.path[0] is .Index(x, _) {
+        index(g, src, b, mut cx, x)?
+    }
+    touch(b, mut cx, u)?
+    const t = text_slot(mut cx)
+    Ok(Some(read_element(g, src, mut cx, owner(t), ty)?))
+}
+
+/// Read a copy element from a temporary: a list or owned array a call
+/// returns, or a literal array. Each nested selection evaluates its whole
+/// base once before its index, including elements the index does not select.
 pub fn call_element(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[Rv?, String] {
     ref x = b.exprs.get(e)
     const (base, i) = match x.kind {
@@ -209,12 +302,28 @@ pub fn call_element(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) 
         _ => return Ok(None),
     }
     ref y = b.exprs.get(base)
-    if !(y.kind is .Call(_, _)) || y.ty is .Ref(_) || g.list_elem(y.ty) is None || !g.ir_is_copy(src, x.ty) {
+    const owned_array = y.ty is .Array(_) && !g.is_scoped_in(src, y.ty) && !g.bw_scoped(src, y.ty)
+    const returned = y.kind is .Call(_, _) && !(y.ty is .Ref(_)) && (g.list_elem(y.ty) is Some(_) || owned_array)
+    if !g.ir_is_copy(src, x.ty) || !(returned || literal_array_path(g, src, b, base)) {
         return Ok(None)
     }
     const t = evaluated(g, src, b, mut cx, base)?
     index(g, src, b, mut cx, i)?
     Ok(Some(read_element(g, src, mut cx, owner(t), x.ty)?))
+}
+
+/// Constants reach the MIR as literals. A nested index must lead back
+/// to such an array, with no stored views or moves along the path.
+fn literal_array_path(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    if !(x.ty is .Array(_)) || !g.ir_is_copy(src, x.ty) || g.is_scoped_in(src, x.ty) || g.bw_scoped(src, x.ty) {
+        return false
+    }
+    match x.kind {
+        .Array(_) => true,
+        .Index(base, _) => literal_array_path(g, src, b, base),
+        _ => false,
+    }
 }
 
 /// The value of copy element type `ty` of the list at `a`.
@@ -248,9 +357,13 @@ pub fn element_assign(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, e
         return store_text(g, src, b, mut cx, k, x, e)
     }
     const s = shape(g, src, b.exprs.get(e).ty)?
-    const v = temp(mut cx, clone_ty(s))
+    const v = temp_of(mut cx, clone_ty(s), b.exprs.get(e).ty)
     deliver(g, src, b, mut cx, e, Dest.Init(owner(v)))?
     const (a, _) = indexed(g, src, b, mut cx, p, false)?
+    // An index that never finishes ends the path before the store.
+    if !cx.live {
+        return Ok(())
+    }
     read_whole(mut cx, clone_access(a))?
     store_leaf(mut cx, take a, v, take s)
 }
@@ -263,7 +376,7 @@ pub fn into_place(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], ta
         return deliver(g, src, b, mut cx, e, Dest.To(a))
     }
     const s = shape(g, src, b.exprs.get(e).ty)?
-    const v = temp(mut cx, clone_ty(s))
+    const v = temp_of(mut cx, clone_ty(s), b.exprs.get(e).ty)
     deliver(g, src, b, mut cx, e, Dest.Init(owner(v)))?
     store_leaf(mut cx, take a, v, take s)
 }
@@ -278,19 +391,4 @@ fn store_leaf(mut cx: Cx, take a: Access, v: usize, take s: Tree[()]) -> Result[
     var args = List[Arg].new()
     args.push(Arg.Give(Value.Move(owner(v))))
     add(mut cx, Op.Assign(Dest.To(a), Rv.Call(Callee.Stand(k), args)))
-}
-
-fn root_of(r: Root) -> Root {
-    match r {
-        .Local(u) => Root.Local(u),
-        .Static(i) => Root.Static(i),
-    }
-}
-
-fn step_of(pr: Proj) -> Proj {
-    match pr {
-        .Field(f) => Proj.Field(f),
-        .Index(x, sp) => Proj.Index(x, sp),
-        .Deref => Proj.Deref,
-    }
 }

@@ -118,6 +118,12 @@ fn valid_ensure(p: CoreProgram, parent: CoreFn, c: CoreEnsure) -> bool {
 /// (with captures only if it takes an environment) and a static.
 fn validate_prim(p: CoreProgram, at: str, prim: Prim, inputs: usize, mut problems: List[String]) {
     match prim {
+        .ForeignBoundary(callee) => {
+            problems.push("{at}: check-only foreign boundary for function {callee} in executable core")
+        },
+        .TextBytes => {
+            problems.push("{at}: check-only text bytes annotation in executable core")
+        },
         .FnValue(callee) if callee as usize >= p.fns.len() || !p.fns[callee as usize].env && inputs != 0 => {
             problems.push("{at}: function value of function {callee} with {inputs} captures")
         },

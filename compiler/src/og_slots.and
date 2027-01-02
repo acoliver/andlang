@@ -1,0 +1,187 @@
+// Which locals and unnamed values of scoped types the ownership MIR
+// (oc_build) keeps in slots of their own, which are names or fixed values
+// instead, and the shape of such a slot (oc_scoped).
+
+import self.types.{Ty}
+import self.ast.{ParamMode}
+import self.ir.{Expr}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.og_graph.{Tree}
+import self.og_scoped.{str_scoped}
+import self.og_types.{shape, nest, text_array, scoped_kind, fixed_scoped, copy_parts}
+
+/// Whether local `k` is a `var` or `const` tuple, array or copy struct, or a
+/// `var` copy enum, with `str` or slice parts, every other part a copy that holds no view: a slot
+/// whose shadow names keep what it views (oc_scoped). An array of text
+/// (oc_texts), a fixed `const` array and a struct whose views are all `str`
+/// (oc_fixlocal) have rules of their own.
+pub fn scoped_slot(g: Globals, src: Sources, b: Body, k: usize) -> bool {
+    ref l = b.locals[k]
+    if mir_binding(b, k) || !(l.kind is .Var || l.kind is .Const) || !scoped_kind(g, src, l.ty) {
+        return false
+    }
+    const kind = match l.ty {
+        .Tuple(_) => true,
+        .Array(_) => !text_array(g, l.ty) && !fixed_const(g, src, b, k),
+        .Struct(_) => l.hidden || !str_scoped(g, src, ParamMode.Borrow, l.ty),
+        // A `const` one names the value of a call or is fixed.
+        .Enum(_) => l.kind is .Var,
+        _ => false,
+    }
+    kind && view_parts(g, src, l.ty)
+}
+
+/// The shape of a scoped slot, or of a part of one, of type `t`: each view
+/// is an integer leaf, as is an array holding views, whose elements the
+/// graph does not tell apart. A part that never finishes holds nothing.
+pub fn slot_shape(g: Globals, src: Sources, t: Ty) -> Result[Tree[()], String] {
+    var parts = List[Tree[()]].new()
+    match t {
+        .Never => return Ok(Tree.Unit(())),
+        .Str | .Slice(_) => return Ok(Tree.Int(())),
+        .Array(_) if scoped_kind(g, src, t) => return Ok(Tree.Int(())),
+        .Tuple(id) => for e in g.tables.tuples[id as usize] {
+            parts.push(slot_shape(g, src, e)?)
+        },
+        .Struct(s) if scoped_kind(g, src, t) => for f in g.structs[s as usize].fields {
+            parts.push(slot_shape(g, src, f.ty)?)
+        },
+        // Its tag and payloads, laid out as any enum's (enum_shape).
+        .Enum(e) if scoped_kind(g, src, t) => {
+            for v in g.enums[e as usize].variants {
+                var fs = List[Tree[()]].new()
+                for f in v.fields {
+                    fs.push(slot_shape(g, src, f.ty)?)
+                }
+                parts.push(nest(take fs))
+            }
+            return Ok(Tree.Record(Box.new(Tree.Int(())), Box.new(nest(take parts))))
+        },
+        _ => return shape(g, src, t),
+    }
+    Ok(nest(take parts))
+}
+
+/// Whether an unnamed value of type `t` is built in a scoped slot of its own
+/// (oc_scoped.temp_slot). Text arrays and structs whose views are all `str`
+/// have lowerings of their own.
+pub fn scoped_temp(g: Globals, src: Sources, t: Ty) -> bool {
+    const kind = match t {
+        .Tuple(_) => true,
+        .Array(_) => !text_array(g, t),
+        .Struct(_) => !str_scoped(g, src, ParamMode.Borrow, t),
+        _ => false,
+    }
+    kind && scoped_kind(g, src, t) && view_parts(g, src, t)
+}
+
+fn view_parts(g: Globals, src: Sources, t: Ty) -> bool {
+    if t is .Str || t is .Slice(_) || t is .Never {
+        return true
+    }
+    if !scoped_kind(g, src, t) {
+        return g.ir_is_copy(src, t)
+    }
+    match t {
+        .Array(a) => view_parts(g, src, g.tables.arrays[a as usize].0),
+        // A struct that is not a copy is moved, which a slot does not track.
+        .Struct(s) => {
+            if !g.ir_is_copy(src, t) || g.structs[s as usize].drop_fn is Some(_) {
+                return false
+            }
+            for f in g.structs[s as usize].fields {
+                if !view_parts(g, src, f.ty) {
+                    return false
+                }
+            }
+            true
+        },
+        .Tuple(id) => {
+            for e in g.tables.tuples[id as usize] {
+                if !view_parts(g, src, e) {
+                    return false
+                }
+            }
+            true
+        },
+        .Enum(e) => {
+            if !g.ir_is_copy(src, t) || g.enums[e as usize].drop_fn is Some(_) {
+                return false
+            }
+            for v in g.enums[e as usize].variants {
+                for f in v.fields {
+                    if !view_parts(g, src, f.ty) {
+                        return false
+                    }
+                }
+            }
+            true
+        },
+        _ => false,
+    }
+}
+
+/// Whether local `k` is a `const` of an enum type holding views whose
+/// other parts are copies: a name for the value of a scoped call
+/// (oc_named.name_scoped), with no slot of its own, where it is not a
+/// fixed `const`.
+pub fn named_kind(g: Globals, src: Sources, b: Body, k: usize) -> bool {
+    ref l = b.locals[k]
+    !l.hidden && !l.pattern && l.kind is .Const && l.ty is .Enum(_) && scoped_kind(g, src, l.ty) && copy_parts(g, src, l.ty)
+}
+
+/// Whether local `k` is a `const` of an enum type holding views, such as
+/// `str?`, or of an array of such values or of tuples holding views, every
+/// other part of which is a copy.
+pub fn fixed_const(g: Globals, src: Sources, b: Body, k: usize) -> bool {
+    ref l = b.locals[k]
+    const t = match l.ty {
+        .Enum(_) => l.ty,
+        .Array(a) => g.tables.arrays[a as usize].0,
+        _ => return false,
+    }
+    !l.hidden && !l.pattern && l.kind is .Const && fixed_scoped(g, src, ParamMode.Borrow, t) && copy_parts(g, src, t)
+}
+
+/// Whether local `k` has no slot of its own in the ownership MIR: a
+/// pattern binding, a `ref`, or the iterator of a protocol loop
+/// (oc_proto), which is never built.
+pub fn mir_binding(b: Body, k: usize) -> bool {
+    ref l = b.locals[k]
+    if l.pattern || l.kind is .Ref(_) {
+        return true
+    }
+    for f in b.protocol_fors {
+        if f.iter as usize == k {
+            return true
+        }
+    }
+    false
+}
+
+/// Whether local `u` of a function type holds a function value as a leaf:
+/// a parameter, or a local set from a named function or from another such
+/// local. Any other names the closure it is set from (oc_closure).
+pub fn stored_fn(b: Body, u: u32) -> bool {
+    ref l = b.locals[u as usize]
+    if !(l.ty is .Fn(_)) {
+        return false
+    }
+    if l.kind is .Param(_) {
+        return true
+    }
+    for (_, blk) in b.blocks {
+        for st in blk.stmts {
+            if st is .Let(v, Some(e)) && v == u {
+                ref x = b.exprs.get(e)
+                return match x.kind {
+                    .FnRef(_) => true,
+                    .Local(w) => w != u && stored_fn(b, w),
+                    _ => false,
+                }
+            }
+        }
+    }
+    false
+}

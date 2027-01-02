@@ -1,24 +1,27 @@
 // Early release of a held view or scoped binding right before a call
 // whose arguments finished reading it (`oc_build.call_of`).
 
-import self.ir.{Expr, Pat, Block, Place}
+import self.ir.{Expr, ExprKind, Pat, Block, Place}
+import self.finish_body.{children}
 import self.core_place.{place_in}
 import self.og_types.{scoped_kind}
 import self.oc_index.{is_indexed, indexed}
 import self.oc_pat.{test, commit}
 import self.globals.{Globals, Sources}
 import self.og_facts.{clone_access}
-import self.og_graph.{Mode}
+import self.og_graph.{Access, Mode}
 import self.oc_mir.{Dest, Op, Region, held}
 import self.oc_flow.{label, contents, clone_dest}
-import self.oc_bind.{bind_scrutinee, arm_test, arm_commit, end_in_arm, reopen, Ended}
+import self.oc_bind.{bind_scrutinee, arm_test, arm_commit, end_in_arm, end_loan_in_arm, reopen, Ended}
 import self.body.{Body}
 import self.oc_mir.{Arg, held_of}
-import self.oc_build.{Cx, unit_to, open_scope, close_scope, synth, add, place_access}
-import self.oc_view.{release_one_view, mentioned, viewed_through, arm_view, end_views}
+import self.oc_build.{Cx, unit_to, synth, add, place_access}
+import self.oc_region.{open_scope, close_scope}
+import self.oc_view.{release_one_view, mentioned, viewed_through, arm_view, end_views, uses_name}
 import self.oc_cond.{branch_on, chained}
 import self.oc_match.{Source, binds}
-import self.og_live.{expr_uses, stmt_uses}
+import self.og_live.{expr_locals, stmt_locals, block_locals}
+import self.oc_defer.{deferred}
 
 /// After call `e`'s arguments have been evaluated, before entering `e`:
 /// ends innermost views of this block that are never mentioned again
@@ -39,10 +42,125 @@ pub fn release_before_call(b: Body, mut cx: Cx, e: Id[Expr], out: [Arg]) {
         if cx.open[cx.open.len() - 1] != h || cx.depths[u as usize] != cx.scopes.len() {
             return
         }
-        if args_use_hold(out, h) || mentioned(b, blk, next, u) || viewed_through(cx, h, u) || !call_is_last(b, te, e, u) {
+        if args_use_hold(out, h) || mentioned(b, blk, next, u) || deferred(b, cx, u) || viewed_through(cx, h, u) || !call_is_last(b, te, e, u) {
             return
         }
         release_one_view(mut cx, h)
+    }
+}
+
+/// After operand `e` of the statement being built has been evaluated:
+/// ends each innermost loan of this block that `e` used last, so a later
+/// operand, or the store of an assignment, may use the place it lent.
+/// Only a value that keeps no loan is known to be done with it.
+pub fn operand_done(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], copied: bool) {
+    if cx.at.is_empty() || !cx.live || !settled(g, src, b, e, copied) {
+        return
+    }
+    const (blk, next, _) = cx.at[cx.at.len() - 1]
+    while !cx.views.is_empty() && !cx.open.is_empty() {
+        const (h, u) = cx.views[cx.views.len() - 1]
+        if cx.open[cx.open.len() - 1] != h || cx.depths[u as usize] != cx.scopes.len() || !uses_name(b, e, u) {
+            return
+        }
+        if mentioned(b, blk, next, u) || deferred(b, cx, u) || viewed_through(cx, h, u) || !statement_done(g, src, b, cx, e, u) {
+            return
+        }
+        release_one_view(mut cx, h)
+    }
+}
+
+/// Whether the value of `e` keeps no loan once evaluated: not a view nor
+/// a value holding one, nor a place that may only be lent at the call,
+/// unless it is `copied` out.
+fn settled(g: Globals, src: Sources, b: Body, e: Id[Expr], copied: bool) -> bool {
+    ref t = b.exprs.get(e).ty
+    if t is .Str || t is .Ref(_) || t is .Slice(_) || g.is_scoped_in(src, t) {
+        return false
+    }
+    place_in(b, e) is None || (copied && g.ir_is_copy(src, t))
+}
+
+/// Whether the statement being built does not use `u` once its operand
+/// `e` has been evaluated.
+fn statement_done(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr], u: u32) -> bool {
+    const (blk, next, top) = cx.at[cx.at.len() - 1]
+    if top is Some(t) {
+        return used_past(g, src, b, t, e, u) == Some(false)
+    }
+    ref bl = b.blocks.get(blk)
+    match bl.stmts[next - 1] {
+        .Assign(p, x) | .CompoundAssign(p, _, x, _) => !place_uses(b, p, u) && used_past(g, src, b, x, e, u) == Some(false),
+        _ => false,
+    }
+}
+
+fn place_uses(b: Body, p: Place, u: u32) -> bool {
+    for pr in p.path {
+        if pr is .Index(i, _) && uses_name(b, i, u) {
+            return true
+        }
+    }
+    p.root is .Local(w) && w == u
+}
+
+/// Whether `top` may use `u` after its operand `e` has been evaluated, or
+/// evaluates `e` only on some paths; `None` if `e` is not in `top` outside
+/// its blocks. An operand before `e` counts if it may still be lent.
+fn used_past(g: Globals, src: Sources, b: Body, top: Id[Expr], e: Id[Expr], u: u32) -> bool? {
+    if top.index() == e.index() {
+        return Some(false)
+    }
+    ref x = b.exprs.get(top)
+    var kids = List[Id[Expr]].new()
+    var blocks = List[Id[Block]].new()
+    children(x.kind, mut kids, mut blocks)
+    for k in 0..kids.len() {
+        if used_past(g, src, b, kids[k], e, u) is Some(used) {
+            if used || !always(x.kind, k) || own_places(b, x.kind, u) {
+                return Some(true)
+            }
+            for j in 0..kids.len() {
+                if j != k && uses_name(b, kids[j], u) && (j > k || !settled(g, src, b, kids[j], x.kind is .Binary(_, _, _))) {
+                    return Some(true)
+                }
+            }
+            for bl in blocks {
+                if mentioned(b, bl, 0, u) {
+                    return Some(true)
+                }
+            }
+            return Some(false)
+        }
+    }
+    None
+}
+
+/// Whether an expression of kind `k` evaluates its operand `i` once,
+/// whatever its other operands are.
+fn always(k: ExprKind, i: usize) -> bool {
+    match k {
+        .If(_, _, _) | .Match(_, _, _) | .Binary(.And, _, _) | .Binary(.Or, _, _) => i == 0,
+        .Loop(_, _) | .While(_, _, _) | .For(_, _, _, _, _, _) | .ForEach(_, _, _, _, _) | .Closure(_, _, _, _, _) => false,
+        _ => true,
+    }
+}
+
+/// Whether an expression of kind `k` lends, moves or addresses a place of
+/// `u` itself, not through an operand.
+fn own_places(b: Body, k: ExprKind, u: u32) -> bool {
+    match k {
+        .Call(_, args) | .GenericCall(_, _, args) | .Intrinsic(_, args) | .CallValue(_, args) => {
+            for a in args {
+                match a {
+                    .Mut(p, _) | .MutView(_, p, _) => if place_uses(b, p, u) { return true },
+                    _ => {},
+                }
+            }
+            false
+        },
+        .Take(p) | .Move(p) | .AddrOf(p, _) => place_uses(b, p, u),
+        _ => false,
     }
 }
 
@@ -83,8 +201,10 @@ fn call_is_last(b: Body, top: Id[Expr], e: Id[Expr], u: u32) -> bool {
     }
 }
 
-pub fn if_scoped_ref(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], pat: Pat, u: u32, t: Id[Block], els: Id[Block]?, take dest: Dest) -> Result[(), String] {
+pub fn if_scoped_ref(g: Globals, src: Sources, b: Body, mut cx: Cx, c: Id[Expr], outer: Id[Expr], left: [usize], s: Id[Expr], pat: Pat, u: u32, t: Id[Block], els: Id[Block]?, take dest: Dest) -> Result[(), String] {
+    const start = operand_start(cx)
     const (base, how, loan) = bind_scrutinee(g, src, b, mut cx, s)?
+    const slots = operand_slots(g, cx, start, Some(clone_access(base)))
     const h = match loan {
         Some(h) => h,
         None => return Err("oc: a scoped test with no binding".to_string()),
@@ -92,6 +212,8 @@ pub fn if_scoped_ref(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr],
     const (yes, no, after) = (label(mut cx), label(mut cx), label(mut cx))
     arm_test(g, src, b, clone_access(base), how, pat, yes, no, mut cx)?
     synth(mut cx, Op.Label(no))
+    end_args(mut cx, c, slots[..])
+    end_args(mut cx, outer, left)
     const e = end_in_arm(mut cx, h, false)?
     match els {
         Some(x) => {
@@ -108,6 +230,8 @@ pub fn if_scoped_ref(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr],
         },
     }
     synth(mut cx, Op.Label(yes))
+    end_args(mut cx, c, slots[..])
+    end_args(mut cx, outer, left)
     arm_commit(g, src, b, mut cx, base, how, pat)?
     cx.depths[u as usize] = cx.scopes.len()
     cx.views.push((h, u))
@@ -168,7 +292,7 @@ fn collect_alias_binds(g: Globals, src: Sources, b: Body, p: Pat, mut out: u32?,
 /// release it once `u`'s last use finishes (letting a following `mut self`
 /// call lend `self` exclusively).
 pub fn if_mut_param_alias(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, pat: Pat, u: u32, t: Id[Block], els: Id[Block]?, take dest: Dest) -> Result[(), String] {
-    const whole = is_indexed(b, p)
+    const whole = is_indexed(g, b, p)
     const (a, _) = if whole { indexed(g, src, b, mut cx, p, true)? } else { place_access(g, src, b, cx, p)? }
     if !(a is .Via(_, _)) {
         return Err("oc: a match without the parameter's grant".to_string())
@@ -235,7 +359,7 @@ fn view_binds(g: Globals, src: Sources, b: Body, c: Id[Expr], u: u32, mut out: u
         .Binary(.And, l, r) => view_binds(g, src, b, l, u, mut out, mut count) && view_binds(g, src, b, r, u, mut out, mut count),
         .Is(s, pat, moves) if moves || binds(pat) => {
             const rooted = match place_in(b, s) {
-                Some(p) => p.root is .Local(r) && r == u && !is_indexed(b, p),
+                Some(p) => p.root is .Local(r) && r == u && !is_indexed(g, b, p),
                 None => false,
             }
             !moves && rooted && collect_alias_binds(g, src, b, pat, mut out, mut count)
@@ -302,43 +426,50 @@ pub fn views_through(cx: Cx, h: usize, w: usize) -> bool {
     w < cx.aliases.len() && cx.aliases[w] is Some((a, _)) && a is .Via(n, _) && held_of(n) == Some(h)
 }
 
-/// The innermost held view that a path which only returns, and mentions
-/// the names `set`, can end at its start: the path names neither the view
-/// nor anything seen through it, nor a local of the regions opened since
-/// the view, which it leaves first. A path that reaches its end after all
-/// joins the others with another region stack, which oc_live.flow_ok
-/// refuses.
+/// The innermost loan that a path which only returns, and mentions the
+/// names `set`, can end at its start: a view's, or an operand's, whose call
+/// never happens. Neither the path nor a defer it runs names the view,
+/// anything seen through the loan, nor a local of the regions opened since,
+/// which it leaves first. A path that reaches its end after all joins the
+/// others with another region stack, which oc_live.flow_ok refuses.
 fn departing(cx: Cx, set: [u32]) -> usize? {
-    if !cx.live || cx.bodies > 0 || !cx.binds.is_empty() || !cx.loops.is_empty() || !cx.defers.is_empty() || cx.views.is_empty() || cx.open.is_empty() {
+    if !cx.live || cx.bodies > 0 || !cx.binds.is_empty() || !cx.loops.is_empty() || cx.open.is_empty() {
         return None
     }
-    const (h, u) = cx.views[cx.views.len() - 1]
-    if cx.open[cx.open.len() - 1] != h {
-        return None
-    }
+    const h = cx.open[cx.open.len() - 1]
+    const viewed = if cx.views.is_empty() || cx.views[cx.views.len() - 1].0 != h { None } else { Some(cx.views[cx.views.len() - 1].1) }
     for w in set {
-        if w == u || views_through(cx, h, w as usize) {
+        if viewed == Some(w) || views_through(cx, h, w as usize) {
             return None
         }
-        for k in cx.depths[u as usize]..cx.scopes.len() {
-            for s in cx.scopes[k].2 {
-                if s == w as usize {
-                    return None
-                }
-            }
+        if inside(cx, w as usize, cx.levels[h].0) {
+            return None
         }
     }
     Some(h)
 }
 
-/// The view `return v` can end before `v` is evaluated.
+/// Whether local `w`, or the place it is a pattern's name for, is declared
+/// in a scope deeper than `level`. One the path itself declares has no
+/// depth yet, or that of an earlier copy of a defer, which counts as inside.
+fn inside(cx: Cx, w: usize, level: usize) -> bool {
+    if cx.depths[w] > level {
+        return true
+    }
+    cx.aliases[w] is Some((.Owner(p), _)) && cx.depths[p.slot] > level
+}
+
+/// The loan `return v` can end before `v` is evaluated.
 pub fn return_departs(b: Body, cx: Cx, v: Id[Expr]) -> usize? {
     var set = List[u32].new()
-    expr_uses(b, v, mut set)
+    expr_locals(b, v, true, mut set)
+    for (d, _, _, _) in cx.defers {
+        block_locals(b, d, true, mut set)
+    }
     departing(cx, set[..])
 }
 
-/// The view block `blk`, whose last statement is a `return`, can end at
+/// The loan block `blk`, whose last statement is a `return`, can end at
 /// its start.
 pub fn block_departs(b: Body, cx: Cx, blk: Id[Block]) -> usize? {
     ref bl = b.blocks.get(blk)
@@ -355,21 +486,24 @@ pub fn block_departs(b: Body, cx: Cx, blk: Id[Block]) -> usize? {
         },
     }
     ref x = b.exprs.get(end)
-    if !(x.kind is .Return(_)) || registers_defer(b, blk) {
+    if !(x.kind is .Return(_)) {
         return None
     }
     var set = List[u32].new()
     for st in bl.stmts {
-        stmt_uses(b, st, mut set)
+        stmt_locals(b, st, true, mut set)
     }
-    expr_uses(b, end, mut set)
+    expr_locals(b, end, true, mut set)
+    for (d, _, _, _) in cx.defers {
+        block_locals(b, d, true, mut set)
+    }
     departing(cx, set[..])
 }
 
-/// Leaves the regions opened since held view `h`, but those a view ended
-/// before it left, and ends its hold, up to `returned`.
+/// Leaves the regions opened since innermost loan `h`, but those a loan
+/// ended before it left, and ends `h`, up to `returned`.
 pub fn depart(mut cx: Cx, h: usize) -> Result[Ended, String] {
-    const from = cx.depths[cx.views[cx.views.len() - 1].1 as usize]
+    const from = cx.levels[h].0
     const to = cx.scopes.len()
     for k in from..to {
         var gone = false
@@ -382,14 +516,55 @@ pub fn depart(mut cx: Cx, h: usize) -> Result[Ended, String] {
             synth(mut cx, Op.Label(next))
         }
     }
-    const e = end_in_arm(mut cx, h, false)?
+    const e = end_loan_in_arm(mut cx, h, false)?
     cx.departed.push((from, to))
     Ok(e)
 }
 
-/// The end of a path `depart` started: the view is held again for what
+/// The end of a path `depart` started: the loan is held again for what
 /// follows in order.
 pub fn returned(mut cx: Cx, take e: Ended, after: usize) {
     const _ = cx.departed.pop()
     reopen(mut cx, take e, after)
+}
+
+/// A function can be lowered again with the same slot numbers. Keep
+/// only the declarations and type entries made by this evaluation.
+pub fn operand_start(cx: Cx) -> (usize, usize) {
+    (cx.scopes[cx.scopes.len() - 1].2.len(), cx.sites.temps.len())
+}
+
+/// Follow declaration order, not slot number: a call reserves its result
+/// before its arguments. Nested regions and the pinned result have their
+/// own lifetimes. Only a binding whose origins passed lends_temporary
+/// permits retiring the arguments while its grant is still live.
+pub fn operand_slots(g: Globals, cx: Cx, start: (usize, usize), pinned: Access?) -> List[usize] {
+    ref slots = cx.scopes[cx.scopes.len() - 1].2
+    var out = List[usize].new()
+    for slot in slots[start.0..] {
+        if pinned is Some(.Owner(q)) && q.slot == slot {
+            continue
+        }
+        for (_, n, ty) in cx.sites.temps[start.1..] {
+            if n == slot && g.needs_drop(ty) {
+                out.push(n)
+                break
+            }
+        }
+    }
+    out
+}
+
+/// Schedule the normal retirement in a block inside the pin. The outer
+/// declaration still covers a jump while evaluating the call or guard.
+pub fn end_args(mut cx: Cx, c: Id[Expr], slots: [usize]) {
+    if slots.is_empty() { return }
+    const done = label(mut cx)
+    synth(mut cx, Op.Open(Region.Block))
+    for slot in slots {
+        synth(mut cx, Op.Declare(slot))
+    }
+    synth(mut cx, Op.EndExpr(c.index() as! u32, 0))
+    synth(mut cx, Op.Fall(done))
+    synth(mut cx, Op.Label(done))
 }

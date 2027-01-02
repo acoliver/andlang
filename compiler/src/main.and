@@ -153,7 +153,7 @@ import self.emit_match
 import self.emit_for
 import self.emit_closure
 import self.emit_unit
-import self.check_main.{types_command, decls_command, ir_command, flow_command, og_command, check_command, emit_c_command, exec_command}
+import self.check_main.{types_command, decls_command, ir_command, flow_command, check_command, emit_c_command, exec_command}
 import self.driver.{parse_options}
 import self.timings.{new_timings}
 import self.emit_split
@@ -188,8 +188,11 @@ import self.interp_main.{interp_command, interp_test_command}
 import self.facts.{facts_command}
 import self.og_graph
 import self.og_types
+import self.og_slots
+import self.og_box
 import self.og_lower
 import self.og_rocq
+import self.og_main.{og_command}
 import self.og_facts
 import self.og_scope
 import self.og_atoms
@@ -237,12 +240,17 @@ import self.oc_match
 import self.oc_each
 import self.oc_proto
 import self.oc_args
+import self.oc_apart
 import self.oc_format
 import self.oc_index
 import self.oc_closure
 import self.oc_defer
+import self.oc_unwind
 import self.oc_var
+import self.oc_dead
+import self.oc_narrow
 import self.oc_cond
+import self.oc_refscope
 import self.oc_guard
 import self.oc_unwritten
 import self.oc_pat
@@ -252,12 +260,19 @@ import self.oc_slice
 import self.oc_elem
 import self.oc_still
 import self.oc_emit
+import self.oc_string
+import self.oc_whole
+import self.oc_rule
 import self.oc_fixed
 import self.oc_fixlocal
 import self.oc_lent
 import self.oc_mutref
+import self.oc_select
+import self.oc_check.{oc_check_command, oc_controls_command}
+import self.oc_drops.{oc_drops_command}
+import self.oc_moves.{oc_moves_command}
 
-const USAGE: str = "usage: andlang lex|parse [--language-version=v0.1|v0.2] FILE... | andlang fmt [--check] [--language-version=v0.1|v0.2] FILE... | andlang fmt --to-angle FILE | andlang fmt --to-angle PACKAGE RELATIVE_SOURCE | andlang fmt --to-angle --batch PACKAGE RELATIVE_SOURCE... | andlang run|build|interp|emit-c|core|ir|flow|og|decls|types [OPTIONS] [--language-version=v0.1|v0.2] FILE [-- ARGS] | andlang test [--interp] [--release] [--contracts=none|safety|all] [--language-version=v0.1|v0.2] FILE [-- FILTER] | andlang facts [--release] [--test] [--error-format=short|json|human] [--at BYTE [--source LABEL]] FILE | andlang build --lib[=static|shared] FILE -o LIBRARY | andlang emit-c --units [--test] FILE -o DIR | andlang oc-census [--function NAME[,NAME...]] [--blockers] FILE"
+const USAGE: str = "usage: andlang lex|parse [--language-version=v0.1|v0.2] FILE... | andlang fmt [--check] [--language-version=v0.1|v0.2] FILE... | andlang fmt --to-angle FILE | andlang fmt --to-angle PACKAGE RELATIVE_SOURCE | andlang fmt --to-angle --batch PACKAGE RELATIVE_SOURCE... | andlang run|build|interp|emit-c|core|ir|flow|og|decls|types [OPTIONS] [--language-version=v0.1|v0.2] FILE [-- ARGS] | andlang test [--interp] [--release] [--contracts=none|safety|all] [--language-version=v0.1|v0.2] FILE [-- FILTER] | andlang facts [--release] [--test] [--error-format=short|json|human] [--at BYTE [--source LABEL]] FILE | andlang build --lib[=static|shared] FILE -o LIBRARY | andlang emit-c --units [--test] FILE -o DIR | andlang oc-census [--function NAME[,NAME...]] [--blockers] FILE | andlang oc-check|oc-controls [--test] FILE | andlang oc-moves|oc-drops FILE"
 
 /// The text of `path` as the driver lexes it: without a byte order mark
 /// ([lex.source]).
@@ -405,6 +420,10 @@ fn main() {
         "ir" => ir_command(o),
         "flow" => flow_command(o),
         "og" | "og-census" | "oc" | "oc-mir" | "oc-census" => og_command(o),
+        "oc-check" => oc_check_command(o),
+        "oc-controls" => oc_controls_command(o),
+        "oc-moves" => oc_moves_command(o),
+        "oc-drops" => oc_drops_command(o),
         "check" => check_command(o, mut t),
         "facts" => facts_command(o),
         "emit-c" => emit_c_command(o, mut t),

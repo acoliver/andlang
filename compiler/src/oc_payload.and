@@ -1,0 +1,105 @@
+// Patterns over a scoped slot in the ownership MIR (oc_match, oc_scoped).
+// The place matched is copied into a temporary slot with shadows of its
+// own, and the arms test and bind that copy. A `str` or slice binding is a
+// payload name: it stands for its part of the copy, so a use of it uses
+// every shadow, whichever variant holds. It keeps what the value viewed
+// when it was matched, however the local is set in the arm.
+//
+// The program tests the local itself, so a guard that sets it would change
+// what a later arm tests and binds, which the copy does not show: only
+// guards that just read are built.
+//
+// A payload name has no origins, so whatever asks for them refuses it.
+
+import self.ir.{Expr, Arm}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.types.{Ty}
+import self.core_place.{place_in}
+import self.og_graph.{Access}
+import self.og_types.{scoped_kind}
+import self.og_facts.{clone_access}
+import self.oc_build.{Cx}
+import self.oc_dead.{only_reads}
+import self.oc_match.{Source}
+import self.oc_scoped.{slot_root, temp_slot}
+import self.oc_touch.{slot_of, touch_slots}
+
+/// Whether `s` reads a scoped slot, or a scoped part of one.
+pub fn slot_scrutinee(g: Globals, src: Sources, b: Body, cx: Cx, s: Id[Expr]) -> bool {
+    const t = b.exprs.get(s).ty
+    if t is .Str || t is .Slice(_) || !scoped_kind(g, src, t) {
+        return false
+    }
+    match place_in(b, s) {
+        Some(p) => slot_root(cx, p) is Some(_),
+        None => false,
+    }
+}
+
+/// The copy of slot place `s` that patterns test and bind.
+pub fn slot_copy(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr]) -> Result[usize, String] {
+    temp_slot(g, src, b, mut cx, s)
+}
+
+/// Refuses a `match` of a slot with a guard that may do more than read.
+pub fn slot_guards(g: Globals, src: Sources, b: Body, cx: Cx, s: Id[Expr], arms: [Arm]) -> Result[(), String] {
+    if !slot_scrutinee(g, src, b, cx, s) {
+        return Ok(())
+    }
+    for a in arms {
+        if a.guard is Some(e) && !only_reads(g, src, b, e, false, false) {
+            return Err("oc: a `match` of a scoped local with a guard that may write (not yet)".to_string())
+        }
+    }
+    Ok(())
+}
+
+/// Whether binding `u` at `part` is a payload name.
+pub fn is_payload(b: Body, cx: Cx, u: u32, part: Access) -> bool {
+    const t = b.locals[u as usize].ty
+    (t is .Str || t is .Slice(_)) && slot_of(cx, part) is Some(_)
+}
+
+/// Binds payload name `u` to `part` of a slot's copy. A guarded arm binds
+/// it for the guard, and again for the body (`Transfer`).
+pub fn bind_payload(b: Body, mut cx: Cx, u: u32, part: Access, how: Source) -> Result[(), String] {
+    if !(b.locals[u as usize].kind is .Const) {
+        return Err("oc: a `var` binding of a view in a scoped local (not yet)".to_string())
+    }
+    if !(how is .Transfer) {
+        cx.slots.payloads.push((u as usize, clone_access(part)))
+    }
+    Ok(())
+}
+
+/// The part payload name `u` stands for; the last bound, since alternatives
+/// build an arm more than once.
+pub fn payload(cx: Cx, u: u32) -> Access? {
+    var k = cx.slots.payloads.len()
+    while k > 0 {
+        k -= 1
+        if cx.slots.payloads[k].0 == u as usize {
+            return Some(clone_access(cx.slots.payloads[k].1))
+        }
+    }
+    None
+}
+
+/// The slot copy payload name `u` is in.
+pub fn payload_slot(cx: Cx, u: u32) -> usize? {
+    const a = payload(cx, u)?
+    slot_of(cx, a)
+}
+
+/// A use of payload name `u`; false, with nothing built, for any other.
+pub fn touch_payload(mut cx: Cx, u: u32) -> bool {
+    match payload_slot(cx, u) {
+        Some(s) => {
+            const one: [usize; 1] = [s]
+            touch_slots(mut cx, one[..])
+            true
+        },
+        None => false,
+    }
+}

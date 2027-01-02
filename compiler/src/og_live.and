@@ -53,10 +53,18 @@ pub fn add(mut set: List[u32], u: u32) {
 }
 
 /// The names `e` may read, including in nested blocks.
-pub fn expr_uses(b: Body, e: Id[Expr], mut set: List[u32]) {
+pub fn expr_uses(b: Body, e: Id[Expr], mut set: List[u32]) { expr_locals(b, e, false, mut set) }
+
+pub fn stmt_uses(b: Body, st: Stmt, mut set: List[u32]) { stmt_locals(b, st, false, mut set) }
+
+pub fn block_uses(b: Body, blk: Id[Block], mut set: List[u32]) { block_locals(b, blk, false, mut set) }
+
+/// The locals `e` mentions: with `all`, every one it reads, writes or
+/// moves; otherwise the names it may read (`tracked`).
+pub fn expr_locals(b: Body, e: Id[Expr], all: bool, mut set: List[u32]) {
     ref x = b.exprs.get(e)
     if x.kind is .Local(u) {
-        if tracked(b, u) {
+        if all || tracked(b, u) {
             add(mut set, u)
         }
     }
@@ -64,63 +72,68 @@ pub fn expr_uses(b: Body, e: Id[Expr], mut set: List[u32]) {
     // is not an expression of its own (a library call may read a list of
     // views it changes).
     match x.kind {
-        .Call(_, args) | .GenericCall(_, _, args) | .Intrinsic(_, args) | .CallValue(_, args) => arg_places(b, args, mut set),
-        .Take(p) | .Move(p) | .AddrOf(p, _) => place_use(b, p, mut set),
-        .ForEach(_, _, _, src, _) => if src is .Elems(p, _, _) { place_use(b, p, mut set) },
+        .Call(_, args) | .GenericCall(_, _, args) | .Intrinsic(_, args) | .CallValue(_, args) => arg_places(b, args, all, mut set),
+        .Take(p) | .Move(p) | .AddrOf(p, _) => place_use(b, p, all, mut set),
+        .ForEach(_, _, _, src, _) => if src is .Elems(p, _, _) { place_use(b, p, all, mut set) },
         _ => {},
     }
     var kids = List[Id[Expr]].new()
     var blocks = List[Id[Block]].new()
     children(x.kind, mut kids, mut blocks)
     for k in kids {
-        expr_uses(b, k, mut set)
+        expr_locals(b, k, all, mut set)
     }
     for bl in blocks {
-        block_uses(b, bl, mut set)
+        block_locals(b, bl, all, mut set)
     }
 }
 
-pub fn stmt_uses(b: Body, st: Stmt, mut set: List[u32]) {
+pub fn stmt_locals(b: Body, st: Stmt, all: bool, mut set: List[u32]) {
     match st {
-        .Let(_, init) => if init is Some(x) { expr_uses(b, x, mut set) },
+        .Let(_, init) => if init is Some(x) { expr_locals(b, x, all, mut set) },
         .Assign(p, x) | .CompoundAssign(p, _, x, _) => {
             // Assigning a whole `str` binds it (stmt_binds); a part of a
-            // place, such as an element of a list of views, uses it.
-            if !p.path.is_empty() {
-                place_use(b, p, mut set)
+            // place, such as an element of a list of views, uses it, and
+            // so does a store through a `ref` local, which keeps its loan.
+            if all || !p.path.is_empty() || through_ref(b, p) {
+                place_use(b, p, all, mut set)
             }
-            expr_uses(b, x, mut set)
+            expr_locals(b, x, all, mut set)
         },
-        .Expr(x) => expr_uses(b, x, mut set),
-        .Defer(d) => block_uses(b, d, mut set),
-        .LetRef(_, p) => place_use(b, p, mut set),
+        .Expr(x) => expr_locals(b, x, all, mut set),
+        .Defer(d) => block_locals(b, d, all, mut set),
+        .LetRef(_, p) => place_use(b, p, all, mut set),
     }
 }
 
-fn arg_places(b: Body, args: List[CallArg], mut set: List[u32]) {
+fn arg_places(b: Body, args: List[CallArg], all: bool, mut set: List[u32]) {
     for a in args {
         match a {
-            .Mut(p, _) | .MutView(_, p, _) => place_use(b, p, mut set),
+            .Mut(p, _) | .MutView(_, p, _) => place_use(b, p, all, mut set),
             _ => {},
         }
     }
 }
 
-fn place_use(b: Body, p: Place, mut set: List[u32]) {
+fn through_ref(b: Body, p: Place) -> bool {
+    if p.root is .Local(u) { b.locals[u as usize].kind is .Ref(_) } else { false }
+}
+
+fn place_use(b: Body, p: Place, all: bool, mut set: List[u32]) {
     if p.root is .Local(u) {
-        if tracked(b, u) {
+        if all || tracked(b, u) {
             add(mut set, u)
         }
     }
 }
 
-pub fn block_uses(b: Body, blk: Id[Block], mut set: List[u32]) {
+pub fn block_locals(b: Body, blk: Id[Block], all: bool, mut set: List[u32]) {
     ref bl = b.blocks.get(blk)
     for st in bl.stmts {
-        stmt_uses(b, st, mut set)
+        stmt_locals(b, st, all, mut set)
     }
     if bl.tail is Some(t) {
-        expr_uses(b, t, mut set)
+        expr_locals(b, t, all, mut set)
     }
 }
 

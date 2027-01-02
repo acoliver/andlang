@@ -9,6 +9,46 @@ mod fixtures;
 pub mod pin;
 use pin::{pin, run, Pin::*};
 
+/// Writing in the index is legal until a later use keeps the view live.
+#[test]
+fn returned_array_element_index() {
+    let original = include_str!("../../tests/run/array/views_and_parts.and");
+    let write = original.replace("const a =", "var a =").replace("{pick()[2]}", "{pick()[{ a[1] = 3; 2 }]}");
+    for (name, source) in [("array_result", original), ("index_after_use", write.as_str())] {
+        let out = run("oc-check", name, source);
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(out.status.code(), Some(0), "{text}");
+        assert!(text.lines().last().unwrap().starts_with("GATE3\taccept\t"), "{text}");
+    }
+    let conflict = write.replace("    var pair =", "    println(\"{mid[0]}\")\n    var pair =");
+    let out = run("oc-check", "index_before_use", &conflict);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{text}");
+    let row = text.lines().last().unwrap();
+    assert!(row.starts_with("GATE3\treject\tPC ") && row.ends_with(":26:92\tE0603"), "{text}");
+}
+
+#[test]
+fn returned_array_element_order() {
+    let source = r#"fn make(mut a: [i64; 1]) -> [i64; 1] { a[0] = 2; [2] }
+fn pos(mut a: [i64; 1]) -> usize { a[0] = 3; 0 }
+fn main() {
+    var a = [1]
+    const v = make(mut a)[pos(mut a)]
+    println("{v}")
+}
+"#;
+    let out = run("oc-mir", "array_index_order", source);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{text}");
+    let main = text.split_once("fn 2 main").unwrap().1;
+    let calls: Vec<_> = main.lines().filter_map(|line| line.split_once(" = call ")).collect();
+    assert_eq!(calls.len(), 2, "{main}");
+    assert!(calls[0].1.starts_with("f0(") && calls[1].1.starts_with("f1("), "{main}");
+    let after = main.split_once(calls[1].1).unwrap().1;
+    assert!(after.contains(&format!(" = copy {}", calls[0].0.trim())), "{main}");
+}
+
 /// An element, a `for` binding or a pattern binding of an element, lent
 /// to a function taking the element whole, copied, or matched. The list
 /// stays borrowed while the element is used.
@@ -30,6 +70,13 @@ fn element_pairs() {
         ("logic_copy_binding", "enum T { A(String), N(i64), B }\nfn g(mut o: T) -> bool {\n    o = T.B\n    true\n}\nfn main() {\n    var o = T.N(1)\n    o = T.N(2)\n    if g(mut o) && o is .N(k) {\n        println(\"{k}\")\n    }\n    o = T.B\n}\n", Legal),
         ("logic_or_then_is", "enum T { A(String), B(String) }\nfn replace(mut xs: List[T]) -> bool {\n    xs = List[T].new()\n    false\n}\nfn grow(mut xs: List[T]) -> bool {\n    xs.push(T.B(\"b\".to_string()))\n    true\n}\nfn any(xs: List[T]) -> bool { xs.len() > 0 }\nfn mk() -> List[T] {\n    var xs = List[T].new()\n    xs.push(T.A(\"text\".to_string()))\n    xs\n}\nfn main() {\n    var o = T.A(\"text\".to_string())\n    const k = 3\n    if k > 5 || o is .A(_) {\n        println(\"yes\")\n    }\n    o = T.B(\"n\".to_string())\n}\n", Legal),
         ("logic_value_put_back", "enum T { N(i64), B }\nfn eat(take s: String) {}\nfn show(s: String) {}\nfn main() {\n    const o = T.N(1)\n    var t = \"a\".to_string()\n    eat(take t)\n    if o is .N(k) && { t = \"b\".to_string(); true } {\n        show(t)\n    }\n}\n", Legal),
+        ("ic_ref_guard_assign_join", "fn main() {\n    var n: i64\n    match 1 {\n        1 if true && { n = 1; true } => println(\"{n}\"),\n        _ => {},\n    }\n}\n", Legal),
+        ("logic_assign_and", "fn f(c: bool) {\n    var n: i64\n    if c && { n = 1; true } { println(\"{n}\") }\n}\nfn main() { f(true) }\n", Legal),
+        ("logic_assign_or", "fn f(c: bool) {\n    var n: i64\n    if c || { n = 1; false } { return }\n    println(\"{n}\")\n}\nfn main() { f(false) }\n", Legal),
+        ("logic_assign_while", "fn f(c: bool) {\n    var n: i64\n    while c && { n = 1; true } {\n        println(\"{n}\")\n        break\n    }\n}\nfn main() { f(true) }\n", Legal),
+        ("logic_assign_after", "fn f(c: bool) {\n    var n: i64\n    if c && { n = 1; true } {}\n    println(\"{n}\")\n}\nfn main() { f(true) }\n", Illegal),
+        ("logic_assign_else", "fn f(c: bool) {\n    var n: i64\n    if c && { n = 1; true } {} else { println(\"{n}\") }\n}\nfn main() { f(true) }\n", Illegal),
+        ("logic_assign_value", "fn f(c: bool) {\n    var n: i64\n    const b = c && { n = 1; true }\n    println(\"{n} {b}\")\n}\nfn main() { f(true) }\n", Illegal),
         ("match_elem", "struct Item { kind: i64, name: String }\ncopy struct Pt { x: i64, y: i64 }\nenum Tok { Num(i64), Word(String), End }\nfn weigh(it: Item) -> i64 { it.kind }\nfn rename(mut it: Item) { it.name = \"z\".to_string() }\nfn norm(p: Pt) -> i64 { p.x + p.y }\nfn eat(take v: List[Item]) -> i64 { 0 }\nfn grow(mut v: List[Item]) -> i64 { v.push(Item { kind: 9, name: \"n\".to_string() }); 0 }\nfn mk() -> List[Item] {\n    var v = List[Item].new()\n    v.push(Item { kind: 1, name: \"a\".to_string() })\n    v\n}\nfn main() {\n    var ts = List[Tok].new()\n    ts.push(Tok.Num(1))\n    ts.push(Tok.Word(\"w\".to_string()))\n    var n = 0\n    for t in ts {\n        match t {\n            .Num(k) => { n = n + k },\n            .Word(s) => { n = n + (s.len() as! i64) },\n            .End => {},\n        }\n        if t is .Num(k) {\n            n = n + k\n        }\n    }\n    println(\"{n}\")\n}\n", Legal),
         ("match_index", "struct Item { kind: i64, name: String }\ncopy struct Pt { x: i64, y: i64 }\nenum Tok { Num(i64), Word(String), End }\nfn weigh(it: Item) -> i64 { it.kind }\nfn rename(mut it: Item) { it.name = \"z\".to_string() }\nfn norm(p: Pt) -> i64 { p.x + p.y }\nfn eat(take v: List[Item]) -> i64 { 0 }\nfn grow(mut v: List[Item]) -> i64 { v.push(Item { kind: 9, name: \"n\".to_string() }); 0 }\nfn mk() -> List[Item] {\n    var v = List[Item].new()\n    v.push(Item { kind: 1, name: \"a\".to_string() })\n    v\n}\nfn main() {\n    var ts = List[Tok].new()\n    ts.push(Tok.Word(\"w\".to_string()))\n    match ts[0] {\n        .Word(s) => println(s),\n        _ => {},\n    }\n    ts.push(Tok.End)\n}\n", Legal),
         ("match_then_write", "enum Tok { Num(i64), Word(String), End }\nfn main() {\n    var ts = List[Tok].new()\n    ts.push(Tok.Num(1))\n    var n = 0\n    match ts[0] {\n        .Num(k) => { n = k },\n        .Word(_) => { n = 2 },\n        .End => {},\n    }\n    ts.push(Tok.End)\n    match ts[0] {\n        .Num(_) => { ts.push(Tok.End) },\n        _ => {},\n    }\n    println(\"{n}\")\n}\n", Legal),
@@ -123,6 +170,7 @@ fn element_boundaries() {
         ("logic_view_assigned", "enum T { N(i64), B }\nfn main() {\n    const o = T.N(1)\n    var x = \"old\".to_string()\n    var v = x.as_str()\n    x = \"new\".to_string()\n    if o is .N(k) && { v = \"static\"; true } {\n        println(v)\n    }\n}\n", IllegalUnbuilt),
         ("logic_view_assigned_defer", "fn main() {\n    var x = \"old\".to_string()\n    var v = x.as_str()\n    x = \"new\".to_string()\n    if true && { defer { v = \"a\" }; true } {\n        println(v)\n    }\n}\n", IllegalUnbuilt),
         ("logic_view_assigned_guard", "fn main() {\n    var x = \"old\".to_string()\n    var v = x.as_str()\n    x = \"new\".to_string()\n    match true {\n        _ if true && { v = \"static\"; true } && { println(v); true } => {},\n        _ => {},\n    }\n}\n", IllegalUnbuilt),
+        ("ic_ref_guard_bind_join", "enum It { Name(String), Empty }\nfn main() {\n    const it = It.Name(\"x\".to_string())\n    match 1 {\n        1 if true && it is .Name(s) => println(s),\n        _ => {},\n    }\n}\n", LegalPending),
     ] {
         pin(name, source, expected);
     }
@@ -599,5 +647,24 @@ fn leaf_view_review_cases() {
         ("lv_lit_slot", "struct Token { k: i64 }\nstruct Parser { toks: List[Token] }\nfn show(t: str) -> usize { t.len() }\nfn tok2(p: Parser) -> ref Token { const n = show(\"hi\"); p.toks[n] }\nfn main() {}\n", Legal),
     ] {
         pin(name, source, expected);
+    }
+}
+
+/// A loop over a list inside what a scoped call result views: the grant
+/// lends the whole origin, so the iterator borrows that, not the list.
+/// The origin stays borrowed while the loop may run again.
+#[test]
+fn loops_through_a_scoped_grant() {
+    const ENUM: &str = "enum J { N, L(List[i64]) }\nfn get(v: J) -> ref J? { Some(v) }\n";
+    const PAIR: &str = "struct S { xs: List[i64], n: i64 }\nfn get(v: S) -> ref S? { Some(v) }\n";
+    for (name, head, body, expected) in [
+        ("sg_payload", ENUM, "var d = J.L(List[i64].new()); if get(d) is Some(t) { if t is .L(ts) { for x in ts { println(\"{x}\") } } }", Legal),
+        ("sg_nested", ENUM, "var d = J.L(List[i64].new()); if get(d) is Some(.L(ts)) { for x in ts { println(\"{x}\") } }", Legal),
+        ("sg_write_after", ENUM, "var d = J.L(List[i64].new()); if get(d) is Some(t) { if t is .L(ts) { for x in ts { println(\"{x}\") } }; d = J.N }", Legal),
+        ("sg_write_in_body", ENUM, "var d = J.L(List[i64].new()); if get(d) is Some(t) { if t is .L(ts) { for x in ts { d = J.N; println(\"{x}\") } } }", IllegalHole),
+        ("sg_field", PAIR, "var s = S { xs: List[i64].new(), n: 1 }; if get(s) is Some(t) { for x in t.xs { println(\"{x}\") } }", Legal),
+        ("sg_field_push", PAIR, "var s = S { xs: List[i64].new(), n: 1 }; if get(s) is Some(t) { for x in t.xs { s.xs.push(x) } }", IllegalHole),
+    ] {
+        pin(name, &format!("{head}fn main() {{ {body} }}\n"), expected);
     }
 }

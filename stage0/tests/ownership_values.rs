@@ -344,7 +344,7 @@ fn shared_ref_reads() {
         r#"const v = { const y = "a".to_string(); ref r = y; r.as_str() }"#,
         IllegalUnbuilt,
     );
-    shared_ref_case("varref", r#"mut ref a = p.a; a.clear()"#, LegalPending);
+    shared_ref_case("varref", r#"mut ref a = p.a; a.clear()"#, Legal);
 }
 
 /// A shared ref aliases its place, including copy values and reborrows.
@@ -640,8 +640,9 @@ fn main() {{}}
     }
 }
 
-/// With no normal exit the source checks the defer at registration,
-/// before the assignment. The pilot must not skip that obligation.
+/// No exit runs the defer, so what it reads need not hold a value
+/// ([own.init]). The pilot checks such a defer only where it is
+/// registered, and refuses this one.
 #[test]
 fn panic_defer_registration() {
     let source = r#"fn main() {
@@ -651,14 +652,10 @@ fn panic_defer_registration() {
     panic("stop");
 }
 "#;
-    pin("panic_registration", source, IllegalUnbuilt);
-    let check = run("check", "panic_registration", source);
-    assert_eq!(check.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&check.stderr).contains("E0510"));
+    pin("panic_registration", source, LegalPending);
     let out = run("oc", "panic_registration", source);
-    if pin::verdict("panic_registration", &out) == "refused" {
-        assert!(String::from_utf8_lossy(&out.stderr).contains("whose end is not reached"));
-    }
+    assert_eq!(pin::verdict("panic_registration", &out), "refused");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("a `defer` no exit runs"));
 }
 
 /// Contract mode must leave both edges to the validator: a read inside

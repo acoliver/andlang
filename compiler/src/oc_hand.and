@@ -5,43 +5,57 @@
 // the declared shape and its cleanup runs with the origins frozen, as
 // for a returned view, so the function's own block declares nothing
 // (oc_state.reset) and every other region is left before the value is
-// handed (oc_view.leave_body).
+// handed (oc_unwind.to_body).
 //
 // A value whose view parts are all text literals is handed as a literal:
 // it views nothing a caller lent, and its skeleton (variant tags, literal
 // integers, a unit placeholder for each view part) is a literal. So is a
-// struct literal of a scoped struct whose scoped fields are all `str`
-// (og_scoped.str_scoped), each `str` field a text literal or a shared
-// `str` parameter among the result's declared origins, or a part of one
-// (`origin_text`): its owned fields
+// tuple, a variant or a struct literal whose view parts are text literals
+// or views of the result's declared origins (`viewed`): its owned parts
 // are evaluated in order and moved in, and the value handed is fresh in
 // the shape the result declares (og_types.scoped_shape), each view part
-// a placeholder whose loan the caller keeps on the origins. A view part
-// of a local, of a `mut` parameter or of a parameter not among the
-// origins, a computed part, a call's result, or a value handed past a
-// `defer` or while a loan is held is refused. A caller
+// a placeholder whose loan the caller keeps on the origins.
+//
+// The function may still write an origin passed `mut` after a part views
+// it: in a later part, or in a defer. So such a view is named where it is
+// made, and the name is used once the last part is built and again once
+// the defers have run. A path that returns another value from inside a
+// later part uses none of them.
+//
+// A view part of a local or of a parameter not among the origins, or a
+// call's result, is refused. A caller
 // binds a scoped value only as the scrutinee of an `if .. is` or a
 // `match` (oc_bind); any other use of one is refused (`owned_call`).
 
 import self.ast.{ParamMode}
-import self.ir.{Expr, Proj, Place}
+import self.ir.{Expr, Proj, Place, Block, CallArg}
 import self.body.{Body}
 import self.types.{Ty}
-import self.globals.{Globals, Sources}
-import self.og_graph.{Tree, Field}
-import self.og_types.{signature, scoped_kind, scoped_shape, fixed_const}
+import self.globals.{Globals, Sources, fn_decl}
+import self.og_graph.{Tree, Field, Access}
+import self.og_facts.{clone_access}
+import self.og_views_ok.{origin_indices}
+import self.oc_view.{end_views}
+import self.og_types.{signature, scoped_kind, scoped_shape, shape, empty_texts}
+import self.og_slots.{fixed_const, scoped_slot}
 import self.og_values.{scoped_value, default_value, put}
 import self.og_scoped.{str_scoped}
-import self.oc_mir.{Value, Rv, Dest, Op}
-import self.oc_build.{Cx, add, deliver, owner}
-import self.oc_give.{leave_body}
-import self.oc_slice.{bounds}
+import self.oc_mir.{Value, Rv, Dest, Op, held_of}
+import self.oc_build.{Cx, add, deliver, owner, temp_of}
+import self.oc_stmt.{begin_last, end_last, block_view}
+import self.oc_region.{declare}
+import self.oc_unwind.{leaving, run_out, to_body, resume}
+import self.oc_flow.{break_values}
+import self.oc_give.{returned_place}
+import self.oc_slice.{bounds, untrimmed}
 import self.oc_statval.{static_value, static_temp}
 import self.oc_leaf.{viewing}
 import self.oc_taken.{taken_scoped}
 import self.oc_fixlocal.{fixed_inits, scoped_local, fixed_init, const_init}
 import self.oc_proto.{protocol_calls}
 import self.oc_named.{names_call}
+import self.oc_bind.{scoped_scrutinee}
+import self.oc_scoped.{is_slot, init_slot}
 
 /// Whether function `i` returns a scoped value (og_types.mir_result).
 pub fn returns_scoped(g: Globals, src: Sources, i: usize) -> bool {
@@ -66,10 +80,69 @@ pub fn owned_call(g: Globals, src: Sources, callee: usize) -> Result[(), String]
     if returns_scoped(g, src, callee) {
         return Err("oc: a scoped call result (not yet)".to_string())
     }
-    if g.is_scoped_in(src, g.sigs[callee].ret) {
+    // Even an empty text array can borrow by signature. Limit this
+    // path to parameterless calls, which cannot have argument origins.
+    ref sig = g.sigs[callee]
+    if g.is_scoped_in(src, sig.ret) && !(sig.params.is_empty() && empty_texts(g, sig.ret)) {
         return Err("oc: a call whose result borrows (not yet)".to_string())
     }
     Ok(())
+}
+
+/// A query summarizes the resolved body, never the spelling of a method.
+/// Record the variant it tests, indexed by the concrete callee.
+pub fn tag_queries(g: Globals, src: Sources, bodies: List[Body?], trusted: [bool]) -> List[u32?] {
+    var out = List[u32?].new()
+    for i in 0..g.fns.len() {
+        if trusted[i] && g.is_std(g.fns[i].decl.file) && bodies[i] is Some(b) {
+            out.push(query_variant(g, src, i, b))
+        } else {
+            out.push(None)
+        }
+    }
+    out
+}
+
+fn query_variant(g: Globals, src: Sources, i: usize, b: Body) -> u32? {
+    ref sig = g.sigs[i]
+    if !(sig.ret is .Bool) || sig.params.len() != 1 || !(sig.params[0].mode is .Borrow) {
+        return None
+    }
+    const Some(.Enum(en)) = b.self_ty else { return None }
+    ref info = g.enums[en as usize]
+    if !(info.generic is Some((.Option, _))) || sig.params[0].ty != Ty.Enum(en) {
+        return None
+    }
+    ref decl = fn_decl(src, g.fns[i].decl, g.fns[i].member)
+    if !decl.pure_ || decl.self_param is None || !decl.contracts.is_empty() || !b.clause_checks.is_empty() {
+        return None
+    }
+    const Some(root) = b.root else { return None }
+    ref blk = b.blocks.get(root)
+    if !blk.stmts.is_empty() { return None }
+    const Some(tail) = blk.tail else { return None }
+    ref x = b.exprs.get(tail)
+    if x.kind is .Is(s, .Variant(found, v, fields), false) && found == en {
+        ref receiver = b.exprs.get(s)
+        if !(receiver.kind is .Local(0)) { return None }
+        for field in fields {
+            if !(field.1 is .Wild) { return None }
+        }
+        return Some(v)
+    }
+    None
+}
+
+/// The same consumer in preflight and lowering. A value with an owned
+/// remainder needs a later retirement, not release after the tag read.
+pub fn tag_query(g: Globals, src: Sources, b: Body, cx: Cx, f: u32, args: [CallArg]) -> (Id[Expr], u32, u32)? {
+    const Some(v) = cx.tag_queries[f as usize] else { return None }
+    const .Borrow(s) = args[0] else { return None }
+    const ty = b.exprs.get(s).ty
+    if ty is .Enum(en) && ty == g.sigs[f as usize].params[0].ty && !g.needs_drop(ty) && scoped_scrutinee(g, src, b, cx, s) {
+        return Some((s, en, v))
+    }
+    None
 }
 
 /// Function body `b` calls a function returning a scoped value only as
@@ -78,13 +151,16 @@ pub fn owned_call(g: Globals, src: Sources, callee: usize) -> Result[(), String]
 /// call is refused before anything in the body is shaped, so the reason
 /// names it rather than the value's type (`owned_call` guards each call
 /// built as well, including an `is` test oc_bind does not bind). A call
-/// setting a fixed scoped struct local is allowed too (oc_fixlocal).
+/// setting a fixed scoped struct local (oc_fixlocal) or a scoped slot
+/// (oc_scoped.build_call) is allowed too.
+
 pub fn scoped_calls(g: Globals, src: Sources, b: Body, cx: Cx) -> Result[(), String] {
     var scrutinees = fixed_inits(g, src, b, cx)?
     protocol_calls(b, mut scrutinees)
     for (_, x) in b.exprs {
         match x.kind {
             .Match(s, _, false) | .Is(s, _, _) => scrutinees.push(s.index()),
+            .Call(f, args) if tag_query(g, src, b, cx, f, args[..]) is Some((s, _, _)) => scrutinees.push(s.index()),
             _ => {},
         }
     }
@@ -95,8 +171,16 @@ pub fn scoped_calls(g: Globals, src: Sources, b: Body, cx: Cx) -> Result[(), Str
     }
     for (_, blk) in b.blocks {
         for st in blk.stmts {
-            if st is .Let(u, Some(e)) && names_call(g, src, b, cx, u, e) {
-                scrutinees.push(e.index())
+            if st is .Let(u, Some(e)) {
+                if names_call(g, src, b, cx, u, e) {
+                    scrutinees.push(e.index())
+                }
+                if scoped_slot(g, src, b, u as usize) {
+                    slot_parts(b, e, mut scrutinees)
+                }
+            }
+            if st is .Assign(p, e) && p.root is .Local(u) && scoped_slot(g, src, b, u as usize) {
+                slot_parts(b, e, mut scrutinees)
             }
         }
     }
@@ -110,34 +194,93 @@ pub fn scoped_calls(g: Globals, src: Sources, b: Body, cx: Cx) -> Result[(), Str
     Ok(())
 }
 
-/// The scoped value `e` the function returns, handed to its caller.
-pub fn hand(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(), String] {
-    if !cx.defers.is_empty() {
-        return Err("oc: a scoped result returned with a `defer` registered (not yet)".to_string())
+/// Adds the expressions whose values become slot value `e` or parts of it:
+/// those oc_scoped.build reaches, through literals, branches and loops.
+fn slot_parts(b: Body, e: Id[Expr], mut out: List[usize]) {
+    out.push(e.index())
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Tuple(es) | .Array(es) => for y in es {
+            slot_parts(b, y, mut out)
+        },
+        .Struct(_, fields) | .Variant(_, _, fields) => for fe in fields {
+            slot_parts(b, fe.1, mut out)
+        },
+        .Repeat(y, _) => slot_parts(b, y, mut out),
+        .Block(blk) => slot_tail(b, blk, mut out),
+        .If(_, t, els) => {
+            slot_tail(b, t, mut out)
+            if els is Some(z) {
+                slot_tail(b, z, mut out)
+            }
+        },
+        .Match(_, arms, _) => for a in arms {
+            slot_parts(b, a.body, mut out)
+        },
+        .Loop(id, _) => for y in break_values(b, id) {
+            slot_parts(b, y, mut out)
+        },
+        _ => {},
     }
-    if !cx.open.is_empty() {
-        return Err("oc: a scoped result returned while a loan is held (not yet)".to_string())
-    }
-    const v = match scoped_value(g, src, b, e)? {
-        Some(v) => v,
-        None => built(g, src, b, mut cx, e)?,
-    }
-    leave_body(mut cx)?
-    add(mut cx, Op.Assign(Dest.Return, Rv.Use(Value.Lit(v))))
 }
 
-/// Struct literal `e` whose `str` fields view only the declared origins
-/// (`origin_param`): its owned fields are moved in, in order, and the
-/// value is the fresh skeleton of the result's shape.
-fn built(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[Tree[i64], String] {
+fn slot_tail(b: Body, blk: Id[Block], mut out: List[usize]) {
+    if b.blocks.get(blk).tail is Some(t) {
+        slot_parts(b, t, mut out)
+    }
+}
+
+/// The scoped value `e` the function returns, handed to its caller once
+/// the defers of this path have run.
+pub fn hand(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(), String] {
+    var kept = List[usize].new()
+    const v = match scoped_value(g, src, b, e)? {
+        Some(v) => v,
+        None => built(g, src, b, mut cx, e, mut kept)?,
+    }
+    if !cx.live {
+        return Ok(())
+    }
+    for n in kept {
+        add(mut cx, Op.Touch(n))?
+    }
+    var out = leaving(cx)
+    if !cx.defers.is_empty() {
+        run_out(g, src, b, mut cx, mut out, 0)?
+        for n in kept {
+            add(mut cx, Op.Touch(n))?
+        }
+    }
+    to_body(mut cx, mut out)?
+    add(mut cx, Op.Assign(Dest.Return, Rv.Use(Value.Lit(v))))?
+    resume(mut cx, take out)
+    Ok(())
+}
+
+/// Tuple, variant or struct literal `e` whose view parts view only the
+/// declared origins: its owned parts are moved in, in order, and the value
+/// is the fresh skeleton of the result's shape. `kept` gets a name for
+/// each view the function could still invalidate. Stops where a part ends
+/// the path.
+fn built(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut kept: List[usize]) -> Result[Tree[i64], String] {
     ref x = b.exprs.get(e)
     if x.kind is .Variant(en, v, fields) && scoped_kind(g, src, x.ty) {
         for fe in fields {
-            payload(g, src, b, mut cx, fe.1)?
+            if cx.live {
+                payload(g, src, b, mut cx, fe.1, mut kept)?
+            }
         }
         var tag = List[Field].new()
         tag.push(Field.Fst)
         return Ok(put(default_value(scoped_shape(g, src, x.ty)?), tag[..], Tree.Int(g.enums[en as usize].variants[v as usize].tag)))
+    }
+    if x.kind is .Tuple(es) {
+        for y in es {
+            if cx.live {
+                payload(g, src, b, mut cx, y, mut kept)?
+            }
+        }
+        return Ok(default_value(scoped_shape(g, src, x.ty)?))
     }
     if !(x.ty is .Struct(_)) || !str_scoped(g, src, ParamMode.Borrow, x.ty) {
         return Err("oc: a scoped result other than a literal of static text or of a struct whose scoped fields are `str` (not yet)".to_string())
@@ -145,7 +288,9 @@ fn built(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[T
     match x.kind {
         .Struct(_, fields) => {
             for fe in fields {
-                field(g, src, b, mut cx, fe.1)?
+                if cx.live {
+                    field(g, src, b, mut cx, fe.1, mut kept)?
+                }
             }
         },
         _ => return Err("oc: a scoped result other than a literal of static text or a struct literal (not yet)".to_string()),
@@ -153,27 +298,17 @@ fn built(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[T
     Ok(default_value(scoped_shape(g, src, x.ty)?))
 }
 
-/// Field value `e` of a handed struct literal: a `str` is text, a
-/// parameter the result may view, a name for a part of one or a slice of
-/// either (`origin_text`), whose bounds are evaluated, or a choice among text literals by
+/// Field value `e` of a handed struct literal: a `str` is a view the
+/// result may keep (`viewed`), or a choice among text literals by
 /// `if`, `match` or a block (oc_statval.static_value), which views
 /// nothing and is evaluated for its conditions, statements and early
 /// exits; any other value is moved in.
-fn field(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(), String] {
+fn field(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut kept: List[usize]) -> Result[(), String] {
     ref y = b.exprs.get(e)
     if !(y.ty is .Str) {
         return deliver(g, src, b, mut cx, e, Dest.Discard)
     }
-    const fixed = match y.kind {
-        .Str(_) => true,
-        .Local(_) => origin_text(g, src, b, cx, e)?,
-        .Slice(base, lo, hi, _) if origin_text(g, src, b, cx, base)? => {
-            bounds(g, src, b, mut cx, lo, hi)?
-            true
-        },
-        _ => false,
-    }
-    if fixed {
+    if viewed(g, src, b, mut cx, e, mut kept)? {
         return Ok(())
     }
     if static_value(g, src, b, e) {
@@ -183,16 +318,75 @@ fn field(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(
     Err("oc: a scoped result's `str` field other than text or a shared parameter it may view (not yet)".to_string())
 }
 
-/// A payload `e` of a handed variant literal (`built`): a `str` as a
-/// struct's `str` field; a shared `ref` only `&p` of a place, by fields
+/// Whether text or slice `e` is a view a handed value may keep, now built:
+/// a text literal, a parameter the result may view or a name for one
+/// (`origin_text`), text or elements of a part of such a parameter
+/// (`kept_place`), or a slice or trim of one, whose bounds are evaluated.
+fn viewed(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut kept: List[usize]) -> Result[bool, String] {
+    const v = untrimmed(b, e)
+    ref x = b.exprs.get(v)
+    match x.kind {
+        .Str(_) => Ok(true),
+        .Local(_) => origin_text(g, src, b, cx, v),
+        .Slice(base, lo, hi, _) => {
+            const t = b.exprs.get(base).ty
+            const ok = if t is .Str || t is .Slice(_) { viewed(g, src, b, mut cx, base, mut kept)? } else { kept_place(g, src, b, mut cx, base, mut kept)? }
+            if ok && cx.live {
+                bounds(g, src, b, mut cx, lo, hi)?
+            }
+            Ok(ok)
+        },
+        .Intrinsic("StringAsStr", args) if args.len() == 1 => match args[0] {
+            .Borrow(y) => kept_place(g, src, b, mut cx, y, mut kept),
+            _ => Ok(false),
+        },
+        _ => Ok(false),
+    }
+}
+
+/// Names what a handed view of `y`, a part of a parameter the result may
+/// view, watches (`kept`). A parameter of a copy type is refused, as in
+/// `origin_place`.
+fn kept_place(g: Globals, src: Sources, b: Body, mut cx: Cx, y: Id[Expr], mut kept: List[usize]) -> Result[bool, String] {
+    const o = returned_place(g, src, b, mut cx, y)?
+    if o is .Param(a) && a is .Via(n, _) && held_of(n) is None && may_view(g, src, b, cx, n)? {
+        if cx.live {
+            const name = cx.names
+            cx.names += 1
+            add(mut cx, Op.Watch(name, clone_access(a)))?
+            kept.push(name)
+        }
+        return Ok(true)
+    }
+    Err("oc: a scoped result's view of other than a parameter it may view (not yet)".to_string())
+}
+
+/// Whether parameter `n`, whose storage the function reaches through the
+/// caller's loan, is among the result's declared origins.
+fn may_view(g: Globals, src: Sources, b: Body, cx: Cx, n: usize) -> Result[bool, String] {
+    if n >= g.sigs[cx.i].params.len() || g.ir_is_copy(src, b.locals[n].ty) {
+        return Ok(false)
+    }
+    const d = signature(g, src, cx.i)?
+    Ok(match d.returns {
+        .Scoped(_, o) => origin_indices(d.params[..], o).contains(n),
+        _ => false,
+    })
+}
+
+/// A payload `e` of a handed variant or tuple literal (`built`): text or a
+/// slice as a struct's `str` field; a shared `ref` only `&p` of a place, by fields
 /// and indices, of a parameter among the result's declared origins
 /// (`origin_root`), whose indices are evaluated. The caller keeps its
 /// loan on the whole origin, so where in it the view points does not
 /// matter. Any other scoped payload is refused; an owned one is moved in.
-fn payload(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[(), String] {
+fn payload(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut kept: List[usize]) -> Result[(), String] {
     ref y = b.exprs.get(e)
     if y.ty is .Str {
-        return field(g, src, b, mut cx, e)
+        return field(g, src, b, mut cx, e, mut kept)
+    }
+    if y.ty is .Slice(_) && viewed(g, src, b, mut cx, e, mut kept)? {
+        return Ok(())
     }
     if !scoped_kind(g, src, y.ty) && !g.is_scoped_in(src, y.ty) {
         return deliver(g, src, b, mut cx, e, Dest.Discard)
@@ -285,8 +479,41 @@ pub fn init_local(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id
     if scoped_local(g, src, b, cx, u) {
         return fixed_init(g, src, b, mut cx, u, e)
     }
+    if is_slot(cx, u as! u32) {
+        return init_slot(g, src, b, mut cx, u, e)
+    }
     if fixed_const(g, src, b, u) {
         return const_init(g, src, b, mut cx, u, e)
     }
     deliver(g, src, b, mut cx, e, Dest.Init(owner(u)))
+}
+
+/// An exit in the initializer precedes the binding's retirement job.
+/// A surviving view needs parent storage but does not establish the
+/// destination until evaluation reaches the normal continuation.
+pub fn stage_eligible(g: Globals, src: Sources, b: Body, cx: Cx, u: usize) -> bool {
+    if !g.needs_drop(b.locals[u].ty) {
+        return false
+    }
+    !scoped_local(g, src, b, cx, u) && !is_slot(cx, u as! u32) && !fixed_const(g, src, b, u) && !scoped_kind(g, src, b.locals[u].ty)
+}
+
+/// Stages an owned branch result until its statement-local loans end.
+pub fn staged_init(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr]) -> Result[(), String] {
+    const ty = b.exprs.get(e).ty
+    const t = temp_of(mut cx, shape(g, src, ty)?, ty)
+    const end = begin_last(b, mut cx, e)
+    deliver(g, src, b, mut cx, e, Dest.Init(owner(t)))?
+    end_last(g, mut cx, end, e)?
+    if cx.live {
+        // A guard can keep the scrutinee's loan through the last arm.
+        // End it at the join, before placing the completed result.
+        if block_view(cx) && !cx.at.is_empty() {
+            const (blk, next, _) = cx.at[cx.at.len() - 1]
+            end_views(b, mut cx, blk, next)
+        }
+        declare(mut cx, u)?
+        add(mut cx, Op.Assign(Dest.Init(owner(u)), Rv.Use(Value.Move(owner(t)))))?
+    }
+    Ok(())
 }

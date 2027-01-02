@@ -1,0 +1,86 @@
+// The instances at `String` that check generic definitions
+// (oc_emit.string_instance) and that the program does not make itself.
+// They are functions of the candidate's graph only: the program's code
+// never calls them, and `check` does not make them.
+
+import self.body.{Body, new_body}
+import self.globals.{Globals, Sources, copy_tys}
+import self.oc_emit.{generic_definition, undecided}
+import self.types.{Ty}
+
+/// How deeply the types of an instance made here may nest. A definition
+/// that calls itself at a larger type (`f[T]` calling `f[List[T]]`) has no
+/// last instance.
+const DEEPEST: usize = 8
+
+/// Adds the instance at `String` of each generic definition nothing else
+/// checks, with every instance those call, and their bodies. A definition
+/// with a bound `String` does not meet is left as it is, and refused by
+/// `oc_program`. The error says why an instance has no body to check.
+pub fn add_string_instances(mut g: Globals, src: Sources, mut bodies: List[Body?]) -> Result[(), String] {
+    const problems = g.problems.len()
+    for i in 0..bodies.len() {
+        if generic_definition(g, bodies, i) && undecided(g, bodies, i) {
+            const _ = g.instance_at_string(src, i as! u32)
+        }
+    }
+    var next_struct: usize = 0
+    while true {
+        g.instance_drops(src, mut next_struct)
+        const i = bodies.len()
+        if i >= g.fns.len() {
+            return Ok(())
+        }
+        if g.fns[i].inst is Some(inst) {
+            for t in inst.1 {
+                if !nests_within(g, t, DEEPEST) {
+                    return Err("oc: a generic definition that calls itself at ever larger types (in function {inst.0}) (not yet)")
+                }
+            }
+        }
+        if g.is_stub(src, i) {
+            bodies.push(None)
+            continue
+        }
+        if !g.check_fn(src, i) || g.problems.len() > problems {
+            return Err("oc: a generic definition whose instance at `String` does not check (function {i}) (not yet)")
+        }
+        bodies.push(Some(std.mem.replace(mut g.body, new_body(0, Ty.Unit, None))))
+    }
+    Ok(())
+}
+
+/// Whether `t` nests no more than `n` types deep.
+fn nests_within(g: Globals, t: Ty, n: usize) -> bool {
+    var parts = List[Ty].new()
+    match t {
+        .Tuple(id) => parts.extend(copy_tys(g.tables.tuples[id as usize][..])),
+        .Array(a) => parts.push(g.tables.arrays[a as usize].0),
+        .Slice(s) => parts.push(g.tables.slices[s as usize]),
+        .Boxed(b) => parts.push(g.tables.boxes[b as usize]),
+        .Ref(r) | .Ptr(r) => parts.push(g.tables.refs[r as usize].0),
+        .Fn(f) => {
+            for p in g.tables.fn_types[f as usize].params {
+                parts.push(p.ty)
+            }
+            parts.push(g.tables.fn_types[f as usize].ret)
+        },
+        .Struct(s) => {
+            if g.structs[s as usize].generic is Some((_, args)) {
+                parts.extend(copy_tys(args[..]))
+            }
+        },
+        .Enum(e) => {
+            if g.enums[e as usize].generic is Some((_, args)) {
+                parts.extend(copy_tys(args[..]))
+            }
+        },
+        _ => {},
+    }
+    for p in parts {
+        if n == 0 || !nests_within(g, p, n - 1) {
+            return false
+        }
+    }
+    true
+}

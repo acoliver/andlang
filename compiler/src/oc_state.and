@@ -3,12 +3,14 @@
 
 import self.body.{Body}
 import self.globals.{Globals, Sources}
-import self.oc_build.{Cx, owner, close_scope}
+import self.oc_build.{Cx, owner}
+import self.oc_region.{close_scope}
 import self.og_graph.{Tree}
 import self.oc_mir.{Value, Rv, Dest, Op}
 import self.oc_view.{param_origins}
 import self.oc_closure.{frozen}
 import self.oc_hand.{returns_scoped}
+import self.oc_touch.{no_slots}
 
 /// Clears `cx` for function `b`: no operations, holds, labels, loops or
 /// regions yet, and per-local tables sized to its locals.
@@ -23,6 +25,8 @@ pub fn reset(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[(), String
     cx.first_temp = b.locals.len()
     cx.holds = 0
     cx.open = List.new()
+    cx.selected = List.new()
+    cx.levels = List.new()
     cx.labels = 0
     cx.loops = List.new()
     cx.scopes = List.new()
@@ -39,23 +43,38 @@ pub fn reset(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[(), String
     cx.copies = List.new()
     cx.staging = false
     cx.staged = List.new()
+    cx.hoisted = false
     cx.closures = List.new()
     cx.names = b.locals.len()
     cx.bodies = 0
     cx.frozen = frozen(b)
     cx.guarded = List.new()
     cx.defers = List.new()
+    cx.unrun = 0
+    cx.readied = List.new()
     cx.dynamic = List.new()
     cx.lit = None
     cx.shadows = List.new()
+    cx.unions = List.new()
+    cx.narrowed = List.new()
     cx.arrays = List.new()
     cx.stills = List.new()
     cx.reached = List.new()
     cx.derefs = List.new()
     cx.leafy = List.new()
+    cx.writers = List.new()
     cx.binds = List.new()
     cx.named = List.new()
     cx.released = List.new()
+    cx.slots = no_slots()
+    cx.sites.now = None
+    cx.sites.marked = None
+    reset_locals(b, mut cx)
+    Ok(())
+}
+
+/// An empty entry for each local of `b` in the tables `reset` cleared.
+fn reset_locals(b: Body, mut cx: Cx) {
     for _ in 0..b.locals.len() {
         cx.stills.push(false)
         cx.derefs.push(false)
@@ -63,8 +82,8 @@ pub fn reset(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[(), String
         cx.aliases.push(None)
         cx.dynamic.push(false)
         cx.shadows.push(List.new())
+        cx.unions.push(List.new())
     }
-    Ok(())
 }
 
 /// Closes the innermost scope. At depth `base` a literal first needed

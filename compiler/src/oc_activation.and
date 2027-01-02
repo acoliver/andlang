@@ -1,0 +1,84 @@
+// For `andlang oc-controls`: graphs whose rows the validator accepts but
+// whose use of an activation marker is wrong, each with a legal neighbor.
+// Lowering never builds the wrong ones, so they are written out here and
+// given to the check `oc-drops` makes (`check_pending`).
+
+import self.oc_pending.{check_pending}
+import self.og_evidence.{Built, entry_facts, generate, give_of}
+import self.og_graph.{Access, Atom, Boundary, Descriptor, Expression, Level, Job, Node, Passing, Program, Returns, Row, Sink, Tree, int_ty, local, no_names}
+
+/// The reserved local, another local, and the reserved local's marker.
+const OWNER: usize = 0
+const OTHER: usize = 1
+const MARKER: usize = 2
+
+/// One step inside the block that holds the reservation.
+copy enum Step {
+    Declare(usize),
+    Store(usize),
+}
+
+/// Runs every control. Whether each had the outcome it must have.
+pub fn activation_controls() -> bool {
+    const d = Step.Declare(MARKER)
+    const u = Step.Declare(OWNER)
+    const w = Step.Declare(OTHER)
+    const mark = Step.Store(MARKER)
+    const bind = Step.Store(OWNER)
+    var ok = control("marker never stored", [d, u, bind][..], "write before binding activation at PC 3")
+    ok = control("binding never reached", [d, u][..], "accepted") && ok
+    ok = control("marker stored twice", [d, u, mark, mark, bind][..], "duplicate activation at PC 4") && ok
+    ok = control("owner stored twice", [d, u, mark, bind, bind][..], "accepted") && ok
+    ok = control("owner stored before marker", [d, u, bind, mark][..], "write before binding activation at PC 3") && ok
+    ok = control("owner stored after marker", [d, u, mark, bind][..], "accepted") && ok
+    ok = control("job between the pair", [d, w, u, mark, bind][..], "broken activation pair at PC 2") && ok
+    ok = control("job beside the pair", [d, u, w, mark, bind][..], "accepted") && ok
+    ok
+}
+
+fn control(name: str, steps: [Step], expected: str) -> bool {
+    const found = outcome(steps)
+    println("ACTIVATION\t{name}\t{found}")
+    found.as_str() == expected
+}
+
+fn outcome(steps: [Step]) -> String {
+    const d = frame()
+    const p = Program { functions: List.new(), code: block(steps), receive: List.new() }
+    const first = Row { pc: 0, facts: entry_facts(d), levels: List[(Level, List[Job])].new(), names: no_names() }
+    const (rows, built) = generate(p, d, give_of(d), take first, 100)
+    if !(built is .Done) {
+        return "the validator does not accept the rows".to_string()
+    }
+    match check_pending(p, d, rows[..], [true, true][..], [(OWNER, MARKER)][..]) {
+        Ok(_) => "accepted".to_string(),
+        Err(why) => why,
+    }
+}
+
+fn frame() -> Descriptor {
+    var locals = List[Tree[()]].new()
+    for _ in 0..3 {
+        locals.push(int_ty())
+    }
+    Descriptor { params: List[(Passing, Tree[()])].new(), returns: Returns.Owned(int_ty()), locals }
+}
+
+/// `steps` in a block of their own, then a return of a literal.
+fn block(steps: [Step]) -> List[Node] {
+    var code = List[Node].new()
+    code.push(Node.Open(Boundary.Block, 1))
+    for s in steps {
+        const next = code.len() + 1
+        code.push(match s {
+            .Declare(slot) => Node.Declare(slot, next),
+            .Store(slot) => Node.Eval(literal(), Sink.Store(Access.Owner(local(slot)), next)),
+        })
+    }
+    const end = code.len() + 1
+    code.push(Node.FallTo(end))
+    code.push(Node.Eval(literal(), Sink.Give))
+    code
+}
+
+fn literal() -> Expression { Expression.Atom(Atom.Lit(Tree.Int(1))) }

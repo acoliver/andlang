@@ -72,13 +72,13 @@ impl Globals {
     }
 
     /// `return`, `break` and `continue`: the state flows to their target.
-    pub fn jump_flow(mut self, src: Sources, k: ExprKind, mut s: FlowState) {
+    pub fn jump_flow(mut self, src: Sources, e: Id[Expr], k: ExprKind, mut s: FlowState) {
         match k {
             .Return(v) => {
                 if v is Some(x) {
                     self.flow_expr(src, x, mut s, true)
                 }
-                const _ = self.flow_run_defers(src, 0, s)
+                const _ = self.flow_run_defers(src, 0, e, s)
             },
             .Break(id, v) => {
                 if v is Some(x) {
@@ -86,14 +86,14 @@ impl Globals {
                 }
                 const l = id as usize
                 const from = self.flow.loop_defers[l]
-                const out = self.flow_run_defers(src, from, s)
+                const out = self.flow_run_defers(src, from, e, s)
                 const breaks = join(self.flow.loops[l].breaks, out)
                 self.flow.loops[l].breaks = breaks
             },
             .Continue(id) => {
                 const l = id as usize
                 const from = self.flow.loop_defers[l]
-                const out = self.flow_run_defers(src, from, s)
+                const out = self.flow_run_defers(src, from, e, s)
                 const continues = join(self.flow.loops[l].continues, out)
                 self.flow.loops[l].continues = continues
             },
@@ -238,6 +238,7 @@ impl Globals {
     /// The states of an `is` test. A pattern that does not match moves and
     /// binds nothing ([own.move]).
     fn is_states(mut self, src: Sources, c: Id[Expr], s: FlowState) -> (FlowState, FlowState) {
+        const _ = self.record_move(c, s)
         var k = ExprKind.Unit
         self.swap_kind(c, mut k)
         var st = clone_state(s)

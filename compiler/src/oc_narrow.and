@@ -1,0 +1,246 @@
+// Where a `var` view narrows to its nearest assignment (oc_var). The
+// source does so on a straight line in one block, from the assignment to
+// the first statement that branches, jumps or may write the view another
+// way (borrow_cleanup_scan.preserves_view), and never in a block's tail.
+// Everywhere else the view may be of any place ever assigned to it.
+//
+// The MIR follows: an assignment watches what its own value views, and
+// where the straight line ends the name is widened to its union again
+// (`Op.Widen`, which oc_live drops where the name is not read later).
+// Widening reads each place, so it waits until a statement that may
+// change one: a place moved while the name was narrow is then no error
+// if all that follows only reads. A name widened sooner than the source
+// widens it only rejects more.
+//
+// Between statements, `Cx.narrowed` holds the names not yet widened. It is
+// empty where a statement that may change something is built, unless that
+// statement is part of the straight line and so has no blocks. Paths that
+// split and join therefore agree on it.
+
+import self.ir.{Expr, Block, Stmt, Place, CallArg, FmtPart}
+import self.ast.{BinOp}
+import self.types.{Ty}
+import self.body.{Body}
+import self.finish_body.{children}
+import self.core_place.{place_in}
+import self.og_facts.{clone_access}
+import self.oc_mir.{Op}
+import self.oc_build.{Cx, synth}
+import self.oc_index.{inside_owner}
+import self.oc_leaf.{tuple_lets}
+
+/// Statement `st` is built next: names whose straight line it ends are
+/// due to be widened, and are if it may change a place.
+pub fn before(b: Body, mut cx: Cx, st: Stmt) {
+    const still = quiet_stmt(b, st)
+    var k = 0
+    while k < cx.narrowed.len() {
+        const (u, due) = cx.narrowed[k]
+        const now = due || !preserves(b, st, u)
+        if now && !still {
+            widen(mut cx, u as usize)
+            const _ = cx.narrowed.remove(k)
+        } else {
+            cx.narrowed[k] = (u, now)
+            k += 1
+        }
+    }
+}
+
+/// Statement `st` was built: a name it assigns as a whole is narrow. One
+/// a destructuring binds is not, in the source.
+pub fn after(b: Body, mut cx: Cx, st: Stmt) {
+    match st {
+        .Let(u, Some(_)) => narrow(mut cx, u),
+        .Assign(p, _) => if p.root is .Local(u) && p.path.is_empty() {
+            narrow(mut cx, u)
+        },
+        .Expr(e) => for (u, _) in tuple_lets(b, e) {
+            if cx.dynamic[u as usize] {
+                widen(mut cx, u as usize)
+            }
+        },
+        _ => {},
+    }
+}
+
+/// Widens the names narrowed since there were `from`.
+pub fn close(mut cx: Cx, from: usize) {
+    while cx.narrowed.len() > from {
+        const (u, _) = cx.narrowed.remove(cx.narrowed.len() - 1)
+        widen(mut cx, u as usize)
+    }
+}
+
+fn narrow(mut cx: Cx, u: u32) {
+    if !cx.dynamic[u as usize] {
+        return
+    }
+    for k in 0..cx.narrowed.len() {
+        if cx.narrowed[k].0 == u {
+            cx.narrowed[k] = (u, false)
+            return
+        }
+    }
+    cx.narrowed.push((u, false))
+}
+
+/// Name `u` may view any place in its union from here on. Its first
+/// shadow is the literal slot's, which is watched already.
+fn widen(mut cx: Cx, u: usize) {
+    for k in 1..cx.shadows[u].len() {
+        const (n, a) = (cx.shadows[u][k].0, clone_access(cx.shadows[u][k].1))
+        synth(mut cx, Op.Widen(n, a))
+    }
+}
+
+/// Whether `st` continues the straight line from an assignment of view
+/// `u`: the source's preserves_view.
+fn preserves(b: Body, st: Stmt, u: u32) -> bool {
+    match st {
+        .Let(_, Some(e)) | .Expr(e) => linear(b, e, u),
+        .Let(_, None) | .Defer(_) => true,
+        .Assign(p, e) => p.path.is_empty() && !may_name(b, p, u) && linear(b, e, u),
+        _ => false,
+    }
+}
+
+fn linear(b: Body, e: Id[Expr], u: u32) -> bool {
+    ref x = b.exprs.get(e)
+    if x.ty is .Never {
+        return false
+    }
+    match x.kind {
+        .Block(_) | .If(_, _, _) | .Match(_, _, _) | .Is(_, _, _) | .Loop(_, _) | .While(_, _, _) => return false,
+        .For(_, _, _, _, _, _) | .ForEach(_, _, _, _, _) | .Return(_) | .Break(_, _) | .Continue(_) => return false,
+        .Exit(_) | .Panic(_) | .Closure(_, _, _, _, _) | .CallValue(_, _) => return false,
+        .Binary(op, _, _) => if op is .And || op is .Or { return false },
+        .Call(_, args) | .GenericCall(_, _, args) | .Intrinsic(_, args) => for a in args {
+            match a {
+                .Mut(p, _) | .MutView(_, p, _) => if may_name(b, p, u) { return false },
+                _ => {},
+            }
+        },
+        _ => {},
+    }
+    var kids = List[Id[Expr]].new()
+    var blocks = List[Id[Block]].new()
+    children(x.kind, mut kids, mut blocks)
+    for k in kids {
+        if !linear(b, k, u) {
+            return false
+        }
+    }
+    blocks.is_empty()
+}
+
+/// Whether place `p` is view `u` or may be, through a `ref`.
+fn may_name(b: Body, p: Place, u: u32) -> bool {
+    if p.root is .Local(v) {
+        ref l = b.locals[v as usize]
+        return v == u || l.ty is .Ref(_) || (l.kind is .Ref(_) && (l.ty is .Str || l.ty is .Slice(_)))
+    }
+    false
+}
+
+/// Whether `st` surely changes no place a view may be of, binds no name
+/// again, and does not jump. What is not known to be so is not.
+fn quiet_stmt(b: Body, st: Stmt) -> bool {
+    match st {
+        .Let(_, Some(e)) | .Expr(e) => quiet(b, e),
+        .Let(_, None) => true,
+        .LetRef(u, p) => b.locals[u as usize].kind is .Ref(false) && !inside_owner(b, p),
+        .Defer(d) => quiet_block(b, d),
+        .Assign(p, e) | .CompoundAssign(p, _, e, _) => p.path.is_empty() && scalar(b.exprs.get(e).ty) && quiet(b, e),
+    }
+}
+
+fn quiet_block(b: Body, blk: Id[Block]) -> bool {
+    ref bl = b.blocks.get(blk)
+    for st in bl.stmts {
+        if !quiet_stmt(b, st) {
+            return false
+        }
+    }
+    match bl.tail {
+        Some(t) => quiet(b, t),
+        None => true,
+    }
+}
+
+/// Whether computing `e` as a value is quiet (quiet_stmt).
+pub fn quiet(b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    if x.ty is .Never {
+        return false
+    }
+    if place_in(b, e) is Some(p) {
+        // Reading any other type as a value may move it.
+        return (scalar(x.ty) || x.ty is .Str) && !inside_owner(b, p)
+    }
+    match x.kind {
+        .Int(_) | .Float(_) | .Bool(_) | .Str(_) | .Char(_) | .Unit => true,
+        .Block(blk) => quiet_block(b, blk),
+        .If(c, t, els) => quiet(b, c) && quiet_block(b, t) && match els {
+            Some(z) => quiet_block(b, z),
+            None => true,
+        },
+        .Match(s, arms, false) => {
+            for a in arms {
+                if !quiet(b, a.body) {
+                    return false
+                }
+                if a.guard is Some(c) && !quiet(b, c) {
+                    return false
+                }
+            }
+            lent(b, s)
+        },
+        .Is(s, _, false) => lent(b, s),
+        .While(_, c, body) => quiet(b, c) && quiet_block(b, body),
+        .For(_, _, lo, hi, _, body) => quiet(b, lo) && quiet(b, hi) && quiet_block(b, body),
+        .Unary(_, y) | .Convert(_, y) => quiet(b, y),
+        .Binary(_, l, r) => quiet(b, l) && quiet(b, r),
+        .StrCall(_, es) | .FloatCall(_, es) => {
+            for y in es {
+                if !quiet(b, y) {
+                    return false
+                }
+            }
+            true
+        },
+        .Print(_, parts) | .Format(parts) => quiet_parts(b, parts[..]),
+        .Call(_, args) | .GenericCall(_, _, args) | .Intrinsic(_, args) => quiet_args(b, args[..]),
+        _ => false,
+    }
+}
+
+fn quiet_parts(b: Body, parts: [FmtPart]) -> bool {
+    for part in parts {
+        match part {
+            .Text(_) => {},
+            .Value(y) | .Debug(y) | .User(y, _, _) | .Spec(y, _) => if !lent(b, y) { return false },
+        }
+    }
+    true
+}
+
+fn quiet_args(b: Body, args: [CallArg]) -> bool {
+    for a in args {
+        match a {
+            .Borrow(y) => if !lent(b, y) { return false },
+            _ => return false,
+        }
+    }
+    true
+}
+
+/// Whether lending `e` shared is quiet.
+fn lent(b: Body, e: Id[Expr]) -> bool {
+    match place_in(b, e) {
+        Some(p) => !inside_owner(b, p),
+        None => quiet(b, e),
+    }
+}
+
+fn scalar(t: Ty) -> bool { t is .Int(_) || t is .Float(_) || t is .Char || t is .Bool }

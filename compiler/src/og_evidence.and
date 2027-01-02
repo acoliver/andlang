@@ -24,7 +24,7 @@ pub fn entry_facts(d: Descriptor) -> Facts {
     out
 }
 
-fn give_of(d: Descriptor) -> Give {
+pub fn give_of(d: Descriptor) -> Give {
     match d.returns {
         .Owned(t) => Give.Fn(Some(clone_ty(t))),
         _ => Give.Fn(None),
@@ -152,15 +152,34 @@ pub fn validate11(p: Program, ev: Evidence, req: Request) -> bool {
         return false
     }
     for i in 0..p.functions.len() {
-        ref d = p.functions[i].0
-        const first = start(p.functions[i].1, entry_facts(d))
-        if !frame_ok(p, d, give_of(d), first, ev.functions[i][..]) {
+        if !frame_holds(p, req, i, ev.functions[i][..]) {
             return false
         }
     }
+    frame_holds(p, req, p.functions.len(), ev.main_rows[..])
+}
+
+/// `validate11`'s check of one table: function `i`'s, or past the last
+/// function that of the call of `main`. It reads no other table.
+pub fn frame_holds(p: Program, req: Request, i: usize, rows: [Row]) -> bool {
+    if i < p.functions.len() {
+        ref d = p.functions[i].0
+        return frame_ok(p, d, give_of(d), start(p.functions[i].1, entry_facts(d)), rows)
+    }
     const md = main_d(req.result)
     const give = Give.Main(clone_ty(req.result), clone_facts(req.after))
-    frame_ok(p, md, give, start(req.pc, clone_facts(req.start)), ev.main_rows[..])
+    frame_ok(p, md, give, start(req.pc, clone_facts(req.start)), rows)
+}
+
+/// The table `frame_holds` checks for the same `i`, and how it was built.
+pub fn frame_table(p: Program, req: Request, i: usize, budget: usize) -> (List[Row], Built) {
+    if i < p.functions.len() {
+        ref d = p.functions[i].0
+        return generate(p, d, give_of(d), start(p.functions[i].1, entry_facts(d)), budget)
+    }
+    const md = main_d(req.result)
+    const give = Give.Main(clone_ty(req.result), clone_facts(req.after))
+    generate(p, md, give, start(req.pc, clone_facts(req.start)), budget)
 }
 
 fn note(b: Built, frame: str, mut why: String?) {
@@ -219,14 +238,11 @@ pub fn evidence_each(p: Program, req: Request, budget: usize) -> (Evidence, List
     var tables = List[List[Row]].new()
     var each = List[(String, Built)].new()
     for i in 0..p.functions.len() {
-        ref d = p.functions[i].0
-        var (rows, built) = generate(p, d, give_of(d), start(p.functions[i].1, entry_facts(d)), budget)
+        var (rows, built) = frame_table(p, req, i, budget)
         each.push(("function {i}", built))
         tables.push(take rows)
     }
-    const md = main_d(req.result)
-    const give = Give.Main(clone_ty(req.result), clone_facts(req.after))
-    var (main_rows, built) = generate(p, md, give, start(req.pc, clone_facts(req.start)), budget)
+    var (main_rows, built) = frame_table(p, req, p.functions.len(), budget)
     each.push(("main".to_string(), built))
     (Evidence { functions: tables, main_rows, callbacks: no_callbacks() }, each)
 }

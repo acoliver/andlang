@@ -6,7 +6,6 @@ fn main() {
     var text = String.from("hello")
     var head = String.from("head")
     const at_head = head.as_str()
-    const saved = text.as_str()
     var values = [["", ""]]
     var step: i64 = 0
     outer: loop {
@@ -26,6 +25,7 @@ fn main() {
             }
         }][{ println("second"); 0 }] = {
             defer { println("rhs {iteration}"); }
+            const saved = text.as_str()
             if iteration == 1 { saved } else { text.as_str() }
         };
         println("stored {values[0][0]}")

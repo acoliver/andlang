@@ -1,0 +1,234 @@
+// Project registrations separately from the job interpreter. The entry
+// starts empty. Every edge, including an edge to an existing row, must
+// implement the source node's change to the pending stack.
+import self.og_graph.{Descriptor, Node, Program, Row, Sink}
+import self.og_check.{node8}
+import self.og_evidence.{give_of}
+import self.og_rows.{row_index, clone_row}
+
+fn pending(r: Row) -> List[List[usize]] {
+    var out = List[List[usize]].new()
+    for level in r.levels {
+        var slots = List[usize].new()
+        for j in level.1 {
+            if j is .RetireLocal(slot) { slots.push(slot) }
+        }
+        out.push(take slots)
+    }
+    out
+}
+
+fn same_stack(a: List[List[usize]], b: List[List[usize]]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i].len() != b[i].len() { return false }
+        for j in 0..a[i].len() {
+            if a[i][j] != b[i][j] { return false }
+        }
+    }
+    true
+}
+
+/// Called only after node8 accepts and requires a successor. BindScoped
+/// pins its owner in a new child, not in the declaring block. EndChild
+/// discharges that child but leaves a hidden level until the next fall.
+fn transition(n: Node, r: Row) -> List[List[usize]]? {
+    var stack = pending(r)
+    match n {
+        .Declare(slot, _) => stack[0].insert(0, slot),
+        .Open(_, _) | .Borrow(_, _, _) | .Eval(_, .BindView(_)) => stack.insert(0, List.new()),
+        .Eval(_, .BindScoped(inner)) => match inner.get() {
+            .Store(.Owner(place), _) if place.path.is_empty() => {
+                var child = List[usize].new()
+                child.push(place.slot)
+                stack.insert(0, take child)
+            },
+            _ => return None,
+        },
+        .EndChild(_) => { stack[0] = List.new() },
+        .FallTo(_) => { const _ = stack.remove(0) },
+        .Continue | .Eval(_, .Leave) => {
+            for level in r.levels {
+                const _ = stack.remove(0)
+                if level.0 is .LOpen(.Iter(_, _)) { return Some(stack) }
+            }
+            return None
+        },
+        _ => {},
+    }
+    Some(stack)
+}
+
+fn sink_store(k: Sink) -> usize? {
+    match k {
+        .Store(.Owner(place), _) if place.path.is_empty() => Some(place.slot),
+        .Carry(_, _, inner) | .BindScoped(inner) => sink_store(inner.get()),
+        _ => None,
+    }
+}
+
+fn node_store(n: Node) -> usize? {
+    match n {
+        .Eval(_, k) | .ReadMut(_, k) | .ReadNamed(_, k) | .ApplyCallback(_, k) => sink_store(k),
+        .PassCallback(_, _, _, _, _, k) => sink_store(k),
+        _ => None,
+    }
+}
+
+fn owned_source_store(n: Node, owned: [bool], params: usize) -> usize? {
+    const Some(slot) = node_store(n) else { return None }
+    if slot < params || slot >= owned.len() || !owned[slot] { return None }
+    Some(slot)
+}
+
+fn has_registration(stack: List[List[usize]], slot: usize) -> bool {
+    for level in stack {
+        for registered in level {
+            if registered == slot { return true }
+        }
+    }
+    false
+}
+
+/// A reservation is followed immediately by its owner declaration. The
+/// marker must have its own pending job until the level leaves. A store to
+/// the marker establishes the binding once, independently of later moves.
+fn check_activation(r: Row, n: Node, pairs: [(usize, usize)], needs: [Row]) -> Result[(), String] {
+    const store = node_store(n)
+    const stack = pending(r)
+    for (u, flag) in pairs {
+        const present = has_registration(stack, flag)
+        const activating = store is Some(dst) && dst == flag
+        const active = r.facts[flag] is .Int(true)
+        if !present {
+            if active || activating { return Err("activation outside reservation at PC {r.pc}") }
+            continue
+        }
+        if n is .Declare(slot, _) && slot == u && stack[0][0] == flag {
+            if active { return Err("premature activation at PC {r.pc}") }
+            continue
+        }
+        if !paired(stack, u, flag) { return Err("broken activation pair at PC {r.pc}") }
+        if activating && active { return Err("duplicate activation at PC {r.pc}") }
+        if store is Some(dst) && dst == u && !active {
+            return Err("write before binding activation at PC {r.pc}")
+        }
+        for next in needs {
+            const live = has_registration(pending(next), flag)
+            const expected = live && (activating || active)
+            if (next.facts[flag] is .Int(true)) != expected {
+                return Err("activation mismatch from PC {r.pc} to PC {next.pc}")
+            }
+        }
+    }
+    Ok(())
+}
+
+fn paired(stack: List[List[usize]], slot: usize, flag: usize) -> bool {
+    var found = false
+    for level in stack {
+        for j in 0..level.len() {
+            if level[j] == flag {
+                if found || j == 0 || level[j - 1] != slot { return false }
+                found = true
+            }
+        }
+    }
+    found
+}
+
+/// Check the finite table by full row equality, never by PC alone.
+/// For every successful source-local owner store, the successor's pending
+/// retirement is checked independently by removing that destination's
+/// registrations and confirming that this transition then fails equality.
+pub fn check_pending(p: Program, d: Descriptor, rows: [Row], owned: [bool], activations: [(usize, usize)]) -> Result[usize, String] {
+    if rows.is_empty() || !rows[0].levels.is_empty() {
+        return Err("missing empty registration stack at entry".to_string())
+    }
+    var index = row_index()
+    for r in rows { index.record(r.pc) }
+    const give = give_of(d)
+    var damage_controls: usize = 0
+    for r in rows {
+        var needs = List[Row].new()
+        if !node8(p, d, give, r, mut needs) {
+            return Err("invalid transition at PC {r.pc}")
+        }
+        if !activations.is_empty() {
+            check_activation(r, p.code[r.pc], activations, needs[..])?
+        }
+        if needs.is_empty() { continue }
+        const Some(expected) = transition(p.code[r.pc], r) else {
+            return Err("unknown registration transition at PC {r.pc}")
+        }
+        const store = owned_source_store(p.code[r.pc], owned, d.params.len())
+        for next in needs {
+            if !index.present(rows, next) || !same_stack(expected, pending(next)) {
+                return Err("pending retirement mismatch from PC {r.pc} to PC {next.pc}")
+            }
+            const Some(slot) = store else { continue }
+            if !has_registration(expected, slot) || !has_registration(pending(next), slot) {
+                return Err("owner store lacks pending retirement from PC {r.pc} to PC {next.pc}")
+            }
+            var stripped = List[List[usize]].new()
+            for level in pending(next) {
+                var kept = List[usize].new()
+                for registered in level {
+                    if registered != slot { kept.push(registered) }
+                }
+                stripped.push(take kept)
+            }
+            if has_registration(stripped, slot) || same_stack(expected, stripped) {
+                return Err("registration damage control missed owner store from PC {r.pc} to PC {next.pc}")
+            }
+            damage_controls += 1
+        }
+    }
+    Ok(damage_controls)
+}
+
+/// Recompute the rows reachable from the frame entry. Synthetic tests for
+/// irrefutable patterns still validate both branches, but only their hit
+/// edge is executable.
+pub fn executed(p: Program, d: Descriptor, rows: [Row], irrefutable: [usize]) -> Result[List[Row], String] {
+    if rows.is_empty() {
+        return Err("missing entry row".to_string())
+    }
+    var index = row_index()
+    for r in rows { index.record(r.pc) }
+    const give = give_of(d)
+    var reached = List[Row].new()
+    var seen = row_index()
+    reached.push(clone_row(rows[0]))
+    seen.record(rows[0].pc)
+    var cursor: usize = 0
+    while cursor < reached.len() {
+        const pc = reached[cursor].pc
+        var needs = List[Row].new()
+        if !node8(p, d, give, reached[cursor], mut needs) {
+            return Err("invalid transition at reachable PC {pc}")
+        }
+        cursor += 1
+        for next in needs {
+            if !index.present(rows, next) {
+                return Err("missing validated transition from PC {pc} to PC {next.pc}")
+            }
+            if synthetic_miss(p, irrefutable, pc, next.pc)? { continue }
+            if !seen.present(reached[..], next) {
+                seen.record(next.pc)
+                reached.push(clone_row(next))
+            }
+        }
+    }
+    Ok(reached)
+}
+
+/// Flow checks both successors, but a tuple or struct with no failing
+/// constituent has no branch in executable Core.
+pub fn synthetic_miss(p: Program, irrefutable: [usize], pc: usize, to: usize) -> Result[bool, String] {
+    if !irrefutable.contains(pc) { return Ok(false) }
+    match p.code[pc] {
+        .Eval(_, .Test(hit, miss)) if hit != miss => Ok(to == miss),
+        _ => Err("irrefutable marker is not on a branch at PC {pc}"),
+    }
+}

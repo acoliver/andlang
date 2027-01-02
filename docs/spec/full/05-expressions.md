@@ -35,8 +35,9 @@ const Some(user) = find(id) else { return Err(.NotFound) }   // const-else
   assignment. A `const` binding needs an initializer (E0503).
 - Definite assignment follows control flow: after `if`/`else`, a binding
   is assigned if it is assigned in both branches (a diverging branch counts
-  as assigning everything); assignments in the right operand of `&&`/`||`
-  do not count.
+  as assigning everything); an assignment in the right operand of `&&`/`||`
+  counts only where that operand is known to have run: where an `&&`
+  condition is true, or an `||` condition is false.
 - Shadowing is allowed: `const x = x.trim()` introduces a new binding.
 - **const-else**: if the refutable pattern does not match, the `else` block
   runs; it must diverge (have type `Never`) (E0520).
@@ -185,7 +186,8 @@ while queue.pop() is Some(job) {
 ```
 
 - Bindings are available in the rest of an `&&` chain, in the `then` block of
-  `if`, and in the body of `while`.
+  `if`, in the body of `while`, and in the body of a `match` arm whose guard
+  makes the test.
 - Bindings are not available after `||` or in `else` (E0310).
 
 ## 5.13 `match` [expr.match] [core]
@@ -200,7 +202,8 @@ const name = match code {
 }
 ```
 
-- Arms are tried in order. Each arm may have a guard (`if cond`).
+- Arms are tried in order. Each arm may have a guard (`if cond`). The arm's
+  body runs only where the guard is true, and is checked from that state.
 - Matching must be **exhaustive** (E0801). Unreachable arms are a warning
   (W0801).
 - All arm bodies must have the same type.

@@ -1,14 +1,14 @@
-// `mut ref u = p` of a part of a parameter passed `mut` (gate 3 batch
-// 35): an exclusive loan of the part through the parameter's grant,
-// opened at the binding, after its indices are evaluated, and ended
-// after the last statement that mentions `u` (oc_view.end_views), as a
+// `mut ref u = p` of a part of a local, of a parameter passed `mut` or of
+// another `mut ref` (gate 3 batch 35): an exclusive loan of the part,
+// through the grant it is reached by if there is one, opened at the
+// binding, after its indices are evaluated, and ended after the last
+// use of `u` (oc_view.end_views, oc_release.operand_done), as a
 // shared `ref` of such a part is (oc_match.held_ref). `u` is an alias of
 // the loan: reads, stores and `mut` loans of its parts go through it,
-// and any use of the parameter while `u` is live conflicts with it.
+// and any use of the part by another name while `u` is live conflicts with it.
 //
-// Still refused: a `mut ref` of a local's part, of a shared parameter,
-// of a view a call returned, of a scoped type, and a dereference or an
-// index inside `u`'s own places.
+// Still refused: a `mut ref` of a view a call returned, of a scoped type, and an index or an opaque
+// box (og_box) inside `u`'s own places.
 
 import self.ir.{Place, LocalKind}
 import self.ast.{ParamMode}
@@ -16,41 +16,67 @@ import self.body.{Body}
 import self.types.{Ty}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Access, Field, Mode}
-import self.og_types.{shape, project}
+import self.og_types.{shape}
+import self.og_box.{step_into}
 import self.oc_mir.{held, held_of}
 import self.oc_build.{Cx, place_access}
 import self.oc_args.{hold}
 import self.oc_index.{is_indexed, indexed}
 import self.oc_elem.{collapsed}
 import self.oc_leaf.{leafy, held_leaf}
+import self.oc_view.{Origin, note}
 
-/// Binds `mut ref u = p`; `p` must be a part of a parameter passed `mut`.
+/// Binds `mut ref u = p`; `p` must be a part of storage the function may
+/// change (`mutable_part`).
 pub fn mut_ref(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, p: Place) -> Result[(), String] {
-    if !mut_param_part(b, p) {
+    const h = exclusive(g, src, b, mut cx, u, p, b.locals[u as usize].ty)?
+    cx.aliases[u as usize] = Some((held(h, List.new()), held_leaf(cx, h)))
+    Ok(())
+}
+
+fn exclusive(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, p: Place, expected: Ty) -> Result[usize, String] {
+    if !mutable_part(b, p) {
         return Err("oc: a mutable `ref` binding (not yet)".to_string())
     }
-    const whole = is_indexed(b, p)
+    const whole = is_indexed(g, b, p)
     const (a, ty) = if whole { indexed(g, src, b, mut cx, p, false)? } else { place_access(g, src, b, cx, p)? }
-    if !(a is .Via(_, _)) || b.locals[u as usize].ty != ty || g.is_scoped_in(src, ty) {
-        return Err("oc: a mutable `ref` binding of a part of a parameter passed `mut` (not yet)".to_string())
+    if expected != ty || g.is_scoped_in(src, ty) {
+        return Err("oc: a mutable `ref` binding of a view or a different type (not yet)".to_string())
     }
     const _ = shape(g, src, ty)?
     const leaf = whole || collapsed(cx, p) || leafy(cx, a)
     const h = hold(mut cx, Mode.Exclusive, take a, false)?
+    cx.writers.push(h)
     if leaf {
         cx.leafy.push(h)
     }
     cx.depths[u as usize] = cx.scopes.len()
     cx.views.push((h, u))
-    cx.aliases[u as usize] = Some((held(h, List.new()), leaf))
+    Ok(h)
+}
+
+/// Binds `const u: mut ref T = p`: the loan `mut ref u = p` opens, which
+/// `u` reaches by dereferencing it, as it does a view a call returned
+/// (`through`).
+pub fn mut_addr(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, p: Place) -> Result[(), String] {
+    if cx.depths[u as usize] != cx.scopes.len() {
+        return Err("oc: a `mut ref` local bound in an inner region (not yet)".to_string())
+    }
+    const Ty.Ref(r) = b.locals[u as usize].ty else {
+        return Err("oc: a `mut ref` local of a different type (not yet)".to_string())
+    }
+    const h = exclusive(g, src, b, mut cx, u, p, g.tables.refs[r as usize].0)?
+    note(mut cx, u as usize, Origin.Grant(h))
     Ok(())
 }
 
-/// Whether `p` is a part of a parameter passed `mut` that is not a `ref`.
-fn mut_param_part(b: Body, p: Place) -> bool {
+/// Whether `p` is a part of a `var`, of a parameter passed `mut` or `take`,
+/// or of a `mut ref`, and is not reached through a value of `ref` type.
+fn mutable_part(b: Body, p: Place) -> bool {
     if p.root is .Local(r) {
         ref l = b.locals[r as usize]
-        return l.kind is .Param(.Mut) && !(l.ty is .Ref(_))
+        const kind = l.kind is .Var || l.kind is .Ref(true) || l.kind is .Param(.Mut) || l.kind is .Param(.Take)
+        return kind && !(l.ty is .Ref(_))
     }
     false
 }
@@ -72,11 +98,9 @@ pub fn mut_place(g: Globals, b: Body, cx: Cx, u: u32, p: Place) -> Result[(Acces
     var ty = b.locals[u as usize].ty
     var path = List[Field].new()
     for pr in p.path {
-        match pr {
-            .Field(f) => {
-                ty = project(g, ty, f, mut path)?
-            },
-            _ => return Err("oc: an indexed or dereferenced part of a mutable `ref` local (not yet)".to_string()),
+        ty = match step_into(g, ty, pr, mut path)? {
+            Some(t) => t,
+            None => return Err("oc: an indexed or dereferenced part of a mutable `ref` local (not yet)".to_string()),
         }
     }
     const k = h.unwrap()
@@ -93,14 +117,13 @@ pub fn through(g: Globals, b: Body, p: Place, h: usize, t: Ty, leaf: bool) -> Re
     var path = List[Field].new()
     for k in 0..p.path.len() {
         ref pr = p.path[k]
-        match pr {
-            .Deref => if k != 0 {
-                return Err("oc: a dereference inside a `ref` local's place (not yet)".to_string())
-            },
-            .Field(f) => {
-                ty = project(g, ty, f, mut path)?
-            },
-            _ => return Err("oc: an indexed part of a `ref` local (not yet)".to_string()),
+        // The first dereference is of the `ref` itself.
+        if k == 0 && pr is .Deref {
+            continue
+        }
+        ty = match step_into(g, ty, pr, mut path)? {
+            Some(t) => t,
+            None => return Err("oc: an indexed or dereferenced part of a `ref` local (not yet)".to_string()),
         }
     }
     if leaf {

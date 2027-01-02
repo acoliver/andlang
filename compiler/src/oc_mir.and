@@ -12,8 +12,19 @@
 // or temporary slot through its owner. Positions count from the
 // function's own grants; the emitter adds the holds open at each point.
 
+import self.ast.{Span}
 import self.types.{Ty}
 import self.og_graph.{Tree, Access, Mode, Field}
+
+/// A place in the source: a file, as `Sources` numbers them, and a span.
+pub copy struct Site {
+    pub file: u32
+    pub span: Span
+    pub edge: usize
+    pub expr: u32?
+    /// Enclosing checked jump, distinct from an operand or outer deferred edge.
+    pub jump: u32?
+}
 
 /// A value an operation consumes: a literal, a copy of an integer leaf,
 /// or a move out of an owned place.
@@ -21,6 +32,7 @@ pub enum Value {
     Lit(Tree[i64]),
     Copy(Access),
     Move(Access),
+    From(Access, Site),
 }
 
 /// What an argument passes: a loan made at the call (`Lend`), a loan held
@@ -93,8 +105,11 @@ pub enum Op {
     Hold(usize, Mode, Access, bool),
     Release(usize),
     /// Loan `n` ends on a jump's edge only: emitted as `Release`, but the
-    /// operations after the jump, in order, still see it held.
+    /// operations after its `Resume`, in order, still see it held.
     Exit(usize),
+    /// After a jump: the last `n` loans its edge ended (`Exit`) are held
+    /// again (oc_unwind.resume). It emits nothing.
+    Resume(usize),
     /// Loan `n` ends in a `match` arm that no longer reads through it
     /// (oc_bind.end_in_arm): emitted as `Release`, but the next arm, in
     /// order, still sees it held, until the arm's `Join`.
@@ -116,6 +131,9 @@ pub enum Op {
     /// Name `n` views place `a`, shared: the place may not be written,
     /// moved or lent exclusively while the name lives.
     Watch(usize, Access),
+    /// `Watch`, where name `n` may be read later, else nothing: a `var`
+    /// view may again be of place `a` (oc_narrow). oc_live settles which.
+    Widen(usize, Access),
     /// Name `n` views what name `m` views.
     Alias(usize, usize),
     /// The view named `n` is used: what it views is read now.
@@ -140,6 +158,29 @@ pub enum Op {
     Branch(Access, usize, usize),
     /// The start of a block.
     Label(usize),
+    /// The operations from here on come from this place in the source
+    /// (oc_site). It emits nothing.
+    At(Site),
+    /// The branch built next tests whether a value is of this variant. It
+    /// emits nothing.
+    Tests(u32),
+    /// The branch built next is the synthetic miss edge of an irrefutable pattern.
+    Irrefutable,
+    /// The loan begun next asks more than the source does of a store into a
+    /// part (oc_store.settle_stores): its rejection decides nothing. It
+    /// emits nothing.
+    Unsure,
+    /// Provenance for one binding-alternative expansion boundary.
+    Alternative(usize, usize, usize),
+    /// The next operation ends this expression. At a return the second
+    /// field separates its temporaries from those of enclosing scopes.
+    EndExpr(u32, usize),
+    /// The operations from here on are inside this many paths no run takes
+    /// (oc_defer.registered). It emits nothing.
+    Unrun(usize),
+    /// What a jump runs on its way out, a defer or a loop's step, begins or
+    /// ends here (oc_unwind.aside). It emits nothing.
+    Aside(bool),
 }
 
 /// One function: its source index, its operations, and the shapes of the
@@ -163,11 +204,9 @@ pub struct Binding {
     pub slot: usize
     pub ty: Ty
     pub origin: Tree[()]
-    pub loops: usize
     pub kept: usize
     pub from: List[Access]?
-    /// How many scopes enclose the binding (a jump out falls out of the
-    /// rest first, oc_bind.leave_binds).
+    /// How many scopes enclose the binding.
     pub scopes: usize
 }
 

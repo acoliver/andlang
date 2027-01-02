@@ -1,0 +1,181 @@
+// Where in the source each node of the candidate's graph comes from. The
+// builder (oc_build) notes the expression it is lowering, and writes a
+// marker (`Op.At`) before the first operation of each. A marker emits no
+// node and is not control flow, so operations inserted later (a scope's
+// declarations, the ends oc_live places) need no renumbering. The graph
+// and the validator never see a site: it only says where to report.
+
+import self.ir.{Expr, Stmt}
+import self.body.{Body}
+import self.oc_build.{Cx}
+import self.oc_mir.{Op, Site}
+import self.types.{Ty}
+
+/// The expression being lowered, the last one marked, and what the code
+/// emitted so far comes from: from each PC on, up to the next entry's,
+/// this site, or none (a function's own block, a stand-in).
+pub struct Sites {
+    pub now: Site?
+    pub marked: Site?
+    /// The cleanup edge whose operations are being built, or zero in ordinary code.
+    pub edge: usize
+    pub jump: u32?
+    pub placed: List[(usize, Site?)]
+    /// The source type of each temporary that has one, by function and slot.
+    pub temps: List[(usize, usize, Ty)]
+    /// Checked move origins, by assigning PC and ordinal among move operands.
+    pub operands: List[(usize, usize, Site)]
+    /// The expression a temporary was made for, by function and slot, where
+    /// that is not what is stored in it whole.
+    pub made: List[(usize, usize, Site)]
+    /// Consuming iterator local to graph holder slot, by function.
+    pub holders: List[(usize, usize, usize)]
+    /// Function, reserved local and its independent activation slot.
+    pub activations: List[(usize, usize, usize)]
+    /// The variant each branch on an enum's tag tests for, by PC.
+    pub tags: List[(usize, u32)]
+    /// PCs of the synthetic miss branches of irrefutable pattern tests.
+    pub irrefutable: List[usize]
+    /// PCs of loans whose rejection decides nothing (oc_store.settle_stores).
+    pub unsure: List[usize]
+    /// Binding-alternative expansion: PC, body, ordinal, and count.
+    pub alternatives: List[(usize, usize, usize, usize)]
+    /// Normal exits: PC, checked expression and first eligible temporary.
+    pub end_exprs: List[(usize, u32, usize)]
+    /// From each PC on, how many paths no run takes enclose the nodes.
+    pub unrun: List[(usize, usize)]
+    /// From each PC on, how many jumps on their way out the nodes run for.
+    pub aside: List[(usize, usize)]
+}
+
+pub fn no_sites() -> Sites { Sites { now: None, marked: None, edge: 0, jump: None, placed: List.new(), temps: List.new(), operands: List.new(), made: List.new(), activations: List.new(), holders: List.new(), tags: List.new(), irrefutable: List.new(), unsure: List.new(), alternatives: List.new(), end_exprs: List.new(), unrun: List.new(), aside: List.new() } }
+
+/// Expression `e` is lowered from here on. The site it replaces, for
+/// `leave`. A clause's expression is in the file the clause is written
+/// in, which need not be the body's.
+pub fn enter(b: Body, mut cx: Cx, e: Id[Expr]) -> Site? {
+    const was = cx.sites.now
+    cx.sites.now = Some(site_of(b, e))
+    was
+}
+
+pub fn site_of(b: Body, e: Id[Expr]) -> Site {
+    const file = match b.expr_clause(e) {
+        Some(c) => c.file,
+        None => b.file,
+    }
+    Site { file, span: b.exprs.get(e).span, edge: 0, jump: None, expr: Some(e.index() as! u32) }
+}
+
+/// Statement `st` is lowered from here on. What it does itself, such as
+/// binding a view, is its value's, or its declaration's if it has none.
+pub fn enter_stmt(b: Body, mut cx: Cx, st: Stmt) {
+    match st {
+        .Let(_, Some(e)) | .Assign(_, e) | .CompoundAssign(_, _, e, _) | .Expr(e) => {
+            const _ = enter(b, mut cx, e)
+        },
+        .Let(u, None) | .LetRef(u, _) => {
+            cx.sites.now = Some(Site { file: b.file, span: b.locals[u as usize].decl, edge: 0, jump: None, expr: None })
+        },
+        .Defer(_) => {},
+    }
+}
+
+/// Lowering goes on with what surrounds the expression entered last.
+pub fn leave(mut cx: Cx, was: Site?) {
+    cx.sites.now = was
+}
+
+/// Marks the site of operation `next` if it is not the last one marked.
+/// Consecutive `Leave`s stay adjacent: they are one group to oc_live and
+/// oc_emit.
+pub fn mark(mut cx: Cx, next: Op) {
+    const n = cx.ops.len()
+    if next is .Leave(_) && n > 0 && cx.ops[n - 1] is .Leave(_) {
+        return
+    }
+    if cx.sites.now is Some(source) {
+        var s = source
+        s.edge = cx.sites.edge
+        s.jump = cx.sites.jump
+        if cx.sites.marked is Some(m) && same(m, s) {
+            return
+        }
+        cx.sites.marked = Some(s)
+        cx.ops.push(Op.At(s))
+    }
+}
+
+/// Notes, if `op` is a marker, that the nodes from `pc` on are its site's,
+/// or which variant the node at `pc` tests for.
+pub fn place(mut sites: Sites, op: Op, pc: usize) {
+    match op {
+        .Assign(_, .Use(.From(_, from))) => sites.operands.push((pc, 0, from)),
+        .Assign(_, .Call(_, args)) => {
+            var ordinal: usize = 0
+            for arg in args {
+                if arg is .Give(v) {
+                    match v {
+                        .Move(_) => { ordinal += 1 },
+                        .From(_, from) => {
+                            sites.operands.push((pc, ordinal, from))
+                            ordinal += 1
+                        },
+                        _ => {},
+                    }
+                }
+            }
+        },
+        .At(s) => sites.placed.push((pc, Some(s))),
+        .Tests(v) => sites.tags.push((pc, v)),
+        .Irrefutable => sites.irrefutable.push(pc),
+        .Unsure => sites.unsure.push(pc),
+        .Alternative(body, ordinal, count) => sites.alternatives.push((pc, body, ordinal, count)),
+        .EndExpr(u, first) => sites.end_exprs.push((pc, u, first)),
+        .Unrun(n) => sites.unrun.push((pc, n)),
+        .Aside(begins) => {
+            const n = sites.aside.len()
+            const deep = if n == 0 { 0 } else { sites.aside[n - 1].1 }
+            sites.aside.push((pc, if begins { deep + 1 } else { deep - 1 }))
+        },
+        _ => {},
+    }
+}
+
+/// The site of the node at `pc`, if it has one.
+pub fn site_at(placed: [(usize, Site?)], pc: usize) -> Site? {
+    // `placed` is in order of PC: `lo` is how many entries start by `pc`.
+    var lo: usize = 0
+    var hi = placed.len()
+    while lo < hi {
+        const mid = lo + (hi - lo) / 2
+        if placed[mid].0 <= pc {
+            lo = mid + 1
+        } else {
+            hi = mid
+        }
+    }
+    if lo == 0 { None } else { placed[lo - 1].1 }
+}
+
+/// Whether the node at `pc` is only checked: no run reaches it.
+pub fn unrun_at(unrun: [(usize, usize)], pc: usize) -> bool { depth_at(unrun, pc) != 0 }
+
+/// The count that `counts`, in order of PC, gives for the node at `pc`.
+pub fn depth_at(counts: [(usize, usize)], pc: usize) -> usize {
+    var lo: usize = 0
+    var hi = counts.len()
+    while lo < hi {
+        const mid = lo + (hi - lo) / 2
+        if counts[mid].0 <= pc {
+            lo = mid + 1
+        } else {
+            hi = mid
+        }
+    }
+    if lo == 0 { 0 } else { counts[lo - 1].1 }
+}
+
+fn same(a: Site, b: Site) -> bool {
+    a.file == b.file && a.span.start == b.span.start && a.span.end == b.span.end && a.edge == b.edge && a.expr == b.expr && a.jump == b.jump
+}

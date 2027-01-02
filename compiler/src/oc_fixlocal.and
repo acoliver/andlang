@@ -23,15 +23,24 @@ import self.ir.{Expr, Place, CallArg}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Tree, Mode, Passing, Access}
-import self.og_types.{struct_shape, signature, scoped_kind, fixed_shape, fixed_const}
+import self.og_types.{struct_shape, signature, scoped_kind, fixed_shape}
+import self.og_slots.{fixed_const}
 import self.og_scoped.{str_scoped, views_kept}
 import self.og_facts.{clone_ty}
 import self.og_values.{default_value}
 import self.oc_mir.{Value, Rv, Dest, Op}
-import self.oc_build.{Cx, add, owner, deliver, temp, FixedLocal}
+import self.oc_build.{Cx, add, owner, deliver, temp_of}
 import self.oc_args.{Pend, pure, lent_place}
 import self.oc_fixed.{fixed_view, reads, note_origins}
 import self.oc_hand.{returns_scoped}
+
+/// A slot holding a fixed scoped value (`const_init`).
+pub struct FixedLocal {
+    pub slot: usize
+    /// The depth of the innermost still `ref` (oc_still) a view in it was
+    /// made through, else 0: the value may not outlive that `ref`.
+    pub depth: usize
+}
 
 /// Whether local `u` is a `var` or `const` of a scoped struct type whose
 /// scoped fields are all `str`.
@@ -230,7 +239,7 @@ fn lent_local(b: Body, arg: CallArg) -> (usize, bool)? {
     }
 }
 
-/// Fixed `const` option `u` (og_types.fixed_const) set to the value of
+/// Fixed `const` option `u` (og_slots.fixed_const) set to the value of
 /// `e`, built where it runs: a choice through its own branches, so each
 /// arm reads and moves only what its path does. Every view put in the slot
 /// must be fixed (`fixed_into`), so the slot holds no loan. No name is
@@ -253,7 +262,7 @@ fn const_elements(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id
     ref x = b.exprs.get(e)
     if x.kind is .Array(es) {
         for y in es {
-            const t = temp(mut cx, fixed_shape(g, src, b.exprs.get(y).ty)?)
+            const t = temp_of(mut cx, fixed_shape(g, src, b.exprs.get(y).ty)?, b.exprs.get(y).ty)
             const k = cx.fixed_locals.len()
             cx.fixed_locals.push(FixedLocal { slot: t, depth: 0 })
             deliver(g, src, b, mut cx, y, Dest.Init(owner(t)))?
@@ -287,7 +296,7 @@ pub fn fixed_element(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr]) -> 
             .Owner(q) if a.1 && q.path.is_empty() && q.slot < b.locals.len() => q.slot,
             _ => return None,
         },
-        None if is_indexed(b, p) => u,
+        None if is_indexed(g, b, p) => u,
         None => return None,
     }
     if b.locals[slot].ty is .Array(_) && fixed_const(g, src, b, slot) { Some(p) } else { None }

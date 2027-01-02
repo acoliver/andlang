@@ -252,7 +252,7 @@ fn root_package(file: str, test: bool, command: str, c_library: bool, mappings: 
     if library && c_library {
         return Err("error[E0200]: `--lib` does not build a library package yet; it builds a file, or a package with `src/main.and`".to_string())
     }
-    if library && !test && command != "check" && command != "facts" {
+    if library && !test && command != "check" && command != "facts" && command != "oc-check" && command != "oc-controls" {
         return Err("error[E0200]: `{command}` needs a program, and this package is a library; a library can be checked and tested")
     }
     const module = if library { "lib" } else { "main" }

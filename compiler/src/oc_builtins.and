@@ -1,0 +1,35 @@
+//! The built-in calls the ownership pilot lowers as plain calls.
+
+/// Built-ins whose ownership effects are exactly their argument modes
+/// and an owned result. In particular, a box consumes its input, and
+/// exchange requires initialized exclusive places and leaves them full.
+/// No operation here returns a loan or invokes a user callback.
+pub fn known_builtin(name: str) -> bool {
+    match name {
+        "Clone" | "ToString" | "StringNew" | "StringWithCapacity" | "StringFrom" | "StringClone" => true,
+        "StringPushStr" | "StringPush" | "StringPop" | "StringClear" | "StringTruncate" | "FormatterWriteStr" => true,
+        "Len" | "IsEmpty" | "SliceLen" | "SliceIsEmpty" | "SliceContains" => true,
+        "SliceSwap" | "SliceFill" | "SliceReverse" => true,
+        "StartsWith" | "EndsWith" | "Contains" | "Find" | "EqIgnoreAsciiCase" | "ToUpper" | "ToLower" => true,
+        "CharFromU32" | "IsAscii" | "IsAsciiDigit" | "IsAsciiAlphabetic" | "IsWhitespace" | "LenUtf8" => true,
+        "IsAlphabetic" | "IsNumeric" | "IsAlphanumeric" | "ToAsciiLowercase" | "ToAsciiUppercase" => true,
+        "Powi" | "Powf" => true,
+        "CheckedAdd" | "CheckedSub" | "CheckedMul" | "WrappingAdd" | "WrappingSub" | "WrappingMul" => true,
+        "SaturatingAdd" | "SaturatingSub" | "SaturatingMul" => true,
+        "IntAbs" | "IntPow" | "IntMin" | "IntMax" | "CountOnes" | "LeadingZeros" | "TrailingZeros" | "ToDigit" => true,
+        "WrappingNeg" | "WrappingShl" | "WrappingShr" | "CheckedDiv" | "CheckedRem" | "CheckedNeg" | "CheckedShl" => true,
+        // Consumes its argument and destroys nothing.
+        "MemForget" => true,
+        "BoxNew" | "BoxIntoInner" | "MemReplace" | "MemSwap" => true,
+        // The text of a copied number: an owned `String`, an integer leaf.
+        "IntToString" | "FloatToString" => true,
+        // A raw pointer is an unchecked integer leaf (og_types): taking one
+        // uses its place in the mode the checker passes it (`addr_of` as
+        // `mut`, like the source checker), and what it reaches is
+        // unchecked, freeing it included. Only copies are read or written
+        // through one (oc_raw).
+        "AsPtr" | "PtrAddrOf" | "PtrNull" | "PtrIsNull" | "PtrAdd" | "PtrOffset" | "MemAlloc" | "MemFree" => true,
+        "PtrRead" | "PtrWrite" | "PtrCopy" | "PtrCopyNonoverlapping" | "MemRealloc" => true,
+        _ => false,
+    }
+}

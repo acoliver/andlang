@@ -86,10 +86,9 @@ fn part_of_owned_value_expression() {
 /// ownership graph for every type, so an instance of it checks it
 /// (oc_emit.unchecked_instance): it is left out of the graph rather than
 /// refusing the program, and its callers are decided. With no instance
-/// nothing checks it, so it is refused (review uyf1d0). A definition
-/// holding a value of a type parameter is refused where the program has no
-/// instance of it at `String`, even where another instance is valid and
-/// the source rejects the definition (`dup`) (batch 65).
+/// nothing would check it (review uyf1d0), and an instance at another type
+/// does not check a definition holding a value of a type parameter
+/// (`dup`), so the candidate makes one at `String` (oc_string).
 #[test]
 fn param_free_template_checked_by_instances() {
     pins(&[
@@ -97,11 +96,11 @@ fn param_free_template_checked_by_instances() {
         ("b65_t_branchy_none", "fn none_if[T](c: bool) -> T? {\n    if c { None } else { return None }\n}\nfn main() { const a: String? = none_if(true); const b: i64? = none_if(false); println(\"{a is None}\") }\n", Legal, "main"),
         ("b65_r_holds_t", "fn keep[T](take x: T) -> T? {\n    Some(take x)\n}\nfn main() { const a = keep(1); const b = keep(\"s\".to_string()); println(\"{a is Some(_)}\") }\n", Legal, "main"),
         ("b65_r_template_source_rejects", "fn dup[T](x: T) -> (T, T) { (x, x) }\nfn main() { const p = dup(3); println(\"{p.0 + p.1}\") }\n", IllegalUnbuilt, "dup"),
-        ("b65_r_t_param_unused", "fn count[T](xs: List[T]) -> usize { xs.len() }\nfn main() { var a = List[i64].new(); a.push(1); println(\"{count(a)}\") }\n", LegalPending, "main"),
-        ("b65_r_local_of_t_option", "fn mk[T]() -> T? {\n    const r: T? = None\n    r\n}\nfn main() { const a: String? = mk(); println(\"{a is None}\") }\n", LegalPending, "main"),
-        ("b65_r_uninstantiated_bad", "fn bad[T](n: i64) -> T? {\n    const s = \"abc\".to_string()\n    const t = take s\n    const u = take s\n    None\n}\nfn main() { println(\"hi\") }\n", IllegalUnbuilt, "bad"),
-        ("b65_r_uninstantiated_impl_bad", "struct Box2[T] { v: T? }\nimpl[T] Box2[T] {\n    fn bad(n: i64) -> i64 {\n        const s = \"abc\".to_string()\n        const t = take s\n        const u = take s\n        n\n    }\n}\nfn main() { println(\"hi\") }\n", IllegalUnbuilt, "Box2.bad"),
-        ("b65_r_uninstantiated_clean", "fn fine[T](n: i64) -> T? {\n    None\n}\nfn main() { println(\"hi\") }\n", LegalPending, "main"),
+        ("b65_r_t_param_unused", "fn count[T](xs: List[T]) -> usize { xs.len() }\nfn main() { var a = List[i64].new(); a.push(1); println(\"{count(a)}\") }\n", Legal, "main"),
+        ("b65_r_local_of_t_option", "fn mk[T]() -> T? {\n    const r: T? = None\n    r\n}\nfn main() { const a: String? = mk(); println(\"{a is None}\") }\n", Legal, "main"),
+        ("b65_r_uninstantiated_bad", "fn bad[T](n: i64) -> T? {\n    const s = \"abc\".to_string()\n    const t = take s\n    const u = take s\n    None\n}\nfn main() { println(\"hi\") }\n", Illegal, "bad"),
+        ("b65_r_uninstantiated_impl_bad", "struct Box2[T] { v: T? }\nimpl[T] Box2[T] {\n    fn bad(n: i64) -> i64 {\n        const s = \"abc\".to_string()\n        const t = take s\n        const u = take s\n        n\n    }\n}\nfn main() { println(\"hi\") }\n", Illegal, "Box2.bad"),
+        ("b65_r_uninstantiated_clean", "fn fine[T](n: i64) -> T? {\n    None\n}\nfn main() { println(\"hi\") }\n", Legal, "main"),
     ]);
 }
 
@@ -349,7 +348,8 @@ fn wide_integer_parts_guard_changes_list() {
 /// a parameter is never a copy type in generic code ([gen.decl]), and
 /// `String` is an owned type of one opaque leaf (oc_emit.string_instance).
 /// With a copy type for any of them the instance shows less than the
-/// definition does, so the definition stays refused.
+/// definition does, so the candidate makes the one at `String` itself
+/// (oc_string). A bound `String` does not meet leaves it refused.
 #[test]
 fn definition_checked_at_string() {
     pins(&[
@@ -365,8 +365,8 @@ fn definition_checked_at_string() {
         ("gd_f_compared_after_move", "fn same[T: Eq](take x: T, y: T) -> bool {\n    const z = take x\n    x == y\n}\nfn main() {\n    const s = \"s\".to_string()\n    const t = \"t\".to_string()\n    const a = same(take s, t)\n    const b = same(3, 3)\n    println(\"{a} {b}\")\n}\n", Illegal, "same"),
         ("gd_f_list_pushed_while_lent", "fn grow[T: Clone](mut xs: List[T]) -> usize { ref a = xs[0]; const c = a.clone(); xs.push(take c); const d = a.clone(); xs.push(take d); xs.len() }\nfn main() { var a = List[String].new(); a.push(\"s\".to_string()); var b = List[i64].new(); b.push(3); println(\"{grow(mut a)} {grow(mut b)}\") }\n", IllegalHole, "grow"),
         ("gd_f_element_moved_out", "fn first[T](xs: List[T]) -> T { xs[0] }\nfn main() { var a = List[String].new(); a.push(\"s\".to_string()); var b = List[i64].new(); b.push(3); println(\"{first(a)} {first(b)}\") }\n", IllegalUnbuilt, "first"),
-        ("gd_r_only_at_a_copy_type", "fn keep[T](take x: T) -> T? { Some(take x) }\nfn main() { const b = keep(3); println(\"{b is Some(_)}\") }\n", LegalPending, "main"),
-        ("gd_r_string_and_a_copy_type", "fn two[A, B](take a: A, take b: B) -> (B, A) { (take b, take a) }\nfn main() { const p = two(\"s\".to_string(), 3); println(\"{p.0} {p.1}\") }\n", LegalPending, "main"),
+        ("gd_r_only_at_a_copy_type", "fn keep[T](take x: T) -> T? { Some(take x) }\nfn main() { const b = keep(3); println(\"{b is Some(_)}\") }\n", Legal, "main"),
+        ("gd_r_string_and_a_copy_type", "fn two[A, B](take a: A, take b: B) -> (B, A) { (take b, take a) }\nfn main() { const p = two(\"s\".to_string(), 3); println(\"{p.0} {p.1}\") }\n", Legal, "main"),
         ("gd_r_copied_at_the_copy_type", "fn two[A, B](take a: A, b: B) -> (A, B, B) { (take a, b, b) }\nfn main() { const p = two(\"s\".to_string(), 3); println(\"{p.0} {p.1 + p.2}\") }\n", IllegalUnbuilt, "two"),
         ("gd_r_copy_associated_type", "trait Src {\n    type Out\n    fn get(self) -> Self.Out\n}\nstruct W { n: i64 }\nimpl Src for W {\n    type Out = i64\n    fn get(self) -> i64 { self.n }\n}\nfn two[A, T: Src](take a: A, x: T) -> (A, T.Out, T.Out) {\n    const o = x.get()\n    (take a, o, o)\n}\nfn main() {\n    const s = \"s\".to_string()\n    const t = \"t\".to_string()\n    const p = two(take s, W { n: 3 })\n    println(\"{p.0} {p.1 + p.2} {t}\")\n}\n", IllegalUnbuilt, "two"),
     ]);
@@ -521,7 +521,7 @@ fn scalars_read_through_a_raw_pointer() {
         ("rp_t_read_then_move", "fn sink(take l: List[i64]) -> usize { l.len() }\nfn mk() -> List[i64] {\n    var l = List[i64].new()\n    l.push(4)\n    l.push(5)\n    l\n}\nfn wipe(mut l: List[i64]) -> usize {\n    l.clear()\n    0\n}\nfn after(p: *i64, take l: List[i64]) -> *i64 {\n    const n = sink(take l)\n    if n > 9 { std.ptr.null[i64]() as *i64 } else { p }\n}\nfn seen(x: i64, k: usize) -> i64 { x + k as! i64 }\nfn f(p: *i64) -> i64 {\n    const l = mk()\n    const a = unsafe { *p }\n    const n = sink(take l)\n    a + n as! i64\n}\nfn main() {\n    const v = 7\n    println(\"{f(std.ptr.addr_of(v))}\")\n}\n", Legal, "f"),
         ("rp_t_twice", "fn sink(take l: List[i64]) -> usize { l.len() }\nfn mk() -> List[i64] {\n    var l = List[i64].new()\n    l.push(4)\n    l.push(5)\n    l\n}\nfn wipe(mut l: List[i64]) -> usize {\n    l.clear()\n    0\n}\nfn after(p: *i64, take l: List[i64]) -> *i64 {\n    const n = sink(take l)\n    if n > 9 { std.ptr.null[i64]() as *i64 } else { p }\n}\nfn seen(x: i64, k: usize) -> i64 { x + k as! i64 }\nfn f(p: *i64) -> i64 {\n    const a = unsafe { *p }\n    const b = unsafe { *p }\n    a + b\n}\nfn main() {\n    const v = 7\n    println(\"{f(std.ptr.addr_of(v))}\")\n}\n", Legal, "f"),
         ("rp_u_string_moved_out", "fn sink(take l: List[i64]) -> usize { l.len() }\nfn mk() -> List[i64] {\n    var l = List[i64].new()\n    l.push(4)\n    l.push(5)\n    l\n}\nfn wipe(mut l: List[i64]) -> usize {\n    l.clear()\n    0\n}\nfn after(p: *i64, take l: List[i64]) -> *i64 {\n    const n = sink(take l)\n    if n > 9 { std.ptr.null[i64]() as *i64 } else { p }\n}\nfn seen(x: i64, k: usize) -> i64 { x + k as! i64 }\nfn f(p: *String) -> usize {\n    const s = unsafe { *p }\n    s.len()\n}\nfn main() {\n    const v = \"abc\".to_string()\n    println(\"{f(std.ptr.addr_of(v))}\")\n}\n", IllegalUnbuilt, "f"),
-        ("rp_u_write", "fn sink(take l: List[i64]) -> usize { l.len() }\nfn mk() -> List[i64] {\n    var l = List[i64].new()\n    l.push(4)\n    l.push(5)\n    l\n}\nfn wipe(mut l: List[i64]) -> usize {\n    l.clear()\n    0\n}\nfn after(p: *i64, take l: List[i64]) -> *i64 {\n    const n = sink(take l)\n    if n > 9 { std.ptr.null[i64]() as *i64 } else { p }\n}\nfn seen(x: i64, k: usize) -> i64 { x + k as! i64 }\nfn f(p: *mut i64) -> i64 {\n    unsafe { *p = 3 }\n    1\n}\nfn main() {\n    var v = 7\n    println(\"{f(std.ptr.addr_of_mut(mut v))} {v}\")\n}\n", LegalPending, "f"),
+        ("rp_t_write", "fn sink(take l: List[i64]) -> usize { l.len() }\nfn mk() -> List[i64] {\n    var l = List[i64].new()\n    l.push(4)\n    l.push(5)\n    l\n}\nfn wipe(mut l: List[i64]) -> usize {\n    l.clear()\n    0\n}\nfn after(p: *i64, take l: List[i64]) -> *i64 {\n    const n = sink(take l)\n    if n > 9 { std.ptr.null[i64]() as *i64 } else { p }\n}\nfn seen(x: i64, k: usize) -> i64 { x + k as! i64 }\nfn f(p: *mut i64) -> i64 {\n    unsafe { *p = 3 }\n    1\n}\nfn main() {\n    var v = 7\n    println(\"{f(std.ptr.addr_of_mut(mut v))} {v}\")\n}\n", Legal, "f"),
         ("rp_ub_dangling_list", "fn sink(take l: List[i64]) -> usize { l.len() }\nfn mk() -> List[i64] {\n    var l = List[i64].new()\n    l.push(4)\n    l.push(5)\n    l\n}\nfn wipe(mut l: List[i64]) -> usize {\n    l.clear()\n    0\n}\nfn after(p: *i64, take l: List[i64]) -> *i64 {\n    const n = sink(take l)\n    if n > 9 { std.ptr.null[i64]() as *i64 } else { p }\n}\nfn seen(x: i64, k: usize) -> i64 { x + k as! i64 }\nfn f(k: i64) -> i64 {\n    const l = mk()\n    const p = std.ptr.addr_of(l[0])\n    const n = sink(take l)\n    unsafe { *p } * 0 + n as! i64 + k\n}\nfn main() {\n    println(\"{f(1)}\")\n}\n", Legal, "f"),
     ]);
 }

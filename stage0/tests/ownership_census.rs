@@ -14,12 +14,206 @@ fn census(name: &str, source: &str) -> Output {
     pin::run("oc-census", name, source)
 }
 
+/// A computed index keeps the shared receiver held through evaluation.
+/// Its returned view then watches the receiver until its last use.
+#[test]
+fn returned_reference_from_a_held_receiver() {
+    let source = r#"struct Item { label: String }
+struct Store { items: List[Item], tag: usize }
+impl Store {
+    fn get(self, i: usize) -> ref Item { self.items[i] }
+    fn index(self) -> usize { self.tag }
+    fn test(mut self) -> usize {
+        const t = self.get(self.index())
+        const n = t.label.len()
+        self.tag = n
+        n
+    }
+}
+fn main() {}
+"#;
+    let ok = pin::run("oc-check", "held_index", source);
+    assert_eq!(ok.status.code(), Some(0), "{ok:?}");
+    let arg = source.replace("index(self) -> usize {", "index(mut self) -> usize { self.tag += 1;");
+    let live = source.replace("const n =", "self.tag = 1\n        const n =");
+    for (name, src, site) in [("held_arg", arg, ":7:28\tE0601"), ("held_live", live, ":8:20\tE0603")] {
+        let out = pin::run("oc-check", name, &src);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stdout).trim_end().ends_with(site), "{out:?}");
+    }
+}
+
+/// The nested receiver is the origin, not the copied argument. Both
+/// outcomes of the chained test release the grant before the next write.
+#[test]
+fn scoped_test_through_a_held_receiver() {
+    let source = r#"enum Node { Expr(i64), Other }
+struct Block { stmts: List[Node] }
+struct Store { blocks: Arena[Block] }
+impl Store {
+    fn change(mut self, n: i64) {}
+    fn test(mut self, id: Id[Block], flag: bool) {
+        if flag && self.blocks.get(id).stmts.last() is Some(.Expr(n)) {
+            self.change(n)
+        } else { self.change(0) }
+    }
+}
+fn main() {}
+"#;
+    let out = pin::run("oc-check", "held_receiver", source);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let live = source
+        .replace("flag && ", "")
+        .replace("Some(.Expr(n))", "Some(x)")
+        .replace("self.change(n)", "defer { if x is .Other { println(\"other\") } }; self.change(1)");
+    let out = pin::run("oc-check", "held_receiver_live", &live);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stdout).contains("\tE0601"), "{out:?}");
+}
+
+/// A computed String key has cleanup of its own. The inner defer still
+/// needs the result, while the outer write needs its loan to have ended.
+#[test]
+fn scoped_call_keeps_its_origin_through_cleanup() {
+    let source = r#"struct S { text: String }
+impl S { fn get(self, key: String) -> str { self.text.as_str() } }
+fn wrap(t: str) -> str? { Some(t) }
+fn both(a: str, b: str) -> str { if a.len() > 3 { a } else { b } }
+fn key(mut s: S) -> String { s.text = "other".to_string(); "a".to_string() }
+fn test(mut s: S, flag: bool) {
+    BODY
+}
+fn main() {}
+"#;
+    let test = r#"wrap(s.get("key".to_string())) is Some(t)"#;
+    for (name, body) in [
+        ("held_fall", r#"if TEST { defer { println(t) } }; s.text = "end".to_string()"#),
+        ("held_return", r#"defer { s.text = "end".to_string() }; if TEST { defer { println(t) }; return }"#),
+        (
+            "held_break",
+            r#"loop { if TEST { defer { println(t) }; break }; break }; s.text = "end".to_string()"#,
+        ),
+        (
+            "held_continue",
+            r#"while flag { if TEST { defer { println(t) }; continue }; break }; s.text = "end".to_string()"#,
+        ),
+        (
+            "held_arg_exit",
+            r#"defer { s.text = "end".to_string() }; if wrap(s.get(if flag { "arg".to_string() } else { return })) is Some(t) { println(t) }"#,
+        ),
+    ] {
+        let text = source.replace("BODY", &body.replace("TEST", test));
+        for command in ["check", "oc-check"] {
+            let out = pin::run(command, name, &text);
+            assert_eq!(out.status.code(), Some(0), "{name}: {out:?}");
+        }
+    }
+    for (name, body, code, reason) in [
+        ("held_arg_write", "if wrap(s.get(key(mut s))) is Some(t) { println(t) }", 1, "\tE0601"),
+        (
+            "held_deferred_write",
+            r#"if TEST { defer { println(t) }; s.text = "bad".to_string(); return }"#,
+            1,
+            "\tE0603",
+        ),
+        (
+            "held_moved_key",
+            r#"const a = "abc".to_string(); const b = take a; if wrap(s.get(a)) is Some(t) { println(t) }"#,
+            1,
+            "\tE0505",
+        ),
+        (
+            "held_second_origin",
+            r#"if wrap(both(s.text.as_str(), "tmp".to_string().as_str())) is Some(t) { println(t) }"#,
+            3,
+            "a scoped call that borrows a temporary",
+        ),
+    ] {
+        let text = source.replace("BODY", &body.replace("TEST", test));
+        let out = pin::run("oc-check", name, &text);
+        assert_eq!(out.status.code(), Some(code), "{name}: {out:?}");
+        assert!(String::from_utf8_lossy(&out.stdout).contains(reason), "{name}: {out:?}");
+    }
+}
+
+/// A view of a list element in a record ends on each path, including
+/// between copying the last argument and activating a `mut` receiver.
+#[test]
+fn returned_element_ends_at_the_last_read_on_each_arm() {
+    let source = r#"enum Kind { Call(i64, i64, String), Other }
+struct Item { kind: Kind, n: i64 }
+struct Store { items: Arena[Item] }
+impl Store {
+    fn write(mut self, n: i64) {}
+    fn test(mut self, e: Id[Item], flag: bool) {
+        ref x = self.items.get(e)
+        BODY
+    }
+}
+fn main() {}
+"#;
+    let first = "if x.kind is .Call(_, _, _) { self.write(1) } else if !(x.kind is .Other) { self.write(2) }";
+    let nested =
+        "if x.kind is .Call(f, slot, _) { if flag { self.write(x.n) } } else { if flag { self.write(x.n) } }";
+    for (name, body, error) in [
+        ("other_arm", first, None),
+        ("copy_before_call", nested, None),
+        ("later_read", "if flag { self.write(x.n) }; println(\"{x.n}\")", Some(19)),
+        ("deferred_read", "defer { println(\"{x.n}\") }; if flag { self.write(x.n) }", Some(47)),
+    ] {
+        let text = source.replace("BODY", body);
+        let expected = i32::from(error.is_some());
+        let ordinary = pin::run("check", name, &text);
+        assert_eq!(ordinary.status.code(), Some(expected), "{ordinary:?}");
+        let out = pin::run("oc-check", name, &text);
+        assert_eq!(out.status.code(), Some(expected), "{out:?}");
+        let report = String::from_utf8_lossy(&out.stdout);
+        if let Some(col) = error {
+            assert!(report.contains("GATE3\treject\tPC "), "{out:?}");
+            assert!(report.contains(&format!(":8:{col}\tE0601")), "{out:?}");
+        } else {
+            assert!(report.contains("GATE3\taccept\t"), "{out:?}");
+        }
+    }
+}
+
+/// Reading through a projected leaf must not shrink the watched origin.
+#[test]
+fn returned_element_alias_keeps_the_whole_record_borrowed() {
+    let source = r#"enum Kind { Call(String), Other }
+struct Item { kind: Kind, n: i64 }
+struct Store { tag: i64, items: List[Item] }
+impl Store {
+    fn get(self) -> ref Item { self.items[0] }
+    fn test(mut self) {
+        ref x = self.get()
+        if x.kind is .Call(text) { self.tag = 3; println("{text}") }
+    }
+}
+fn main() {}
+"#;
+    let out = pin::run("oc-check", "element_alias", source);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let report = String::from_utf8_lossy(&out.stdout);
+    assert!(report.contains("GATE3\treject\tPC ") && report.contains("\tE0603"), "{out:?}");
+    let after = source.replace("self.tag = 3; println(\"{text}\")", "println(\"{text}\"); self.tag = 3");
+    let out = pin::run("oc-check", "element_alias_after", &after);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let rows = census("element_alias_after", &after);
+    assert!(rows.status.success(), "{rows:?}");
+    assert!(String::from_utf8_lossy(&rows.stdout).contains(":Store.get\tnormal"), "{rows:?}");
+}
+
 /// `nested` lends `a` and then lends it `mut` in a later argument.
-/// Its rejection is required. Count all the functions, but derive the
-/// totals from the rows so that building more legal functions is fine.
+#[test]
+fn nested_loan_is_not_admitted() {
+    pin("nested", SOURCE, IllegalUnbuilt);
+}
+
+/// Count all the functions, but derive the totals from the rows so that
+/// building more legal functions is fine.
 #[test]
 fn each_fate_is_reported() {
-    pin("nested", SOURCE, IllegalUnbuilt);
     let out = census("fates", SOURCE);
     assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
@@ -35,14 +229,11 @@ fn each_fate_is_reported() {
     for name in ["rename", "name_len", "clean"] {
         assert_eq!(row(name, "normal")[1..4], ["valid", row(name, "normal")[2], ""], "{name}: {text}");
     }
-    let instance = row("first", "instance");
-    assert_eq!(instance[1], "valid", "{text}");
-    assert!(matches!(instance[3], "" | "open"), "{text}");
-    match row("first", "template")[1] {
-        "generic" => eprintln!("pending #233 first: required fate=valid; actual fate=generic"),
-        "valid" => (),
-        _ => panic!("first: {text}"),
-    }
+    let first_instances: Vec<_> =
+        rows.iter().filter(|r| r[4].ends_with(":first") && r[5] == "instance").collect();
+    assert_eq!(first_instances.len(), 2, "{text}");
+    assert!(first_instances.iter().all(|r| r[1] == "valid" && r[3].is_empty()), "{text}");
+    assert_eq!(row("first", "template")[1], "generic", "{text}");
     let nested = row("nested", "normal");
     assert!(nested[1] == "rejected" && nested[3].starts_with('+'), "{text}");
     for (name, reason) in [("ranged", "this kind of pattern"), ("opt", "scoped"), ("uses_opt", "scoped")] {
@@ -60,7 +251,7 @@ fn each_fate_is_reported() {
     assert!(calls[1] == "valid" && calls[3] == detail, "{text}");
     let main = row("main", "normal");
     assert!(main[1] == "valid" && main[3] == "open", "{text}");
-    assert_eq!(rows.len(), 11, "{text}");
+    assert_eq!(rows.len(), 12, "{text}");
     let count = |what: &str| rows.iter().filter(|r| r[1] == what).count();
     let closed = rows.iter().filter(|r| r[1] == "valid" && r[3].is_empty()).count();
     assert_eq!(text.lines().last().unwrap(), format!(
@@ -186,9 +377,7 @@ fn blockers_name_what_a_function_waits_on() {
     }
     let mut expected = vec!["nested"];
     expected.extend(["ranged", "opt", "uses_opt"].into_iter().filter(|n| refused(n)));
-    if unresolved("first") {
-        expected.push("first");
-    }
+    assert!(!unresolved("first"), "{text}");
     let names = |name: &str| -> Vec<&str> {
         let mut v: Vec<_> = of(name).split(',').map(|k| k.rsplit(':').next().unwrap()).collect();
         v.sort_unstable();
@@ -258,6 +447,150 @@ fn shards_merge_to_the_serial_census() {
     }
 }
 
+/// Keep the template separate from both the called instance and the
+/// instance at String that checks the definition. They share a name.
+#[test]
+fn generic_callers_close_over_definition_checks() {
+    let wrap = "fn make[T]() -> T { loop {} }\nfn wrap[T](x: T) -> T { make() }\nfn main() { if false { wrap(()) } }\n";
+    let compare = include_str!("../../tests/run/option/compare.and");
+    for (tag, source, names) in
+        [("wrap_make", wrap, ["wrap", "make"]), ("option_compare", compare, ["same", "smallest"])]
+    {
+        let out = census(tag, source);
+        assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+        let text = String::from_utf8_lossy(&out.stdout);
+        let rows: Vec<_> = text.lines().filter(|l| l.starts_with("CENSUS\t")).collect();
+        assert_eq!(rows.len(), 7, "{text}");
+        let count = |name: &str, kind: &str, status: &str| {
+            rows.iter()
+                .filter(|l| {
+                    l.starts_with(&format!("CENSUS\t{status}\t"))
+                        && l.split('\t').nth(3) == Some("")
+                        && l.ends_with(&format!(":{name}\t{kind}"))
+                })
+                .count()
+        };
+        assert_eq!(count("main", "normal", "valid"), 1, "{text}");
+        for name in names {
+            assert_eq!(count(name, "template", "generic"), 1, "{text}");
+            assert_eq!(count(name, "instance", "valid"), 2, "{text}");
+        }
+    }
+}
+
+/// A copy instance can pass even when a second use of T is invalid.
+/// If the bound excludes String there is no definition check at all.
+#[test]
+fn a_rejected_or_missing_definition_check_keeps_the_caller_open() {
+    let invalid = "fn dup[T](take x: T) -> (T, T) { (x, x) }\nfn main() { const p = dup(1) }\n";
+    let unavailable = "trait Shape { fn area(self) -> i64 }\nstruct Q { n: i64 }\nimpl Shape for Q { fn area(self) -> i64 { self.n } }\nfn total[T: Shape](a: T) -> i64 { a.area() }\nfn main() { const n = total(Q { n: 2 }); println(\"{n}\") }\n";
+    for (name, source, rejected) in [("dup", invalid, 1), ("total", unavailable, 0)] {
+        let out = census(name, source);
+        assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+        let text = String::from_utf8_lossy(&out.stdout);
+        let instances: Vec<_> = text.lines().filter(|l| l.ends_with(&format!(":{name}\tinstance"))).collect();
+        assert_eq!(instances.len(), 1 + rejected, "{text}");
+        assert_eq!(
+            instances.iter().filter(|l| l.starts_with("CENSUS\trejected\t")).count(),
+            rejected,
+            "{text}"
+        );
+        let open = |l: &str| l.starts_with("CENSUS\tvalid\t") && l.contains("\topen\t");
+        assert!(instances.iter().any(|l| open(l)), "{text}");
+        assert!(text.lines().any(|l| open(l) && l.ends_with(":main\tnormal")), "{text}");
+    }
+}
+
+/// The borrowed argument is the whole Store. Only its tokens field
+/// supplies the leaf used to read the text.
+fn receiver_case(name: &str, body: &str, error: Option<&str>) {
+    let source = r#"enum Kind { Word(String), Other }
+struct Token { k: Kind }
+struct Store { tokens: List[Token], tag: usize }
+fn bump(mut n: usize) -> usize { n += 1; n }
+fn read(text: str, n: usize) -> usize { text.len() + n }
+fn count(a: usize, b: usize) -> usize { a + b }
+impl Store {
+    fn get(self) -> ref Token { self.tokens[0] }
+    fn test(mut self, flag: bool) -> usize {
+        const t = self.get()
+        if t.k is .Word(s) {
+            const d = s.as_str()
+            BODY
+        }
+        0
+    }
+}
+fn main() {}
+"#
+    .replace("BODY", body);
+    let out = pin::run("oc-check", name, &source);
+    assert_eq!(out.status.code(), Some(i32::from(error.is_some())), "{name}: {out:?}");
+    let report = String::from_utf8_lossy(&out.stdout);
+    if let Some(code) = error {
+        assert!(
+            report.contains("GATE3\treject\tPC ") && report.contains(&format!("\t{code}")),
+            "{name}: {out:?}"
+        );
+    } else {
+        assert!(report.contains("GATE3\taccept\t"), "{name}: {out:?}");
+    }
+}
+
+#[test]
+fn returned_receiver_pattern_leaf_liveness() {
+    for (name, body, error) in [
+        ("last_read", "const n = d.len(); self.tag = n; return n", None),
+        (
+            "owned_arm",
+            "const owned = s.clone(); if flag { self.tag = 1; return owned.len() }; return d.len()",
+            None,
+        ),
+        ("receiver_later_read", "self.tag = 1; return d.len()", Some("E0603")),
+        ("copied_view", "const other = d; self.tag = 1; return other.len()", Some("E0603")),
+        ("two_views", "const e = d; return read(e, d.len())", None),
+        ("scalar_first", "return count(d.len(), bump(mut self.tag))", None),
+        ("borrow_first", "return read(d, bump(mut self.tag))", Some("E0601")),
+        ("inline_first", "return read(s.as_str(), bump(mut self.tag))", Some("E0601")),
+        ("argument_exit", "return read(d, if flag { 2 } else { return 1 })", None),
+        ("bytes_backedge", "for b in d.bytes() { self.tag = b as usize }", Some("E0603")),
+        ("chars_backedge", "for c in d.chars() { self.tokens.clear() }", Some("E0601")),
+        ("chars_break", "for c in d.chars() { self.tag = 1; break }", None),
+        ("after_bytes", r#"for b in d.bytes() { println("{b}") }; self.tag = 2"#, None),
+        (
+            "moved_key",
+            "const key = s.clone(); const saved = take key; return read(d, key.len())",
+            Some("E0505"),
+        ),
+    ] {
+        receiver_case(name, body, error);
+    }
+}
+
+/// Register the read last so it runs before the write on every exit.
+/// A backedge also has to account for the next iteration.
+#[test]
+fn returned_receiver_pattern_leaf_defers() {
+    for (name, edge) in
+        [("fall", ""), ("return", "; return 1"), ("break", "; break"), ("continue", "; continue")]
+    {
+        let block = if matches!(name, "break" | "continue") {
+            format!("while flag {{ BODY{edge} }}")
+        } else {
+            format!("BODY{edge}")
+        };
+        let conflict = block.replace("BODY", "defer { println(d) }; self.tag = 2");
+        receiver_case(&format!("view_live_{name}"), &conflict, Some("E0603"));
+        let ordered = block.replace("BODY", "defer { self.tag = 2 }; defer { println(d) }");
+        if name == "continue" {
+            // Another iteration may read the same outer view again.
+            receiver_case("view_next_iteration", &ordered, Some("E0603"));
+        } else {
+            receiver_case(&format!("view_done_{name}"), &ordered, None);
+        }
+    }
+}
+
 const SOURCE: &str = "struct Named { name: String, id: i64 }\n\nfn rename(mut a: Named) -> usize {\n    a.name = \"longer\".to_string()\n    1\n}\n\nfn name_len(a: Named, n: usize) -> usize {\n    a.name.len() + n\n}\n\nfn clean(mut a: Named) -> usize {\n    const k = rename(mut a)\n    name_len(a, k)\n}\n\nfn nested(mut a: Named) -> usize {\n    name_len(a, rename(mut a))\n}\n\nfn ranged(n: i64) -> i64 {\n    match n {\n        k @ 1..=3 => k,\n        _ => 0,\n    }\n}\n\nfn calls_refused(n: i64) -> i64 {\n    ranged(n) + 1\n}\n\nfn first[T](take x: T) -> T {\n    x\n}\n\nfn opt(xs: List[String]) -> Option[str] {\n    if xs.is_empty() { None } else { Some(xs[0].as_str()) }\n}\n\nfn uses_opt(xs: List[String]) -> usize {\n    const o = opt(xs)\n    if o is Some(s) {\n        return s.len()\n    }\n    0\n}\n\nfn main() {\n    var a = Named { name: \"n\".to_string(), id: 1 }\n    const k = clean(mut a) + nested(mut a)\n    const j = calls_refused(first(2))\n    var xs = List[String].new()\n    xs.push(\"a\".to_string())\n    println(\"{k} {j} {uses_opt(xs)}\")\n}\n";
 
 /// A fixed scoped local is set without emitting its call
@@ -267,7 +600,7 @@ const SOURCE: &str = "struct Named { name: String, id: i64 }\n\nfn rename(mut a:
 /// `f` and `main` counted as closed over a refused `mk` (#246).
 #[test]
 fn a_fixed_local_still_depends_on_its_call() {
-    let src = "copy scoped struct V { data: str, n: usize }\nfn mk(p: str) -> V {\n    var s = String.new()\n    for c in \"abc\".chars() { s.push(c) }\n    V { data: p, n: s.len() }\n}\nfn f() -> usize { const v = mk(\"hi\"); v.n }\nfn main() { println(\"{f()}\") }\n";
+    let src = "copy scoped struct V { data: str, n: usize }\nfn mk(p: str) -> V {\n    const n: usize = match p.len() {\n        k @ 1..=3 => k,\n        _ => 0,\n    }\n    V { data: p, n }\n}\nfn f() -> usize { const v = mk(\"hi\"); v.n }\nfn main() { println(\"{f()}\") }\n";
     assert_eq!(fate("fixed_dep_mk", src, "mk").0, "refused");
     for name in ["f", "main"] {
         let (verdict, detail) = fate(&format!("fixed_dep_{name}"), src, name);

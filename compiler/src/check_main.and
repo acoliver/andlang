@@ -26,13 +26,6 @@ import std.process.{Command}
 import std.process
 import std.path
 import std.fs
-import self.og_lower.{lower_program}
-import self.oc_emit.{RAW_POINTER, oc_program}
-import self.oc_census.{oc_census}
-import self.og_graph.{Request}
-import self.og_evidence.{evidence_each, first_failure, validate11}
-import self.og_census.{frames}
-import self.og_rocq
 
 /// The checker's passes up to the resolved type tables, in stage0's order.
 /// An unsupported declaration (E0200) among the modules stops it there.
@@ -472,90 +465,6 @@ pub fn flow_command(o: Options) -> i32 {
     0
 }
 
-/// Runs `andlang og FILE`: the program's ownership graph, lowered from
-/// the checked bodies before move checking (og_lower), with the evidence
-/// tables the ported validator builds and its verdict, as a Rocq file
-/// asserting that `GraphHandoff.validate11` gives the same verdict
-/// (og_evidence, og_rocq). Exit status 3 names the first form the
-/// lowering does not handle yet. This is the graph's verdict only: the
-/// command does not run move checking, whose rules the graph does not
-/// replace.
-pub fn og_command(o: Options) -> i32 {
-    var t = new_timings(false)
-    const src = match program_sources(o, mut t) {
-        Ok(s) => s,
-        Err(status) => return status,
-    }
-    var g = new_globals(src)
-    var bodies = List[Body?].new()
-    var fns = String.new()
-    const main = match elaborated(mut g, src, mut bodies, mut fns) {
-        Ok(m) => m,
-        Err(status) => return status,
-    }
-    // `oc-census` reports what the MIR pilot makes of each function.
-    if o.command == "oc-census" {
-        return match oc_census(g, src, bodies, o.function, o.blockers, o.shard) {
-            Ok(_) => 0,
-            Err(why) => not_ported(why.as_str()),
-        }
-    }
-    // `og-census` lowers every function it can, standing in for the rest.
-    const census = o.command == "og-census"
-    // `oc` lowers through the ownership MIR instead (oc_emit, in shadow);
-    // `oc-mir` prints that MIR.
-    var mir = String.new()
-    var premises = List[String].new()
-    var lowered = if o.command == "oc" || o.command == "oc-mir" { oc_program(g, src, bodies, main, mut mir, mut premises) } else { lower_program(g, src, bodies, main, census) }
-    if o.command == "oc-mir" {
-        print(mir.as_str())
-        match take lowered {
-            Ok(_) => return 0,
-            Err(why) => return not_ported(why.as_str()),
-        }
-    }
-    match take lowered {
-        Ok(l) => {
-            premise_notes(premises)
-            const req = Request { pc: 0, start: List.new(), result: l.result, after: List.new() }
-            // The oracle records the admitting check's own answer on the
-            // printed tables; why a table did not build is only reported.
-            const (ev, built) = evidence_each(l.program, req, 5000)
-            if census {
-                frames(built[..])
-            }
-            if first_failure(built[..]) is Some(w) {
-                eprintln("ownership: {w}")
-            }
-            print(og_rocq.oracle_file(l.program, req, ev, validate11(l.program, ev, req)))
-            0
-        },
-        Err(why) => not_ported(why.as_str()),
-    }
-}
-
-/// Says what the verdict rests on that the graph does not check.
-fn premise_notes(premises: List[String]) {
-    var symbols = List[String].new()
-    for p in premises {
-        if p.as_str() == RAW_POINTER {
-            eprintln("ownership: under the premise that every use of a raw pointer is defined")
-        } else {
-            symbols.push(p.clone())
-        }
-    }
-    if !symbols.is_empty() {
-        const names = symbols.join(", ")
-        eprintln("ownership: under premises about the foreign functions {names}")
-    }
-}
-
-/// Reports the first form the lowering does not handle, with its status.
-fn not_ported(why: str) -> i32 {
-    eprintln("not yet ported: {why}")
-    3
-}
-
 /// Checks the program and runs move checking on every body, keeping the
 /// bodies, and with `dump` adds each function's IR to `fns`. Returns
 /// `main`, or the exit status after reporting why not.
@@ -591,7 +500,7 @@ fn flowed(mut g: Globals, src: Sources, mut bodies: List[Body?], dump: bool, mut
 /// Checks the program and keeps every finished body, before move
 /// checking annotates them; `fns` receives what `check_bodies` adds.
 /// Returns `main`, or the exit status after reporting why not.
-fn elaborated(mut g: Globals, src: Sources, mut bodies: List[Body?], mut fns: String) -> Result[u32, i32] {
+pub fn elaborated(mut g: Globals, src: Sources, mut bodies: List[Body?], mut fns: String) -> Result[u32, i32] {
     g = check_types(src)
     if g.stopped || g.has_code("X0001") {
         return Err(report(g, src))
@@ -683,7 +592,7 @@ fn shown_span(g: Globals, src: Sources, file: u32, span: Span) -> Span {
 }
 
 /// The derived impl `span` of `file` lies in, if any.
-fn derived_at(g: Globals, src: Sources, file: u32, span: Span) -> usize? {
+pub fn derived_at(g: Globals, src: Sources, file: u32, span: Span) -> usize? {
     if file < src.users || file >= src.std_first {
         return None
     }

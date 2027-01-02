@@ -1,0 +1,184 @@
+// A statement as a region of the candidate's graph, which its temporaries
+// end with ([own.drop]).
+
+import self.ir.{Expr, Block}
+import self.finish_body.{children}
+import self.body.{Body}
+import self.globals.{Globals, Sources}
+import self.oc_build.{Cx, deliver, owner, synth}
+import self.oc_region.{open_scope, close_scope}
+import self.oc_flow.{label}
+import self.oc_view.{mentioned, uses_name}
+import self.oc_defer.{deferred}
+import self.oc_release.{operand_start, operand_slots, end_args}
+import self.oc_mir.{Dest, Op, Region}
+import self.oc_scoped.{is_temp}
+
+pub copy enum CallSite { Named, Closure }
+
+/// The graph sees the elaborated call and the core sees it after flow
+/// may have wrapped it in a temporary. Keep the outer id for the exit.
+pub fn call_site(b: Body, e: Id[Expr]) -> CallSite? {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Call(_, _) | .GenericCall(_, _, _) => Some(CallSite.Named),
+        .CallValue(_, _) => Some(CallSite.Closure),
+        .Temp(inner) => call_site(b, inner),
+        _ => None,
+    }
+}
+
+/// A discarded choice owns the selected value until the whole statement
+/// ends. Flow wraps the choice in Temp but keeps its original expression id.
+pub fn choice(b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .If(_, _, _) | .Match(_, _, _) => true,
+        .Temp(inner) => choice(b, inner),
+        _ => false,
+    }
+}
+
+/// Whether `e` builds a struct, tuple or variant. Discarded, the statement
+/// owns it as it does a choice's result.
+pub fn constructs(b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .Struct(_, _) | .Tuple(_) | .Variant(_, _, _) => true,
+        .Temp(inner) => constructs(b, inner),
+        _ => false,
+    }
+}
+
+/// Whether statement `e` owns the value it discards, in a slot of its own.
+/// Each completing arm of a choice delivers to that slot after its defers,
+/// just as for a used value.
+pub fn owns_discard(g: Globals, src: Sources, b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    const call_result = x.kind is .Call(f, _) && g.sigs[f as usize].ret == x.ty
+    const built = constructs(b, e) && !is_temp(g, src, b, e)
+    g.needs_drop(x.ty) && (call_result || choice(b, e) || built)
+}
+
+/// Whether statement `e` opens regions for its parts itself. A view that
+/// ends before its arms is one of the block it is in (oc_view.release_dead).
+pub fn branches(b: Body, e: Id[Expr]) -> bool {
+    ref x = b.exprs.get(e)
+    match x.kind {
+        .If(_, _, _) | .Match(_, _, _) | .Block(_) | .Loop(_, _) | .While(_, _, _) => true,
+        .For(_, _, _, _, _, _) | .ForEach(_, _, _, _, _) => true,
+        _ => false,
+    }
+}
+
+/// Whether an expression or any expression it evaluates contains a branch.
+pub fn has_branch(b: Body, e: Id[Expr]) -> bool {
+    if branches(b, e) {
+        return true
+    }
+    var kids = List[Id[Expr]].new()
+    var blocks = List[Id[Block]].new()
+    children(b.exprs.get(e).kind, mut kids, mut blocks)
+    for k in kids {
+        if has_branch(b, k) {
+            return true
+        }
+    }
+    !blocks.is_empty()
+}
+
+/// Whether the innermost view held is one of the block being built, which
+/// a statement's arms may end: a region around them could not be left first.
+pub fn block_view(cx: Cx) -> bool {
+    if cx.views.is_empty() {
+        return false
+    }
+    const (_, u) = cx.views[cx.views.len() - 1]
+    cx.depths[u as usize] == cx.scopes.len()
+}
+
+/// The destination is reserved before its operands, but its value is
+/// made last. Declare it after them in the same region so the validator's
+/// retirement jobs destroy it first. The stores and loan edges stay put.
+pub fn completed(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], slot: usize) -> Result[(), String] {
+    const k = cx.depths[slot] - 1
+    const at = cx.scopes[k].2.len() - 1
+    deliver(g, src, b, mut cx, e, Dest.Init(owner(slot)))?
+    if g.needs_drop(b.exprs.get(e).ty) && cx.scopes[k].2.len() > at + 1 {
+        const result = cx.scopes[k].2.remove(at)
+        cx.scopes[k].2.push(result)
+    }
+    Ok(())
+}
+
+/// A statement's temporaries end with it ([own.drop]), so it is a region
+/// of its own. Its end label, and the loans open around it.
+pub fn begin_stmt(mut cx: Cx) -> (usize, usize) {
+    const after = label(mut cx)
+    synth(mut cx, Op.Open(Region.Block))
+    open_scope(mut cx)
+    (after, cx.open.len())
+}
+
+pub fn end_stmt(mut cx: Cx, end: (usize, usize), end_expr: u32) -> Result[(), String] {
+    if cx.open.len() != end.1 {
+        return Err("oc: a statement that leaves a loan open (not yet)".to_string())
+    }
+    close_scope(mut cx)
+    synth(mut cx, Op.EndExpr(end_expr, 0))
+    synth(mut cx, Op.Fall(end.0))
+    synth(mut cx, Op.Label(end.0))
+    Ok(())
+}
+
+/// How a statement's temporaries end: with a region of its own, or, where
+/// it uses a view of its block last, retired in the block they are
+/// declared in, since the view's loan may end before the statement does
+/// (oc_release.operand_done) and a region around it could not be left
+/// first.
+pub enum StmtEnd { Region((usize, usize)), Retired((usize, usize), usize) }
+
+/// Branches can release a block view before entering an arm. In that
+/// case leave the region open and retire the result at the join instead.
+pub fn begin_discard(g: Globals, b: Body, mut cx: Cx, e: Id[Expr]) -> StmtEnd? {
+    if branches(b, e) && block_view(cx) {
+        if choice(b, e) && g.needs_drop(b.exprs.get(e).ty) {
+            return Some(StmtEnd.Retired(operand_start(cx), cx.open.len()))
+        }
+        return None
+    }
+    Some(begin_last(b, mut cx, e))
+}
+
+/// Begins the statement being built, whose expression is `e`.
+pub fn begin_last(b: Body, mut cx: Cx, e: Id[Expr]) -> StmtEnd {
+    if last_use(b, cx, e) {
+        return StmtEnd.Retired(operand_start(cx), cx.open.len())
+    }
+    StmtEnd.Region(begin_stmt(mut cx))
+}
+
+pub fn end_last(g: Globals, mut cx: Cx, end: StmtEnd, e: Id[Expr]) -> Result[(), String] {
+    match end {
+        .Region(r) => end_stmt(mut cx, r, e.index() as! u32),
+        .Retired(start, open) => {
+            if cx.open.len() > open {
+                return Err("oc: a statement that leaves a loan open (not yet)".to_string())
+            }
+            const slots = operand_slots(g, cx, start, None)
+            end_args(mut cx, e, slots[..])
+            Ok(())
+        },
+    }
+}
+
+/// Whether `e` uses the innermost view of this block, and nothing after
+/// the statement being built does.
+fn last_use(b: Body, cx: Cx, e: Id[Expr]) -> bool {
+    if cx.at.is_empty() || !block_view(cx) {
+        return false
+    }
+    const (blk, next, _) = cx.at[cx.at.len() - 1]
+    const (_, u) = cx.views[cx.views.len() - 1]
+    uses_name(b, e, u) && !mentioned(b, blk, next, u) && !deferred(b, cx, u)
+}

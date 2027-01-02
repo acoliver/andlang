@@ -46,7 +46,7 @@ pub fn protocol(g: Globals, src: Sources, b: Body, mut cx: Cx, k: usize) -> Resu
             Some(e) => e,
             None => return Err("oc: a consuming library iterator without a source".to_string()),
         }
-        return owned_elements(g, src, b, mut cx, f.id, f.item, f.source, from, f.body)
+        return owned_elements(g, src, b, mut cx, f.id, f.iter, f.item, f.source, from, f.body)
     }
     const source = match f.source {
         Some(p) => copy_place(p),
