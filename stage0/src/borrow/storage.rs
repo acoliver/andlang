@@ -1,11 +1,72 @@
 //! The storage behind a place, and the local whose borrow an argument carries.
 
 use super::*;
+use crate::ir::IntTy;
 
 impl Analyzer<'_> {
     pub(super) fn whole_owner(&self, p: &Place) -> Option<LocalId> {
         let Root::Local(owner) = p.root else { return None };
         (p.path.is_empty() && !self.alias[owner] && !self.scoped(self.f.locals[owner].ty)).then_some(owner)
+    }
+
+    /// The place whose own storage a borrow of `place` covers, if its root
+    /// holds views as well as storage, as a `List[str]` does.
+    pub(super) fn scoped_storage(&self, place: &Place) -> Option<Place> {
+        let Root::Local(id) = place.root else { return None };
+        let ty = self.f.locals[id].ty;
+        let own = !self.alias[id] && self.scoped(ty) && can_lend(self.p, ty) && !self.through_view(place);
+        own.then(|| self.inline_prefix(place))
+    }
+
+    /// Whether `place` is reached through a reference or slice that its root
+    /// holds, so that it is not stored in the root.
+    pub(super) fn through_view(&self, place: &Place) -> bool {
+        let Root::Local(id) = place.root else { return false };
+        let mut ty = self.f.locals[id].ty;
+        place.path.iter().any(|projection| {
+            let view =
+                matches!((projection, ty), (Proj::Deref, Ty::Ref(_)) | (Proj::Index(..), Ty::Slice(_)));
+            ty = self.p.proj_ty(ty, projection);
+            view
+        })
+    }
+
+    /// The place that a `ref` binding to a part of a scoped value stands for.
+    /// Reading the binding copies what is stored there.
+    pub(super) fn named_place(&self, place: &Place) -> Option<Place> {
+        let Root::Local(id) = place.root else { return None };
+        let mut named = self.alias_source[id].clone()?;
+        named.path.extend(place.path.iter().cloned());
+        Some(named)
+    }
+
+    /// Those of `origins` that a value of type `ty` can hold. A `str` read
+    /// from a `List[str]` does not borrow the list, only what the list views.
+    pub(super) fn held_origins(&self, origins: Origins, ty: Ty) -> Origins {
+        let mut held = Origins::new();
+        let mut seen = Vec::new();
+        let mut rest: Vec<Origin> = origins.into_iter().collect();
+        while let Some(origin) = rest.pop() {
+            match origin {
+                Origin::Local(id) if !self.may_hold(ty, &Place::local(id)) => {
+                    if !seen.contains(&id) {
+                        seen.push(id);
+                        rest.extend(self.origins[id].iter().copied());
+                    }
+                }
+                _ => {
+                    held.insert(origin);
+                }
+            }
+        }
+        held
+    }
+
+    /// Whether a value of type `ty` can borrow the storage at `place`. Only
+    /// a place whose root also holds views needs the types to tell.
+    pub(super) fn may_hold(&self, ty: Ty, place: &Place) -> bool {
+        let Root::Local(id) = place.root else { return true };
+        !self.scoped(self.f.locals[id].ty) || may_refer(self.p, ty, self.p.place_ty(self.f, place))
     }
 
     pub(super) fn borrows_owner(&self, view: LocalId, owner: LocalId) -> bool {
@@ -172,4 +233,37 @@ impl Analyzer<'_> {
         };
         (reborrow || retains_borrow).then_some(view)
     }
+}
+
+/// Whether a value of type `view` can refer to storage that a value of type
+/// `owner` owns. A closure, a raw pointer or a type parameter may refer to
+/// anything.
+fn may_refer(p: &Program, view: Ty, owner: Ty) -> bool {
+    fn go(p: &Program, view: Ty, owned: &[Ty], seen: &mut Vec<Ty>) -> bool {
+        owned_parts(p, view).into_iter().any(|part| {
+            if seen.contains(&part) {
+                return false;
+            }
+            seen.push(part);
+            let target = match part {
+                Ty::Str => return owned.iter().any(|&t| is_text(t)),
+                Ty::Slice(s) => p.slices[s as usize],
+                Ty::Ref(r) => p.refs[r as usize].0,
+                Ty::Fn(_) | Ty::Ptr(_) | Ty::Param(_) | Ty::Formatter | Ty::Infer(_) | Ty::Error => {
+                    return true
+                }
+                _ => return false,
+            };
+            owned.contains(&target)
+                || (is_text(target) && owned.iter().any(|&t| is_text(t)))
+                || go(p, target, owned, seen)
+        })
+    }
+    let owned = owned_parts(p, owner);
+    owned.iter().any(|part| matches!(part, Ty::Fn(_) | Ty::Param(_))) || go(p, view, &owned, &mut Vec::new())
+}
+
+/// Storage that a `str` can view, and that a `[u8]` can.
+fn is_text(t: Ty) -> bool {
+    matches!(t, Ty::String | Ty::Int(IntTy::U8))
 }

@@ -40,6 +40,9 @@ impl Globals {
             }
             return None
         }
+        if self.scoped_storage(src, p) is Some(own) {
+            return self.scoped_borrow_of(src, own, span, live)
+        }
         const owned = self.owned_storage_root(src, p) is Some(_)
         const target = if owned { copy_place(p) } else {
             match self.owned_alias_place(src, p) {
@@ -56,6 +59,31 @@ impl Globals {
             }
             if overlaps && self.borrower_name(src, u, owner, span) is Some(name) {
                 return Some(Conflict { owner, use_: u, view: name })
+            }
+        }
+        None
+    }
+
+    /// A live view of the storage at `own`, whose root also holds views. Only
+    /// loans tell the two apart: an origin may name either.
+    fn scoped_borrow_of(self, src: Sources, own: Place, span: Span, live: [LiveUse]) -> Conflict? {
+        const owner = match own.root {
+            .Local(id) => id,
+            .Static(_) => return None,
+        }
+        for u in live {
+            const view = match u {
+                .Local(view) => view,
+                _ => continue,
+            }
+            const id = view.id
+            const read = if self.var_borrower(src, id) {
+                self.loans_read(src, view, self.loans_at(id, span)[..])
+            } else {
+                self.loans_read(src, view, self.bw.loans[id as usize][..])
+            }
+            if id != owner && self.loans_overlap(src, self.bw_local_ty(id), read[..], own) {
+                return Some(Conflict { owner, use_: u, view: "`{self.body.locals[id as usize].name}`" })
             }
         }
         None

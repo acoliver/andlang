@@ -64,6 +64,34 @@ impl Globals {
         if p.path.is_empty() && !self.bw.alias[owner as usize] && !self.bw_scoped(src, self.bw_local_ty(owner)) { Some(owner) } else { None }
     }
 
+    /// The place whose own storage a borrow of `p` covers, if its root holds
+    /// views as well as storage, as a `List[str]` does.
+    pub fn scoped_storage(self, src: Sources, p: Place) -> Place? {
+        const id = match p.root {
+            .Local(id) => id,
+            .Static(_) => return None,
+        }
+        const ty = self.bw_local_ty(id)
+        const own = !self.bw.alias[id as usize] && self.bw_scoped(src, ty) && self.can_lend(ty) && !self.through_view(p)
+        if own { Some(self.inline_prefix(src, p)) } else { None }
+    }
+
+    /// Whether `p` is reached through a reference or slice that its root
+    /// holds, so that it is not stored in the root.
+    pub fn through_view(self, p: Place) -> bool {
+        var ty = match p.root {
+            .Local(id) => self.bw_local_ty(id),
+            .Static(_) => return false,
+        }
+        for pr in p.path {
+            if (pr is .Deref && ty is .Ref(_)) || (pr is .Index(_, _) && ty is .Slice(_)) {
+                return true
+            }
+            ty = self.proj_ty(ty, pr)
+        }
+        false
+    }
+
     /// A `var` whose value is or holds a borrow. What it borrows depends on
     /// where it is read.
     pub fn var_borrower(self, src: Sources, id: u32) -> bool {

@@ -671,7 +671,7 @@ impl Analyzer<'_> {
         }
     }
 
-    fn tracks_alias(&self, id: LocalId) -> bool {
+    pub(super) fn tracks_alias(&self, id: LocalId) -> bool {
         self.alias_storage[id].is_some()
             || self.alias_box_owner[id].is_some()
             || self.alias_borrow_source[id].is_some()

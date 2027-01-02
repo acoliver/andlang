@@ -1,0 +1,106 @@
+// spec: own.ref.return, own.excl
+// since: v0.09
+// stdout-file: scoped_storage.out
+// A view copied out of a `List[str]` outlives the list, and slicing a slice
+// borrows what the slice views.
+fn mk() -> List[str] {
+    var l = List[str].new()
+    l.push("first")
+    l.push("second")
+    l
+}
+
+fn one(take d: List[str]) -> str { d[0] }
+
+fn tail(take d: [str]) -> [str] { d[1..] }
+
+fn pick(take d: str?) -> str { if d is Some(x) { x } else { "none" } }
+
+fn part(take d: (str, str)) -> str { d.0 }
+
+fn push_after() {
+    var l = mk()
+    const a = l[0]
+    l.push("third")
+    println(a)
+    const n = l[..].len()
+    l.push("fourth")
+    println("{n} {l.len()}")
+}
+
+fn eat(take d: List[str]) {}
+
+fn eat_all(take d: List[[str]]) {}
+
+fn copies_outlive() {
+    const l = mk()
+    const view = l[..]
+    const a = view[0]
+    ref r = l
+    const b = r[1]
+    var last = ""
+    for s in l[..] {
+        last = s
+    }
+    eat(take l)
+    println("{a} {b} {last}")
+}
+
+fn inner_slice_outlives() {
+    const l = mk()
+    var all = List[[str]].new()
+    all.push(l[..])
+    const views = all[..]
+    const inner = views[0]
+    eat_all(take all)
+    println(inner[1])
+}
+
+enum Word {
+    Text(String)
+    Empty
+}
+
+struct Words {
+    all: List[Word]
+}
+
+fn word_at(w: Words, i: usize) -> ref Word { w.all[i] }
+
+// The text borrows from `w`, not from the `ref` it was read through.
+fn through_ref(w: Words) -> str {
+    const s = {
+        ref x = word_at(w, 0)
+        match x {
+            .Text(t) => t.as_str(),
+            .Empty => "",
+        }
+    }
+    s
+}
+
+struct Label {
+    text: ref(static) str
+}
+
+fn static_elements() {
+    for s in ["+", "-"] {
+        const l = Label { text: s }
+        println(l.text)
+    }
+}
+
+fn main() {
+    println(one(mk()))
+    const l = mk()
+    println(tail(l[..])[0])
+    println(pick(Some("a")))
+    println(part(("b", "c")))
+    push_after()
+    copies_outlive()
+    inner_slice_outlives()
+    var all = List[Word].new()
+    all.push(Word.Text("kept".to_string()))
+    println(through_ref(Words { all }))
+    static_elements()
+}

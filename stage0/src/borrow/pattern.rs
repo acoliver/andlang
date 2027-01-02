@@ -9,9 +9,10 @@ impl Analyzer<'_> {
         let mut binds = Vec::new();
         crate::flow::pat_binds_ref(pat, &mut Vec::new(), false, &mut binds);
         let place = place_of(x);
-        let mut o = if self.scoped(x.ty) { self.value(x) } else { Origins::new() };
+        let viewed = if self.scoped(x.ty) { self.value(x) } else { Origins::new() };
+        let mut named = viewed.clone();
         if let (Some(p), false) = (&place, moves) {
-            o.extend(self.place_origins(p));
+            named.extend(self.place_origins(p));
         }
         let mut places = Vec::new();
         if self.report && self.scoped(x.ty) {
@@ -41,7 +42,9 @@ impl Analyzer<'_> {
                 }
             }
             if self.scoped(self.f.locals[id].ty) || self.alias[id] {
-                self.add(id, &o);
+                // A copied view does not borrow the place it was read from.
+                let copied = !self.alias[id] && self.scoped(x.ty);
+                self.add(id, if copied { &viewed } else { &named });
                 if self.report {
                     let part = place.as_ref().filter(|_| self.alias[id] && !moves && !through);
                     self.lend_to_binding(id, &places, part, &path);

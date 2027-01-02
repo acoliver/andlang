@@ -168,11 +168,36 @@ impl Analyzer<'_> {
         self.direct_ref_target(place)
     }
 
+    /// A live view of the storage at `own`, whose root also holds views. Only
+    /// loans tell the two apart: an origin may name either.
+    fn scoped_borrow_of(
+        &self,
+        own: &Place,
+        span: Span,
+        live: &LiveSet,
+    ) -> Option<(LocalId, LiveUse, String)> {
+        let Root::Local(owner) = own.root else { return None };
+        live.iter().find_map(|&use_| {
+            let LiveUse::Local(view) = use_ else { return None };
+            let known = if self.var_borrower(view.id) {
+                self.flow.loans_at(view.id, span)
+            } else {
+                &self.loans[view.id]
+            };
+            let loans = self.loans_read(view, known);
+            let borrows = view.id != owner && self.loans_overlap(self.f.locals[view.id].ty, loans, own);
+            borrows.then(|| (owner, use_, format!("`{}`", self.f.locals[view.id].name)))
+        })
+    }
+
     fn live_borrow_of(&self, p: &Place, span: Span, live: &LiveSet) -> Option<(LocalId, LiveUse, String)> {
         if let Some(owner) = self.whole_owner(p) {
             return live.iter().find_map(|&use_| {
                 self.borrower_name(use_, owner, span).map(|name| (owner, use_, name.into_owned()))
             });
+        }
+        if let Some(own) = self.scoped_storage(p) {
+            return self.scoped_borrow_of(&own, span, live);
         }
         let element_owner = self.list_element_owner(p);
         let target = if element_owner.is_some() || self.owned_storage_root(p).is_some() {

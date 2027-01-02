@@ -1,0 +1,206 @@
+// spec: own.ref.return, own.excl
+// since: v0.09
+// expect-error: E0603 at 43:9
+// expect-error: E0601 at 50:5
+// expect-error: E0613 at 56:5
+// expect-error: E0614 at 60:15
+// expect-error: E0613 at 67:44
+// expect-error: E0613 at 69:44
+// expect-error: E0613 at 71:50
+// expect-error: E0613 at 73:39
+// expect-error: E0614 at 76:14
+// expect-error: E0603 at 85:9
+// expect-error: E0603 at 93:9
+// expect-error: E0603 at 101:9
+// expect-error: E0603 at 111:15
+// expect-error: E0603 at 120:9
+// expect-error: E0603 at 144:14
+// expect-error: E0603 at 151:14
+// expect-error: E0601 at 158:9
+// expect-error: E0603 at 171:14
+// expect-error: E0614 at 176:15
+// no-other-diagnostics
+// A `List[str]` owns its buffer besides holding views, so a slice of it or
+// a reference to an element borrows the list itself.
+scoped struct H { n: i64, t: str }
+
+impl H {
+    fn num(self) -> ref i64 { self.n }
+}
+
+fn mk() -> List[str] {
+    var l = List[str].new()
+    l.push("first")
+    l.push("second")
+    l
+}
+
+fn eat(take d: List[str]) {}
+
+fn moved() {
+    const d = mk()
+    const a = d[..]
+    eat(take d)
+    println(a[0])
+}
+
+fn pushed() {
+    var l = mk()
+    const a = l[..]
+    l.push("third")
+    println(a[0])
+}
+
+fn local_slice() -> [str] {
+    const d = mk()
+    d[..]
+}
+
+fn block_value() {
+    const a = {
+        const d = mk()
+        d[..]
+    }
+    println(a[0])
+}
+
+fn take_list(take d: List[str]) -> [str] { d[..] }
+
+fn take_array(take d: [str; 2]) -> [str] { d[..] }
+
+fn take_element(take d: List[str]) -> ref str? { d.first() }
+
+fn take_field(take h: H) -> ref i64 { h.num() }
+
+fn temporary() {
+    for s in ["a", "b"][..] {
+        println(s)
+    }
+}
+
+fn element_ref() {
+    const d = mk()
+    ref s = d[0]
+    ref t = s
+    eat(take d)
+    println(t)
+}
+
+fn captured_ref() {
+    const d = mk()
+    ref s = d[0]
+    const f = () => println(s)
+    eat(take d)
+    f()
+}
+
+fn subslice() {
+    const d = mk()
+    const a = d[..]
+    const b = a[0..1]
+    eat(take d)
+    println(b[0])
+}
+
+fn copied_text() {
+    const x = "x".to_string()
+    var d = List[str].new()
+    d.push(x.as_str())
+    const a = d[..]
+    const text = a[0]
+    drop_text(take x)
+    println(text)
+}
+
+fn drop_text(take x: String) {}
+
+fn first_element() {
+    const d = mk()
+    const first = d.first()
+    eat(take d)
+    println(first.unwrap())
+}
+
+scoped struct Both {
+    own: String
+    view: str
+}
+
+impl Both {
+    fn text(self) -> str {
+        self.own.as_str()
+    }
+}
+
+fn own_text(b: Both) -> str {
+    b.own.as_str()
+}
+
+fn eat_both(take b: Both) {}
+
+fn called_method(text: str) {
+    const b = Both { own: "own".to_string(), view: text }
+    const t = b.text()
+    eat_both(take b)
+    println(t)
+}
+
+fn called_function(text: str) {
+    const b = Both { own: "own".to_string(), view: text }
+    const t = own_text(b)
+    eat_both(take b)
+    println(t)
+}
+
+impl Both {
+    fn grow(mut self) {
+        const w = self.own[0..self.own.len()]
+        self.own.push_str("more")
+        println(w)
+    }
+}
+
+fn same_text(b: Both) -> ref String { b.own }
+
+fn moved_after_block(text: str) {
+    const b = Both { own: "own".to_string(), view: text }
+    const t = {
+        ref own = same_text(b)
+        own.as_str()
+    }
+    eat_both(take b)
+    println(t)
+}
+
+fn owner_in_block(text: str) {
+    const t = {
+        const b = Both { own: "own".to_string(), view: text }
+        ref own = same_text(b)
+        own.as_str()
+    }
+    println(t)
+}
+
+fn main() {
+    moved()
+    pushed()
+    println(local_slice()[0])
+    block_value()
+    println(take_list(mk())[0])
+    println(take_array(["p", "q"])[0])
+    println("{take_element(mk()) is Some(_)}")
+    const h = H { n: 7, t: "x" }
+    println("{take_field(take h)}")
+    temporary()
+    element_ref()
+    captured_ref()
+    subslice()
+    copied_text()
+    first_element()
+    called_method("v")
+    called_function("v")
+    var both = Both { own: "own".to_string(), view: "v" }
+    both.grow()
+    moved_after_block("v")
+    owner_in_block("v")
+}
