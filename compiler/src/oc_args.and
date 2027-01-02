@@ -19,7 +19,7 @@ import self.oc_elem.{collapsed}
 import self.oc_fixed.{fixed_arg, fixed_lent, held_texts, held_variant}
 import self.oc_fixlocal.{fixed_element, fixed_input}
 import self.oc_index.{element_lent, indexed, inside_owner, is_indexed, literal_indices}
-import self.oc_leaf.{leafy}
+import self.oc_leaf.{leafy, texts_lent}
 import self.oc_lent.{exposed, lent_copy, lent_through, viewable}
 import self.oc_match.{extend, shared_access}
 import self.oc_mir.{Arg, Dest, Op, Rv, Site, Value}
@@ -36,7 +36,7 @@ import self.og_facts.{clone_access, clone_path, clone_ty, get_fields_ty}
 import self.og_graph.{Access, Field, Mode, Passing, Tree}
 import self.og_rows.{access_eqb}
 import self.og_scoped.{str_scoped}
-import self.og_types.{access, leaves, ref_param, shape, signature, empty_texts}
+import self.og_types.{access, leaves, ref_param, shape, signature, empty_texts, taken_text}
 import self.og_values.{literal_bits}
 import self.types.{Ty}
 import self.oc_scoped.{slot_input, temp_input, part_access, computed_lent}
@@ -67,7 +67,12 @@ pub enum Consumer {
 /// A function needs a grant for each argument, unlike a built-in whose
 /// stand-in may omit static text. A literal has no pending loan to flush:
 /// nothing in later arguments can change its storage.
-pub fn arguments(g: Globals, src: Sources, b: Body, mut cx: Cx, args: List[CallArg], method: bool, consumer: Consumer) -> Result[(List[Arg], List[(Passing, Tree[()])]), String] {
+pub fn arguments(g: Globals, src: Sources, b: Body, mut cx: Cx, passed: List[CallArg], method: bool, consumer: Consumer) -> Result[(List[Arg], List[(Passing, Tree[()])]), String] {
+    const callee = match consumer {
+        .Function(f, _) => Some(f),
+        _ => None,
+    }
+    const args = texts_lent(g, cx, callee, passed[..])
     const predicate = match consumer {
         .Function(f, .Bool) => text_predicate(g, src, b, cx, f as usize, args[..]),
         _ => false,
@@ -122,7 +127,8 @@ fn argument(g: Globals, src: Sources, b: Body, mut cx: Cx, args: [CallArg], i: u
     }
     const p = operand(g, src, b, mut cx, a, mut ps, mut pend)?
     if p is .Static && consumer is .Function(f, _) {
-        if !(g.sigs[f as usize].params[i].mode is .Borrow && g.sigs[f as usize].params[i].ty is .Str) {
+        ref formal = g.sigs[f as usize].params[i]
+        if !((formal.mode is .Borrow || taken_text(formal.mode, formal.ty)) && formal.ty is .Str) {
             return Err("oc: static text lent to other than a `str` parameter".to_string())
         }
         const t = text_slot(mut cx)

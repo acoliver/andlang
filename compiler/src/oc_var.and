@@ -126,7 +126,7 @@ fn leaves(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr], mut places: Li
     match x.kind {
         .Str(_) => {},
         .Local(w) => {
-            if b.locals[w as usize].kind is .Param(.Borrow) && b.locals[w as usize].ty is .Str {
+            if (b.locals[w as usize].kind is .Param(.Borrow) || b.locals[w as usize].kind is .Param(.Take)) && b.locals[w as usize].ty is .Str {
                 if !params.contains(w) {
                     params.push(w)
                 }

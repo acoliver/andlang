@@ -8,11 +8,11 @@ import self.types.{Ty}
 import self.ir.{Place, Expr, CallArg, Stmt}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Access, Field, Tree, Descriptor, Returns, Passing, Origins}
-import self.og_types.{shape, signature, param_shape, project, scoped_kind}
+import self.og_types.{shape, signature, param_shape, project, scoped_kind, taken_text}
 import self.og_views_ok.{selectorb, origin_indices, paths_of}
 import self.og_facts.{clone_ty, clone_path, get_fields_ty}
 import self.core_place.{place_in}
-import self.borrow_shape.{copy_args}
+import self.borrow_shape.{copy_args, copy_arg}
 import self.oc_mir.{Value, Rv, Dest, Op, Callee, Arg, held_of}
 import self.oc_build.{Cx, add, stand, release_to, view_part, scalar, temp_of, owner, stmt, deliver, copied}
 import self.oc_elem.{leaf_copy}
@@ -482,4 +482,21 @@ pub fn owned_part(g: Globals, src: Sources, b: Body, mut cx: Cx, y: Id[Expr], fi
     }
     const t = evaluated(g, src, b, mut cx, y)?
     Ok((extend(owner(t), take path), ty))
+}
+
+/// `args` with each given to a `take` `str` or slice parameter of a function
+/// of the graph lent instead, as its parameter is declared (og_types.taken_text).
+pub fn texts_lent(g: Globals, cx: Cx, callee: u32?, args: [CallArg]) -> List[CallArg] {
+    var out = List[CallArg].new()
+    for i in 0..args.len() {
+        var a = copy_arg(args[i])
+        if callee is Some(f) && cx.index[f as usize] is Some(_) && args[i] is .Take(e) {
+            ref p = g.sigs[f as usize].params[i]
+            if taken_text(p.mode, p.ty) {
+                a = CallArg.Borrow(e)
+            }
+        }
+        out.push(take a)
+    }
+    out
 }

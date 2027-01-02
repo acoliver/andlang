@@ -187,7 +187,7 @@ fn value_places(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr], mut seen
         // An empty one views nothing, but its element is still built.
         .Repeat(y, _) => value_places(g, src, b, cx, y, mut seen, mut out),
         .Local(w) if is_name(b, w) => {
-            if b.locals[w as usize].kind is .Param(.Borrow) {
+            if b.locals[w as usize].kind is .Param(_) {
                 return Ok(())
             }
             named_places(g, src, b, cx, w, mut seen, mut out)
@@ -244,7 +244,7 @@ fn call_places(g: Globals, src: Sources, b: Body, cx: Cx, f: usize, args: [CallA
             continue
         }
         const a = match args[k] {
-            .Borrow(y) => place_of(g, src, b, cx, y, true)?,
+            .Borrow(y) | .Take(y) => place_of(g, src, b, cx, y, true)?,
             .Mut(p, _) => place_at(g, src, b, cx, p, true)?,
             _ => return Err("oc: a scoped local set by a call that views another kind of argument (not yet)".to_string()),
         }

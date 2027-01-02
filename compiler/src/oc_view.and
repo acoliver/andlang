@@ -21,7 +21,7 @@ import self.globals.{Globals, Sources}
 import self.og_graph.{Tree, Access, Mode, Passing, Descriptor, Returns, Field}
 import self.og_rows.{access_eqb}
 import self.og_facts.{clone_access, clone_path, path_eqb}
-import self.og_types.{signature}
+import self.og_types.{signature, taken_text}
 import self.og_views_ok.{origin_indices}
 import self.core_place.{place_in}
 import self.oc_select.{several_places, lend_selected}
@@ -68,13 +68,13 @@ pub enum Origin {
 }
 
 /// Whether local `u` is a name: a `str` or a slice (oc_slice) declared
-/// by `const`, `var` or as a borrowed parameter.
+/// by `const`, `var` or as a parameter not passed `mut`.
 pub fn is_name(b: Body, u: u32) -> bool {
     ref l = b.locals[u as usize]
     // A shared `for` binding of text is a name too; only text-array
     // iteration (oc_each) binds one, to static text.
     const each = l.ty is .Str && l.kind is .Ref(false) && !l.pattern
-    each || ((l.ty is .Str || l.ty is .Slice(_)) && (l.kind is .Const || l.kind is .Var || l.kind is .Param(.Borrow)))
+    each || ((l.ty is .Str || l.ty is .Slice(_)) && (l.kind is .Const || l.kind is .Var || l.kind is .Param(.Borrow) || l.kind is .Param(.Take)))
 }
 
 /// Whether name `u` cannot be reassigned.
@@ -704,7 +704,11 @@ fn frozen_slice(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, base: I
 
 /// Whether grant `n` is that of a parameter lent shared.
 pub fn shared_grant(g: Globals, b: Body, cx: Cx, n: usize) -> bool {
-    n < g.sigs[cx.i].params.len() && g.sigs[cx.i].params[n].mode is .Borrow && b.locals[n].kind is .Param(.Borrow)
+    if n >= g.sigs[cx.i].params.len() {
+        return false
+    }
+    ref p = g.sigs[cx.i].params[n]
+    (p.mode is .Borrow && b.locals[n].kind is .Param(.Borrow)) || (taken_text(p.mode, p.ty) && b.locals[n].kind is .Param(.Take))
 }
 
 /// Whether `y` is a part of a parameter passed `mut`, reached by fields.

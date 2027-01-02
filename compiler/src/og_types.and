@@ -319,6 +319,11 @@ pub fn passing(m: ParamMode) -> Passing {
     }
 }
 
+/// Whether a parameter is a `take` `str` or slice. Taking a copy type is the
+/// same as borrowing it and the parameter cannot be assigned ([own.param]), so
+/// the graph lends what it views, which the result may then view too.
+pub fn taken_text(m: ParamMode, t: Ty) -> bool { m is .Take && (t is .Str || t is .Slice(_)) }
+
 /// How a function of the graph takes a parameter of type `t` passed as
 /// `m`. A scoped struct with `str` fields is its fields, each a borrowed
 /// leaf (og_scoped); stand-ins for library functions use `param_shape`,
@@ -326,6 +331,9 @@ pub fn passing(m: ParamMode) -> Passing {
 fn graph_param(g: Globals, src: Sources, m: ParamMode, t: Ty) -> Result[(Passing, Tree[()]), String] {
     if t is .Fn(_) {
         return if m is .Borrow { Ok((Passing.ByBorrow, Tree.Int(()))) } else { Err("a function value passed `mut` or `take`".to_string()) }
+    }
+    if taken_text(m, t) {
+        return Ok((Passing.ByBorrow, Tree.Int(())))
     }
     if str_scoped(g, src, m, t) && t is .Struct(s) {
         var seen = List[Ty].new()
@@ -582,6 +590,9 @@ pub fn described(g: Globals, src: Sources, i: usize, b: Body, mir: bool) -> Resu
         if !mir && p.ty is .Fn(_) {
             return Err("a function value parameter".to_string())
         }
+        if !mir && taken_text(p.mode, p.ty) {
+            return Err("a `take` `str` or slice parameter".to_string())
+        }
         if !mir && p.ty is .Slice(_) && p.mode is .Mut {
             return Err("a `mut` slice parameter".to_string())
         }
@@ -681,7 +692,7 @@ pub fn stored_access(g: Globals, i: usize, b: Body, p: Place, trusted: [bool]) -
         path = whole
     }
     ref params = g.sigs[i].params
-    if (id as usize) < params.len() && !(params[id as usize].mode is .Take) {
+    if (id as usize) < params.len() && (!(params[id as usize].mode is .Take) || taken_text(params[id as usize].mode, params[id as usize].ty)) {
         return Ok((Access.Via(id as usize, path), ty))
     }
     Ok((Access.Owner(GPlace { slot: id as usize, path }), ty))
