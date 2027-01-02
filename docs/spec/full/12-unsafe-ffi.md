@@ -72,6 +72,10 @@ a program written in another language, instead of an executable.
 - A library does not take over the process: it installs no signal handlers,
   reads no program arguments (`std.env.args()` is empty) and checks nothing
   at exit. Standard output is the process's.
+- A host may call a library on several threads at once. The library's copy
+  of the runtime shares no unsynchronized state between them. Data the host
+  passes in, and anything foreign code shares, is the host's to
+  synchronize.
 - A panic in a library ends the host process (decision D010; [err.lib]).
 - A shared library is named by its file name (`@rpath/NAME` on macOS, the
   soname elsewhere). Either kind replaces the file at `-o` in one step, so
