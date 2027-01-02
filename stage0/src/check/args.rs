@@ -242,8 +242,11 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                         // begins after the arguments are evaluated, so
                         // values computed from it (`v.push(v.len())`) do
                         // not conflict; a borrowed non-copy place stays
-                        // live during the call and does.
-                        CallArg::Borrow(v) if i == 0 && two_phase => self.borrow_overlaps(v, place),
+                        // live during the call and does. The borrow check
+                        // finds arguments that change the receiver.
+                        CallArg::Borrow(v) | CallArg::Take(v) if i == 0 && two_phase => {
+                            self.borrow_overlaps(v, place)
+                        }
                         CallArg::Borrow(v) | CallArg::Take(v) => mentions(v, place),
                     }
             });

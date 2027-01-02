@@ -1,0 +1,73 @@
+// spec: own.excl, expr.order
+// since: v0.09
+// stdout-file: reserved_receiver.out
+// Arguments may read a `mut self` receiver, and may change anything else.
+struct C { n: i64, s: String }
+
+impl C {
+    fn add(mut self, k: i64) {
+        self.n += k
+        self.s.push_str("!")
+    }
+}
+
+struct Two { a: C, b: C }
+
+fn mk(n: i64) -> C { C { n, s: "s".to_string() } }
+fn bump(mut c: C) -> i64 {
+    c.n += 1
+    c.n
+}
+
+fn pushes() {
+    var v = List[usize].new()
+    v.push(v.len())
+    v.push(v.len())
+    v.insert(v.len(), v.len() + v[1])
+    println("{v[0]} {v[1]} {v[2]}")
+}
+
+fn reads() {
+    var c = mk(1)
+    c.add(c.n + 1)
+    println("{c.n} {c.s}")
+}
+
+fn other_value() {
+    var c = mk(1)
+    var d = mk(10)
+    c.add(bump(mut d))
+    println("{c.n} {d.n}")
+}
+
+fn bound_first() {
+    var c = mk(1)
+    const k = bump(mut c)
+    c.add(k)
+    println("{c.n}")
+}
+
+fn other_field() {
+    var t = Two { a: mk(1), b: mk(2) }
+    t.a.add(bump(mut t.b))
+    println("{t.a.n} {t.b.n}")
+}
+
+// The change is on a path that never reaches the call.
+fn leaves_first(stop: bool) {
+    var c = mk(1)
+    c.add(if stop { c = mk(7)
+        println("{c.n}")
+        return } else { 2 })
+    println("{c.n}")
+}
+
+fn main() {
+    pushes()
+    reads()
+    other_value()
+    bound_first()
+    other_field()
+    leaves_first(true)
+    leaves_first(false)
+}

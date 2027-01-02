@@ -219,8 +219,7 @@ impl Analyzer<'_> {
             parts.push(ResultPart::Plain(value));
         } else if let Some((owner, place)) = self.referenced_view_backing(value) {
             parts.push(ResultPart::ReferencedView { owner, place, value });
-        } else if let Some(id) = self.retained_result_local(value).filter(|_| !matches!(value.ty, Ty::Fn(_)))
-        {
+        } else if let Some(id) = self.retained_view_local(value).filter(|_| !matches!(value.ty, Ty::Fn(_))) {
             parts.push(ResultPart::Stable(id, value));
         } else if let Some((owner, place, value, source)) = self.direct_value_borrow(value) {
             parts.push(ResultPart::Captured { owner, place, value, source });
@@ -285,55 +284,6 @@ impl Analyzer<'_> {
                 // Do not follow references or pointers into other storage.
                 _ => return false,
             };
-        }
-    }
-
-    pub(super) fn retained_result_local(&self, value: &Expr) -> Option<LocalId> {
-        if let Some(id) = self.retained_view_local(value) {
-            return Some(id);
-        }
-        let place = place_of(value)?;
-        let Root::Local(id) = place.root else { return None };
-        if place.path.is_empty() {
-            return None;
-        }
-        let local = &self.f.locals[id];
-        if self.alias[id] || local.kind != LocalKind::Const || !self.p.is_copy(local.ty) {
-            return None;
-        }
-        // Aggregate origins are not field-sensitive. Each step must follow
-        // the only member that can carry non-static borrows. An index must
-        // also have no evaluation effects before it selects that member.
-        let mut ty = local.ty;
-        for projection in &place.path {
-            match (projection, ty) {
-                (Proj::Field(field), _) if self.is_sole_borrowing_field(ty, *field as usize) => {}
-                (Proj::Index(index, _), Ty::Array(array))
-                    if matches!(index.kind, ExprKind::Int(0)) && self.p.arrays[array as usize].1 == 1 => {}
-                _ => return None,
-            }
-            ty = self.p.proj_ty(ty, projection);
-        }
-        Some(id)
-    }
-
-    pub(in crate::borrow) fn is_sole_borrowing_field(&self, ty: Ty, field: usize) -> bool {
-        match ty {
-            Ty::Struct(record) => {
-                let fields = &self.p.structs[record as usize].fields;
-                let mut borrowed = fields
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(i, f)| (!f.static_ref && self.scoped(f.ty)).then_some(i));
-                borrowed.next() == Some(field) && borrowed.next().is_none()
-            }
-            Ty::Tuple(tuple) => {
-                let fields = &self.p.tuples[tuple as usize];
-                let mut borrowed =
-                    fields.iter().enumerate().filter_map(|(i, &ty)| self.scoped(ty).then_some(i));
-                borrowed.next() == Some(field) && borrowed.next().is_none()
-            }
-            _ => false,
         }
     }
 

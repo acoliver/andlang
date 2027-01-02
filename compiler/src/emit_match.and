@@ -56,7 +56,8 @@ impl Globals {
                 break
             }
             if k + 1 == arms.len() {
-                self.em_line("{fail}: {self.em_internal_panic(src, e)}".as_str())
+                const panics = self.em_internal_panic(src, e)
+                self.em_line("{fail}: {panics}".as_str())
             } else {
                 self.em_line("{fail}: ;".as_str())
             }

@@ -287,7 +287,9 @@ or assigned (E0601, E0602, E0603).
   (indices are not tracked). See [own.partition] for the proposed
   checked operation that creates distinct child collections.
 - Two-phase borrows: in `v.push(v.len())`, arguments are evaluated before
-  the receiver's exclusive borrow begins, so this is accepted.
+  the receiver's exclusive borrow begins, so this is accepted. Until then
+  the receiver is borrowed shared, so an argument may read it but may not
+  assign, move or mutably borrow it.
 - Accesses through raw pointers in `unsafe` code are not checked; violating
   exclusivity through them is undefined behavior ([ub.alias]).
 

@@ -253,7 +253,8 @@ impl Globals {
         }
         // The receiver is checked here even when it is not a string; the
         // other sources check the call again, as in stage0.
-        const recv = self.auto_deref(self.expr(src, base))
+        const checked = self.expr(src, base)
+        const recv = self.auto_deref(checked)
         const rt = self.resolve(self.ty_of(recv))
         if rt is .Error {
             return .Failed

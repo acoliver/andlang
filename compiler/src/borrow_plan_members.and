@@ -10,6 +10,7 @@ import self.ir.{Place, Proj, Expr, Block, CallArg, LocalKind}
 import self.globals.{Globals, Sources}
 import self.borrow_plan.{Scope, Part, JumpResult, CleanupArm, SequencePrefix, ConditionalExit, MatchJumpArm, MatchArmTransfer, Member, copy_scopes}
 import self.borrow_ir.{place_indices}
+import self.borrow_types.{whole}
 import self.borrow_shape.{scalar_call_result}
 
 impl Globals {
@@ -370,7 +371,7 @@ impl Globals {
                 }
                 parts.push(Part.Captured(d.owner, d.place, d.value, d.source))
             },
-            .Callee(id, e) => parts.push(Part.Stable(id, e)),
+            .Callee(id, e) => parts.push(Part.Stable(whole(id), e)),
             .BoxAddress(owner, span) => parts.push(Part.BoxAddress(owner, span)),
             .RefAddress(id) => parts.push(Part.RefAddress(id)),
             .Invoke(call) => parts.push(Part.Invoke(call)),

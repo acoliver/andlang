@@ -7,13 +7,13 @@ impl Analyzer<'_> {
         if self.scan_referenced_view(e, base, Some(index), live).is_some() {
             return;
         }
-        if let Some(id) = self.retained_view_local(base) {
-            live.insert(LiveUse::Local(id));
+        if let Some(view) = self.retained_view_local(base) {
+            live.insert(LiveUse::Local(view));
             if self.reported {
                 return;
             }
             let use_span = (self.report && blocks::witness_falls_through(index)).then_some(e.loc.span);
-            self.with_pending_view_use(id, use_span, |this| this.scan_live_result(index, live));
+            self.with_pending_view_use(view, use_span, |this| this.scan_live_result(index, live));
             if !self.reported {
                 self.scan_live_result(base, live);
             }
@@ -95,11 +95,11 @@ impl Analyzer<'_> {
         (self.report && blocks::witness_falls_through(consumer)).then_some(consumer.loc.span)
     }
 
-    fn with_pending_view_use(&mut self, id: LocalId, span: Option<Span>, scan: impl FnOnce(&mut Self)) {
+    fn with_pending_view_use(&mut self, read: ViewUse, span: Option<Span>, scan: impl FnOnce(&mut Self)) {
         // The evidence is valid only while checking operands that cannot
         // jump past this consumer.
         if let Some(span) = span {
-            self.pending_view_uses.push((id, span));
+            self.pending_view_uses.push((read, span));
         }
         scan(self);
         if span.is_some() {
@@ -146,7 +146,7 @@ impl Analyzer<'_> {
         if self.scan_referenced_view(view, base, None, live).is_some() {
             return;
         }
-        let Some(id) = self.subview_local(view) else {
+        let Some(read) = self.subview_local(view) else {
             if let Some((owner, place, source)) = self.direct_slice_chain(view) {
                 // The source view has captured its pointer before the subview bounds.
                 let slot = self.capture_slots;
@@ -167,11 +167,11 @@ impl Analyzer<'_> {
             return;
         };
         // The saved base still points into its owner while the bounds run.
-        live.insert(LiveUse::Local(id));
+        live.insert(LiveUse::Local(read));
         let ExprKind::Slice { lo, hi, .. } = &view.kind else { unreachable!() };
         let use_span = (self.report && lo.iter().chain(hi).all(|bound| blocks::witness_falls_through(bound)))
             .then_some(view.loc.span);
-        self.with_pending_view_use(id, use_span, |this| this.scan_slice_bounds(view, live));
+        self.with_pending_view_use(read, use_span, |this| this.scan_slice_bounds(view, live));
         if !self.reported {
             self.scan_live_result(base, live);
         }
@@ -184,7 +184,7 @@ impl Analyzer<'_> {
                 return;
             }
             if let Some(id) = self.borrowed_place_local(&place) {
-                live.insert(LiveUse::Local(id));
+                live.insert(LiveUse::whole(id));
                 self.scan_inline_view(view, &place, live);
                 return;
             }
