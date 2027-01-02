@@ -31,17 +31,26 @@ pub fn several_places(cx: Cx, u: usize) -> bool {
     cx.origins[u].len() > 1 && !cx.dynamic[u]
 }
 
-/// Lends name `u` of `several_places`. Parameters need no watch.
+/// Lends name `u` of `several_places`, or a dynamic one (oc_var), each of
+/// whose shadow names is watched until the call ends. Parameters need no
+/// watch.
 pub fn lend_selected(b: Body, mut cx: Cx, u: u32, mut ps: List[(Passing, Tree[()])]) -> Result[Pend, String] {
-    var watched = false
-    for o in cx.origins[u as usize] {
-        watched = watched || o is .Place(_)
+    var watched = List[usize].new()
+    for s in cx.shadows[u as usize] {
+        watched.push(s.0)
     }
-    if watched {
+    for o in cx.origins[u as usize] {
+        if o is .Place(_) && watched.is_empty() {
+            watched.push(u as usize)
+        }
+    }
+    if !watched.is_empty() {
         touch(b, mut cx, u)?
+    }
+    for w in watched {
         const n = cx.names
         cx.names += 1
-        add(mut cx, Op.Alias(n, u as usize))?
+        add(mut cx, Op.Alias(n, w))?
         const depth = cx.scopes.len()
         cx.selected.push((n, depth))
     }

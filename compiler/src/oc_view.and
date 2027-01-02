@@ -907,7 +907,7 @@ pub fn lend(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, mut ps: List[
         return Ok(Pend.Lend(Access.Via(u as usize, List.new()), Mode.Shared))
     }
     if cx.dynamic[u as usize] {
-        return Err("oc: a `var` view lent (not yet)".to_string())
+        return lend_selected(b, mut cx, u, mut ps)
     }
     touch(b, mut cx, u)?
     if payload(cx, u) is Some(a) {
