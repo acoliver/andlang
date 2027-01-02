@@ -68,7 +68,7 @@ impl Globals {
             // A resolved destination uses its own mutable reference loan.
             .Local(id) if dest == Some(id) => Some(false),
             .Local(id) if self.var_borrower(id) => {
-                Some(self.loans_overlap(src, id, self.loans_at(id, span)[..], target))
+                Some(self.loans_overlap(src, self.bw_local_ty(id), self.loans_at(id, span)[..], target))
             },
             .Local(id) => {
                 // The write is authorized by the destination and its
@@ -87,7 +87,7 @@ impl Globals {
                 if self.any_overlaps(self.bw.binding_places[id as usize][..], target) {
                     return Some(true)
                 }
-                Some(self.loans_overlap(src, id, self.bw.loans[id as usize][..], target))
+                Some(self.loans_overlap(src, self.bw_local_ty(id), self.bw.loans[id as usize][..], target))
             },
             .Argument(s, c, _, _) | .FormattedView(s, c, _, _) | .AggregateMember(s, c, _, _) if c == owner => self.captured_overlaps(s, target),
             .StringSlice(s, c, _, _) | .IndexedSlice(s, c, _, _) | .ArraySubview(s, c, _, _) if c == owner => self.captured_overlaps(s, target),
@@ -113,13 +113,13 @@ impl Globals {
         false
     }
 
-    /// Whether a change of `target` affects what binding `id`, with `loans`,
-    /// reads. Overwriting a copy value frees nothing, so that matters only
-    /// to a binding that names the value itself or may refer to it. A type
+    /// Whether a change of `target` affects what a value of type `ty`, with
+    /// `loans`, reads. Overwriting a copy value frees nothing, so that matters
+    /// only to a borrow that names the value itself or may refer to it. A type
     /// parameter may own storage, and is not copy.
-    fn loans_overlap(self, src: Sources, id: u32, loans: [Loan], target: Place) -> bool {
+    pub fn loans_overlap(self, src: Sources, ty: Ty, loans: [Loan], target: Place) -> bool {
         const written = self.place_ty(target)
-        const any = !self.ir_is_copy(src, written) || self.refers_to(id, target)
+        const any = !self.ir_is_copy(src, written) || self.refers_to(ty, target)
         for loan in loans {
             if (any || loan.exact) && self.place_overlaps(loan.place, target) {
                 return true
@@ -128,9 +128,9 @@ impl Globals {
         false
     }
 
-    /// Whether a reference that binding `id` holds may refer to `target`, to
+    /// Whether a reference in a value of type `ty` may refer to `target`, to
     /// a value that `target` is a part of, or to a part of `target`.
-    fn refers_to(self, id: u32, target: Place) -> bool {
+    fn refers_to(self, ty: Ty, target: Place) -> bool {
         var t = self.root_ty(target.root)
         var around = List[Ty].new()
         around.push(t)
@@ -139,7 +139,7 @@ impl Globals {
             around.push(t)
         }
         const within = self.owned_parts(t)
-        for r in self.referents(self.bw_local_ty(id)) {
+        for r in self.referents(ty) {
             if around.contains(r) || within.contains(r) {
                 return true
             }
@@ -152,7 +152,7 @@ impl Globals {
         Some(self.place_overlaps(p, target))
     }
 
-    fn report_live_conflict(mut self, c: Conflict, code: str, span: Span, what: str) {
+    pub fn report_live_conflict(mut self, c: Conflict, code: str, span: Span, what: str) {
         const owner = self.body.locals[c.owner as usize].name.clone()
         const msg = match what {
             "move" => "cannot move `{owner}` while {c.view} still borrows it",
@@ -234,6 +234,10 @@ impl Globals {
         if self.bw.reported || live.is_empty() {
             return
         }
+        ref expression = self.body.exprs.get(e)
+        if expression.kind is .Closure(_, _, _, _, _) {
+            return self.check_live_closure(src, e, live)
+        }
         if self.place_of(e) is Some(p) {
             self.check_live_read(src, p, self.espan(e), live)
             // Only index operands remain to be checked inside a place.
@@ -252,6 +256,16 @@ impl Globals {
         }
         if !self.bw.reported {
             self.check_live_mut_args(src, e, live)
+        }
+    }
+
+    /// A closure borrows what it changes exclusively, from where it is made.
+    fn check_live_closure(mut self, src: Sources, e: Id[Expr], live: [LiveUse]) {
+        const changes = self.closure_changes(e)
+        for p in changes {
+            if self.live_borrow_of(src, p, self.espan(e), live) is Some(c) {
+                return self.report_live_conflict(c, "E0601", self.espan(e), "mut")
+            }
         }
     }
 

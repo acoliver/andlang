@@ -2,8 +2,8 @@
 // lent to `look`, then a struct built for its second argument calls
 // `grow(mut xs)` while that lend is live, as `pair(c, bump(mut c))` does
 // (E0601 in the self-hosted compiler). The candidate and Rocq's
-// validate10 reject it; stage0 and the self-hosted compiler accept it, as
-// the call is inside a struct literal (#217).
+// validate10 reject it, and so do stage0 and the self-hosted compiler,
+// though the call is inside a struct literal (#351).
 struct P { slot: i64, path: List[i64] }
 
 fn grow(mut xs: List[i64]) -> i64 {

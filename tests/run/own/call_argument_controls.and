@@ -1,0 +1,135 @@
+// spec: own.param, own.excl, expr.order, expr.closure
+// since: v0.09
+// stdout-file: call_argument_controls.out
+// Calls whose arguments do not conflict, or whose borrows have ended.
+struct D { n: i64 }
+impl Drop for D { fn drop(mut self) { println("drop {self.n}") } }
+struct Named { name: String }
+struct Pair { a: String, b: String }
+
+fn consume(x: D, take y: D) { println("{x.n} {y.n}") }
+fn run(f: fn(), take y: D) { f() }
+fn call(f: fn()) { f() }
+fn both(f: fn() -> usize, n: usize) -> usize { f() + n }
+fn read(x: Named, n: usize, take other: String) { println("{x.name} {n} {other}") }
+fn change(mut a: Named) -> usize {
+    a.name = "changed".to_string()
+    1
+}
+
+fn different_owners() {
+    const x = D { n: 1 }
+    const y = D { n: 2 }
+    consume(x, take y)
+}
+
+fn capture_other() {
+    const x = D { n: 3 }
+    const y = D { n: 4 }
+    run(() => println("{x.n}"), take y)
+}
+
+fn capture_copy() {
+    const x = D { n: 5 }
+    const n = x.n
+    run(() => println("{n}"), take x)
+}
+
+fn view_ended() {
+    var a = "hi".to_string()
+    const v = a.as_str()
+    println("{v}")
+    call(() => { a.clear() })
+    println("{a.len()}")
+}
+
+fn other_field() {
+    var p = Pair { a: "one".to_string(), b: "two".to_string() }
+    const v = p.a.as_str()
+    call(() => { p.b.clear() })
+    println("{v} {p.b.len()}")
+}
+
+fn changed_first() {
+    var s = "text".to_string()
+    const n = both(() => 3, { s.clear()
+        1 })
+    println("{n} {s.len()}")
+}
+
+fn trailing_take() {
+    var a = Named { name: "first".to_string() }
+    const n = change(mut a)
+    read(a, n, "extra".to_string())
+}
+
+fn num(a: i64, b: i64) { println("{a} {b}") }
+fn two(x: D, n: i64) { println("{x.n} {n}") }
+fn show(v: str, f: fn()) {
+    f()
+    println("{v}")
+}
+
+struct Count { n: i64 }
+impl Count {
+    fn add(mut self, k: i64) { self.n += k }
+}
+
+fn copy_changed() {
+    var n: i64 = 1
+    num(n, { n = 2
+        n })
+}
+
+// The change is on a path that never reaches the call.
+fn leaves_first(c: bool) {
+    var x = D { n: 6 }
+    two(x, if c { x = D { n: 7 }
+        return } else { 8 })
+}
+
+fn var_view_replaced() {
+    var s = "text".to_string()
+    var v = s.as_str()
+    println("{v}")
+    v = "fixed"
+    show(v, () => { s.clear() })
+    println("{s.len()}")
+}
+
+// A `mut self` receiver is not borrowed exclusively until the call.
+fn two_phase() {
+    var c = Count { n: 1 }
+    c.add(c.n + 1)
+    println("{c.n}")
+}
+
+fn address(x: D, p: *D) { println("{x.n} {p.is_null()}") }
+fn first(v: str, p: *String) { println("{v} {p.is_null()}") }
+
+// `addr_of` makes a pointer without borrowing.
+fn address_of() {
+    const x = D { n: 9 }
+    address(x, std.ptr.addr_of(x))
+    const s = "text".to_string()
+    first(s.as_str(), std.ptr.addr_of(s))
+    const v = s.as_str()
+    call(() => println("{std.ptr.addr_of(s).is_null()}"))
+    println("{v}")
+}
+
+fn main() {
+    different_owners()
+    capture_other()
+    capture_copy()
+    view_ended()
+    other_field()
+    changed_first()
+    trailing_take()
+    copy_changed()
+    leaves_first(true)
+    leaves_first(false)
+    var_view_replaced()
+    two_phase()
+    address_of()
+}

@@ -29,11 +29,13 @@ pub(super) fn lend(loans: &mut Vec<Loan>, loan: Loan) {
 type VarLoans = BTreeMap<LocalId, Vec<Loan>>;
 
 #[derive(Clone, Default, PartialEq)]
-struct Views {
+pub(super) struct Views {
     /// The loans of each assigned `var`.
     vars: VarLoans,
     /// What the closures made so far assign to each `var` when called.
     calls: VarLoans,
+    /// The held arguments whose places have changed.
+    pub(super) broken: BTreeMap<usize, held::Broken>,
 }
 
 /// A `defer` block, which runs at each exit from the block it is in.
@@ -63,7 +65,10 @@ struct Frame {
 #[derive(Default)]
 pub(super) struct Flow {
     /// None where the walk cannot be reached, and outside the reporting walk.
-    now: Option<Views>,
+    pub(super) now: Option<Views>,
+    /// The arguments evaluated so far of each call the walk is in.
+    pub(super) held: Vec<held::Held>,
+    pub(super) next_held: usize,
     frames: Vec<Frame>,
     /// The `defer` blocks of the blocks the walk is in, innermost last.
     defers: Vec<Deferred>,
@@ -113,7 +118,14 @@ fn join(a: Option<Views>, b: Option<Views>) -> Option<Views> {
     };
     lend_each(&mut a.vars, b.vars);
     lend_each(&mut a.calls, b.calls);
+    join_broken(&mut a, b.broken);
     Some(a)
+}
+
+fn join_broken(known: &mut Views, more: BTreeMap<usize, held::Broken>) {
+    for (id, broken) in more {
+        known.broken.entry(id).or_insert(broken);
+    }
 }
 
 fn lend_each(known: &mut VarLoans, more: VarLoans) {
@@ -133,6 +145,7 @@ fn join_again(head: Option<Views>, again: Option<Views>) -> Option<Views> {
     };
     widen_each(&mut head.vars, again.vars);
     widen_each(&mut head.calls, again.calls);
+    join_broken(&mut head, again.broken);
     Some(head)
 }
 
@@ -426,18 +439,30 @@ impl Analyzer<'_> {
     /// have been evaluated.
     pub(super) fn record_changes(&mut self, e: &Expr) {
         match &e.kind {
-            ExprKind::Move(_) | ExprKind::Take(_) => self.flow.change(e.loc.span),
+            ExprKind::Move(p) | ExprKind::Take(p) => {
+                self.flow.change(e.loc.span);
+                self.break_held(p, held::Change::Move, e.loc.span);
+            }
+            ExprKind::Closure { .. } => {
+                self.flow.change(e.loc.span);
+                for place in self.closure_changes(e) {
+                    self.break_held(&place, held::Change::Lend, e.loc.span);
+                }
+            }
             ExprKind::Call(_, args)
             | ExprKind::CallValue(_, args)
             | ExprKind::GenericCall(_, _, args)
             | ExprKind::Intrinsic(_, args) => {
                 for arg in args {
-                    if let CallArg::Mut(_, loc) | CallArg::MutView(_, _, loc) = arg {
-                        self.flow.change(loc.span);
+                    let (CallArg::Mut(p, loc) | CallArg::MutView(_, p, loc)) = arg else { continue };
+                    self.flow.change(loc.span);
+                    if !held::is_shared_addr_of(self.p, e) {
+                        self.break_held(p, held::Change::Lend, loc.span);
                     }
                 }
             }
-            ExprKind::Is(_, pat, true) => {
+            ExprKind::Is(value, pat, true) => {
+                self.break_held_by_pattern(value, pat);
                 let mut binds = Vec::new();
                 crate::flow::pat_binds(pat, &mut Vec::new(), &mut binds);
                 for (id, _) in binds {
@@ -512,6 +537,8 @@ impl Analyzer<'_> {
             if let Some(again) = &mut again {
                 again.vars.retain(|&var, _| self.depth[var] <= depth);
                 again.calls.retain(|&var, _| self.depth[var] <= depth);
+                // The body's own calls hold their arguments anew on each pass.
+                again.broken.retain(|id, _| self.flow.held.iter().any(|held| held.id == *id));
             }
             let next = join_again(head.clone(), again);
             if next == head {
@@ -549,9 +576,12 @@ impl Analyzer<'_> {
     /// `var` holds here.
     pub(super) fn closure_body_borrows(&mut self, body: &Expr, depth: u32) {
         let before = self.flow.now.clone();
+        // What the body changes, it changes when it runs: see `closure_changes`.
+        let held = std::mem::take(&mut self.flow.held);
         self.flow.assigned.push(VarLoans::new());
         self.repeated(None, depth, |a| a.expr(body, depth));
         let assigned = self.flow.assigned.pop().unwrap_or_default();
+        self.flow.held = held;
         self.flow.now = before;
         if let Some(now) = &mut self.flow.now {
             lend_each(&mut now.calls, assigned);
@@ -579,6 +609,9 @@ impl Analyzer<'_> {
         for arm in arms {
             self.flow.now.clone_from(&before);
             self.bind_pat(scrutinee, &arm.pat, moves, depth + 1);
+            if moves {
+                self.break_held_by_pattern(scrutinee, &arm.pat);
+            }
             if let Some(guard) = &arm.guard {
                 self.condition(guard, depth);
                 before = join(before, self.flow.now.clone());

@@ -28,6 +28,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod escape;
 mod flow;
+mod held;
 mod live;
 mod pattern;
 mod storage;
@@ -79,6 +80,7 @@ pub fn check(p: &Program) -> Diagnostics {
             iterator_places: BTreeMap::new(),
             direct_ref_places: vec![None; f.locals.len()],
             escape: None,
+            held_conflict: None,
             temps: temporaries::Temporaries::new(f.locals.len()),
         };
         for &id in &f.params {
@@ -104,6 +106,7 @@ pub fn check(p: &Program) -> Diagnostics {
         }
         a.report_escape();
         a.check_live_borrows(&f.body);
+        a.report_held_conflict();
     }
     diags
 }
@@ -155,6 +158,7 @@ struct Analyzer<'a> {
     direct_ref_places: Vec<Option<Place>>,
     /// What a view that left its scope in this statement borrows from.
     escape: Option<(Origin, Span)>,
+    held_conflict: Option<held::HeldConflict>,
     temps: temporaries::Temporaries,
 }
 
@@ -443,11 +447,9 @@ impl Analyzer<'_> {
             Stmt::Assign(p, e) | Stmt::CompoundAssign(p, _, e, _) => {
                 self.expr(e, depth);
                 p.for_each_index(&mut |i| self.expr(i, depth));
-                self.flow.change(if let Stmt::CompoundAssign(_, _, _, loc) = s {
-                    loc.span
-                } else {
-                    e.loc.span
-                });
+                let span = if let Stmt::CompoundAssign(_, _, _, loc) = s { loc.span } else { e.loc.span };
+                self.flow.change(span);
+                self.break_held(p, held::Change::Assign, span);
                 if !self.scoped(e.ty) {
                     return;
                 }
@@ -698,6 +700,7 @@ impl Analyzer<'_> {
             | ExprKind::Intrinsic(_, args) => {
                 self.check_bound_view_args(args);
                 self.check_static_mut_args(args);
+                return self.call_borrows(e, args, depth);
             }
             ExprKind::Closure { params, body, locals, .. } => {
                 return self.closure_borrows(e.ty, params, body, locals.0, depth)

@@ -19,7 +19,7 @@ enum LoopHead<'a> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum LiveUse {
+pub(super) enum LiveUse {
     Local(LocalId),
     Iterator(LoopId),
     SplitText { id: LoopId, later_use: Option<Span>, capture: Option<(LocalId, Span)> },
@@ -759,6 +759,14 @@ impl Analyzer<'_> {
     }
 
     fn collect_view_reads(&self, e: &Expr, reads: &mut LiveSet) -> bool {
+        if let ExprKind::Closure { captures, .. } = &e.kind {
+            for &(id, _) in captures {
+                if self.scoped(self.f.locals[id].ty) || self.tracks_alias(id) {
+                    reads.insert(LiveUse::Local(id));
+                }
+            }
+            return true;
+        }
         if e.ty == Ty::Never
             || matches!(
                 e.kind,
