@@ -114,7 +114,8 @@ impl Globals {
                 None => None,
             },
         }
-        if !self.tracks_alias(id) && self.scoped_storage(src, p) is Some(own) {
+        self.bw.alias_own[i] = self.named_storage(src, p)
+        if !self.tracks_alias(id) && self.named_storage(src, p) is Some(own) {
             self.bw.alias_box_owner[i] = self.storage_root(src, own, true)
         }
         if self.bw.report && self.bw.alias_places[i] is None {

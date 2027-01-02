@@ -398,6 +398,13 @@ impl Analyzer<'_> {
         (local.kind == LocalKind::Const && local.ty == ty).then_some(id)
     }
 
+    /// The slice binding that `place` names, itself or through an alias.
+    pub(super) fn stable_slice_local(&self, place: &Place) -> Option<LocalId> {
+        let (Root::Local(id), []) = (place.root, place.path.as_slice()) else { return None };
+        let ty = self.f.locals[id].ty;
+        self.stable_view_local(id, ty).filter(|_| matches!(ty, Ty::Slice(_)))
+    }
+
     pub(super) fn stable_view_base(&self, base: &Expr) -> Option<LocalId> {
         match (&base.kind, base.ty) {
             (ExprKind::Local(id), ty @ (Ty::Slice(_) | Ty::Str)) => self.stable_view_local(*id, ty),
@@ -671,7 +678,7 @@ impl Analyzer<'_> {
         }
     }
 
-    pub(super) fn tracks_alias(&self, id: LocalId) -> bool {
+    pub(in crate::borrow) fn tracks_alias(&self, id: LocalId) -> bool {
         self.alias_storage[id].is_some()
             || self.alias_box_owner[id].is_some()
             || self.alias_borrow_source[id].is_some()
@@ -887,7 +894,11 @@ impl Analyzer<'_> {
                         Some(source) => self.borrows_owner(source, owner),
                         None => self.use_borrows_owner(view, owner),
                     },
-                    |root| root == owner,
+                    // The list an alias names may hold views of `owner`.
+                    |root| {
+                        root == owner
+                            || self.alias_own[view.id].is_some() && self.use_borrows_owner(view, owner)
+                    },
                 )
                 .then(|| local_name(view.id)),
             LiveUse::Argument { owner: captured, .. } => {

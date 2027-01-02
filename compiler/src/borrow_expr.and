@@ -8,6 +8,7 @@ import self.ir.{Place, Proj, Expr, ExprKind, Arm, Block, LocalKind, IterSrc, Pat
 import self.globals.{Globals, Sources}
 import self.borrow_types.{Origin, o_static, o_param, o_union}
 import self.borrow_ir.{iter_src_exprs}
+import self.borrow_views.{or_else}
 import self.borrow_flow.{Loan, copy_paths, join, lend, no_paths}
 
 impl Globals {
@@ -302,6 +303,7 @@ impl Globals {
         match it {
             .Elems(p, _, _) => {
                 self.bw.alias[elem as usize] = true
+                self.bind_element_owner(src, elem, p)
                 const _ = o_union(mut o, self.bw_place_origins(src, p)[..])
                 const _ = o_union(mut o, self.bw_read_place(src, p)[..])
             },
@@ -318,6 +320,29 @@ impl Globals {
             }
             self.lend_to_binding(elem, places[..])
             self.record_iterator_places(src, id, it)
+        }
+    }
+
+    /// The loop variable `elem` borrows an element of `p`, as `ref elem = p[i]`
+    /// does. Reading it uses the borrow even if no iteration follows.
+    fn bind_element_owner(mut self, src: Sources, elem: u32, p: Place) {
+        const i = elem as usize
+        self.bw.alias_own[i] = self.named_storage(src, p)
+        const outer = self.inline_alias_root(src, p)
+        var source = or_else(self.alias_initializer_source(src, p), self.stable_slice_local(p))
+        if source is None && outer is Some(root) {
+            source = self.bw.alias_borrow_source[root as usize]
+        }
+        self.bw.alias_borrow_source[i] = source
+        if source is Some(_) {
+            return
+        }
+        self.bw.alias_box_owner[i] = match outer {
+            Some(root) => or_else(self.bw.alias_storage[root as usize], self.bw.alias_box_owner[root as usize]),
+            None => match self.owned_storage_root(src, p) {
+                Some(owner) => Some(owner),
+                None => if self.scoped_storage(src, p) is Some(_) { self.storage_root(src, p, true) } else { None },
+            },
         }
     }
 
