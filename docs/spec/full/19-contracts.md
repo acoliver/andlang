@@ -273,8 +273,30 @@ back edge of the outer loop and owes the outer invariants and descent.
 A labeled `break` owes the outer continuation. Omit an edge only when
 the checked control flow cannot reach it.
 
-Guards must not write. The entry value of a checked measure bounds the
-number of back edges.
+A `while` guard must not write storage that is live at the loop header,
+since the code after the loop may use both the invariants and the false
+guard. A guard writes when it contains a store that covers such storage, or
+when the declared bound of a callee or cleanup there covers it. A callee
+whose `effects(...)` excludes that storage is allowed. The rule applies to
+every `while`, annotated or not, even if the write can never run. Report a
+guard that writes as `unsupported:writing-guard` on the function's
+`I/OWNER/coverage/root` row, and point the diagnostic at the write or call.
+Suggest moving the call into the body. For example, let `take_one` decrement
+a positive `n` and return whether it did:
+
+```andlang-fragment
+while take_one(mut n)      // unsupported:writing-guard
+    invariant n >= 0
+{}
+
+while true                 // the suggested repair
+    invariant n >= 0
+{
+    if !take_one(mut n) { break }
+}
+```
+
+The entry value of a checked measure bounds the number of back edges.
 Prove termination of the guard, body, callees and cleanup separately.
 Prove safety on every finite prefix and postconditions on every normal
 return without assuming descent. A search budget cannot establish
@@ -539,7 +561,8 @@ goals that depend on it `uncovered`. For example, a shift in a law's
 row although nothing calls it. Unsupported operations include recursion,
 indirect calls, returned loans, interior mutation, unsafe or foreign calls
 (including wrappers that reach them), unwind, floats, heap collections,
-concurrency and unbounded quantifiers. An unresolved name is a source error
+concurrency, unbounded quantifiers and `while` guards that write
+([contract.loop]). An unresolved name is a source error
 (exit 2). A declaration or safety annotation supplies no evidence for a
 foreign body. Maps and general sequences remain in the [0.9
 plan](../../roadmap/formal-plan.md#6-the-v09-specification-subset) under
@@ -579,6 +602,14 @@ For example, let `Positive` have the invariant `n > 0`. A function sets
 The division is safe under the callee's entry assumption. Under
 `--aorte --contract-mode=none` the invariant's `clause-holds` row at that
 call is still required and `refuted` (exit 1).
+
+Process startup calls the executable's `main` with no arguments and no
+assumed facts. When the selection includes that `main`, each of its
+preconditions, ghost ones included, owes the row
+`I/OWNER/call-permitted/startup.requires.N` from `--aorte` in every contract
+mode. With `requires false` the row is `refuted` (exit 1), although the goals
+of the body still assume the clause. A library function named `main` owes no
+such row.
 
 Use these exit rules on both sides of the call:
 
@@ -659,6 +690,12 @@ in witness replay and when substituting an alternative.
   evaluates to true in declaration order. Each clause must be defined
   at every possible observation that satisfies the clauses before it.
 
+A type invariant that is false at a construction or helper argument inside a
+clause makes the clause undefined at that point, as a trap does. Stop the
+evaluation there. Do not call the helper, and do not count the clause as
+false. The [design note](../../design/application-verification.md#a-false-type-invariant-inside-a-clause)
+has an example.
+
 Thus `ensures xs.len() == 0` on a `mut` slice is infeasible at a nonempty
 entry, although an empty slice has the right type. Equal final values do
 not prove that no write occurred. The I `frame` goal covers writes on
@@ -723,6 +760,8 @@ IDs establish unchanged meaning. Report these spans:
 | Partial operation in logic | That operation's expression. |
 | Core site, with any premise or argument invariant there | The site's expression, such as the whole call. |
 | Invariant at `return.N` | The `return` statement or the tail expression, or the function's name if the body has neither. |
+| Invariant at `return.all` | The function's name. |
+| `startup.requires.N` | The clause, as above. |
 | `binding` and `step` | The whole statement. |
 | `application` and its `premise` rows | The lemma call, without `proof` or `apply`. |
 | `loop.N.root` and `exit` at `false` | The loop keyword. |
@@ -771,14 +810,14 @@ rebuild exactly this list.
 
 | Judgment | Kind and identity |
 |---|---|
-| I | `site-safe` at each body check and `call-permitted` at each call with preconditions. Use the [Core site](../../design/contract-pilot.md#2-identities) (rule, relative position, repeat counter). Append `.requires.N` for each callee premise. |
-| I | `clause-defined` at each partial operation below. `clause-holds` at each `ensures.N`, including lemma conclusions, and at each type invariant qualified by its boundary: the Core site of the construction or call, or `return.N` for each normal return in lexical order. Then append the value's place, the declaring type and `invariant.K`. The place is `constructed`, `arg.N`, `result` or, for a final `mut` parameter, `mut.N`. `N` is the zero-based parameter position. Append `.field.NAME` for a record field, `.each` for the elements of an array or slice and `.variant.TAG.payload.P` for a variant's payload at position `P`, repeating as needed. A path with `.each` is one goal over every index in bounds. A variant path applies while that tag is active. A witness gives the actual indices and tags. The invariant's definedness rows use the same prefix. Two arguments of one type therefore have separate rows. |
+| I | `site-safe` at each body check and `call-permitted` at each call with preconditions. Use the [Core site](../../design/contract-pilot.md#2-identities) (rule, relative position, repeat counter). Append `.requires.N` for each callee premise. For process startup the identity is `startup.requires.N`. |
+| I | `clause-defined` at each partial operation below. `clause-holds` at each `ensures.N`, including lemma conclusions, and at each type invariant qualified by its boundary: the Core site of the construction or call, or `return.N` for each normal return in lexical order (`return.all` for a [provider without a body](#roots-and-laws)). Then append the value's place, the declaring type and `invariant.K`. The place is `constructed`, `arg.N`, `result` or, for a final `mut` parameter, `mut.N`. `N` is the zero-based parameter position. Append `.field.NAME` for a record field, `.each` for the elements of an array or slice and `.variant.TAG.payload.P` for a variant's payload at position `P`, repeating as needed. A path with `.each` is one goal over every index in bounds. A variant path applies while that tag is active. A witness gives the actual indices and tags. The invariant's definedness rows use the same prefix. Two arguments of one type therefore have separate rows. |
 | I | `frame`, `termination` and `no-panic` at each executable function's `root`. `coverage` at `root` only for a function, method, type or lemma that uses an unsupported feature. |
 | I | `helper-function` at `root` for each helper used in logic (§19.8). Require the functional summary and its implementation proofs. A missing or demonstrably insufficient summary gives `uncovered:insufficient-summary`. Keep inconclusive searches `unknown`. |
 | I | `annotation` at `loop.N.root` for each unannotated `while`. For annotated loops use `init` and `preserve` at `loop.N.EDGE.invariant.M`, `exit` at `loop.N.EDGE.root` for each continuation, `descent` at `loop.N.EDGE.decreases.0` for the header and each back edge, or at `loop.N.root` for a missing measure where descent is required. |
 | I | `binding` at `ghost.N` for the frozen value equation. `step` at `step.N` for the proof state transition. `application` at `call.N` for each lemma statement or `apply.N` for each backward application. `premise` at that application plus `.requires.M` for each instantiated premise. |
-| A | `inhabited` and `feasible` at `root`. `determined` at `root` only for an operation with an attached requirement or one the policy names. `domain` (nonempty required domain) and `inclusion` at the attached law's full owner under the operation. `defined` at each partial operation in the public relation. |
-| R | `defined` at each partial operation in a law, `law` at each `ensures.N` and `service` at the requirement's `root`. `coverage` at that `root` only if the requirement uses an unsupported feature or its independence check lacks a body. |
+| A | `inhabited` and `feasible` at `root`. `determined` at `root` only for an operation with an attached requirement or one the policy names. `domain` (nonempty required domain) and `inclusion` at the attached law's full owner under the operation. `defined` at each partial operation in the public relation, and at each type invariant of a value that a clause there constructs or passes to a helper. |
+| R | `defined` at the same places in a law, `law` at each `ensures.N` and `service` at the requirement's `root`. `coverage` at that `root` only if the requirement uses an unsupported feature or its independence check lacks a body. |
 
 Classify the Core check sites as follows. Machine checks and built-in
 assertions owe `site-safe`. When one site makes two checks, as signed
@@ -806,7 +845,11 @@ use the clause's prefix with `.expr.N.call.0`, and `.expr.N.construct.0` for
 an erased construction. Append `.requires.M` to the call's site for each I
 `call-permitted` row, and the boundary path to either site for a type
 invariant. In A and R the `defined` row for premise `M` of a helper call is
-`.expr.N.requires.M`, with no `K`. Thus in `ensures ghost ok(result)` the I
+`.expr.N.requires.M`, with no `K`. For a type invariant at a construction or
+helper argument it is `.expr.N`, then the boundary path, as in
+`ensures.0.expr.6.constructed.p:lib:type@Positive.invariant.0`. Partial
+operations inside that invariant get `defined` rows with the same prefix, as
+they get `clause-defined` rows in I. Thus in `ensures ghost ok(result)` the I
 row for the first premise of `ok` ends in
 `ensures.0.expr.0.call.0.requires.0`, and the A row in
 `ensures.0.expr.0.requires.0`. In `proof` and `apply` the lemma call is node
@@ -963,7 +1006,7 @@ The proof of determination still quantifies over all allowed observations.
 |---|---|
 | I | `refuted` for a reproduced failure on a path in the goal's domain, including a false ghost invariant on the corresponding visit. A finite timeout cannot refute termination. |
 | A `inhabited` or `domain` | `vacuous` only after Rocq proves no well-formed entry satisfies `P` or the named `D`, respectively. An unsuccessful search proves neither. |
-| A or R `defined` | `refuted` for a reproduced trap or undefined operation at the precise site under the guards that apply where it is evaluated, even on an abstract result. Only entry guards apply to an `old` capture. |
+| A or R `defined` | `refuted` for a reproduced trap, undefined operation or false type invariant at the precise site under the guards that apply where it is evaluated, even on an abstract result. Only entry guards apply to an `old` capture. |
 | A `inclusion` | `uncovered:narrowed-domain` for one well-formed entry with `D` true and `P` defined and false, as in the [adequacy model](../../../formal/cases/adequacy/README.md#what-a-diagnostic-must-distinguish). Show the entry and the rejecting clause. |
 | A `feasible` | `refuted` only for a checked admitted entry and a replayed proof that every possible observation makes some `ensures` evaluate to false. A clause that is undefined there belongs to `defined` and does not count as false. One rejected result cannot exclude all others. |
 | A `determined` | `weak` for two distinct observations confirmed as above at one admitted entry. |
@@ -1106,6 +1149,29 @@ against the same providers. A dependency may supply only its interface. Its
 clauses are then usable, rows that rely on them are `conditional`, and each
 required provider goal is `uncovered:missing-provider` (exit 1). Verifying
 or replaying that package in another command does not change this result.
+
+For a selected function supplied only by its interface, require the rows that
+its declaration determines. These need the body, so each is
+`uncovered:missing-provider`:
+
+* `frame`, at every level.
+* `clause-holds` and the definedness rows of each postcondition, at the level
+  that selects the clause. Definedness of an `old` capture is excepted below.
+* `clause-holds` and the definedness rows of each type invariant on the
+  result and the final `mut` parameters, at every level and in every contract
+  mode. Use `return.all` in place of `return.N`.
+* `termination` and `no-panic`, at `--total`.
+* For a helper used in logic, `helper-function` and its totality rows, at the
+  level that uses it.
+
+List no body sites, loops or private calls. The interface is enough to check
+the definedness of preconditions and of `old` captures, and the A rows, so
+check those as usual. A declaration that itself uses an unsupported feature,
+such as an `f32` parameter, keeps its `coverage` row with status
+`unsupported`. When the source arrives, one row per normal return replaces
+`return.all`. That is a body check, so the change of ID needs no approval
+([second pass](#changes-and-approval)).
+
 Importing a separate provider bundle is deferred. `std` follows the same
 rules and is never an implicit law package.
 
@@ -1180,7 +1246,7 @@ lemma or invariant without its proof.
 
 | Level | Obligations added |
 |---|---|
-| `--aorte` | Every I and R `coverage` row in the selection. I `annotation` for every unannotated `while` in any mode, `site-safe` for machine checks and enabled assertions, `frame`, body `call-permitted` including ghost premises, and `clause-defined` for all function preconditions and enabled checks. In every mode include `clause-defined` and `clause-holds` for type invariants at every boundary. Include `clause-holds` for enabled executable postconditions, `init` and `preserve` for enabled loop invariants, and one `exit` for each reachable `false` or `break.N` continuation of each annotated loop, even if no check follows. |
+| `--aorte` | Every I and R `coverage` row in the selection. I `annotation` for every unannotated `while` in any mode, `site-safe` for machine checks and enabled assertions, `frame`, body and startup `call-permitted` including ghost premises, and `clause-defined` for all function preconditions and enabled checks. In every mode include `clause-defined` and `clause-holds` for type invariants at every boundary. Include `clause-holds` for enabled executable postconditions, `init` and `preserve` for enabled loop invariants, and one `exit` for each reachable `false` or `break.N` continuation of each annotated loop, even if no check follows. |
 | `--contracts` | Remaining I `clause-defined`, `clause-holds`, `init` and `preserve` for disabled and ghost clauses, plus `binding`, `application`, `premise`, `step` and all lemma checks. Add all A goals and R `defined` and `law`. Leave measure definedness to `--total` unless a helper's totality needs it earlier. |
 | `--total` | I `descent` and measure definedness, `termination` and `no-panic` (including explicit intentional panic). Add R `service`. |
 

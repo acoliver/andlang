@@ -234,3 +234,135 @@ These need evidence that does not exist yet:
 The [coverage matrix](../roadmap/formal-plan.md#3-coverage-matrix-for-11)
 tracks delivery. The proposal adds no library implementation or checked
 application theorem. The guide supplies expected results for review.
+
+## Rules added on 2027-01-02
+
+The compiler lead [decided](https://github.com/acoliver/andlang/pull/285#issuecomment-8300096670)
+four questions left open by the
+[review of the merged text](https://github.com/acoliver/andlang/pull/269#issuecomment-8019869861).
+§19 has the rules. This section gives the reasons and examples. No verifier
+exists, so the outcomes below were worked out by hand from §19.
+
+### Process startup
+
+Nothing in the source calls `main`, so without a rule no row asks whether its
+preconditions hold:
+
+```andlang
+fn main()
+    requires false
+{
+    assert(false)
+}
+```
+
+Every goal about this body assumes `false`, and the assertion's `site-safe`
+row closes. [§19.10](../spec/full/19-contracts.md#what-a-call-establishes)
+treats startup as a call, so `I/app:main:main/call-permitted/startup.requires.0`
+is `refuted` and the run exits 1. Forbidding preconditions on `main` would
+also have closed the gap, but it would reject programs that both compilers
+accept, such as one whose `main` requires a fact that holds.
+
+### Providers supplied only as an interface
+
+A client's row is `conditional` on an exact provider goal (§19.6), so the
+report [lists that goal](../spec/full/19-contracts.md#roots-and-laws) even
+when the provider's body is missing. Suppose `shop` gets only the interface of
+`pay` from the [guide](../verification.md#prove-the-debit-in-another-package-proposal).
+Then `andlang verify --total --root=shop:lib:receipt` lists these rows for the
+missing body, each `uncovered:missing-provider`:
+
+```text
+I/pay:lib:charged/clause-defined/ensures.1.expr.1.range.0
+I/pay:lib:charged/clause-defined/ensures.1.expr.2.range.0
+I/pay:lib:charged/clause-holds/ensures.0
+I/pay:lib:charged/clause-holds/ensures.1
+I/pay:lib:charged/frame/root
+I/pay:lib:charged/no-panic/root
+I/pay:lib:charged/termination/root
+```
+
+The seven rows keep their IDs when the source of `pay` arrives, and the body
+rows are added. One `coverage` row for the whole function would have left the
+client's row naming a goal that the report does not contain.
+
+### A false type invariant inside a clause
+
+A clause can build a value whose type invariant is false. In a library
+package `p`:
+
+```andlang
+pub copy struct Positive {
+    pub n: i64,
+}
+    invariant n > 0
+
+pub pure fn ok(p: Positive) -> bool
+    ensures result == (p.n > 0)
+{
+    p.n > 0
+}
+
+pub fn choose() -> i64
+    ensures result == 1 || !ok(Positive { n: result })
+{
+    1
+}
+```
+
+The body returns 1, so its own check never reaches the construction. A
+quantifies over other results. At 0 the clause builds an invalid `Positive`.
+[§19.10](../spec/full/19-contracts.md#generate-the-obligations) makes the
+clause undefined there, and these two rows cover it:
+
+```text
+A/p:lib:choose/defined/ensures.0.expr.5.arg.0.p:lib:type@Positive.invariant.0
+A/p:lib:choose/defined/ensures.0.expr.6.constructed.p:lib:type@Positive.invariant.0
+```
+
+The second is `refuted` at 0. The first closes, because evaluation reaches the
+call only with a valid `Positive`. If a policy asks for `determined` on
+`choose`, that row is `uncovered`, since it reads an undefined clause. Counting
+the clause as false would instead leave 1 as the only result and pass the
+contract. Calling `ok` anyway would use its summary for an argument that its
+proof excluded.
+
+An author who means to exclude such results can write
+`ensures result > 0 && (result == 1 || !ok(Positive { n: result }))`. Every
+construction is then valid and only 1 is permitted.
+
+### Loop guards that write
+
+The code after a loop may assume the invariants and the false guard. A guard
+that writes can break the invariant after it was last checked:
+
+```andlang-fragment
+fn clear(mut b: bool) -> bool
+    ensures !b && !result
+{
+    b = false
+    false
+}
+
+fn main() {
+    var b = true
+    while clear(mut b)
+        invariant b
+    {}
+    assert(b)
+}
+```
+
+The invariant holds on entry and no back edge runs. Obligation 4 of
+[§19.7](../spec/full/19-contracts.md#197-loop-invariants-and-assertions-contractloop-full)
+would then offer `b` to the assertion, although the guard has just set `b` to
+false. `app1` therefore reports the guard as `unsupported:writing-guard`.
+
+The status is `unsupported` because the ban is a limit of the profile. A
+correct countdown, `while take_one(mut n)`, breaks the same rule, and
+`refuted` would report a defect that it does not have. The cost is that
+`while false && clear(mut b)` also exits 1, although the write never runs.
+
+When lists enter the profile, loops such as `while xs.pop() is Some(x)` will
+need guards that write. Define the state at the exit then, and do not extend
+this ban.

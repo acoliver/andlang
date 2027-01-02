@@ -123,6 +123,10 @@ not. The formal modules in the adopted designs are such modules
   every possible result there makes some postcondition false. That judges the
   postconditions together, not any one of them. An undefined clause does not
   count as false. These judge the contract, never the body.
+  Added on 2027-01-02 ([decision](https://github.com/acoliver/andlang/pull/285#issuecomment-8300096670)):
+  A type invariant that a replay finds false at a construction or helper
+  argument inside a clause makes the clause undefined at that point, as a trap
+  does. The clause does not count as false there.
   [§19.10](../spec/full/19-contracts.md#negative-evidence) has the full rules.
 
 This is why the interpreter is on the formal critical path and not only

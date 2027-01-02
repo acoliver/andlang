@@ -691,6 +691,11 @@ CompCert backend nor the command below is a release requirement.
 
   None of these says that a body is wrong. The Gate 4 pilot (D030) keeps
   its rules.
+- **Addition to that amendment**, approved by the compiler lead on
+  2027-01-02 ([decision](https://github.com/acoliver/andlang/pull/285#issuecomment-8300096670)):
+  A type invariant that a replay finds false at a construction or helper
+  argument inside a clause makes the clause undefined at that point, as a
+  trap does. The clause does not count as false there.
 
 ## D029. Smaller decisions of 2026-12-08
 
