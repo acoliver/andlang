@@ -56,6 +56,40 @@ fn inner_slice_outlives() {
     println(inner[1])
 }
 
+enum Word {
+    Text(String)
+    Empty
+}
+
+struct Words {
+    all: List[Word]
+}
+
+fn word_at(w: Words, i: usize) -> ref Word { w.all[i] }
+
+// The text borrows from `w`, not from the `ref` it was read through.
+fn through_ref(w: Words) -> str {
+    const s = {
+        ref x = word_at(w, 0)
+        match x {
+            .Text(t) => t.as_str(),
+            .Empty => "",
+        }
+    }
+    s
+}
+
+struct Label {
+    text: ref(static) str
+}
+
+fn static_elements() {
+    for s in ["+", "-"] {
+        const l = Label { text: s }
+        println(l.text)
+    }
+}
+
 fn main() {
     println(one(mk()))
     const l = mk()
@@ -65,4 +99,8 @@ fn main() {
     push_after()
     copies_outlive()
     inner_slice_outlives()
+    var all = List[Word].new()
+    all.push(Word.Text("kept".to_string()))
+    println(through_ref(Words { all }))
+    static_elements()
 }

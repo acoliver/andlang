@@ -1,21 +1,24 @@
 // spec: own.ref.return, own.excl
 // since: v0.09
-// expect-error: E0603 at 40:9
-// expect-error: E0601 at 47:5
-// expect-error: E0613 at 53:5
-// expect-error: E0614 at 57:15
-// expect-error: E0613 at 64:44
-// expect-error: E0613 at 66:44
-// expect-error: E0613 at 68:50
-// expect-error: E0613 at 70:39
-// expect-error: E0614 at 73:14
-// expect-error: E0603 at 82:9
-// expect-error: E0603 at 90:9
-// expect-error: E0603 at 98:9
-// expect-error: E0603 at 108:15
-// expect-error: E0603 at 117:9
-// expect-error: E0603 at 141:14
-// expect-error: E0603 at 148:14
+// expect-error: E0603 at 43:9
+// expect-error: E0601 at 50:5
+// expect-error: E0613 at 56:5
+// expect-error: E0614 at 60:15
+// expect-error: E0613 at 67:44
+// expect-error: E0613 at 69:44
+// expect-error: E0613 at 71:50
+// expect-error: E0613 at 73:39
+// expect-error: E0614 at 76:14
+// expect-error: E0603 at 85:9
+// expect-error: E0603 at 93:9
+// expect-error: E0603 at 101:9
+// expect-error: E0603 at 111:15
+// expect-error: E0603 at 120:9
+// expect-error: E0603 at 144:14
+// expect-error: E0603 at 151:14
+// expect-error: E0601 at 158:9
+// expect-error: E0603 at 171:14
+// expect-error: E0614 at 176:15
 // no-other-diagnostics
 // A `List[str]` owns its buffer besides holding views, so a slice of it or
 // a reference to an element borrows the list itself.
@@ -149,6 +152,35 @@ fn called_function(text: str) {
     println(t)
 }
 
+impl Both {
+    fn grow(mut self) {
+        const w = self.own[0..self.own.len()]
+        self.own.push_str("more")
+        println(w)
+    }
+}
+
+fn same_text(b: Both) -> ref String { b.own }
+
+fn moved_after_block(text: str) {
+    const b = Both { own: "own".to_string(), view: text }
+    const t = {
+        ref own = same_text(b)
+        own.as_str()
+    }
+    eat_both(take b)
+    println(t)
+}
+
+fn owner_in_block(text: str) {
+    const t = {
+        const b = Both { own: "own".to_string(), view: text }
+        ref own = same_text(b)
+        own.as_str()
+    }
+    println(t)
+}
+
 fn main() {
     moved()
     pushed()
@@ -167,4 +199,8 @@ fn main() {
     first_element()
     called_method("v")
     called_function("v")
+    var both = Both { own: "own".to_string(), view: "v" }
+    both.grow()
+    moved_after_block("v")
+    owner_in_block("v")
 }
