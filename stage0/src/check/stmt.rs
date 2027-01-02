@@ -613,6 +613,25 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         Some(false)
     }
 
+    /// E0503 if `p` is a `var` binding of an arm whose guard is being
+    /// checked, or a part of one: a later arm may still use the matched
+    /// value ([own.move]). True if reported.
+    pub(super) fn guard_change(&mut self, p: &ir::Place, verb: &str, span: Span) -> bool {
+        let ir::Root::Local(local) = p.root else { return false };
+        if self.locals[local].kind != LocalKind::Var || !self.guard_binds.iter().any(|r| r.contains(&local)) {
+            return false;
+        }
+        let msg = format!(
+            "cannot {} `{}`: a guard may not change a binding of its own arm's pattern",
+            verb,
+            self.place_name(p)
+        );
+        let name = &self.locals[local].name;
+        let help = format!("change `{}` in the arm's body, or change a copy made in the guard", name);
+        self.push(Diagnostic::error("E0503", span, msg).with_help(help));
+        true
+    }
+
     /// Whether the binding `local` lets `p` be modified (E0503 or `code`
     /// otherwise, with what to change).
     fn binding_mutable(
@@ -623,6 +642,9 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         code: &'static str,
         span: Span,
     ) -> bool {
+        if self.guard_change(p, verb, span) {
+            return false;
+        }
         let name = self.locals[local].name.clone();
         let what = format!("`{}`", self.place_name(p));
         // `x`, or `x.f` with the binding named separately.

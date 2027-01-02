@@ -21,6 +21,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             ignored_results: Vec::new(),
             defer_barrier: None,
             mut_views: Vec::new(),
+            guard_binds: Vec::new(),
             closures: std::cell::RefCell::new(Vec::new()),
             unsafe_depth: 0,
             unchecked_depth: 0,

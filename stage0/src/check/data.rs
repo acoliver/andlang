@@ -198,8 +198,34 @@ impl FnChecker<'_, '_> {
             );
             return (e, false);
         }
+        if mutable && self.borrow_changes_guard(&p, span) {
+            return (e, false);
+        }
         let loc = e.loc;
         (ir::Expr { kind: ir::ExprKind::AddrOf(p, mutable), ty: expected, loc }, true)
+    }
+
+    /// `guard_change` for a `mut ref` to `p`; one to what a reference or
+    /// pointer in the binding refers to leaves the binding as it is.
+    pub(super) fn borrow_changes_guard(&mut self, p: &ir::Place, span: Span) -> bool {
+        !self.through_pointer(p) && self.guard_change(p, "take a `mut ref` to", span)
+    }
+
+    /// Whether `p` is reached through a reference or a raw pointer.
+    fn through_pointer(&self, p: &ir::Place) -> bool {
+        let ir::Root::Local(l) = p.root else { return false };
+        let mut t = self.locals[l].ty;
+        for pr in &p.path {
+            t = match (pr, self.resolve(t)) {
+                (ir::Proj::Deref, Ty::Ref(_) | Ty::Ptr(_)) => return true,
+                (ir::Proj::Field(i), Ty::Struct(s)) => self.g.structs[s as usize].fields[*i as usize].ty,
+                (ir::Proj::Field(i), Ty::Tuple(id)) => self.g.tuples[id as usize][*i as usize],
+                (ir::Proj::Index(..), rt) => self.elem_of(rt).unwrap_or(Ty::Error),
+                (ir::Proj::Deref, rt) => self.deref_target(rt).unwrap_or(Ty::Error),
+                _ => Ty::Error,
+            };
+        }
+        false
     }
 
     pub(super) fn as_str(&mut self, e: ir::Expr) -> ir::Expr {

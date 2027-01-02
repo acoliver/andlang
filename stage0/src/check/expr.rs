@@ -416,6 +416,8 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                             .with_help("declare it with `var`, or take it as a `mut` parameter"),
                         );
                     }
+                } else if mutable {
+                    self.borrow_changes_guard(&p, v.loc.span);
                 }
                 let loc = v.loc;
                 ir::Expr { kind: ir::ExprKind::AddrOf(p, mutable), ty: hint.unwrap(), loc }

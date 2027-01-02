@@ -1,0 +1,131 @@
+// spec: own.move
+// since: v0.05
+// expect-error: E0503 at 32:58
+// expect-error: E0503 at 39:26
+// expect-error: E0503 at 46:26
+// expect-error: E0503 at 53:26
+// expect-error: E0503 at 60:26
+// expect-error: E0503 at 67:26
+// expect-error: E0503 at 74:26
+// expect-error: E0503 at 81:37
+// expect-error: E0503 at 88:38
+// expect-error: E0503 at 97:32
+// expect-error: E0503 at 104:39
+// expect-error: E0503 at 111:26
+// expect-error: E0503 at 118:42
+// expect-error: E0503 at 126:41
+// no-other-diagnostics
+// A `match` guard may not change a binding of its own arm's pattern: a later
+// arm may still use the matched value (#278).
+struct Pair { name: String, n: i64 }
+
+impl Pair {
+    fn grow(mut self) { self.n += 1 }
+}
+
+fn text() -> String { "a long string for a tentative pattern".to_string() }
+
+fn change(mut s: String) { s.clear() }
+
+fn replaced(take s: String?) {
+    match take s {
+        Some(var x) if { const old = std.mem.replace(mut x, "r".to_string()); old.len() == 0 } => println(x),
+        _ => {},
+    }
+}
+
+fn assigned(take s: String?) {
+    match take s {
+        Some(var x) if { x = "replacement".to_string(); true } => println(x),
+        _ => {},
+    }
+}
+
+fn grown(take s: String?) {
+    match take s {
+        Some(var x) if { x.push_str(" and more"); false } => println(x),
+        _ => {},
+    }
+}
+
+fn cleared(take s: List[String]?) {
+    match take s {
+        Some(var x) if { x.clear(); false } => println("{x.len()}"),
+        _ => {},
+    }
+}
+
+fn element(take s: List[i64]?) {
+    match take s {
+        Some(var x) if { x[0] = 9; false } => println("{x.len()}"),
+        _ => {},
+    }
+}
+
+fn field(take s: Pair?) {
+    match take s {
+        Some(var x) if { x.name = "other".to_string(); false } => println(x.name),
+        _ => {},
+    }
+}
+
+fn method(take s: Pair?) {
+    match take s {
+        Some(var x) if { x.grow(); false } => println(x.name),
+        _ => {},
+    }
+}
+
+fn argument(take s: String?) {
+    match take s {
+        Some(var x) if { change(mut x); false } => println(x),
+        _ => {},
+    }
+}
+
+fn borrowed(take s: String?) {
+    match take s {
+        Some(var x) if { mut ref r = x; r.clear(); false } => println(x),
+        _ => {},
+    }
+}
+
+fn through(r: mut ref String) -> bool { r.len() == 0 }
+
+fn lent(take s: String?) {
+    match take s {
+        Some(var x) if through(x) => println(x),
+        _ => {},
+    }
+}
+
+fn looped(take s: List[i64]?) {
+    match take s {
+        Some(var x) if { for e in mut x { e += 1 }; false } => println("{x.len()}"),
+        _ => {},
+    }
+}
+
+fn copied(s: i64?) {
+    match s {
+        Some(var x) if { x += 1; x > 3 } => println("{x}"),
+        _ => {},
+    }
+}
+
+fn closure(take s: String?) {
+    match take s {
+        Some(var x) if { var f = () => { x = "r".to_string() }; f(); false } => println(x),
+        _ => {},
+    }
+}
+
+// The guard of an inner `match` is still inside the outer guard.
+fn nested(take s: String?) {
+    match take s {
+        Some(var x) if match 1 { n if { x.clear(); n == 1 } => false, _ => true } => println(x),
+        _ => {},
+    }
+}
+
+fn main() {}
