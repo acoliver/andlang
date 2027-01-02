@@ -1,0 +1,31 @@
+// spec: own.drop, trait.impl
+// since: v0.07
+// expect-error: E0713 at 11:21
+// expect-error: E0713 at 15:18
+// expect-error: E0713 at 19:15
+// expect-error: E0713 at 23:15
+// expect-error: E0713 at 27:15
+// no-other-diagnostics
+// The library defines `Drop`, so a program may implement it only for types
+// of its own.
+impl[K, V] Drop for MapIter[K, V] {
+    fn drop(mut self) {}
+}
+
+impl[T] Drop for List[T] {
+    fn drop(mut self) {}
+}
+
+impl Drop for String {
+    fn drop(mut self) {}
+}
+
+impl Drop for List[i64] {
+    fn drop(mut self) {}
+}
+
+impl Drop for i64? {
+    fn drop(mut self) {}
+}
+
+fn main() {}
