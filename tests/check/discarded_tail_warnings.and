@@ -3,7 +3,7 @@
 // expect-warning: W0501 at 19:5
 // expect-warning: W0501 at 23:5
 // expect-warning: W0501 at 27:5
-// expect-warning: W1001 at 44:9
+// expect-warning: W1001 at 45:9
 // no-other-diagnostics
 // A discarded final value keeps the warnings of an expression statement
 // (W1001 for a `Result`), and a function without `->` whose final value
@@ -40,7 +40,8 @@ fn choose(c: bool) {
 }
 
 fn main() {
-    for s in ["a"][..] {
+    const names = ["a"]
+    for s in names[..] {
         parse(s)
     }
     area(1.0)

@@ -11,13 +11,23 @@ impl Analyzer<'_> {
         if self.value(value).iter().all(|origin| *origin == Origin::Static) {
             return;
         }
+        let mut sources = Vec::new();
+        self.collect_source_places(value, &mut sources);
+        for place in sources {
+            if self.may_hold(value.ty, &place) && !places.contains(&place) {
+                places.push(place);
+            }
+        }
+    }
+
+    /// What `value` is made from may read, whether or not its type can hold it.
+    fn collect_source_places(&self, value: &Expr, places: &mut Vec<Place>) {
         if let Some(place) = place_of(value) {
-            return self.collect_place_backing(&place, places);
+            return self.collect_place_backing(&self.named_place(&place).unwrap_or(place), places);
         }
         match &value.kind {
-            ExprKind::AddrOf(place, _) | ExprKind::Move(place) | ExprKind::Take(place) => {
-                self.collect_place_backing(place, places);
-            }
+            ExprKind::AddrOf(place, _) => self.collect_place_storage(place, places),
+            ExprKind::Move(place) | ExprKind::Take(place) => self.collect_place_backing(place, places),
             ExprKind::Temp(x) | ExprKind::Deref(x) | ExprKind::Index(x, _) | ExprKind::Field(x, _) => {
                 self.collect_value_places(x, places);
             }
@@ -79,14 +89,17 @@ impl Analyzer<'_> {
     fn collect_arg_places(&self, args: &[CallArg], result: Ty, places: &mut Vec<Place>) {
         for arg in args {
             match arg {
-                CallArg::Borrow(value) if self.scoped(value.ty) => self.collect_value_places(value, places),
-                CallArg::Borrow(value) if lends_to(self.p, value.ty, result) => {
-                    self.collect_storage_places(value, places);
+                CallArg::Borrow(value) => {
+                    if self.scoped(value.ty) {
+                        self.collect_value_places(value, places);
+                    }
+                    if lends_to(self.p, value.ty, result) {
+                        self.collect_storage_places(value, places);
+                    }
                 }
-                CallArg::Borrow(_) => {}
                 CallArg::Take(value) => self.collect_value_places(value, places),
                 CallArg::Mut(place, _) | CallArg::MutView(_, place, _) => {
-                    self.collect_place_backing(place, places);
+                    self.collect_place_storage(place, places);
                 }
             }
         }
@@ -95,25 +108,32 @@ impl Analyzer<'_> {
     fn collect_borrowed_places(&self, value: &Expr, places: &mut Vec<Place>) {
         if self.scoped(value.ty) {
             self.collect_value_places(value, places);
-        } else if can_lend(self.p, value.ty) {
+        }
+        if can_lend(self.p, value.ty) {
             self.collect_storage_places(value, places);
         }
     }
 
-    /// The owned places where `value`, which is not scoped, may be stored.
+    /// The owned places where `value` may be stored.
     fn collect_storage_places(&self, value: &Expr, places: &mut Vec<Place>) {
         if let Some(place) = place_of(value) {
-            return self.collect_place_backing(&place, places);
+            return self.collect_place_storage(&place, places);
         }
         match &value.kind {
             ExprKind::Deref(x) | ExprKind::Index(x, _) if self.scoped(x.ty) => {
-                self.collect_value_places(x, places);
+                self.collect_borrowed_places(x, places);
             }
             ExprKind::Temp(x) | ExprKind::Deref(x) | ExprKind::Index(x, _) | ExprKind::Field(x, _) => {
                 self.collect_storage_places(x, places);
             }
             _ => {}
         }
+    }
+
+    /// What a borrow of `place` itself covers, besides what it views.
+    fn collect_place_storage(&self, place: &Place, places: &mut Vec<Place>) {
+        self.collect_place_backing(place, places);
+        places.extend(self.scoped_storage(place).filter(|own| !places.contains(own)));
     }
 
     /// The owned storage behind `place`, or what its root's view borrows.
@@ -195,7 +215,12 @@ impl Analyzer<'_> {
             _ => place_of(value),
         };
         if let Some(place) = stored {
-            self.place_loans(&place).into_iter().for_each(|loan| lend(loans, Loan { exact: false, ..loan }));
+            let place = self.named_place(&place).unwrap_or(place);
+            for loan in self.place_loans(&place) {
+                if self.may_hold(value.ty, &loan.place) {
+                    lend(loans, Loan { exact: false, ..loan });
+                }
+            }
             return;
         }
         match &value.kind {
@@ -229,6 +254,9 @@ impl Analyzer<'_> {
                 for loan in self.place_loans(place) {
                     lend(loans, Loan::of_whole(loan.place, loan.exact));
                 }
+                self.scoped_storage(place)
+                    .into_iter()
+                    .for_each(|own| lend(loans, Loan::of_whole(own, false)));
             }
             ExprKind::Local(id) => self.local_loans(*id).iter().for_each(|loan| lend(loans, loan.clone())),
             ExprKind::Closure { body, captures, .. } => for_each_capture(body, captures, &mut |place| {
@@ -264,7 +292,13 @@ impl Analyzer<'_> {
             (Root::Local(id), []) if matches!(self.f.locals[id].ty, Ty::Ref(_)) => {
                 self.local_loans(id).to_vec()
             }
-            _ => self.place_loans(place),
+            _ => {
+                let mut loans = self.place_loans(place);
+                self.scoped_storage(place)
+                    .into_iter()
+                    .for_each(|own| lend(&mut loans, Loan::of_whole(own, false)));
+                loans
+            }
         }
     }
 
@@ -287,7 +321,7 @@ impl Analyzer<'_> {
 
     /// `place` up to its first step into a list's buffer: changing the list
     /// changes the element.
-    fn inline_prefix(&self, place: &Place) -> Place {
+    pub(in crate::borrow) fn inline_prefix(&self, place: &Place) -> Place {
         let mut prefix = Place { root: place.root, path: Vec::new() };
         for projection in &place.path {
             prefix.path.push(projection.clone());

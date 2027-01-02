@@ -364,12 +364,15 @@ impl Globals {
         var path = List[u32].new()
         self.pat_binds_ref(pat, mut path, false, mut binds)
         const place = self.place_of(x)
-        var o = if self.bw_scoped(src, self.body.exprs.get(x).ty) { self.bw_value(src, x) } else { List[Origin].new() }
+        const scoped = self.bw_scoped(src, self.body.exprs.get(x).ty)
+        const viewed = if scoped { self.bw_value(src, x) } else { List[Origin].new() }
+        var named = List[Origin].new()
+        const _ = o_union(mut named, viewed[..])
         if place is Some(p) && !moves {
-            const _ = o_union(mut o, self.bw_place_origins(src, p)[..])
+            const _ = o_union(mut named, self.bw_place_origins(src, p)[..])
         }
         var places = List[Place].new()
-        if self.bw.report && self.bw_scoped(src, self.body.exprs.get(x).ty) {
+        if self.bw.report && scoped {
             self.collect_value_places(src, x, mut places)
         }
         var statics = List[u32].new()
@@ -399,7 +402,9 @@ impl Globals {
                 }
             }
             if self.bw_scoped(src, self.bw_local_ty(id)) || self.bw.alias[id as usize] {
-                self.bw_add(id, o[..])
+                // A copied view does not borrow the place it was read from.
+                const copied = !self.bw.alias[id as usize] && scoped
+                self.bw_add(id, if copied { viewed[..] } else { named[..] })
                 if self.bw.report {
                     self.lend_to_binding(id, places[..])
                     if place is Some(p) && self.bw.alias[id as usize] && !moves && !b.2 {

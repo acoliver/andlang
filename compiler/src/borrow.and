@@ -133,12 +133,11 @@ impl Globals {
             .Local(id) => {
                 if self.bw.alias[id as usize] {
                     const _ = o_union(mut o, self.bw.origins[id as usize][..])
-                } else {
-                    const k = match self.bw_local_kind(id) {
-                        .Param(.Borrow) | .Param(.Mut) => o_param(id),
-                        _ => o_local(id),
-                    }
-                    const _ = o_add(mut o, k)
+                } else if self.bw_local_kind(id) is .Param(.Borrow) || self.bw_local_kind(id) is .Param(.Mut) {
+                    const _ = o_add(mut o, o_param(id))
+                } else if !self.through_view(p) {
+                    // What a view refers to is stored elsewhere.
+                    const _ = o_add(mut o, o_local(id))
                 }
                 // Through a box or a borrowed view, the place is reached
                 // through the root's value.
@@ -152,18 +151,16 @@ impl Globals {
 
     /// What borrowing the value of `e` borrows from.
     pub fn bw_borrow_of(self, src: Sources, e: Id[Expr]) -> List[Origin] {
-        ref x = self.body.exprs.get(e)
-        if self.bw_scoped(src, x.ty) {
-            return self.bw_value(src, e)
+        var o = self.bw_value(src, e)
+        // Nothing can be borrowed out of a number or a plain record. A
+        // `List[str]` lends its buffer besides what its elements view.
+        if self.can_lend(self.body.exprs.get(e).ty) {
+            const _ = o_union(mut o, self.storage_of(src, e)[..])
         }
-        // Nothing can be borrowed out of a number or a plain record.
-        if !self.can_lend(x.ty) {
-            return List.new()
-        }
-        self.storage_of(src, e)
+        o
     }
 
-    /// Where the value of `e`, which is not scoped, is stored.
+    /// Where the value of `e` is stored.
     fn storage_of(self, src: Sources, e: Id[Expr]) -> List[Origin] {
         if self.place_of(e) is Some(p) {
             return self.bw_place_origins(src, p)
@@ -171,7 +168,7 @@ impl Globals {
         ref x = self.body.exprs.get(e)
         match x.kind {
             // What a reference or slice refers to is stored where it points.
-            .Deref(y) | .Index(y, _) if self.bw_scoped(src, self.body.exprs.get(y).ty) => self.bw_value(src, y),
+            .Deref(y) | .Index(y, _) if self.bw_scoped(src, self.body.exprs.get(y).ty) => self.bw_borrow_of(src, y),
             .Temp(y) | .Deref(y) | .Index(y, _) | .Field(y, _) => self.storage_of(src, y),
             _ => {
                 var o = List[Origin].new()
@@ -183,6 +180,9 @@ impl Globals {
 
     /// The origins of the value read from a place of a scoped type.
     pub fn bw_read_place(self, src: Sources, p: Place) -> List[Origin] {
+        if self.named_place(p) is Some(named) {
+            return self.bw_read_place(src, named)
+        }
         var o = List[Origin].new()
         const id = match p.root {
             .Static(_) => {
@@ -214,11 +214,11 @@ impl Globals {
     pub fn bw_arg(self, src: Sources, a: CallArg, result: Ty) -> List[Origin] {
         match a {
             .Borrow(v) => {
-                const t = self.body.exprs.get(v).ty
-                if self.bw_scoped(src, t) {
-                    return self.bw_value(src, v)
+                var o = self.bw_value(src, v)
+                if self.lends_to(self.body.exprs.get(v).ty, result) {
+                    const _ = o_union(mut o, self.storage_of(src, v)[..])
                 }
-                if self.lends_to(t, result) { self.storage_of(src, v) } else { List.new() }
+                o
             },
             .Take(v) => self.bw_value(src, v),
             .Mut(p, _) | .MutView(_, p, _) => self.bw_place_origins(src, p),
@@ -234,6 +234,12 @@ impl Globals {
 
     /// The origins of a value of a scoped type.
     pub fn bw_value(self, src: Sources, e: Id[Expr]) -> List[Origin] {
+        const sources = self.bw_value_sources(src, e)
+        self.held_origins(src, sources[..], self.body.exprs.get(e).ty)
+    }
+
+    /// What `e` is made from may borrow, whether or not its type can hold it.
+    fn bw_value_sources(self, src: Sources, e: Id[Expr]) -> List[Origin] {
         ref x = self.body.exprs.get(e)
         if !self.bw_scoped(src, x.ty) {
             return List.new()

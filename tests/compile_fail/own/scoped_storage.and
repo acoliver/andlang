@@ -1,0 +1,170 @@
+// spec: own.ref.return, own.excl
+// since: v0.09
+// expect-error: E0603 at 40:9
+// expect-error: E0601 at 47:5
+// expect-error: E0613 at 53:5
+// expect-error: E0614 at 57:15
+// expect-error: E0613 at 64:44
+// expect-error: E0613 at 66:44
+// expect-error: E0613 at 68:50
+// expect-error: E0613 at 70:39
+// expect-error: E0614 at 73:14
+// expect-error: E0603 at 82:9
+// expect-error: E0603 at 90:9
+// expect-error: E0603 at 98:9
+// expect-error: E0603 at 108:15
+// expect-error: E0603 at 117:9
+// expect-error: E0603 at 141:14
+// expect-error: E0603 at 148:14
+// no-other-diagnostics
+// A `List[str]` owns its buffer besides holding views, so a slice of it or
+// a reference to an element borrows the list itself.
+scoped struct H { n: i64, t: str }
+
+impl H {
+    fn num(self) -> ref i64 { self.n }
+}
+
+fn mk() -> List[str] {
+    var l = List[str].new()
+    l.push("first")
+    l.push("second")
+    l
+}
+
+fn eat(take d: List[str]) {}
+
+fn moved() {
+    const d = mk()
+    const a = d[..]
+    eat(take d)
+    println(a[0])
+}
+
+fn pushed() {
+    var l = mk()
+    const a = l[..]
+    l.push("third")
+    println(a[0])
+}
+
+fn local_slice() -> [str] {
+    const d = mk()
+    d[..]
+}
+
+fn block_value() {
+    const a = {
+        const d = mk()
+        d[..]
+    }
+    println(a[0])
+}
+
+fn take_list(take d: List[str]) -> [str] { d[..] }
+
+fn take_array(take d: [str; 2]) -> [str] { d[..] }
+
+fn take_element(take d: List[str]) -> ref str? { d.first() }
+
+fn take_field(take h: H) -> ref i64 { h.num() }
+
+fn temporary() {
+    for s in ["a", "b"][..] {
+        println(s)
+    }
+}
+
+fn element_ref() {
+    const d = mk()
+    ref s = d[0]
+    ref t = s
+    eat(take d)
+    println(t)
+}
+
+fn captured_ref() {
+    const d = mk()
+    ref s = d[0]
+    const f = () => println(s)
+    eat(take d)
+    f()
+}
+
+fn subslice() {
+    const d = mk()
+    const a = d[..]
+    const b = a[0..1]
+    eat(take d)
+    println(b[0])
+}
+
+fn copied_text() {
+    const x = "x".to_string()
+    var d = List[str].new()
+    d.push(x.as_str())
+    const a = d[..]
+    const text = a[0]
+    drop_text(take x)
+    println(text)
+}
+
+fn drop_text(take x: String) {}
+
+fn first_element() {
+    const d = mk()
+    const first = d.first()
+    eat(take d)
+    println(first.unwrap())
+}
+
+scoped struct Both {
+    own: String
+    view: str
+}
+
+impl Both {
+    fn text(self) -> str {
+        self.own.as_str()
+    }
+}
+
+fn own_text(b: Both) -> str {
+    b.own.as_str()
+}
+
+fn eat_both(take b: Both) {}
+
+fn called_method(text: str) {
+    const b = Both { own: "own".to_string(), view: text }
+    const t = b.text()
+    eat_both(take b)
+    println(t)
+}
+
+fn called_function(text: str) {
+    const b = Both { own: "own".to_string(), view: text }
+    const t = own_text(b)
+    eat_both(take b)
+    println(t)
+}
+
+fn main() {
+    moved()
+    pushed()
+    println(local_slice()[0])
+    block_value()
+    println(take_list(mk())[0])
+    println(take_array(["p", "q"])[0])
+    println("{take_element(mk()) is Some(_)}")
+    const h = H { n: 7, t: "x" }
+    println("{take_field(take h)}")
+    temporary()
+    element_ref()
+    captured_ref()
+    subslice()
+    copied_text()
+    first_element()
+    called_method("v")
+    called_function("v")
+}

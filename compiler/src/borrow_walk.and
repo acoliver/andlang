@@ -8,7 +8,7 @@
 
 import self.ast.{Span}
 import self.types.{Ty}
-import self.ir.{Place, Root, Proj, Expr, ExprKind, Block, Stmt, LocalKind, IterSrc, Pat, local_place}
+import self.ir.{Place, Root, Proj, Expr, ExprKind, Block, Stmt, LocalKind, IterSrc, Pat, local_place, copy_place}
 import self.globals.{Globals, Sources}
 import self.borrow_types.{Origin, o_static, o_param, o_union, has_temp, is_param, is_local, is_temp, o_id}
 import self.borrow_ir.{place_indices, iter_src_exprs}
@@ -93,6 +93,8 @@ impl Globals {
         const place = self.owned_alias_place(src, p)
         self.bw.alias_parents[i] = if place is Some(_) { self.inline_alias_root(src, p) } else { None }
         self.bw.alias_places[i] = place
+        const holds_views = p.root is .Local(root) && self.bw_scoped(src, self.bw_local_ty(root))
+        self.bw.alias_source[i] = if holds_views { Some(copy_place(p)) } else { None }
         self.bw.alias_storage[i] = match self.storage_root(src, p, false) {
             Some(root) => if self.bw.alias[root as usize] { self.bw.alias_storage[root as usize] } else { Some(root) },
             None => None,
@@ -111,6 +113,9 @@ impl Globals {
                 Some(root) => self.bw.alias_borrow_source[root as usize],
                 None => None,
             },
+        }
+        if !self.tracks_alias(id) && self.scoped_storage(src, p) is Some(own) {
+            self.bw.alias_box_owner[i] = self.storage_root(src, own, true)
         }
         if self.bw.report && self.bw.alias_places[i] is None {
             const loans = self.alias_loans(src, p)
@@ -218,12 +223,8 @@ impl Globals {
         if !(l.kind is .Param(.Take)) || self.bw.has_self {
             return Some(("this returns a borrow of the local `{l.name}`", "the local is destroyed when the function returns; return an owned value such as a `String`".to_string()))
         }
-        // A `take` parameter of a scoped type passes its borrow along.
-        if self.bw_scoped(src, l.ty) {
-            None
-        } else {
-            Some(("this returns a borrow of `{l.name}`, which the function owns", "the parameter is destroyed when the function returns; return an owned value".to_string()))
-        }
+        // What a `take` parameter views has the origin `Param`.
+        Some(("this returns a borrow of `{l.name}`, which the function owns", "the parameter is destroyed when the function returns; return an owned value".to_string()))
     }
 
     /// A closure's result may borrow from its parameters, from what it

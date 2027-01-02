@@ -3,9 +3,10 @@
 // the view is live is a conflict.
 
 import self.types.{Ty}
-import self.ir.{Place, Root, Expr, ExprKind, Block, CallArg, IterSrc, copy_place}
+import self.ir.{Place, Root, Expr, ExprKind, Block, CallArg, IterSrc, copy_place, local_place}
 import self.globals.{Globals, Sources}
 import self.borrow_ir.{copy_proj}
+import self.borrow_types.{Origin, is_local, o_id, o_add}
 import self.borrow_flow.{Loan, lend, lend_held, lend_all, held_within}
 
 impl Globals {
@@ -15,13 +16,27 @@ impl Globals {
         if self.only_static_value(src, value) {
             return
         }
+        const ty = self.body.exprs.get(value).ty
+        var sources = List[Place].new()
+        self.collect_source_places(src, value, mut sources)
+        for p in sources {
+            if self.may_hold(src, ty, p) && !self.places_contain(places[..], p) {
+                places.push(copy_place(p))
+            }
+        }
+    }
+
+    /// What `value` is made from may read, whether or not its type can hold it.
+    fn collect_source_places(self, src: Sources, value: Id[Expr], mut places: List[Place]) {
         if self.place_of(value) is Some(p) {
-            self.collect_place_backing(src, p, mut places)
+            const named = self.named_place(p).unwrap_or(copy_place(p))
+            self.collect_place_backing(src, named, mut places)
             return
         }
         ref x = self.body.exprs.get(value)
         match x.kind {
-            .AddrOf(p, _) | .Move(p) | .Take(p) => self.collect_place_backing(src, p, mut places),
+            .AddrOf(p, _) => self.collect_place_storage(src, p, mut places),
+            .Move(p) | .Take(p) => self.collect_place_backing(src, p, mut places),
             .Temp(y) | .Deref(y) | .Index(y, _) | .Field(y, _) | .Repeat(y, _) => self.collect_value_places(src, y, mut places),
             .Slice(base, _, _, _) => self.collect_borrowed_places(src, base, mut places),
             .Closure(_, body, caps, _, _) => for p in self.capture_places(body, caps[..]) {
@@ -87,12 +102,13 @@ impl Globals {
                     const t = self.body.exprs.get(v).ty
                     if self.bw_scoped(src, t) {
                         self.collect_value_places(src, v, mut places)
-                    } else if self.lends_to(t, result) {
+                    }
+                    if self.lends_to(t, result) {
                         self.collect_storage_places(src, v, mut places)
                     }
                 },
                 .Take(v) => self.collect_value_places(src, v, mut places),
-                .Mut(p, _) | .MutView(_, p, _) => self.collect_place_backing(src, p, mut places),
+                .Mut(p, _) | .MutView(_, p, _) => self.collect_place_storage(src, p, mut places),
             }
         }
     }
@@ -101,24 +117,33 @@ impl Globals {
         const t = self.body.exprs.get(value).ty
         if self.bw_scoped(src, t) {
             self.collect_value_places(src, value, mut places)
-        } else if self.can_lend(t) {
+        }
+        if self.can_lend(t) {
             self.collect_storage_places(src, value, mut places)
         }
     }
 
-    /// The owned places where `value`, which is not scoped, may be stored.
+    /// The owned places where `value` may be stored.
     fn collect_storage_places(self, src: Sources, value: Id[Expr], mut places: List[Place]) {
         if self.place_of(value) is Some(p) {
-            self.collect_place_backing(src, p, mut places)
+            self.collect_place_storage(src, p, mut places)
             return
         }
         ref x = self.body.exprs.get(value)
         match x.kind {
             .Deref(y) | .Index(y, _) if self.bw_scoped(src, self.body.exprs.get(y).ty) => {
-                self.collect_value_places(src, y, mut places)
+                self.collect_borrowed_places(src, y, mut places)
             },
             .Temp(y) | .Deref(y) | .Index(y, _) | .Field(y, _) => self.collect_storage_places(src, y, mut places),
             _ => {},
+        }
+    }
+
+    /// What a borrow of `p` itself covers, besides what it views.
+    fn collect_place_storage(self, src: Sources, p: Place, mut places: List[Place]) {
+        self.collect_place_backing(src, p, mut places)
+        if self.scoped_storage(src, p) is Some(own) && !self.places_contain(places[..], own) {
+            places.push(copy_place(own))
         }
     }
 
@@ -192,11 +217,11 @@ impl Globals {
             return
         }
         if self.place_of(value) is Some(p) {
-            self.collect_stored_loans(src, p, mut loans)
+            self.collect_stored_loans(src, p, x.ty, mut loans)
             return
         }
         match x.kind {
-            .Move(p) | .Take(p) => self.collect_stored_loans(src, p, mut loans),
+            .Move(p) | .Take(p) => self.collect_stored_loans(src, p, x.ty, mut loans),
             .Struct(_, fs) => for f in fs {
                 self.collect_loans_of_field(src, f.0, f.1, mut loans)
             },
@@ -225,10 +250,98 @@ impl Globals {
         }
     }
 
-    fn collect_stored_loans(self, src: Sources, p: Place, mut loans: List[Loan]) {
-        for loan in self.place_loans(src, p) {
-            const _ = lend_held(mut loans, loan.held[..], loan.place, false)
+    fn collect_stored_loans(self, src: Sources, p: Place, ty: Ty, mut loans: List[Loan]) {
+        const named = self.named_place(p).unwrap_or(copy_place(p))
+        for loan in self.place_loans(src, named) {
+            if self.may_hold(src, ty, loan.place) {
+                const _ = lend_held(mut loans, loan.held[..], loan.place, false)
+            }
         }
+    }
+
+    /// The place that a `ref` binding to a part of a scoped value stands for.
+    /// Reading the binding copies what is stored there.
+    pub fn named_place(self, p: Place) -> Place? {
+        const id = match p.root {
+            .Local(id) => id,
+            .Static(_) => return None,
+        }
+        var named = match self.bw.alias_source[id as usize] {
+            Some(s) => copy_place(s),
+            None => return None,
+        }
+        for pr in p.path {
+            named.path.push(copy_proj(pr))
+        }
+        Some(named)
+    }
+
+    /// Those of `origins` that a value of type `ty` can hold. A `str` read
+    /// from a `List[str]` does not borrow the list, only what the list views.
+    pub fn held_origins(self, src: Sources, origins: [Origin], ty: Ty) -> List[Origin] {
+        var held = List[Origin].new()
+        var seen = List[Origin].new()
+        var rest = List[Origin].new()
+        for o in origins {
+            rest.push(o)
+        }
+        while rest.pop() is Some(o) {
+            if !is_local(o) || self.may_hold(src, ty, local_place(o_id(o))) {
+                const _ = o_add(mut held, o)
+            } else if o_add(mut seen, o) {
+                for more in self.bw.origins[o_id(o) as usize] {
+                    rest.push(more)
+                }
+            }
+        }
+        held
+    }
+
+    /// Whether a value of type `ty` can borrow the storage at `p`. Only a
+    /// place whose root also holds views needs the types to tell.
+    pub fn may_hold(self, src: Sources, ty: Ty, p: Place) -> bool {
+        const id = match p.root {
+            .Local(id) => id,
+            .Static(_) => return true,
+        }
+        !self.bw_scoped(src, self.bw_local_ty(id)) || self.may_refer(ty, self.place_ty(p))
+    }
+
+    /// Whether a value of type `view` can refer to storage that a value of
+    /// type `owner` owns. A closure, a raw pointer or a type parameter may
+    /// refer to anything.
+    fn may_refer(self, view: Ty, owner: Ty) -> bool {
+        const owned = self.owned_parts(owner)
+        for part in owned {
+            if part is .Fn(_) || part is .Param(_) {
+                return true
+            }
+        }
+        var seen = List[Ty].new()
+        self.may_refer_in(view, owned, mut seen)
+    }
+
+    fn may_refer_in(self, view: Ty, owned: List[Ty], mut seen: List[Ty]) -> bool {
+        for part in self.owned_parts(view) {
+            if seen.contains(part) {
+                continue
+            }
+            seen.push(part)
+            const target = match part {
+                .Str => Ty.String,
+                .Slice(s) => self.tables.slices[s as usize],
+                .Ref(r) => self.tables.refs[r as usize].0,
+                .Fn(_) | .Ptr(_) | .Param(_) | .Formatter | .Infer(_) | .Error => return true,
+                _ => continue,
+            }
+            if owned.contains(target) || (is_text(target) && owns_text(owned[..])) {
+                return true
+            }
+            if !(part is .Str) && self.may_refer_in(target, owned, mut seen) {
+                return true
+            }
+        }
+        false
     }
 
     fn collect_loans_of_field(self, src: Sources, field: u32, value: Id[Expr], mut loans: List[Loan]) {
@@ -254,8 +367,13 @@ impl Globals {
         ref x = self.body.exprs.get(value)
         match x.kind {
             // A reference does not say which field of its target is read.
-            .AddrOf(p, _) => for loan in self.place_loans(src, p) {
-                const _ = lend(mut loans, loan.place, loan.exact)
+            .AddrOf(p, _) => {
+                for loan in self.place_loans(src, p) {
+                    const _ = lend(mut loans, loan.place, loan.exact)
+                }
+                if self.scoped_storage(src, p) is Some(own) {
+                    const _ = lend(mut loans, own, false)
+                }
             },
             .Local(id) => lend_all(mut loans, self.local_loans(id)[..]),
             .Closure(_, body, caps, _, _) => for p in self.capture_places(body, caps[..]) {
@@ -312,16 +430,32 @@ impl Globals {
         if p.path.is_empty() && p.root is .Local(id) && self.bw_local_ty(id) is .Ref(_) {
             return self.local_loans(id)
         }
-        self.place_loans(src, p)
+        var loans = self.place_loans(src, p)
+        if self.scoped_storage(src, p) is Some(own) {
+            const _ = lend(mut loans, own, false)
+        }
+        loans
     }
 
     /// `p` up to its first step into a list's buffer: changing the list
     /// changes the element.
-    fn inline_prefix(self, src: Sources, p: Place) -> Place {
+    pub fn inline_prefix(self, src: Sources, p: Place) -> Place {
         var prefix = copy_place(p)
         while !prefix.path.is_empty() && self.storage_root(src, prefix, true) is None {
             const _ = prefix.path.pop()
         }
         prefix
     }
+}
+
+/// Storage that a `str` can view, and that a `[u8]` can.
+fn is_text(t: Ty) -> bool { t is .String || t is .Int(.U8) }
+
+fn owns_text(owned: [Ty]) -> bool {
+    for t in owned {
+        if is_text(t) {
+            return true
+        }
+    }
+    false
 }

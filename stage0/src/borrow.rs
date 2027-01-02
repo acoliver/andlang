@@ -56,6 +56,7 @@ pub fn check(p: &Program) -> Diagnostics {
             alias: vec![false; f.locals.len()],
             alias_storage: vec![None; f.locals.len()],
             alias_places: vec![None; f.locals.len()],
+            alias_source: vec![None; f.locals.len()],
             alias_parents: vec![None; f.locals.len()],
             alias_box_owner: vec![None; f.locals.len()],
             alias_borrow_source: vec![None; f.locals.len()],
@@ -124,6 +125,8 @@ struct Analyzer<'a> {
     alias_storage: Vec<Option<LocalId>>,
     /// Owned places behind explicit aliases, for projected overlap checks.
     alias_places: Vec<Option<Place>>,
+    /// The place a `ref` binding names, if its root holds views.
+    alias_source: Vec<Option<Place>>,
     /// Source aliases of explicit reborrows with resolved owned places.
     alias_parents: Vec<Option<LocalId>>,
     /// Owning box roots for aliases whose addresses are not inline storage.
@@ -207,6 +210,8 @@ impl Analyzer<'_> {
                         LocalKind::Param(ParamMode::Borrow | ParamMode::Mut) => {
                             o.insert(Origin::Param(id));
                         }
+                        // What a view refers to is stored elsewhere.
+                        _ if self.through_view(p) => {}
                         _ => {
                             o.insert(Origin::Local(id));
                         }
@@ -224,24 +229,23 @@ impl Analyzer<'_> {
 
     /// What borrowing the value of `e` borrows from.
     fn borrow_of(&self, e: &Expr) -> Origins {
-        if self.scoped(e.ty) {
-            return self.value(e);
+        let mut o = self.value(e);
+        // Nothing can be borrowed out of a number or a plain record. A
+        // `List[str]` lends its buffer besides what its elements view.
+        if can_lend(self.p, e.ty) {
+            o.extend(self.storage_of(e));
         }
-        // Nothing can be borrowed out of a number or a plain record.
-        if !can_lend(self.p, e.ty) {
-            return Origins::new();
-        }
-        self.storage_of(e)
+        o
     }
 
-    /// Where the value of `e`, which is not scoped, is stored.
+    /// Where the value of `e` is stored.
     fn storage_of(&self, e: &Expr) -> Origins {
         if let Some(p) = place_of(e) {
             return self.place_origins(&p);
         }
         match &e.kind {
             // What a reference or slice refers to is stored where it points.
-            ExprKind::Deref(x) | ExprKind::Index(x, _) if self.scoped(x.ty) => self.value(x),
+            ExprKind::Deref(x) | ExprKind::Index(x, _) if self.scoped(x.ty) => self.borrow_of(x),
             ExprKind::Temp(x) | ExprKind::Deref(x) | ExprKind::Index(x, _) | ExprKind::Field(x, _) => {
                 self.storage_of(x)
             }
@@ -251,6 +255,11 @@ impl Analyzer<'_> {
 
     /// The origins of a value of a scoped type.
     fn value(&self, e: &Expr) -> Origins {
+        self.held_origins(self.value_sources(e), e.ty)
+    }
+
+    /// What `e` is made from may borrow, whether or not its type can hold it.
+    fn value_sources(&self, e: &Expr) -> Origins {
         let mut o = Origins::new();
         if !self.scoped(e.ty) {
             return o;
@@ -340,9 +349,13 @@ impl Analyzer<'_> {
     /// What argument `a` lends to a call's result of type `result`.
     fn arg(&self, a: &CallArg, result: Ty) -> Origins {
         match a {
-            CallArg::Borrow(v) if self.scoped(v.ty) => self.value(v),
-            CallArg::Borrow(v) if lends_to(self.p, v.ty, result) => self.storage_of(v),
-            CallArg::Borrow(_) => Origins::new(),
+            CallArg::Borrow(v) => {
+                let mut o = self.value(v);
+                if lends_to(self.p, v.ty, result) {
+                    o.extend(self.storage_of(v));
+                }
+                o
+            }
             CallArg::Take(v) => self.value(v),
             CallArg::Mut(p, _) => self.place_origins(p),
             CallArg::MutView(_, p, _) => self.place_origins(p),
@@ -351,6 +364,9 @@ impl Analyzer<'_> {
 
     /// The origins of the value read from a place of a scoped type.
     fn read_place(&self, p: &Place) -> Origins {
+        if let Some(named) = self.named_place(p) {
+            return self.read_place(&named);
+        }
         let mut o = Origins::new();
         match p.root {
             Root::Static(_) => {
@@ -433,6 +449,8 @@ impl Analyzer<'_> {
                 let place = self.owned_alias_place(p);
                 self.alias_parents[*id] = place.as_ref().and_then(|_| self.inline_alias_root(p));
                 self.alias_places[*id] = place;
+                self.alias_source[*id] = Some(p.clone())
+                    .filter(|p| matches!(p.root, Root::Local(root) if self.scoped(self.f.locals[root].ty)));
                 self.alias_storage[*id] = self.storage_root(p, false).and_then(|root| {
                     if self.alias[root] {
                         self.alias_storage[root]
@@ -448,6 +466,9 @@ impl Analyzer<'_> {
                     .alias_initializer_source(p)
                     .filter(|_| !p.path.is_empty())
                     .or_else(|| self.inline_alias_root(p).and_then(|root| self.alias_borrow_source[root]));
+                if let (false, Some(own)) = (self.tracks_alias(*id), self.scoped_storage(p)) {
+                    self.alias_box_owner[*id] = self.storage_root(&own, true);
+                }
                 if self.report && self.alias_places[*id].is_none() {
                     for loan in self.alias_loans(p) {
                         flow::lend(&mut self.loans[*id], loan);
@@ -611,14 +632,11 @@ impl Analyzer<'_> {
                         "the local is destroyed when the function returns; return an owned value such as a `String`".into(),
                     ));
                 }
-                // A `take` parameter of a scoped type passes its borrow
-                // along.
-                (!self.scoped(pl.ty)).then(|| {
-                    (
-                        format!("this returns a borrow of `{}`, which the function owns", pl.name),
-                        "the parameter is destroyed when the function returns; return an owned value".into(),
-                    )
-                })
+                // What a `take` parameter views has the origin `Param`.
+                Some((
+                    format!("this returns a borrow of `{}`, which the function owns", pl.name),
+                    "the parameter is destroyed when the function returns; return an owned value".into(),
+                ))
             }
             Origin::Temp(_) => Some((
                 "this returns a borrow of a temporary value".into(),
