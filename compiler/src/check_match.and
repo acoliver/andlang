@@ -43,12 +43,15 @@ impl Globals {
             self.push_scope()
             var b = List[Bind].new()
             const before = self.error_count()
+            const first = self.body.locals.len() as! u32
             var pat = self.pat(src, arm.pat, st, LocalKind.Const, mut b, [][..], false)
             pat_errors = pat_errors || self.error_count() != before
+            self.body.guard_binds.push((first, self.body.locals.len() as! u32))
             const guard = match arm.guard {
                 Some(g) => Some(self.cond(src, g)),
                 None => None,
             }
+            const _ = self.body.guard_binds.pop()
             const want = if ty is Some(t) { Some(t) } else { hint }
             const body = self.expr_hint(src, arm.body, want)
             self.pop_scope()

@@ -51,7 +51,7 @@ error. Ranges are described in [`../design/tooling.md`](../design/tooling.md).
 | E0460 | `return`/`break`/`continue` out of a `defer` block | [stmt.defer] |
 | E0501 | `copy` type has a non-copy field | [items.struct] |
 | E0502 | `copy` type implements `Drop` | [items.struct] |
-| E0503 | Assignment to or mutable use of an immutable binding | [stmt.bind] |
+| E0503 | Assignment to or mutable use of an immutable binding, or of a binding of the arm's own pattern in a `match` guard | [stmt.bind], [own.move] |
 | E0504 | Missing or extra `mut` marker on an argument | [expr.call] |
 | E0505 | Use of a moved value | [own.move] |
 | E0506 | Use of a partially moved value | [own.move] |

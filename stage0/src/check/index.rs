@@ -300,6 +300,9 @@ impl FnChecker<'_, '_> {
             self.err(code, span, format!("cannot {} a static; statics are immutable", verb));
             return false;
         };
+        if self.borrow_changes_guard(p, span) {
+            return false;
+        }
         match self.locals[local].kind {
             LocalKind::Var | LocalKind::Param(ParamMode::Mut) | LocalKind::Ref(true) => true,
             _ => {

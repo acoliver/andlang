@@ -75,6 +75,10 @@ pub struct Body {
     pub closures: List[(u32, List[(u32, bool)])]
     /// The locals bound to mutable slice views (`mut ref v = xs[a..b]`).
     pub mut_views: List[u32]
+    /// The bindings of each arm whose guard is being checked, outermost
+    /// first, as the first local and the one after the last: the guard may
+    /// not change them.
+    pub guard_binds: List[(u32, u32)]
     /// In a body with postconditions, the one-pass loop `return` leaves.
     pub ret_loop: u32?
     /// The contract clause being checked, if any.
@@ -175,6 +179,7 @@ pub fn new_body(file: u32, ret: Ty, self_ty: Ty?) -> Body {
         unported: None,
         closures: List.new(),
         mut_views: List.new(),
+        guard_binds: List.new(),
         ret_loop: None,
         contract: None,
         clause_checks: List.new(),

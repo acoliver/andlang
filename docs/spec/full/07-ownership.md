@@ -64,7 +64,9 @@ for "move the value out and leave a default or `None` behind").
   else, including a binding of the arm's own pattern, is an error (E0530):
   a guard that is false has already run, and a later arm may test, bind or
   use the value. An assignment in a guard takes effect, but does not count
-  as initializing the place for a later arm.
+  as initializing the place for a later arm. A guard may not assign a
+  binding of its own arm's pattern, borrow it mutably or call a `mut self`
+  method on it (E0503). It may change what it declares itself.
 
 ### 7.3.1 Explicit moves [own.move.explicit] [core]
 

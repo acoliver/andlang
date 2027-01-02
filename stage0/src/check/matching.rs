@@ -157,9 +157,12 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         for arm in arms {
             self.scopes.push(Vec::new());
             let before = self.g.diags.error_count();
+            let first = self.locals.len();
             let pat = self.pat(&arm.pat, st, LocalKind::Const, &mut Vec::new(), None);
             pat_errors |= self.g.diags.error_count() != before;
+            self.guard_binds.push(first..self.locals.len());
             let guard = arm.guard.as_ref().map(|g| self.cond(g));
+            self.guard_binds.pop();
             let body = self.expr_hint(&arm.body, ty.or(hint));
             self.scopes.pop();
             if self.resolve(body.ty) != Ty::Never {

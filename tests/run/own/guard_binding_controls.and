@@ -1,0 +1,93 @@
+// spec: own.move
+// since: v0.05
+// stdout-file: guard_binding_controls.out
+// An arm's body may change its `var` bindings, and a guard may read them and
+// change what it declares itself (#278).
+struct Pair { name: String, n: i64 }
+
+impl Pair {
+    fn grow(mut self) { self.n += 1 }
+}
+
+fn text() -> String { "a long string for a tentative pattern".to_string() }
+
+fn change(mut s: String) { s.push_str("!") }
+
+fn two() -> List[i64] {
+    var l = List[i64].new()
+    l.push(1)
+    l.push(2)
+    l
+}
+
+fn strings(take s: String?, least: usize) {
+    match take s {
+        Some(var x) if x.len() > least => {
+            x.push_str(" and more")
+            println(x)
+            const old = std.mem.replace(mut x, "r".to_string())
+            println("{old.len()} {x}")
+            x = "assigned".to_string()
+            change(mut x)
+            println(x)
+            x.clear()
+            println("{x.len()}")
+        },
+        Some(y) => println("later {y}"),
+        None => println("none"),
+    }
+}
+
+fn lists(take s: List[i64]?) {
+    match take s {
+        Some(var x) if x.len() == 2 => {
+            x[0] = 9
+            for e in mut x { e += 1 }
+            println("{x[0]} {x[1]}")
+        },
+        _ => println("other"),
+    }
+}
+
+fn pairs(take s: Pair?) {
+    match take s {
+        Some(var x) if x.n == 1 => {
+            x.name = "other".to_string()
+            x.grow()
+            println("{x.name} {x.n}")
+        },
+        _ => println("other"),
+    }
+}
+
+// A copy made in the guard, and a guard's own variable.
+fn own(s: i64?) {
+    match s {
+        Some(var x) if { var y = x; y += 1; y > 3 } => {
+            x += 10
+            println("{x}")
+        },
+        Some(z) => println("later {z}"),
+        None => {},
+    }
+}
+
+// A guard may still assign a variable declared outside the `match`.
+fn outer(s: i64?) {
+    var tries = 0
+    match s {
+        Some(x) if { tries += 1; x > 3 } => println("big {tries}"),
+        Some(x) if { tries += 1; x > 1 } => println("middle {tries}"),
+        _ => println("small {tries}"),
+    }
+}
+
+fn main() {
+    strings(Some(text()), 3)
+    strings(Some(text()), 100)
+    lists(Some(two()))
+    pairs(Some(Pair { name: text(), n: 1 }))
+    own(Some(3))
+    own(Some(1))
+    outer(Some(2))
+}

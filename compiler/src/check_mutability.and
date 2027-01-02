@@ -117,9 +117,69 @@ impl Globals {
         }
     }
 
+    /// E0503 if `p` is a `var` binding of an arm whose guard is being
+    /// checked, or a part of one: a later arm may still use the matched
+    /// value. True if reported (stage0's `guard_change`).
+    fn guard_change(mut self, src: Sources, p: Place, verb: str, span: Span) -> bool {
+        const l = match p.root {
+            .Local(l) => l,
+            .Static(_) => return false,
+        }
+        if !(self.body.locals[l as usize].kind is .Var) {
+            return false
+        }
+        var own = false
+        for b in self.body.guard_binds {
+            own = own || (b.0 <= l && l < b.1)
+        }
+        if !own {
+            return false
+        }
+        const file = self.body.file
+        const msg = "cannot {verb} `{self.place_name(src, p)}`: a guard may not change a binding of its own arm's pattern"
+        const help = "change `{self.body.locals[l as usize].name}` in the arm's body, or change a copy made in the guard"
+        self.error_help("E0503", file, span, take msg, help.as_str())
+        true
+    }
+
+    /// `guard_change` for a `mut ref` to `p`; one to what a reference or
+    /// pointer in the binding refers to leaves the binding as it is
+    /// (stage0's `borrow_changes_guard`).
+    pub fn borrow_changes_guard(mut self, src: Sources, p: Place, span: Span) -> bool {
+        !self.through_pointer(p) && self.guard_change(src, p, "take a `mut ref` to", span)
+    }
+
+    /// Whether `p` is reached through a reference or a raw pointer.
+    fn through_pointer(mut self, p: Place) -> bool {
+        const l = match p.root {
+            .Local(l) => l,
+            .Static(_) => return false,
+        }
+        var t = self.body.locals[l as usize].ty
+        for pr in p.path {
+            const rt = self.resolve(t)
+            t = match pr {
+                .Deref => match rt {
+                    .Ref(_) | .Ptr(_) => return true,
+                    _ => if self.pointee_of(rt) is Some(x) { x } else { Ty.Error },
+                },
+                .Index(_, _) => if self.elem_of(rt) is Some(x) { x } else { Ty.Error },
+                .Field(i) => match rt {
+                    .Struct(s) => self.structs[s as usize].fields[i as usize].ty,
+                    .Tuple(id) => self.tables.tuples[id as usize][i as usize],
+                    _ => Ty.Error,
+                },
+            }
+        }
+        false
+    }
+
     /// Whether the binding `l` lets `p` be modified (an error otherwise,
     /// with what to change).
     fn binding_mutable(mut self, src: Sources, p: Place, l: u32, verb: str, code: str, span: Span) -> bool {
+        if self.guard_change(src, p, verb, span) {
+            return false
+        }
         const name = self.body.locals[l as usize].name.clone()
         const of = "`{self.place_name(src, p)}`"
         const the = if p.path.is_empty() { String.new() } else { " `{name}`" }

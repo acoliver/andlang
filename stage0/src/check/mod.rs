@@ -405,6 +405,9 @@ struct FnChecker<'g, 'a> {
     invariant_of: Option<u32>,
     /// `mut ref` bindings of slice views: views that allow writing.
     mut_views: Vec<LocalId>,
+    /// The bindings of each arm whose guard is being checked, outermost
+    /// first: the guard may not change them ([own.move]).
+    guard_binds: Vec<std::ops::Range<LocalId>>,
     /// Resolved method identities for receiver moves in this body.
     receiver_moves: Vec<ir::ReceiverMove>,
 }
