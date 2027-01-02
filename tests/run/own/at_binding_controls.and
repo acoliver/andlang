@@ -1,0 +1,48 @@
+// spec: own.move, pat.bind
+// since: v0.05
+// stdout-file: at_binding_controls.out
+// `a @ b` is legal when at most one of the bindings owns the value.
+enum Msg { Text(String), Both(String, String), Num(i64) }
+fn text(s: str) -> String { s.to_string() }
+
+fn main() {
+    // A borrowed scrutinee: both bindings borrow.
+    const x: String? = Some(text("lent"))
+    match x {
+        Some(a @ b) => println("{a} {b}"),
+        None => {},
+    }
+    println("{x.is_some()}")
+
+    // A copy payload.
+    match Some(5) {
+        Some(k @ n) => println("{k} {n}"),
+        None => {},
+    }
+
+    // Subpatterns that bind nothing.
+    match Some(2) {
+        Some(k @ 1..=3) => println("{k}"),
+        Some(_) | None => {},
+    }
+    match Some(text("one")) {
+        Some(k @ _) => println(k),
+        None => {},
+    }
+
+    // A copied part of an owned value.
+    const pair @ (n, _) = (7, text("owner"))
+    println("{pair.1} {n}")
+
+    // Only one alternative matches, so each part has one owner.
+    for m in 0..2 {
+        const msg = if m == 0 { Msg.Text(text("t")) } else { Msg.Both(text("b"), text("c")) }
+        match take msg {
+            .Text(s) | .Both(s, _) => println(s),
+            .Num(k) => println("{k}"),
+        }
+    }
+    match (text("first"), text("second"), 1) {
+        (a, b, 0) | (b, a, _) => println("{a} {b}"),
+    }
+}

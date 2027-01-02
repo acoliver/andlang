@@ -122,6 +122,18 @@ fn other_field_of_alias() {
     both1(r.1, mut s)
 }
 
+fn swapped_fields() {
+    var s = "a long enough text to be on the heap".to_string()
+    var t = "another text long enough for the heap".to_string()
+    var w = (s.as_str(), t.as_str())
+    std.mem.swap(mut w.0, mut w.1)
+    println(w.0)
+    println(w.1)
+    s = "changed".to_string()
+    t = "changed too".to_string()
+    println("{s} {t}")
+}
+
 fn main() {
     other_field()
     other_struct_field()
@@ -136,4 +148,5 @@ fn main() {
     other_field_after_change()
     alias_of_other_field()
     other_field_of_alias()
+    swapped_fields()
 }

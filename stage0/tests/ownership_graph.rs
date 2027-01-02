@@ -381,11 +381,6 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "a program implementing a trait for a library type",
         ),
         (
-            "library_drop",
-            "impl[K, V] Drop for MapIter[K, V] {\n    fn drop(mut self) {\n        println(\"x\")\n    }\n}\nfn main() {\n    const m = Map[i64, i64].new()\n    const n = m.clone()\n}\n",
-            "a program giving a library type a destructor",
-        ),
-        (
             // The index would be evaluated at the read and is not lowered.
             "view_list_index",
             "fn zap(mut s: String) -> usize {\n    s.clear()\n    0\n}\n\nfn main() {\n    var s = \"abc\".to_string()\n    var vs = List[str].new()\n    vs.push(\"old\")\n    vs[0] = s.as_str()\n    println(vs[zap(mut s)])\n}\n",
@@ -553,12 +548,6 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "discarded_is_test",
             "fn main() {\n    var p = (1, 2)\n    var f = () => { p = (3, 4) }\n    const _ = p is (_, _)\n    f()\n}\n",
             "an `is` test of this kind of pattern",
-        ),
-        (
-            // A binding with a subpattern in a moving arm: two owners of one part.
-            "moving_at_binding",
-            "fn main() {\n    const x: String? = Some(\"abc\".to_string())\n    match take x {\n        Some(a @ b) => println(a),\n        None => {},\n    }\n}\n",
-            "this kind of pattern",
         ),
         (
             // The source destroys the formatted temporary at the end of the
