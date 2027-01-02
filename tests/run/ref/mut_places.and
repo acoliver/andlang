@@ -70,8 +70,8 @@ fn main() {
     const r = pick(mut xs, i)
     i = 2
     r += 10
-    bump(mut xs[i], 100)
     bump(mut r, 1000)
+    bump(mut xs[i], 100)
     var spare = 7
     exchange(mut xs[1], mut spare)
     println("{xs[0]} {xs[1]} {xs[2]} {i} {spare}")

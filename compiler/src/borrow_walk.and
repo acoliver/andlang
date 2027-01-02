@@ -67,7 +67,9 @@ impl Globals {
             .Assign(p, e) | .CompoundAssign(p, _, e, _) => {
                 self.bw_expr(src, e, depth)
                 self.bw_indices(src, p, depth)
-                self.record_change(if s is .CompoundAssign(_, _, _, at) { at } else { self.body.exprs.get(e).span })
+                const changed = if s is .CompoundAssign(_, _, _, at) { at } else { self.body.exprs.get(e).span }
+                self.record_change(changed)
+                self.break_held(src, p, .Assign, changed)
                 if !self.bw_scoped(src, self.body.exprs.get(e).ty) {
                     return
                 }

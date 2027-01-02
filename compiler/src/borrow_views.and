@@ -24,7 +24,7 @@ impl Globals {
             var o = List[Origin].new()
             for j in 0..args.len() {
                 if j != k {
-                    const _ = o_union(mut o, self.bw_arg(src, args[j])[..])
+                    const _ = o_union(mut o, self.bw_arg(src, args[j], self.place_ty(p))[..])
                 }
             }
             self.bw_check_static_field(p, o[..], span)
@@ -63,15 +63,29 @@ impl Globals {
         if p.path.is_empty() && !self.bw.alias[owner as usize] && !self.bw_scoped(src, self.bw_local_ty(owner)) { Some(owner) } else { None }
     }
 
-    /// A `var` whose whole value is a view, reference or closure. What it
-    /// borrows depends on where it is read.
-    pub fn var_borrower(self, id: u32) -> bool {
+    /// A `var` whose whole value is a view, reference or closure, or a list
+    /// of borrows. What it borrows depends on where it is read.
+    pub fn var_borrower(self, src: Sources, id: u32) -> bool {
         const t = self.bw_local_ty(id)
-        self.bw_local_kind(id) is .Var && !self.bw.alias[id as usize] && (t is .Str || t is .Slice(_) || t is .Ref(_) || t is .Fn(_))
+        self.bw_local_kind(id) is .Var && !self.bw.alias[id as usize] && (t is .Str || t is .Slice(_) || t is .Ref(_) || t is .Fn(_) || self.borrow_list(src, t))
     }
 
-    pub fn borrows_owner(self, view: u32, owner: u32) -> bool {
-        if self.bw.now.reached && self.var_borrower(view) {
+    /// A list whose elements hold borrows.
+    pub fn borrow_list(self, src: Sources, t: Ty) -> bool {
+        self.list_elem(t) is Some(_) && self.bw_scoped(src, t)
+    }
+
+    /// The `var` that `base` reads, if it is a list of borrows.
+    pub fn borrow_list_local(self, src: Sources, base: Id[Expr]) -> u32? {
+        ref x = self.body.exprs.get(base)
+        match x.kind {
+            .Local(id) if self.var_borrower(src, id) && self.borrow_list(src, x.ty) => Some(id),
+            _ => None,
+        }
+    }
+
+    pub fn borrows_owner(self, src: Sources, view: u32, owner: u32) -> bool {
+        if self.bw.now.reached && self.var_borrower(src, view) {
             for v in self.bw.now.vars {
                 if v.local == view {
                     for loan in v.loans {
@@ -102,7 +116,7 @@ impl Globals {
             .MutView(_, p, _) => or_else(self.inline_alias_root(src, p), self.stable_ref_projection(src, p))?,
             _ => self.retained_view_binding(src, arg)?,
         }
-        if self.borrows_owner(view, owner) { Some(view) } else { None }
+        if self.borrows_owner(src, view, owner) { Some(view) } else { None }
     }
 
     pub fn bound_place_source(self, src: Sources, p: Place) -> u32? {
@@ -210,7 +224,7 @@ impl Globals {
         }
         const retains = match self.bw_local_kind(view) {
             .Const => self.bw_scoped(src, x.ty),
-            .Var => self.var_borrower(view),
+            .Var => self.var_borrower(src, view),
             // Do not count ordinary copied reads as retained borrows.
             .Ref(_) => arg is .Borrow(_) && !self.ir_is_copy(src, x.ty),
             _ => false,
@@ -234,9 +248,6 @@ impl Globals {
         if self.definite_alias(src, p) is Some(id) {
             return Some(id)
         }
-        if self.inline_alias_root(src, p) is Some(id) && self.bw.alias_box_owner[id as usize] is Some(_) {
-            return Some(id)
-        }
         self.stable_ref_projection(src, p)
     }
 
@@ -245,7 +256,8 @@ impl Globals {
     }
 
     pub fn tracks_alias(self, id: u32) -> bool {
-        self.bw.alias_storage[id as usize] is Some(_) || self.bw.alias_borrow_source[id as usize] is Some(_)
+        const i = id as usize
+        self.bw.alias_storage[i] is Some(_) || self.bw.alias_box_owner[i] is Some(_) || self.bw.alias_borrow_source[i] is Some(_)
     }
 
     pub fn definite_alias(self, src: Sources, p: Place) -> u32? {
@@ -296,6 +308,8 @@ impl Globals {
         }
         const id = match x.kind {
             .Local(id) if !(x.ty is .Fn(_)) => id,
+            // An element of a list of borrows is one of the borrows it holds.
+            .Index(base, _) => return self.borrow_list_local(src, base),
             .Move(p) | .Take(p) if p.path.is_empty() => match p.root {
                 .Local(id) => id,
                 .Static(_) => return None,

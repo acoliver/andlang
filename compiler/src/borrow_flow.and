@@ -9,6 +9,7 @@ import self.types.{Ty}
 import self.ir.{Place, Expr, ExprKind, Block, CallArg, copy_place, local_place}
 import self.globals.{Globals, Sources}
 import self.borrow_types.{Origin, is_local, o_add, o_has, o_id, o_param, o_union}
+import self.borrow_held.{Broken, add_broken}
 import self.borrow_views.{root_eq, same_place, same_step}
 
 /// An owned place that a binding borrows.
@@ -32,6 +33,8 @@ pub struct Paths {
     pub vars: List[VarLoans]
     /// What the closures made so far assign to each `var` when called.
     pub calls: List[VarLoans]
+    /// The held arguments whose places have changed.
+    pub broken: List[Broken]
 }
 
 /// The loans where a place is moved, assigned or passed as `mut`, in a
@@ -67,7 +70,7 @@ pub struct FlowFrame {
 
 fn same_span(a: Span, b: Span) -> bool { a.start == b.start && a.end == b.end }
 
-pub fn no_paths() -> Paths { Paths { reached: false, vars: List.new(), calls: List.new() } }
+pub fn no_paths() -> Paths { Paths { reached: false, vars: List.new(), calls: List.new(), broken: List.new() } }
 
 /// Adds a loan of `place`, which is exact only if it is on every path.
 /// True if that changed `loans`.
@@ -100,7 +103,11 @@ pub fn copy_loans(from: [Loan]) -> List[Loan] {
 }
 
 pub fn copy_paths(from: Paths) -> Paths {
-    Paths { reached: from.reached, vars: copy_vars(from.vars[..]), calls: copy_vars(from.calls[..]) }
+    var broken = List[Broken].new()
+    for b in from.broken {
+        broken.push(b)
+    }
+    Paths { reached: from.reached, vars: copy_vars(from.vars[..]), calls: copy_vars(from.calls[..]), broken }
 }
 
 fn copy_vars(from: [VarLoans]) -> List[VarLoans] {
@@ -132,6 +139,16 @@ pub fn join(mut into: Paths, from: Paths) {
     }
     lend_each(mut into.vars, from.vars[..])
     lend_each(mut into.calls, from.calls[..])
+    const _ = join_broken(mut into.broken, from.broken[..])
+}
+
+/// True if any was new.
+fn join_broken(mut known: List[Broken], more: [Broken]) -> bool {
+    const before = known.len()
+    for b in more {
+        const _ = add_broken(mut known, b)
+    }
+    known.len() > before
 }
 
 fn lend_each(mut known: List[VarLoans], more: [VarLoans]) {
@@ -150,7 +167,8 @@ fn join_again(mut head: Paths, again: Paths) -> bool {
     }
     const vars = widen_each(mut head.vars, again.vars[..])
     const calls = widen_each(mut head.calls, again.calls[..])
-    vars || calls
+    const broken = join_broken(mut head.broken, again.broken[..])
+    vars || calls || broken
 }
 
 fn widen_each(mut head: List[VarLoans], again: [VarLoans]) -> bool {
@@ -243,7 +261,7 @@ impl Globals {
         var spans = List[Span].new()
         ref x = self.body.exprs.get(e)
         match x.kind {
-            .Move(_) | .Take(_) => spans.push(x.span),
+            .Move(_) | .Take(_) | .Closure(_, _, _, _, _) => spans.push(x.span),
             .Call(_, args) | .CallValue(_, args) | .GenericCall(_, _, args) | .Intrinsic(_, args) => for a in args {
                 match a {
                     .Mut(_, s) | .MutView(_, _, s) => spans.push(s),
@@ -382,6 +400,14 @@ impl Globals {
         }
     }
 
+    /// A call may keep a borrow in `p`, besides what it held.
+    fn store_in_var(mut self, src: Sources, p: Place, o: [Origin], loans: [Loan]) {
+        if self.assigned_root(p) is Some(target) && self.bw_scoped(src, self.bw_local_ty(target)) {
+            self.bw_add(target, o)
+            self.store_loans(target, loans, p.path.is_empty())
+        }
+    }
+
     /// The value at `span`, held by `from` if it is swapped, is stored in
     /// `p` under the rules for an assignment. Origins ignore the order of
     /// statements, so what a `var` gets from a `mut` parameter is also there
@@ -478,11 +504,43 @@ impl Globals {
                         const _ = o_union(mut o, self.bw_read_place(src, p)[..])
                     }
                 },
-                .Borrow(v) | .Take(v) => {
+                .Borrow(v) => {
                     if self.holds_fn(self.body.exprs.get(v).ty, mut seen) {
-                        const _ = o_union(mut o, self.bw_arg(src, a)[..])
+                        const _ = o_union(mut o, self.bw_borrow_of(src, v)[..])
                     }
                 },
+                .Take(v) => {
+                    if self.holds_fn(self.body.exprs.get(v).ty, mut seen) {
+                        const _ = o_union(mut o, self.bw_value(src, v)[..])
+                    }
+                },
+            }
+        }
+    }
+
+    /// A call may keep a consumed borrow in a value it is given as `mut`:
+    /// `views.push(s.as_str())`. A borrowed parameter cannot be stored
+    /// ([own.param]).
+    fn store_arguments(mut self, src: Sources, args: [CallArg]) {
+        for i in 0..args.len() {
+            const p = match args[i] {
+                .Mut(p, _) => copy_place(p),
+                _ => continue,
+            }
+            for j in 0..args.len() {
+                const value = match args[j] {
+                    .Take(v) if j != i => v,
+                    _ => continue,
+                }
+                if !self.bw_scoped(src, self.body.exprs.get(value).ty) {
+                    continue
+                }
+                const o = self.bw_value(src, value)
+                var loans = List[Loan].new()
+                for loan in self.reference_loans(src, value) {
+                    const _ = lend(mut loans, loan.place, false)
+                }
+                self.store_in_var(src, p, o[..], loans[..])
             }
         }
     }
@@ -536,6 +594,19 @@ impl Globals {
         for v in vars {
             if self.bw.depth[v.local as usize] <= depth {
                 out.push(VarLoans { local: v.local, loans: copy_loans(v.loans[..]) })
+            }
+        }
+        out
+    }
+
+    /// The body's own calls hold their arguments anew on each pass.
+    fn still_held(self, broken: [Broken]) -> List[Broken] {
+        var out = List[Broken].new()
+        for b in broken {
+            for held in self.bw.held {
+                if held.id == b.id {
+                    out.push(b)
+                }
             }
         }
         out
@@ -613,11 +684,15 @@ impl Globals {
                 if n == "MemSwap" || n == "MemReplace" {
                     self.exchange_loans(src, args[..])
                 } else {
+                    self.store_arguments(src, args[..])
                     self.run_closures(src, None, args[..])
                 }
             },
             .CallValue(c, args) => self.run_closures(src, Some(c), args[..]),
-            .Call(_, args) | .GenericCall(_, _, args) => self.run_closures(src, None, args[..]),
+            .Call(_, args) | .GenericCall(_, _, args) => {
+                self.store_arguments(src, args[..])
+                self.run_closures(src, None, args[..])
+            },
             _ => {},
         }
         self.put_kind(e, take k)
@@ -671,6 +746,7 @@ impl Globals {
         join(mut frame.again, self.bw.now)
         frame.again.vars = self.declared_by(frame.again.vars[..], depth)
         frame.again.calls = self.declared_by(frame.again.calls[..], depth)
+        frame.again.broken = self.still_held(frame.again.broken[..])
         var next = take head
         if join_again(mut next, frame.again) {
             self.bw.now = next

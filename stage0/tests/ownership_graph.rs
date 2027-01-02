@@ -454,15 +454,9 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "a place indexed by a computed value",
         ),
         (
-            // #198: the index reads `n` while the first argument lends it `mut`.
-            "sibling_mut_index",
-            "fn update(mut n: usize, mut value: i64) {\n    n = 0\n    value = 42\n}\n\nfn main() {\n    var xs = List[i64].new()\n    xs.push(1)\n    var n: usize = 0\n    update(mut n, mut xs[n])\n    println(\"{xs[0]}\")\n}\n",
-            "an index reading a local another argument lends `mut` or moves",
-        ),
-        (
-            // #198 through a built-in: `swap` lends `n` and indexes by it.
-            "sibling_mut_index_intrinsic",
-            "fn main() {\n    var xs = List[usize].new()\n    xs.push(1)\n    var n: usize = 0\n    std.mem.swap(mut n, mut xs[n])\n    println(\"{n}\")\n}\n",
+            // The index reads `n` after the first argument moves it.
+            "sibling_moved_index",
+            "fn update(take n: usize, mut value: i64) {\n    value = 42\n}\n\nfn main() {\n    var xs = List[i64].new()\n    xs.push(1)\n    var n: usize = 0\n    update(take n, mut xs[n])\n    println(\"{xs[0]}\")\n}\n",
             "an index reading a local another argument lends `mut` or moves",
         ),
         (
@@ -654,13 +648,6 @@ const REFUSALS: &[(&str, &str, &str)] = &[
             "a place indexed by a computed value",
         ),
         (
-            // The index reads a field of `at`, which the first argument lends
-            // `mut`.
-            "sibling_mut_field_index",
-            "struct At { item: usize }\n\nfn update(mut n: usize, mut value: i64) {\n    n = 0\n    value = 42\n}\n\nfn set(mut at: At, mut xs: List[i64]) {\n    update(mut at.item, mut xs[at.item])\n}\n\nfn main() {\n    var xs = List[i64].new()\n    xs.push(1)\n    var at = At { item: 0 }\n    set(mut at, mut xs)\n    println(\"{xs[0]}\")\n}\n",
-            "an index reading a local another argument lends `mut` or moves",
-        ),
-        (
             // A `while` condition's binding `s` must stay through `wipe` and the
             // body; a value-delivered chain would end it first.
             "while_binding_chain",
@@ -698,7 +685,7 @@ const REFUSALS: &[(&str, &str, &str)] = &[
         (
             // A built part would run `wipe(mut s)` before the call's lends,
             // although `s.as_str()`, which names no place `apart` can
-            // compare, already lends `s` (stage0 and self accept it, #217).
+            // compare, already lends `s` (stage0 and self reject it, #351).
             "hoist_unnamed_lend",
             "struct Item { n: i64, name: String }\n\nfn wipe(mut s: String) -> i64 {\n    s.clear()\n    0\n}\n\nfn record(text: str, mut out: List[Item], take it: Item) {\n    println(text)\n    out.push(take it)\n}\n\nfn main() {\n    var s = \"abc\".to_string()\n    var kept = List[Item].new()\n    record(s.as_str(), mut kept, Item { n: wipe(mut s), name: \"b\".to_string() })\n}\n",
             "a built value that computes, passed after a lent or owned argument",
@@ -921,6 +908,34 @@ fn mismatched_implementations_are_errors() {
         let err = String::from_utf8_lossy(&out.stderr);
         assert_eq!(out.status.code(), Some(1), "{name}: {err}");
         assert!(err.contains("error[E0716]"), "{name}: {err}");
+        assert!(out.stdout.is_empty(), "{name}");
+    }
+}
+
+/// An index that reads a place another argument lends `mut` is a checker
+/// error, so these programs do not reach the graph (#198).
+#[test]
+fn lent_index_variables_are_errors() {
+    for (name, text) in [
+        (
+            "sibling_mut_index",
+            "fn update(mut n: usize, mut value: i64) {\n    n = 0\n    value = 42\n}\n\nfn main() {\n    var xs = List[i64].new()\n    xs.push(1)\n    var n: usize = 0\n    update(mut n, mut xs[n])\n    println(\"{xs[0]}\")\n}\n",
+        ),
+        (
+            "sibling_mut_index_intrinsic",
+            "fn main() {\n    var xs = List[usize].new()\n    xs.push(1)\n    var n: usize = 0\n    std.mem.swap(mut n, mut xs[n])\n    println(\"{n}\")\n}\n",
+        ),
+        (
+            "sibling_mut_field_index",
+            "struct At { item: usize }\n\nfn update(mut n: usize, mut value: i64) {\n    n = 0\n    value = 42\n}\n\nfn set(mut at: At, mut xs: List[i64]) {\n    update(mut at.item, mut xs[at.item])\n}\n\nfn main() {\n    var xs = List[i64].new()\n    xs.push(1)\n    var at = At { item: 0 }\n    set(mut at, mut xs)\n    println(\"{xs[0]}\")\n}\n",
+        ),
+    ] {
+        let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("og_{name}.and"));
+        std::fs::write(&file, text).unwrap();
+        let out = og(&file);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{name}: {err}");
+        assert!(err.contains("error[E0601]"), "{name}: {err}");
         assert!(out.stdout.is_empty(), "{name}");
     }
 }

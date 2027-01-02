@@ -67,7 +67,7 @@ impl Analyzer<'_> {
     ) {
         let start = match jump {
             CleanupJump::Return => {
-                live.clear();
+                live.clone_from(&self.closure_exit);
                 Some(0)
             }
             CleanupJump::Loop { id, continuing } => {

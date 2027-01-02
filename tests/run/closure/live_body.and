@@ -1,0 +1,110 @@
+// spec: expr.closure, own.excl, own.ref
+// since: v0.09
+// stdout-file: live_body.out
+// Views in a closure body whose last use comes before the change, also when
+// the closure runs again.
+fn call(f: fn()) { f() }
+
+fn local_view() {
+    var s = "abc".to_string()
+    const g = () => {
+        const v = s.as_str()
+        println("local {v}")
+        s.push_str("d")
+    }
+    g()
+    g()
+}
+
+fn nested() {
+    call(() => {
+        call(() => {
+            var s = "text".to_string()
+            const v = s.as_str()
+            println("nested {v}")
+            s.clear()
+        })
+    })
+}
+
+fn replaced_var() {
+    var s = "abc".to_string()
+    const other = "other".to_string()
+    var v = other.as_str()
+    const g = () => {
+        v = s.as_str()
+        println("replaced {v}")
+        s.push_str("d")
+    }
+    g()
+    g()
+}
+
+fn cleared_by_defer() {
+    var s = "abc".to_string()
+    const g = () => {
+        defer { s.clear() }
+        const v = s.as_str()
+        println("deferred [{v}]")
+    }
+    g()
+    g()
+}
+
+fn in_loop() {
+    var s = "a".to_string()
+    const g = () => {
+        for i in 0..2 {
+            const v = s.as_str()
+            println("loop {i} {v}")
+            s.push_str("x")
+        }
+    }
+    g()
+}
+
+fn early_return() {
+    var s = "abc".to_string()
+    const g = (stop: bool) -> usize => {
+        const v = s.as_str()
+        if stop {
+            return v.len()
+        }
+        const n = v.len()
+        s.clear()
+        n
+    }
+    println("return {g(true)} {g(false)} {g(true)}")
+}
+
+fn read_only_capture() {
+    var s = "abc".to_string()
+    const v = s.as_str()
+    const g = () => { println("read {v}") }
+    g()
+    g()
+    s.clear()
+    println("cleared [{s}]")
+}
+
+fn view_parameter() {
+    var s = "abc".to_string()
+    const other = "other".to_string()
+    const g = (t: str) => {
+        println("parameter {t}")
+        s.clear()
+    }
+    g(other.as_str())
+    g(other.as_str())
+}
+
+fn main() {
+    local_view()
+    nested()
+    replaced_var()
+    cleared_by_defer()
+    in_loop()
+    early_return()
+    read_only_capture()
+    view_parameter()
+}

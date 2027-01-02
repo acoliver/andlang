@@ -147,9 +147,7 @@ impl Globals {
             "swap" => ("MemSwap", Ty.Unit),
             _ => ("MemForget", Ty.Unit),
         }
-        // Stage0 leaves these to ownership analysis.
-        if self.mut_arg_conflict(src, out[..], false) is Some(_) {
-            self.unported("overlapping `mut` arguments of `std.mem.{f}`")
+        if !self.mut_args_exclusive(src, out[..], false) {
             return self.error_expr(span)
         }
         self.add_expr(ExprKind.Intrinsic(name, out), ret, span)

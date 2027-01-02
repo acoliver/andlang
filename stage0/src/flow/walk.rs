@@ -632,6 +632,9 @@ impl Analyzer<'_> {
     pub(super) fn bind(&mut self, pat: &Pat, value: Ty, src: Option<&Place>, moves: bool, s: &mut State) {
         let mut binds = Vec::new();
         pat_binds_ref(pat, &mut Vec::new(), false, &mut binds);
+        if moves || src.is_none() {
+            self.check_binding_modes(&binds);
+        }
         for (id, path, through) in binds {
             let ty = self.f.locals[id].ty;
             // Beneath a borrow nothing moves ([pat.bind]).
@@ -696,6 +699,28 @@ impl Analyzer<'_> {
         .with_help("keep one of the two bindings, or match on a place to borrow both")
         .with_related(owner.decl, "moved here");
         self.report(Root::Local(id), d);
+    }
+
+    /// The alternatives of an or-pattern on an owned value must all move a
+    /// name or all borrow it ([pat.forms]).
+    fn check_binding_modes(&mut self, binds: &[(LocalId, Path, bool)]) {
+        for (k, (id, _, through)) in binds.iter().enumerate() {
+            let mixed = binds[..k].iter().any(|(other, _, t)| other == id && t != through);
+            let local = &self.f.locals[*id];
+            if !mixed || self.p.is_copy(local.ty) {
+                continue;
+            }
+            let d = Diagnostic::error(
+                "E0810",
+                local.decl,
+                format!(
+                    "`{}` is moved in one alternative of the pattern and borrowed in another",
+                    local.name
+                ),
+            )
+            .with_help("use a separate arm for each alternative");
+            self.report(Root::Local(*id), d);
+        }
     }
 
     /// A binding moves its part out of a matched temporary ([pat.bind]):

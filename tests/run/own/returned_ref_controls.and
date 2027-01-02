@@ -1,0 +1,175 @@
+// spec: own.ref.return, own.excl, own.ref.where
+// since: v0.09
+// stdout-file: returned_ref_controls.out
+// A returned reference lets go of its arguments after its last use, and does not
+// borrow an argument that cannot hold what it refers to (#377, #295).
+struct D { n: i64 }
+struct P { n: i64 }
+struct Two { a: P, b: P }
+impl Drop for D { fn drop(mut self) { println("drop {self.n}") } }
+impl P {
+    fn get(self) -> ref i64 { self.n }
+    fn slot(mut self) -> mut ref i64 { self.n }
+}
+fn d(n: i64) -> D { D { n: n } }
+fn p(n: i64) -> P { P { n: n } }
+fn eat(take x: D) { println("eat {x.n}") }
+fn view(a: D) -> ref D { a }
+fn same(a: P) -> ref P { a }
+fn number(a: P) -> ref i64 { a.n }
+fn pick(a: P, b: P) -> ref P { if a.n > b.n { a } else { b } }
+fn some(a: P) -> (ref P)? { Some(a) }
+fn whole[T](a: T) -> ref T { a }
+fn at(xs: [i64; 2], i: usize) -> ref i64 { xs[i] }
+fn text(s: String, a: D) -> str { s.as_str() }
+fn echo(s: String) -> ref String { s }
+
+fn last_use() {
+    const a = d(1)
+    const v = view(a)
+    println("{v.n}")
+    eat(take a)
+}
+
+fn copied_out() {
+    var a = p(2)
+    const n = same(a).n
+    a.n = 3
+    println("{n} {a.n}")
+}
+
+fn within_statement() {
+    println("{view(d(4)).n}")
+}
+
+fn other_field() {
+    var t = Two { a: p(5), b: p(6) }
+    const v = same(t.a)
+    t.b.n = 7
+    println("{v.n} {t.b.n}")
+}
+
+fn other_value() {
+    var a = p(8)
+    var b = p(9)
+    const v = same(a)
+    b.n = 10
+    println("{v.n} {b.n}")
+}
+
+fn kept_temporary() {
+    ref a = d(11)
+    const v = view(a)
+    println("{v.n}")
+}
+
+fn index_changes() {
+    const xs = [12, 13]
+    var i: usize = 0
+    const v = at(xs, i)
+    i = 1
+    println("{v} {i}")
+}
+
+fn text_only() {
+    const a = d(14)
+    const s = "text".to_string()
+    const v = text(s, a)
+    eat(take a)
+    println(v)
+}
+
+fn through_mut() {
+    var a = p(15)
+    const v = a.slot()
+    v += 1
+    a.n += 1
+    println("{a.n}")
+}
+
+fn nested() {
+    const a = d(18)
+    const v = view(view(a))
+    println("{v.n}")
+    eat(take a)
+}
+
+fn nested_field() {
+    var t = Two { a: p(19), b: p(20) }
+    const v = number(same(t.a))
+    t.b.n = 21
+    println("{v} {t.b.n}")
+}
+
+fn field_of_result() {
+    var t = Two { a: p(22), b: p(23) }
+    var other = p(24)
+    const v = same(whole(t).a)
+    other.n = 25
+    println("{v.n} {other.n}")
+}
+
+fn text_of_result() {
+    const s = "first".to_string()
+    var other = "other".to_string()
+    const v = echo(s).as_str()
+    other = "second".to_string()
+    println("{v} {other}")
+}
+
+struct X { a: String, b: String, c: String }
+fn first(a: String, b: String) -> ref String { if a.len() > 0 { a } else { b } }
+
+fn text_of_other_field() {
+    var x = X { a: String.new(), b: "payload".to_string(), c: String.new() }
+    const v = first(x.a, x.b).as_str()
+    x.c = String.new()
+    println(v)
+}
+
+trait Get { fn get(self) -> ref i64 }
+impl Get for D { fn get(self) -> ref i64 { self.n } }
+fn drop_it[T](take x: T) {}
+
+fn type_parameter[T: Get](take a: T) {
+    const v = a.get()
+    println("{v}")
+    drop_it(take a)
+}
+
+struct Row { cell: P, mark: i64 }
+struct Grid { rows: List[Row], mark: i64 }
+fn cell(g: Grid, i: usize) -> ref P { g.rows[i].cell }
+fn cell_of(other: Grid, g: Grid) -> ref P { g.rows[0].cell }
+
+// No `P` contains the numbers written here.
+fn number_outside() {
+    var g = Grid { rows: List.new(), mark: 0 }
+    g.rows.push(Row { cell: p(27), mark: 0 })
+    var other = Grid { rows: List.new(), mark: 0 }
+    const v = cell(g, 0)
+    const w = cell_of(other, g)
+    g.mark = 28
+    g.rows[0].mark = 29
+    other.mark = 30
+    println("{v.n} {w.n} {g.mark} {g.rows[0].mark} {other.mark}")
+}
+
+fn main() {
+    last_use()
+    copied_out()
+    within_statement()
+    other_field()
+    other_value()
+    kept_temporary()
+    index_changes()
+    text_only()
+    through_mut()
+    nested()
+    nested_field()
+    field_of_result()
+    text_of_result()
+    text_of_other_field()
+    type_parameter(d(26))
+    number_outside()
+}
