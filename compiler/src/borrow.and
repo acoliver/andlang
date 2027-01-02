@@ -192,6 +192,12 @@ impl Globals {
             },
             .Local(id) => id,
         }
+        // Copying a `str` element borrows the text held by the array.
+        // Taking the element's address still borrows the array itself.
+        if self.bw_local_ty(id) is .Str && self.bw.alias_target[id as usize] is Some(owner) && self.bw_local_ty(owner) is .Array(a) && self.tables.arrays[a as usize].0 is .Str {
+            const _ = o_union(mut o, self.bw.origins[owner as usize][..])
+            return o
+        }
         // A `ref(static) str` field of a non-scoped value.
         var t = self.bw_local_ty(id)
         for pr in p.path {

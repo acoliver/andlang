@@ -6,7 +6,7 @@ import self.ast.{Span}
 import self.types.{Ty}
 import self.ir.{Place, Proj, Expr, ExprKind, Arm, Block, LocalKind, IterSrc, Pat, CallArg, copy_place}
 import self.globals.{Globals, Sources}
-import self.borrow_types.{Origin, o_static, o_param, o_union}
+import self.borrow_types.{Origin, o_static, o_param, o_union, is_param, o_id}
 import self.borrow_ir.{iter_src_exprs}
 import self.borrow_flow.{Loan, copy_paths, join, lend, no_paths}
 
@@ -339,6 +339,8 @@ impl Globals {
 
     /// A borrow with origins `o` assigned into local `id` (or a part of it).
     /// Through a `mut ref` it is stored in the place the binding names.
+    /// A `take` parameter can carry views into the caller’s storage. The
+    /// caller checks their lifetimes at the call ([own.param]).
     pub fn bw_assign_local(mut self, target: u32, o: [Origin], span: Span) {
         const id = match self.named_local(target) {
             Some(named) => named,
@@ -346,9 +348,10 @@ impl Globals {
         }
         if self.bw_local_kind(id) is .Param(.Mut) {
             for x in o {
-                if x != o_static() {
+                const allowed_take = is_param(x) && self.bw_local_kind(o_id(x)) is .Param(.Take)
+                if x != o_static() && !allowed_take {
                     const name = self.body.locals[id as usize].name.clone()
-                    self.bw_error("E0610", span, "this borrow is stored in `{name}`, which outlives the call", "a `mut` parameter belongs to the caller; it can only hold borrows of static data")
+                    self.bw_error("E0610", span, "this borrow is stored in `{name}`, which outlives the call", "a `mut` parameter belongs to the caller; store static data or pass the view by `take`")
                     return
                 }
             }

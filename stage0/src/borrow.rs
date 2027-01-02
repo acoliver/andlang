@@ -353,6 +353,14 @@ impl Analyzer<'_> {
                 o.insert(Origin::Static);
             }
             Root::Local(id) => {
+                // Copying a `str` element borrows the text held by the array.
+                // Taking the element's address still borrows the array itself.
+                if let (Ty::Str, Some(owner)) = (self.f.locals[id].ty, self.alias_target[id]) {
+                    if matches!(self.f.locals[owner].ty, Ty::Array(a) if self.p.arrays[a as usize].0 == Ty::Str)
+                    {
+                        return self.origins[owner].clone();
+                    }
+                }
                 // A `ref(static) str` field of a non-scoped value.
                 let mut t = self.f.locals[id].ty;
                 for pr in &p.path {
@@ -839,16 +847,24 @@ impl Analyzer<'_> {
 
     /// A borrow with origins `o` assigned into local `id` (or a part of it).
     /// Through a `mut ref` it is stored in the place the binding names.
+    /// A `take` parameter can carry views into the caller’s storage. The
+    /// caller checks their lifetimes at the call ([own.param]).
     fn assign_local(&mut self, id: LocalId, o: &Origins, span: Span) {
         let Some(id) = self.named_local(id) else { return };
         if self.is_mut_param(id) {
-            if o.iter().any(|x| !matches!(x, Origin::Static)) {
+            if o.iter().any(|x| match x {
+                Origin::Static => false,
+                Origin::Param(source) => {
+                    !matches!(self.f.locals[*source].kind, LocalKind::Param(ParamMode::Take))
+                }
+                Origin::Local(_) | Origin::Temp(_) => true,
+            }) {
                 let name = self.f.locals[id].name.clone();
                 self.error(
                     "E0610",
                     span,
                     format!("this borrow is stored in `{}`, which outlives the call", name),
-                    "a `mut` parameter belongs to the caller; it can only hold borrows of static data",
+                    "a `mut` parameter belongs to the caller; store static data or pass the view by `take`",
                 );
             }
             return;

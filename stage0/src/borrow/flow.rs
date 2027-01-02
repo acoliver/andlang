@@ -360,16 +360,6 @@ impl Analyzer<'_> {
         self.f.locals[id].kind == LocalKind::Param(ParamMode::Mut)
     }
 
-    /// A call may keep a borrow in `place`, besides what it held.
-    fn store_in_var(&mut self, place: &Place, origins: &Origins, loans: Vec<Loan>) {
-        let Root::Local(id) = place.root else { return };
-        let Some(target) = self.assigned_var(id) else { return };
-        if self.scoped(self.f.locals[target].ty) {
-            self.add(target, origins);
-            self.store_loans(target, place, loans);
-        }
-    }
-
     /// The value at `span`, held by `from` if it is swapped, is stored in
     /// `place` under the rules for an assignment. Origins ignore the order of
     /// statements, so what a `var` gets from a `mut` parameter is also there
@@ -412,7 +402,7 @@ impl Analyzer<'_> {
                 if j != i && self.scoped(value.ty) {
                     let (origins, mut loans) = (self.value(value), self.reference_loans(value));
                     loans.iter_mut().for_each(|loan| *loan = Loan::of_whole(loan.place.clone(), false));
-                    self.store_in_var(place, &origins, loans);
+                    self.exchange_into(place, (origins, loans), None, value.loc.span);
                 }
             }
         }
@@ -576,7 +566,10 @@ impl Analyzer<'_> {
             ExprKind::Intrinsic(Intrinsic::MemSwap | Intrinsic::MemReplace, args) => {
                 self.exchange_loans(args)
             }
-            ExprKind::CallValue(callee, args) => self.run_closures(Some(callee), args),
+            ExprKind::CallValue(callee, args) => {
+                self.store_arguments(args);
+                self.run_closures(Some(callee), args);
+            }
             ExprKind::Call(_, args) | ExprKind::GenericCall(_, _, args) | ExprKind::Intrinsic(_, args) => {
                 self.store_arguments(args);
                 self.run_closures(None, args);

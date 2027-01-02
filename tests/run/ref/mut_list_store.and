@@ -1,0 +1,46 @@
+// spec: own.param, own.ref.where
+// since: v0.09
+// stdout: first last + - local local\nlocal local\n5\n
+// A caller can supply a view that lives as long as the list (#400).
+fn put(mut xs: List[str], take s: str) {
+    xs.push(s)
+}
+
+fn static_values(mut xs: List[str]) {
+    xs.push("last")
+    xs.insert(0, "first")
+    const ops = ["+", "-"]
+    for op in ops { xs.push(op) }
+}
+
+fn local(s: str) {
+    var xs = List[str].new()
+    xs.push(s)
+    xs.insert(0, s)
+    println("{xs[0]} {xs[1]}")
+}
+
+scoped struct Record { src: str, n: i64 }
+
+fn count(mut n: i64, take s: str) {
+    n += s.len() as! i64
+}
+
+// Only the integer field is passed as `mut`. It cannot hold a view.
+fn unrelated(mut r: Record, s: str) {
+    count(mut r.n, s)
+}
+
+fn main() {
+    const s = "local".to_string()
+    var xs = List[str].new()
+    static_values(mut xs)
+    put(mut xs, s.as_str())
+    const f = put
+    f(mut xs, s.as_str())
+    println("{xs[0]} {xs[1]} {xs[2]} {xs[3]} {xs[4]} {xs[5]}")
+    local(s.as_str())
+    var r = Record { src: "static", n: 0 }
+    unrelated(mut r, s.as_str())
+    println("{r.n}")
+}

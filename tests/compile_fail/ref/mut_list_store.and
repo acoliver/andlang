@@ -1,0 +1,72 @@
+// spec: own.param, own.ref.where, own.ref.return
+// since: v0.09
+// expect-error: E0610 at 15:13
+// expect-error: E0610 at 19:13
+// expect-error: E0610 at 23:18
+// expect-error: E0610 at 31:17
+// expect-error: E0610 at 36:15
+// expect-error: E0610 at 41:12
+// expect-error: E0610 at 45:13
+// expect-error: E0614 at 52:17
+// expect-error: E0610 at 59:17
+// expect-error: E0613 at 67:16
+// no-other-diagnostics
+fn assign(mut xs: List[str], s: str) {
+    xs[0] = s
+}
+
+fn push(mut xs: List[str], s: str) {
+    xs.push(s)
+}
+
+fn insert(mut xs: List[str], s: str) {
+    xs.insert(0, s)
+}
+
+fn put(mut xs: List[str], take s: str) {
+    xs.push(s)
+}
+
+fn forward(mut xs: List[str], s: str) {
+    put(mut xs, s)
+}
+
+fn indirect(mut xs: List[str], s: str) {
+    const f = put
+    f(mut xs, s)
+}
+
+fn alias(mut xs: List[str], s: str) {
+    mut ref a = xs
+    a.push(s)
+}
+
+fn owned(mut xs: List[str], take s: String) {
+    xs.push(s.as_str())
+}
+
+fn inner() {
+    var xs = List[str].new()
+    if true {
+        const s = "inner".to_string()
+        xs.push(s.as_str())
+    }
+    println(xs[0])
+}
+
+fn mixed(mut xs: List[str], s: str) {
+    for x in ["static", s] {
+        xs.push(x)
+    }
+}
+
+// The text is static, but a reference to the element borrows the array.
+fn element_address() -> ref str {
+    const ops = ["+", "-"]
+    for op in ops {
+        return op
+    }
+    ops[0]
+}
+
+fn main() {}
