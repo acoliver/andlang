@@ -923,7 +923,7 @@ pub fn warned_unported(g: Globals, src: Sources) -> bool {
 /// The whole program's C as one unit, as stage0 emits it.
 fn one_unit(mut g: Globals, src: Sources, mut bodies: List[Body?], live: [bool], main: u32) -> Result[CUnit, i32] {
     var head = "static const char AND_FILE[] = {c_string(src.file_name.as_str())};\n"
-    head.push_str("static AND_UNUSED and_location and_caller;\n")
+    head.push_str("static AND_UNUSED AND_PER_THREAD and_location and_caller;\n")
     g.em.strings = g.emit_strings(bodies[..], live, mut head)
     head.push_str("\n")
     g.emit_types(src, mut head)

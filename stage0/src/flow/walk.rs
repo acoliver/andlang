@@ -657,6 +657,48 @@ impl Analyzer<'_> {
                 st[id] = St::Init;
             }
         }
+        if src.is_none() {
+            self.check_one_owner(pat, None);
+        }
+    }
+
+    /// Each part of a matched temporary has one owner: in `a @ p`, `a` takes
+    /// the whole value, so `p` may bind only copies of its parts ([own.move]).
+    /// `owner` is the binding that took the value around `pat`.
+    fn check_one_owner(&mut self, pat: &Pat, owner: Option<LocalId>) {
+        match pat {
+            Pat::Bind(id, sub) => {
+                let mut owner = owner;
+                if !self.p.is_copy(self.f.locals[*id].ty) {
+                    if let Some(first) = owner {
+                        self.second_owner(*id, first);
+                    }
+                    owner = owner.or(Some(*id));
+                }
+                if let Some(sub) = sub {
+                    self.check_one_owner(sub, owner);
+                }
+            }
+            Pat::Tuple(ps) | Pat::Or(ps) => ps.iter().for_each(|sp| self.check_one_owner(sp, owner)),
+            Pat::Struct(_, fs) | Pat::Variant(_, _, fs) => {
+                fs.iter().for_each(|(_, sp)| self.check_one_owner(sp, owner))
+            }
+            // Beneath a borrow nothing moves ([pat.bind]).
+            Pat::Deref(_) => {}
+            Pat::Wild | Pat::Int(_) | Pat::Range(..) | Pat::Bool(_) | Pat::Str(_) => {}
+        }
+    }
+
+    fn second_owner(&mut self, id: LocalId, first: LocalId) {
+        let (local, owner) = (&self.f.locals[id], &self.f.locals[first]);
+        let d = Diagnostic::error(
+            "E0505",
+            local.decl,
+            format!("cannot bind `{}`: its value was moved into `{}`", local.name, owner.name),
+        )
+        .with_help("keep one of the two bindings, or match on a place to borrow both")
+        .with_related(owner.decl, "moved here");
+        self.report(Root::Local(id), d);
     }
 
     /// The alternatives of an or-pattern on an owned value must all move a
