@@ -115,7 +115,7 @@ jobs:
         uses: actions/checkout@v5
         with:
           repository: acoliver/andlang-build
-          ref: 3f0d96cae7fab39c2e3f2b714754a4a4bde5d381
+          ref: 10716c637c27f77645db7c438295bc7ec33e4f99
           path: .scratch/andlang-build
           persist-credentials: false
       - name: Build the locked compiler workspace and compare with stage3
