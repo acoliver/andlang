@@ -157,6 +157,17 @@ impl Globals {
         src.files[d.file as usize].types.get(impl_decl(src, d).self_ty).span()
     }
 
+    /// Reports a package's impl of the library trait `tname` for a type the
+    /// package does not define ([trait.impl]).
+    fn orphan_impl(mut self, src: Sources, d: DeclRef, tname: str, self_ty: Ty) -> bool {
+        if self.is_std(d.file) || !self.foreign_type(self_ty) {
+            return false
+        }
+        const msg = "cannot implement `{tname}` for `{self.ty_name(src, self_ty)}`: both belong to the standard library"
+        self.error_help("E0713", d.file, self.self_span(src, d), take msg, "implement the trait for a type of this package, or define a trait of your own")
+        true
+    }
+
     fn inherent_impl(mut self, src: Sources, d: DeclRef, take params: List[u32], self_ty: Ty) {
         const owner = self.nominal_template(self_ty)
         const std = self.is_std(d.file)
@@ -230,9 +241,7 @@ impl Globals {
         // The trait as the impl names it, with its arguments.
         const tname = self.trait_name(src, b)
         const tspan = self.self_span(src, d)
-        if !self.is_std(d.file) && self.is_std(self.traits[tid].decl.file) && self.foreign_type(self_ty) {
-            const msg = "cannot implement `{tname}` for `{self.ty_name(src, self_ty)}`: both belong to the standard library"
-            self.error_help("E0713", d.file, tspan, take msg, "implement the trait for a type of this package, or define a trait of your own")
+        if self.is_std(self.traits[tid].decl.file) && self.orphan_impl(src, d, tname.as_str(), self_ty) {
             return
         }
         if self.overlaps(b.trait_id, params[..], self_ty) {
@@ -393,6 +402,9 @@ impl Globals {
 
     /// `impl Drop for T { fn drop(mut self) { ... } }` ([own.drop]).
     fn drop_impl(mut self, src: Sources, d: DeclRef, self_ty: Ty, take params: List[u32]) {
+        if self.orphan_impl(src, d, "Drop", self_ty) {
+            return
+        }
         const owner = self.nominal_template(self_ty)
         const tspan = self.self_span(src, d)
         const ok = match owner {

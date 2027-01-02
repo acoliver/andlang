@@ -163,14 +163,6 @@ impl Analyzer<'_> {
         is_scoped(self.p, t)
     }
 
-    fn add(&mut self, id: LocalId, o: &Origins) {
-        let before = self.origins[id].len();
-        self.origins[id].extend(o.iter().copied());
-        if self.origins[id].len() != before {
-            self.changed = true;
-        }
-    }
-
     fn error(&mut self, code: &'static str, span: Span, msg: String, help: &str) {
         self.report_error(Diagnostic::error(code, span, msg).with_help(help));
     }
