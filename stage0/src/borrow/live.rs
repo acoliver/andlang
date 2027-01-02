@@ -365,7 +365,7 @@ impl Analyzer<'_> {
     }
 
     fn scan_place_use(&mut self, place: &Place, live: &mut LiveSet) {
-        live.extend(self.reborrow_local(place).map(LiveUse::Local));
+        live.extend(self.reborrow_local(place).or_else(|| self.stored_view_local(place)).map(LiveUse::Local));
         self.scan_live_indices(place, live);
     }
 
@@ -709,8 +709,10 @@ impl Analyzer<'_> {
         }
         let id = match (&value.kind, value.ty) {
             (ExprKind::Local(id), ty) if !matches!(ty, Ty::Fn(_)) && self.scoped(ty) => *id,
-            // An element of a list of borrows is one of the borrows it holds.
-            (ExprKind::Index(base, _), ty) if self.scoped(ty) => return self.borrow_list_local(base),
+            // A part of a binding that holds borrows is one of those borrows.
+            (ExprKind::Index(..) | ExprKind::Field(..), _) => {
+                return self.stored_view_local(&place_of(value)?);
+            }
             (ExprKind::Move(place) | ExprKind::Take(place), ty)
                 if place.path.is_empty() && self.scoped(ty) =>
             {
@@ -726,13 +728,14 @@ impl Analyzer<'_> {
         // Each subview carries the same borrow, but its bounds still run.
         while let ExprKind::Slice { base, .. } = &view.kind {
             if matches!(base.ty, Ty::Array(_)) {
-                return self.reborrow_local(&place_of(base)?);
+                let place = place_of(base)?;
+                return self.reborrow_local(&place).or_else(|| self.stored_view_local(&place));
             }
             if base.ty == Ty::String {
                 return self.borrowed_place_local(&place_of(base)?);
             }
             if !matches!(base.ty, Ty::Str | Ty::Slice(_)) {
-                return None;
+                return self.stored_view_local(&place_of(base)?);
             }
             view = base;
         }
@@ -848,7 +851,7 @@ impl Analyzer<'_> {
     }
 
     /// A list whose elements hold borrows.
-    fn borrow_list(&self, ty: Ty) -> bool {
+    pub(super) fn borrow_list(&self, ty: Ty) -> bool {
         matches!(ty, Ty::Struct(s) if self.p.structs[s as usize].seq) && self.scoped(ty)
     }
 
