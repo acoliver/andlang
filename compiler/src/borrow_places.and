@@ -23,6 +23,9 @@ impl Globals {
             .AddrOf(p, _) | .Move(p) | .Take(p) => self.collect_place_backing(src, p, mut places),
             .Temp(y) | .Deref(y) | .Index(y, _) | .Field(y, _) | .Repeat(y, _) => self.collect_value_places(src, y, mut places),
             .Slice(base, _, _, _) => self.collect_borrowed_places(src, base, mut places),
+            .Closure(_, body, caps, _, _) => for p in self.capture_places(body, caps[..]) {
+                self.collect_place_backing(src, p, mut places)
+            },
             .Intrinsic(_, args) => self.collect_arg_places(src, args[..], mut places),
             .CallValue(c, args) => {
                 self.collect_value_places(src, c, mut places)
@@ -140,7 +143,8 @@ impl Globals {
     /// What a binding initialized with `value` borrows.
     pub fn reference_loans(self, src: Sources, value: Id[Expr]) -> List[Loan] {
         var loans = List[Loan].new()
-        if self.body.exprs.get(value).ty is .Ref(_) {
+        const t = self.body.exprs.get(value).ty
+        if t is .Ref(_) || t is .Fn(_) {
             self.collect_reference_loans(src, value, mut loans)
         } else {
             self.collect_inexact_loans(src, value, mut loans)
@@ -153,6 +157,13 @@ impl Globals {
         match x.kind {
             .AddrOf(p, _) => lend_all(mut loans, self.place_loans(src, p)[..]),
             .Local(id) => lend_all(mut loans, self.local_loans(id)[..]),
+            .Closure(_, body, caps, _, _) => for p in self.capture_places(body, caps[..]) {
+                // The closure uses an owned place itself, not a view of it.
+                const owned = p.root is .Local(id) && !self.bw.alias[id as usize] && !self.bw_scoped(src, self.bw_local_ty(id))
+                for loan in self.place_loans(src, p) {
+                    const _ = lend(mut loans, loan.place, loan.exact || owned)
+                }
+            },
             .Block(b) => self.collect_tail_loans(src, b, mut loans),
             .If(_, t, Some(el)) => {
                 self.collect_tail_loans(src, t, mut loans)
@@ -163,6 +174,22 @@ impl Globals {
             },
             _ => self.collect_inexact_loans(src, value, mut loans),
         }
+    }
+
+    /// The places through which a closure uses what it captures. It borrows
+    /// only those, not the whole of each captured local ([own.excl]).
+    fn capture_places(self, body: Id[Expr], caps: [(u32, bool)]) -> List[Place] {
+        var used = List[Place].new()
+        self.used_places(body, mut used)
+        var out = List[Place].new()
+        for p in used {
+            for c in caps {
+                if p.root is .Local(id) && id == c.0 {
+                    out.push(copy_place(p))
+                }
+            }
+        }
+        out
     }
 
     fn collect_tail_loans(self, src: Sources, b: Id[Block], mut loans: List[Loan]) {

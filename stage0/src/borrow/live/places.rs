@@ -22,6 +22,9 @@ impl Analyzer<'_> {
                 self.collect_value_places(x, places);
             }
             ExprKind::Slice { base, .. } => self.collect_borrowed_places(base, places),
+            ExprKind::Closure { body, captures, .. } => {
+                for_each_capture(body, captures, &mut |place| self.collect_place_backing(place, places));
+            }
             ExprKind::Intrinsic(_, args) => self.collect_arg_places(args, places),
             ExprKind::CallValue(callee, args) => {
                 self.collect_value_places(callee, places);
@@ -136,7 +139,7 @@ impl Analyzer<'_> {
     /// What a binding initialized with `value` borrows.
     pub(in crate::borrow) fn reference_loans(&self, value: &Expr) -> Vec<Loan> {
         let mut loans = Vec::new();
-        if matches!(value.ty, Ty::Ref(_)) {
+        if matches!(value.ty, Ty::Ref(_) | Ty::Fn(_)) {
             self.collect_reference_loans(value, &mut loans);
         } else {
             self.collect_inexact_loans(value, &mut loans);
@@ -155,6 +158,14 @@ impl Analyzer<'_> {
                 self.place_loans(place).into_iter().for_each(|loan| lend(loans, loan));
             }
             ExprKind::Local(id) => self.local_loans(*id).iter().for_each(|loan| lend(loans, loan.clone())),
+            ExprKind::Closure { body, captures, .. } => for_each_capture(body, captures, &mut |place| {
+                // The closure uses an owned place itself, not a view of it.
+                let owned = matches!(place.root, Root::Local(id)
+                    if !self.alias[id] && !self.scoped(self.f.locals[id].ty));
+                for loan in self.place_loans(place) {
+                    lend(loans, Loan { exact: loan.exact || owned, ..loan });
+                }
+            }),
             ExprKind::Block(block) => tail(block, loans),
             ExprKind::If(_, then, Some(otherwise)) => {
                 tail(then, loans);
@@ -214,4 +225,14 @@ impl Analyzer<'_> {
         }
         prefix
     }
+}
+
+/// The places through which a closure uses what it captures. It borrows
+/// only those, not the whole of each captured local ([own.excl]).
+fn for_each_capture(body: &Expr, captures: &[(LocalId, bool)], visit: &mut dyn FnMut(&Place)) {
+    crate::ir::for_each_place(body, &mut |place| {
+        if matches!(place.root, Root::Local(id) if captures.iter().any(|&(c, _)| c == id)) {
+            visit(place);
+        }
+    });
 }

@@ -167,10 +167,10 @@ impl Analyzer<'_> {
         self.direct_ref_target(place)
     }
 
-    fn live_borrow_of(&self, p: &Place, live: &LiveSet) -> Option<(LocalId, LiveUse, String)> {
+    fn live_borrow_of(&self, p: &Place, span: Span, live: &LiveSet) -> Option<(LocalId, LiveUse, String)> {
         if let Some(owner) = self.whole_owner(p) {
             return live.iter().find_map(|&use_| {
-                self.borrower_name(use_, owner).map(|name| (owner, use_, name.into_owned()))
+                self.borrower_name(use_, owner, span).map(|name| (owner, use_, name.into_owned()))
             });
         }
         let element_owner = self.list_element_owner(p);
@@ -191,6 +191,10 @@ impl Analyzer<'_> {
             let overlaps = match use_ {
                 // A resolved destination uses its own mutable reference loan.
                 LiveUse::Local(id) if destination_alias == Some(id) => false,
+                LiveUse::Local(id) if self.var_borrower(id) => {
+                    let mut loans = self.flow.loans_at(id, span).iter();
+                    loans.any(|loan| (frees || loan.exact) && loan.place.overlaps(&target))
+                }
                 LiveUse::Local(id) => {
                     // The write is authorized by the destination and its parents, not its children.
                     let mut chain = std::iter::successors(destination_alias, |&id| self.alias_parents[id]);
@@ -198,7 +202,9 @@ impl Analyzer<'_> {
                         Some(place) if !chain.any(|parent| parent == id) => place.overlaps(&target),
                         _ => {
                             self.binding_places[id].iter().any(|place| place.overlaps(&target))
-                                || frees && self.loans[id].iter().any(|loan| loan.place.overlaps(&target))
+                                || self.loans[id]
+                                    .iter()
+                                    .any(|loan| (frees || loan.exact) && loan.place.overlaps(&target))
                         }
                     }
                 }
@@ -222,7 +228,7 @@ impl Analyzer<'_> {
             if !overlaps {
                 return None;
             }
-            self.borrower_name(use_, owner).map(|name| (owner, use_, name.into_owned()))
+            self.borrower_name(use_, owner, span).map(|name| (owner, use_, name.into_owned()))
         })
     }
 
@@ -311,7 +317,7 @@ impl Analyzer<'_> {
             return;
         }
         if let ExprKind::Move(p) | ExprKind::Take(p) = &e.kind {
-            if let Some(conflict) = self.live_borrow_of(p, live) {
+            if let Some(conflict) = self.live_borrow_of(p, e.loc.span, live) {
                 self.report_live_conflict(
                     conflict,
                     BorrowOperation::Move,
@@ -340,7 +346,7 @@ impl Analyzer<'_> {
             }
             let mut part = place.clone();
             part.path.extend(path.into_iter().map(Proj::Field));
-            if let Some(conflict) = self.live_borrow_of(&part, live) {
+            if let Some(conflict) = self.live_borrow_of(&part, self.f.locals[id].decl, live) {
                 self.report_live_conflict(
                     conflict,
                     BorrowOperation::Move,
@@ -407,7 +413,7 @@ impl Analyzer<'_> {
     }
 
     pub(super) fn check_live_store(&mut self, p: &Place, span: Span, live: &LiveSet) {
-        if let Some(conflict) = self.live_borrow_of(p, live) {
+        if let Some(conflict) = self.live_borrow_of(p, span, live) {
             self.report_live_conflict(
                 conflict,
                 BorrowOperation::Assign,
@@ -422,7 +428,7 @@ impl Analyzer<'_> {
         let Some(args) = call_args(e) else { return };
         for arg in args {
             let (CallArg::Mut(p, loc) | CallArg::MutView(_, p, loc)) = arg else { continue };
-            if let Some(conflict) = self.live_borrow_of(p, live) {
+            if let Some(conflict) = self.live_borrow_of(p, loc.span, live) {
                 self.report_live_conflict(
                     conflict,
                     BorrowOperation::MutableArgument,

@@ -34,6 +34,14 @@ pub struct Paths {
     pub calls: List[VarLoans]
 }
 
+/// The loans where a place is moved, assigned or passed as `mut`, in a
+/// conflict reported at `span`. The live check runs after the walk, and
+/// needs what each `var` borrowed there.
+pub struct Change {
+    pub span: Span
+    pub paths: Paths
+}
+
 /// A `defer` block, which runs at each exit from the block it is in.
 pub struct Deferred {
     pub body: Id[Block]
@@ -56,6 +64,8 @@ pub struct FlowFrame {
     /// Joined where the code after it starts.
     pub exit: Paths
 }
+
+fn same_span(a: Span, b: Span) -> bool { a.start == b.start && a.end == b.end }
 
 pub fn no_paths() -> Paths { Paths { reached: false, vars: List.new(), calls: List.new() } }
 
@@ -210,6 +220,63 @@ impl Globals {
             .Local(id) => self.assigned_var(id),
             .Static(_) => None,
         }
+    }
+
+    /// A place changes here, in a conflict reported at `span`. Code that is
+    /// walked more than once may borrow something else each time.
+    pub fn record_change(mut self, span: Span) {
+        if !self.bw.now.reached {
+            return
+        }
+        for k in 0..self.bw.changes.len() {
+            if same_span(self.bw.changes[k].span, span) {
+                join(mut self.bw.changes[k].paths, self.bw.now)
+                return
+            }
+        }
+        self.bw.changes.push(Change { span, paths: copy_paths(self.bw.now) })
+    }
+
+    /// Keeps the loans at each place that `e` changes, once its operands
+    /// have been evaluated.
+    pub fn record_changes(mut self, e: Id[Expr]) {
+        var spans = List[Span].new()
+        ref x = self.body.exprs.get(e)
+        match x.kind {
+            .Move(_) | .Take(_) => spans.push(x.span),
+            .Call(_, args) | .CallValue(_, args) | .GenericCall(_, _, args) | .Intrinsic(_, args) => for a in args {
+                match a {
+                    .Mut(_, s) | .MutView(_, _, s) => spans.push(s),
+                    _ => {},
+                }
+            },
+            .Is(_, pat, true) => {
+                var binds = List[(u32, List[u32], bool)].new()
+                var path = List[u32].new()
+                self.pat_binds_ref(pat, mut path, false, mut binds)
+                for bind in binds {
+                    spans.push(self.body.locals[bind.0 as usize].decl)
+                }
+            },
+            _ => {},
+        }
+        for s in spans {
+            self.record_change(s)
+        }
+    }
+
+    /// What `var` `id` borrowed at the change reported at `span`.
+    pub fn loans_at(self, id: u32, span: Span) -> List[Loan] {
+        for c in self.bw.changes {
+            if same_span(c.span, span) {
+                for v in c.paths.vars {
+                    if v.local == id {
+                        return copy_loans(v.loans[..])
+                    }
+                }
+            }
+        }
+        List.new()
     }
 
     /// `value` is stored in `p`.

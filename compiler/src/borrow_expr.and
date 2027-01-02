@@ -23,6 +23,7 @@ impl Globals {
                 self.bw_expr(src, c, depth)
             }
         }
+        self.record_changes(e)
         self.flow_after(src, e)
     }
 
