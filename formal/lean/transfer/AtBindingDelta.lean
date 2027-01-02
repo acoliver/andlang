@@ -37,7 +37,7 @@ theorem check_exact (owner : Bool) (p : Shape) :
     cases copied <;> cases owner <;> simp [rejects, Valid, ih]
   | branches left right ihL ihR =>
     simp only [rejects, Valid, ← ihL, ← ihR]
-    cases hL : rejects owner left <;> cases hR : rejects owner right <;> simp
+    cases rejects owner left <;> cases rejects owner right <;> simp
 
 def temporaryRejects (temporary : Bool) (p : Shape) : Bool :=
   temporary && rejects false p

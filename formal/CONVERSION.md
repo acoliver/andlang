@@ -679,6 +679,79 @@ the converter. These observations do not add historical proof credit.
 
 ## Current evidence
 
+### Exchange assignment and library thread state (2027-01-02)
+
+Upstream `726d3a06b6faf384409a3473c4e83a67ab83b647` since
+`c480c436868e4369d27ac2d83f9e8b5308efcd8b` (nine commits, 22 paths;
+[#396](https://github.com/acoliver/andlang/pull/396) and
+[#384](https://github.com/acoliver/andlang/pull/384)). Pure merge
+[b98e8de3](https://github.com/acoliver/andlang/commit/b98e8de363c5e421aeefe95def1c0ddee3d7c1d4)
+has the prior conversion as first parent and main as second. Independent
+Git merge-tree `339aaa2e94c644f127974da36ea1480aa4d53a56` matches
+GitHub; no upstream path overlaps conversion-only changes. No upstream
+Rocq formal file, audit command, historical pair or release gate changed.
+
+Swap and replace now use the ordinary assignment rules for scoped
+values in both checkers. Ordinary additions track lent origins separately
+from those transferred solely from a mut parameter; only the latter
+parameter's own origin may be omitted from the assignment input when
+returning it. The same-local swap skip, alias resolution, path coverage,
+assignment diagnostics, loan updates and convergence of the actual
+flow analysis are not proved by the new abstraction. In particular
+growth of the separate lent set and convergence of the full compiler
+state need a correspondence proof; membership lemmas alone do not
+establish it. The library change makes the caller location per thread,
+suppresses the program-only I/O flag and allocation counting in library
+mode, and uses platform-appropriate error-message storage. The
+exhaustiveness recursion refactor passes Globals by ref and factors
+constructor selection; unchanged witness selection is a separate
+semantic equivalence obligation, with the upstream conformance,
+bootstrap and parity gates retained as regression evidence.
+
+[ExchangeThreadDelta.lean](lean/transfer/ExchangeThreadDelta.lean)
+contains 15 candidate roots for per-origin assignment membership,
+exchange-only retention and ordinary lent marking, plus abstract
+library caller-slot distinction and program/library flag conditions.
+These statements abstract resolved origin identity and policy selection,
+not source-to-Core adequacy, a C memory-model proof, host/foreign
+synchronization, whole-runtime data-race freedom, or compiler
+exhaustiveness equivalence. Frozen statements, independent Lean 4.10.0
+kernel replay, an assumption allowlist and reversed controls are
+required. No Lean credit yet.
+
+[Focused runner](lean/transfer/exchange_thread_delta.py) pins the 22
+changed upstream blobs, checks 11 exact diagnostic rows in both
+compilers without executing the rejected fixture, and checks the legal
+fixture using the actual self-hosted interpreter, both native
+compilers, identical emitted C and observed Core. Ordinary ownership
+graph exports must yield the expected concrete verdict for independent
+Rocq/Lean replay, else remain pending. [Research workflow](../.github/workflows/conversion-exchange-thread.yml)
+also runs the upstream library tests against the verified self-hosted
+compiler, covering static/shared host execution, caller-slot and
+allocation/I/O observations, and debug/release thread sanitizer checks.
+The upstream Linux sanitizer requirement is retained unchanged. These
+are tests, not universal proofs or solver credit. Local Python syntax
+and YAML structure passed; kernel and compiler executables are not
+available locally. Focused CI is pending.
+
+**Previous #380 results and retry.** [Runtime](https://github.com/acoliver/andlang/actions/runs/53225920641/job/164827391906)
+matched all eight diagnostics in both compilers; the legal case
+matched interpreter, both native outputs, C bytes and Core observation.
+[Graph](https://github.com/acoliver/andlang/actions/runs/53225920641/job/164827392202)
+could not export either fixture for independent replay: nested pattern
+bindings are unsupported (accepted fixture status 3 from both og and
+oc). This is an outstanding graph conversion obligation, not checker
+rejection evidence. The standard Ubuntu bootstrap/conformance and
+Rocq formal jobs passed. [Lean](https://github.com/acoliver/andlang/actions/runs/53225920641/job/164827392352)
+failed strict unused-variable lint on two unnecessary case-equation
+names in the sibling proof. Removed the names only, retaining all
+eight frozen statements and replay roots. The original nine pinned
+inputs remain in the runner; the three superseding aggregate test-count
+blobs are pinned separately, with original identities checked at the
+prior main. The retry workflow fetches full history. No #380 kernel
+credit pending successful retry; no historical mapping or root changes.
+
+
 ### Temporary pattern ownership guard (2027-01-01)
 
 Upstream `c480c436868e4369d27ac2d83f9e8b5308efcd8b` since
