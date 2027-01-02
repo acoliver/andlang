@@ -24,12 +24,51 @@ pub fn scoped_slot(g: Globals, src: Sources, b: Body, k: usize) -> bool {
     const kind = match l.ty {
         .Tuple(_) => true,
         .Array(_) => !text_array(g, l.ty) && !fixed_const(g, src, b, k),
-        .Struct(_) => l.hidden || !str_scoped(g, src, ParamMode.Borrow, l.ty),
+        // One of `str` views set once, by a call, is fixed (oc_fixlocal).
+        .Struct(s) => return (l.hidden || !str_scoped(g, src, ParamMode.Borrow, l.ty) || !set_once_by_call(b, k)) && struct_parts(g, src, s),
         // A `const` one names the value of a call or is fixed.
         .Enum(_) => l.kind is .Var,
         _ => false,
     }
     kind && view_parts(g, src, l.ty)
+}
+
+/// Whether struct `s` has no `drop` and only views and copies as fields. A
+/// local of it may be a slot even if it is not a copy: reading it whole
+/// moves it (oc_scoped.build_read).
+fn struct_parts(g: Globals, src: Sources, s: u32) -> bool {
+    if g.structs[s as usize].drop_fn is Some(_) {
+        return false
+    }
+    for f in g.structs[s as usize].fields {
+        if !view_parts(g, src, f.ty) {
+            return false
+        }
+    }
+    true
+}
+
+/// Whether local `k` gets its only whole value from a call and is never
+/// taken whole.
+fn set_once_by_call(b: Body, k: usize) -> bool {
+    var call = false
+    for (_, blk) in b.blocks {
+        for st in blk.stmts {
+            if st is .Let(u, Some(e)) && u as usize == k {
+                ref x = b.exprs.get(e)
+                call = x.kind is .Call(_, _)
+            }
+            if st is .Assign(p, _) && p.path.is_empty() && p.root is .Local(u) && u as usize == k {
+                return false
+            }
+        }
+    }
+    for (_, x) in b.exprs {
+        if x.kind is .Take(p) && p.path.is_empty() && p.root is .Local(u) && u as usize == k {
+            return false
+        }
+    }
+    call
 }
 
 /// The shape of a scoped slot, or of a part of one, of type `t`: each view

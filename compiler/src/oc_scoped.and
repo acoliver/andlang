@@ -37,7 +37,7 @@ import self.og_values.{default_value}
 import self.core_place.{place_in}
 import self.oc_mir.{Value, Rv, Dest, Op, Arg}
 import self.oc_build.{Cx, add, owner, deliver, place_access, temp_of}
-import self.oc_args.{Pend, evaluated}
+import self.oc_args.{Pend, evaluated, scoped_param}
 import self.oc_index.{is_indexed, indexed, own_storage}
 import self.oc_leaf.{tuple_lets}
 import self.oc_slice.{viewable, bounds, untrimmed}
@@ -524,10 +524,16 @@ fn build_read(g: Globals, src: Sources, b: Body, mut cx: Cx, v: Id[Expr], mut pa
         }
     }
     read_whole(mut cx, owner(w))?
-    if static_part(g, b, cx, v)? {
+    if !static_part(g, b, cx, v)? {
+        copy_names(mut cx, w, mut parts)?
+    }
+    if g.ir_is_copy(src, b.exprs.get(v).ty) {
         return Ok(())
     }
-    copy_names(mut cx, w, mut parts)
+    if !p.path.is_empty() {
+        return Err("oc: a move out of a part of a scoped local (not yet)".to_string())
+    }
+    add(mut cx, Op.Assign(Dest.Discard, Rv.Use(Value.Move(owner(w)))))
 }
 
 /// Builds a slice of `base` between `lo` and `hi`, naming what it views.
@@ -777,6 +783,19 @@ pub fn assign_slot(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, p: P
     store(mut cx, u, sh, Dest.To(a))
 }
 
+/// Stores the result of `p op= e` to `a`, the number `p` of slot `u`. What the
+/// slot views is unchanged, so its shadows stay bound.
+pub fn update_slot(g: Globals, b: Body, mut cx: Cx, u: usize, p: Place, take a: Access, take rv: Rv) -> Result[(), String] {
+    const (own, _) = own_storage(g, b, p)?
+    if !own {
+        return Err("oc: a write through a view in a scoped value (not yet)".to_string())
+    }
+    cx.slots.binding = Some(u)
+    const done = add(mut cx, Op.Assign(Dest.To(a), rv))
+    cx.slots.binding = None
+    done
+}
+
 /// The storage of `e`, a `str` or slice part by fields of a scoped parameter
 /// lent shared: the caller keeps what it views until the call returns, and
 /// nothing in the function changes the parameter.
@@ -792,7 +811,7 @@ pub fn param_part(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr]) -> Res
         .Local(k) => k as usize,
         _ => return Ok(None),
     }
-    if p.path.is_empty() || !scoped_kind(g, src, b.locals[k].ty) || fixed_param(g, src, b, cx, k) is None {
+    if p.path.is_empty() || !scoped_kind(g, src, b.locals[k].ty) || !(fixed_param(g, src, b, cx, k) is Some(_) || lent_struct(g, src, b, cx, k)) {
         return Ok(None)
     }
     for q in p.path {
@@ -802,6 +821,12 @@ pub fn param_part(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr]) -> Res
     }
     const (a, _) = place_access(g, src, b, cx, p)?
     Ok(Some(a))
+}
+
+/// Whether local `k` is a scoped struct parameter lent shared, each `str`
+/// field of which is a borrowed leaf that og_scoped.views_kept protects.
+fn lent_struct(g: Globals, src: Sources, b: Body, cx: Cx, k: usize) -> bool {
+    b.locals[k].kind is .Param(.Borrow) && cx.aliases[k] is None && scoped_param(g, src, b, cx, k)
 }
 
 /// Whether a part of type `t` is one leaf of a slot (og_slots.slot_shape): a

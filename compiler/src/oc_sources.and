@@ -1,0 +1,95 @@
+// The source table of the ownership MIR (#346): what each local that
+// stores views may view. A holder has one name for each place in the
+// source that puts a view in it (a site), and reading the holder uses
+// all of them, since any of its parts may hold any of those views.
+//
+// A site in a loop runs again while the holder keeps the view it put
+// there before. `put` therefore uses the name just before binding it
+// again. Without that use liveness (oc_live) would end the name early,
+// and a write of the old source would go unseen. One name is enough for
+// every run: whatever follows a later run of the site can also follow
+// an earlier one in the graph, where the name still has the older view.
+
+import self.og_graph.{Access}
+import self.og_facts.{clone_access}
+import self.oc_mir.{Op, held_of}
+import self.oc_build.{Cx, add, owner}
+import self.oc_static.{text_slot}
+
+/// A local that stores views: for each site, the expression whose view it
+/// puts in the local and the site's name.
+pub struct Holder {
+    pub local: u32
+    pub sites: List[(usize, usize)]
+    /// The holder's own storage, distinct from the static text it holds.
+    pub storage: usize?
+}
+
+/// Names the views expressions `given` put in local `u`. All of them are
+/// static text until a site runs.
+pub fn hold_sites(mut cx: Cx, u: u32, given: [usize], storage: usize?) -> Result[(), String] {
+    var sites = List[(usize, usize)].new()
+    for y in given {
+        sites.push((y, cx.names))
+        cx.names += 1
+    }
+    const t = text_slot(mut cx)
+    for s in sites {
+        add(mut cx, Op.Watch(s.1, owner(t)))?
+    }
+    cx.arrays.push(Holder { local: u, sites, storage })
+    Ok(())
+}
+
+/// The holder that name `n` is a site of.
+pub fn holder_of(cx: Cx, n: usize) -> usize? {
+    for k in 0..cx.arrays.len() {
+        for s in cx.arrays[k].sites {
+            if s.1 == n {
+                return Some(k)
+            }
+        }
+    }
+    None
+}
+
+/// Site name `n` now views place `a`.
+pub fn put(mut cx: Cx, n: usize, take a: Access) -> Result[(), String] {
+    keep(mut cx, n)?
+    add(mut cx, Op.Watch(n, a))
+}
+
+/// Site name `n` now views what name `u` does.
+pub fn put_name(mut cx: Cx, n: usize, u: usize) -> Result[(), String] {
+    keep(mut cx, n)?
+    add(mut cx, Op.Alias(n, u))
+}
+
+/// Site name `n` now views static text.
+pub fn put_text(mut cx: Cx, n: usize) -> Result[(), String] {
+    const t = text_slot(mut cx)
+    put(mut cx, n, owner(t))
+}
+
+/// Uses the view an earlier run of site `n` left in its holder.
+fn keep(mut cx: Cx, n: usize) -> Result[(), String] {
+    if holder_of(cx, n) is Some(_) {
+        return add(mut cx, Op.Touch(n))
+    }
+    Ok(())
+}
+
+/// What the view held as loan `h` is a part of, if it is a `for` item's:
+/// an owner, or a part of a parameter. An item of an outer item is a part
+/// of what that one is.
+pub fn lender(cx: Cx, h: usize) -> Access? {
+    for x in cx.lenders {
+        if x.0 == h {
+            if x.1 is .Via(k, _) && held_of(k) is Some(outer) {
+                return lender(cx, outer)
+            }
+            return Some(clone_access(x.1))
+        }
+    }
+    None
+}

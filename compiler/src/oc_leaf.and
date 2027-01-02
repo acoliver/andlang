@@ -8,7 +8,7 @@ import self.types.{Ty}
 import self.ir.{Place, Expr, CallArg, Stmt}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Access, Field, Tree, Descriptor, Returns, Passing, Origins}
-import self.og_types.{shape, signature, param_shape}
+import self.og_types.{shape, signature, param_shape, project, scoped_kind}
 import self.og_views_ok.{selectorb, origin_indices, paths_of}
 import self.og_facts.{clone_ty, clone_path, get_fields_ty}
 import self.core_place.{place_in}
@@ -18,9 +18,10 @@ import self.oc_build.{Cx, add, stand, release_to, view_part, scalar, temp_of, ow
 import self.oc_elem.{leaf_copy}
 import self.oc_view.{touch, is_name, same_place}
 import self.oc_pat.{spread_parts}
-import self.oc_args.{Consumer, arguments, through_call}
+import self.oc_args.{Consumer, arguments, evaluated, through_call}
 import self.oc_index.{is_indexed, indexed_prefix, index}
-import self.oc_match.{shared_access}
+import self.oc_match.{extend, shared_access}
+import self.oc_scoped.{temp_slot}
 import self.oc_taken.{taken_copy}
 
 /// Whether hold `h` holds a view declared as a collapsed leaf.
@@ -453,4 +454,32 @@ pub fn read_through(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) 
     add(mut cx, Op.Assign(Dest.Init(owner(t)), rv))?
     release_to(mut cx, before)?
     Ok(Rv.Use(Value.Move(owner(t))))
+}
+
+/// Fields `fields` of owned value `y`, a call's or a proper part's: a fresh
+/// temporary retired with the statement, from which a copy part is read.
+pub fn owned_part(g: Globals, src: Sources, b: Body, mut cx: Cx, y: Id[Expr], fields: [u32]) -> Result[(Access, Ty), String] {
+    ref x = b.exprs.get(y)
+    if !(x.kind is .Call(_, _)) && (fields.is_empty() || x.ty is .Ref(_) || place_in(b, y) is Some(_)) {
+        return Err("oc: a read of a non-place".to_string())
+    }
+    var ty = b.exprs.get(y).ty
+    var path = List[Field].new()
+    for f in fields {
+        ty = project(g, ty, f, mut path)?
+    }
+    // A part of a call's own value is in a fresh temporary: a copy is read
+    // from it, a non-copy part moved out (oc_leaf.read_through).
+    if !g.ir_is_copy(src, ty) && !(x.kind is .Call(_, _) && !(x.ty is .Ref(_))) {
+        return Err("oc: a read of a part of a call's value (not yet)".to_string())
+    }
+    // A literal holding views is built in a slot of its own (oc_scoped), and
+    // the part read from it holds none.
+    const literal = x.kind is .Struct(_, _) || x.kind is .Tuple(_)
+    if literal && scoped_kind(g, src, x.ty) && !scoped_kind(g, src, ty) {
+        const slot = temp_slot(g, src, b, mut cx, y)?
+        return Ok((extend(owner(slot), take path), ty))
+    }
+    const t = evaluated(g, src, b, mut cx, y)?
+    Ok((extend(owner(t), take path), ty))
 }

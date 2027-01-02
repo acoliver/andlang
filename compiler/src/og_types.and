@@ -552,7 +552,7 @@ fn local_shape(g: Globals, src: Sources, b: Body, k: usize, mir: bool) -> Result
     }
     // A fixed scoped struct local (oc_fixlocal); oc_hand refuses any
     // other before this is reached.
-    if mir && !l.hidden && (l.kind is .Var || l.kind is .Const) && str_scoped(g, src, ParamMode.Borrow, l.ty) {
+    if mir && !l.hidden && (l.kind is .Var || l.kind is .Const) && str_scoped(g, src, ParamMode.Borrow, l.ty) && !scoped_slot(g, src, b, k) {
         return struct_shape(g, src, l.ty)
     }
     // A fixed `const` option or array (oc_fixlocal.const_init), which

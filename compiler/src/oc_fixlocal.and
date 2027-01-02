@@ -24,7 +24,7 @@ import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Tree, Mode, Passing, Access}
 import self.og_types.{struct_shape, signature, scoped_kind, fixed_shape}
-import self.og_slots.{fixed_const}
+import self.og_slots.{fixed_const, scoped_slot}
 import self.og_scoped.{str_scoped, views_kept}
 import self.og_facts.{clone_ty}
 import self.og_values.{default_value}
@@ -46,13 +46,13 @@ pub struct FixedLocal {
 }
 
 /// Whether local `u` is a `var` or `const` of a scoped struct type whose
-/// scoped fields are all `str`.
+/// scoped fields are all `str`, and which is not a slot (og_slots).
 pub fn scoped_local(g: Globals, src: Sources, b: Body, cx: Cx, u: usize) -> bool {
     ref l = b.locals[u]
     if u < g.sigs[cx.i].params.len() || l.pattern || l.hidden || !(l.kind is .Var || l.kind is .Const) {
         return false
     }
-    l.ty is .Struct(_) && str_scoped(g, src, ParamMode.Borrow, l.ty)
+    l.ty is .Struct(_) && str_scoped(g, src, ParamMode.Borrow, l.ty) && !scoped_slot(g, src, b, u)
 }
 
 /// The calls setting the fixed scoped struct locals of body `b`, once

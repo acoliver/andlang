@@ -577,6 +577,7 @@ fn item_view(mut cx: Cx, u: usize, take sh: Tree[()], list: Access) -> Result[()
     from.push(0)
     const k = stand(mut cx, Descriptor { params: ps, returns: Returns.View(Mode.Shared, Tree.Int(()), Origins.Named(take from)), locals: List.new() })
     cx.depths[u] = cx.scopes.len()
+    cx.lenders.push((cx.holds, clone_access(list)))
     bind_view(mut cx, u, read(k, list), true)
 }
 

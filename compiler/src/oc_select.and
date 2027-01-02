@@ -16,6 +16,8 @@ import self.oc_args.{Pend, Consumer}
 import self.oc_hand.{returns_scoped}
 import self.oc_leaf.{viewing}
 import self.oc_static.{text_slot}
+import self.oc_texts.{read_text}
+import self.ir.{Expr}
 import self.oc_view.{touch}
 
 /// Whether name `u` views one of several places, which one depending on
@@ -40,6 +42,21 @@ pub fn lend_selected(b: Body, mut cx: Cx, u: u32, mut ps: List[(Passing, Tree[()
         const n = cx.names
         cx.names += 1
         add(mut cx, Op.Alias(n, u as usize))?
+        const depth = cx.scopes.len()
+        cx.selected.push((n, depth))
+    }
+    const t = text_slot(mut cx)
+    ps.push((Passing.ByBorrow, Tree.Int(())))
+    Ok(Pend.Ready(Arg.Lend(owner(t))))
+}
+
+/// Lends element `x` of text array or list `k`. Which view it is depends on
+/// the index and the stores that ran, so every name is watched.
+pub fn lend_element(g: Globals, src: Sources, b: Body, mut cx: Cx, k: usize, x: Id[Expr], mut ps: List[(Passing, Tree[()])]) -> Result[Pend, String] {
+    for prior in read_text(g, src, b, mut cx, k, x)? {
+        const n = cx.names
+        cx.names += 1
+        add(mut cx, Op.Alias(n, prior))?
         const depth = cx.scopes.len()
         cx.selected.push((n, depth))
     }

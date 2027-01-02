@@ -10,9 +10,9 @@ import self.core_place.{place_in}
 import self.globals.{Globals, SigParam, Sources, fn_decl}
 import self.ir.{CallArg, Expr, Place}
 import self.oc_apart.{apart}
-import self.oc_select.{result_apart}
+import self.oc_select.{lend_element, result_apart}
 import self.oc_bind.{grant_hold, grant_shape}
-import self.oc_build.{Cx, add, deliver, owner, place_access, temp_at, temp_of, view_part}
+import self.oc_build.{Cx, add, deliver, owner, place_access, temp_of, view_part}
 import self.oc_mutview.{mut_view}
 import self.oc_callback.{callback, closure_given}
 import self.oc_elem.{collapsed}
@@ -29,13 +29,14 @@ import self.oc_static.{static_read, text_slot}
 import self.oc_statval.{literal_choice, static_input}
 import self.oc_stmt.{completed}
 import self.oc_taken.{open_view, static_given}
+import self.oc_texts.{text_element}
 import self.oc_release.{operand_done}
 import self.oc_view.{derived, lend, lend_derived, names}
 import self.og_facts.{clone_access, clone_path, clone_ty, get_fields_ty}
 import self.og_graph.{Access, Field, Mode, Passing, Tree}
 import self.og_rows.{access_eqb}
 import self.og_scoped.{str_scoped}
-import self.og_types.{access, leaves, project, ref_param, shape, signature, empty_texts}
+import self.og_types.{access, leaves, ref_param, shape, signature, empty_texts}
 import self.og_values.{literal_bits}
 import self.types.{Ty}
 import self.oc_scoped.{slot_input, temp_input, part_access, computed_lent}
@@ -712,6 +713,9 @@ fn lent_text(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut ps:
     if names(b, e) is Some(u) {
         return lend(g, src, b, mut cx, u, mut ps, mut earlier)
     }
+    if text_element(b, cx, e) is Some((k, x)) {
+        return lend_element(g, src, b, mut cx, k, x, mut ps)
+    }
     if part_access(g, src, b, mut cx, e)? is Some(a) {
         ps.push((Passing.ByBorrow, Tree.Int(())))
         return Ok(Pend.Lend(a, Mode.Shared))
@@ -975,25 +979,4 @@ pub fn evaluated(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> 
     }
     completed(g, src, b, mut cx, e, t)?
     Ok(t)
-}
-
-/// Fields `fields` of owned value `y`, a call's or a proper part's: a fresh
-/// temporary retired with the statement, from which a copy part is read.
-pub fn owned_part(g: Globals, src: Sources, b: Body, mut cx: Cx, y: Id[Expr], fields: [u32]) -> Result[(Access, Ty), String] {
-    ref x = b.exprs.get(y)
-    if !(x.kind is .Call(_, _)) && (fields.is_empty() || x.ty is .Ref(_) || place_in(b, y) is Some(_)) {
-        return Err("oc: a read of a non-place".to_string())
-    }
-    var ty = b.exprs.get(y).ty
-    var path = List[Field].new()
-    for f in fields {
-        ty = project(g, ty, f, mut path)?
-    }
-    // A part of a call's own value is in a fresh temporary: a copy is read
-    // from it, a non-copy part moved out (oc_leaf.read_through).
-    if !g.ir_is_copy(src, ty) && !(x.kind is .Call(_, _) && !(x.ty is .Ref(_))) {
-        return Err("oc: a read of a part of a call's value (not yet)".to_string())
-    }
-    const t = evaluated(g, src, b, mut cx, y)?
-    Ok((extend(owner(t), take path), ty))
 }

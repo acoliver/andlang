@@ -28,7 +28,7 @@ import self.core_place.{place_in}
 import self.og_graph.{Tree, Access, Field, Place as GPlace}
 import self.og_types.{shape, scoped_kind, copy_parts}
 import self.og_box.{step_into}
-import self.oc_fixed.{fixed_view, fixed_temp, in_fixed_temp, named_part}
+import self.oc_fixed.{fixed_view, fixed_temp, in_fixed_temp, named_part, in_lent_param, named_lent}
 import self.oc_statval.{value_temp, static_value}
 import self.oc_named.{split_result, named_hold, named_scrutinee}
 import self.og_facts.{clone_access, clone_path, clone_ty}
@@ -835,6 +835,10 @@ pub fn bind_part(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, take par
     }
     if (l.ty is .Str || l.ty is .Slice(_)) && l.kind is .Const && !cx.dynamic[u as usize] && in_fixed_temp(cx, part) {
         return named_part(mut cx, u as usize, take part, leaf(how))
+    }
+    if (l.ty is .Str || l.ty is .Slice(_)) && l.kind is .Const && !cx.dynamic[u as usize] && how is .Lent && in_lent_param(g, b, cx, part) {
+        named_lent(mut cx, u as usize, take part)
+        return Ok(())
     }
     if g.ir_is_copy(src, l.ty) {
         if l.kind is .Const && how is .Lent {

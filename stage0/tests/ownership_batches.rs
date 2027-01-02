@@ -51,6 +51,10 @@ mod scalars;
 mod scoped;
 #[path = "ownership_batches/slots.rs"]
 mod slots;
+#[path = "ownership_batches/sources.rs"]
+mod sources;
+#[path = "ownership_batches/sourceslots.rs"]
+mod sourceslots;
 #[path = "ownership_batches/staticres.rs"]
 mod staticres;
 #[path = "ownership_batches/statics.rs"]

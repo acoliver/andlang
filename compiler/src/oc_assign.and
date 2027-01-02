@@ -11,7 +11,7 @@ import self.oc_view.{is_name, bind, uses_name}
 import self.oc_release.{operand_done}
 import self.oc_index.{is_indexed, indexed, element_assign, into_place}
 import self.oc_store.{whole_ready, stepwise}
-import self.oc_scoped.{slot_root, assign_slot}
+import self.oc_scoped.{slot_root, assign_slot, update_slot}
 import self.oc_build.{Cx, add, place_access, deliver, owner, temp, temp_of, stand}
 import self.oc_mutview.{whole_view}
 import self.oc_raw.{raw_step, raw_store}
@@ -88,5 +88,9 @@ pub fn compound(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place, e: Id[E
     var args = List[Arg].new()
     args.push(Arg.Give(Value.Move(owner(old))))
     args.push(Arg.Give(Value.Move(owner(rhs))))
-    add(mut cx, Op.Assign(Dest.To(a), Rv.Call(Callee.Stand(k), args)))
+    const rv = Rv.Call(Callee.Stand(k), args)
+    if slot_root(cx, p) is Some(u) {
+        return update_slot(g, b, mut cx, u as usize, p, take a, take rv)
+    }
+    add(mut cx, Op.Assign(Dest.To(a), rv))
 }

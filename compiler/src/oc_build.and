@@ -35,8 +35,8 @@ import self.og_types.{shape, stored_access, ref_lead, project, named_text_array,
 import self.og_slots.{fixed_const, named_kind, stored_fn}
 import self.oc_fnval.{call_value, indirect, let_fn, named_fn, never}
 import self.oc_statval.{static_value, static_now, static_call, return_shape, returning_static}
-import self.oc_fixed.{fixed_view, fixed_test, static_part}
-import self.oc_leaf.{read_through, copied_test, split_tuple, held_leaf, leafy, leaf_view, viewing, taken, rebound}
+import self.oc_fixed.{fixed_view, fixed_test, static_part, forwarded}
+import self.oc_leaf.{read_through, copied_test, split_tuple, held_leaf, leafy, leaf_view, viewing, taken, rebound, owned_part}
 import self.oc_state.{reset, seal}
 import self.oc_touch.{Slots, uses, use_before, use_after, use_branch}
 import self.oc_region.{Follows, declare, open_scope}
@@ -70,10 +70,11 @@ import self.oc_mutref.{mut_place, through}
 import self.oc_each.{name_texts}
 import self.oc_assign.{assign, compound}
 import self.oc_dead.{cut_short, stops_stmt}
-import self.oc_texts.{TextVar, array_method, empty_array, declare_texts, new_texts, declare_list, bind_element, text_element, text_len}
+import self.oc_sources.{Holder}
+import self.oc_texts.{array_method, empty_array, declare_texts, new_texts, declare_list, bind_element, text_element, text_len}
 import self.oc_call.{call}
 import self.oc_taken.{open_view, taken_scoped}
-import self.oc_args.{Consumer, arguments, through_call, sliced_call, scalar_literal, owned_part}
+import self.oc_args.{Consumer, arguments, through_call, sliced_call, scalar_literal}
 import self.oc_scoped.{is_temp, temp_slot}
 
 /// The state of the function being built, and the program-wide table of
@@ -173,8 +174,11 @@ pub struct Cx {
     /// The dynamic names watching only what their last assignment views,
     /// and whether each is due to be widened (oc_narrow).
     pub narrowed: List[(u32, bool)]
-    /// The `var` text arrays declared so far (oc_texts).
-    pub arrays: List[TextVar]
+    /// The locals declared so far that store views (oc_sources).
+    pub arrays: List[Holder]
+    /// For each loan holding a `for` item's view, the source the item is a
+    /// part of (oc_sources.lender).
+    pub lenders: List[(usize, Access)]
     /// The zero-count text operand being built: its name and scope depth.
     pub repeat_view: (usize, usize)?
     /// Holds of views declared as a collapsed leaf (og_types.leaf_result):
@@ -802,7 +806,7 @@ fn is_test(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], pat: Pat,
     if place_in(b, s) is None && through_call(b, s) {
         return copied_test(g, src, b, mut cx, s, ty)
     }
-    if (fixed_view(g, src, b, cx, s) || static_call(g, src, b, s)) && scoped_kind(g, src, b.exprs.get(s).ty) && shape(g, src, b.exprs.get(s).ty) is Err(_) {
+    if (fixed_view(g, src, b, cx, s) || forwarded(g, src, b, cx, s) || static_call(g, src, b, s)) && scoped_kind(g, src, b.exprs.get(s).ty) && shape(g, src, b.exprs.get(s).ty) is Err(_) {
         return fixed_test(g, src, b, mut cx, s, ty)
     }
     var wrapped = List[CallArg].new()

@@ -293,6 +293,20 @@ pub fn named_part(mut cx: Cx, u: usize, take part: Access, leaf: bool) -> Result
     Ok(())
 }
 
+/// Whether `part` is reached through the grant of a parameter lent shared:
+/// what a view there reaches is held by the caller for the whole call.
+pub fn in_lent_param(g: Globals, b: Body, cx: Cx, part: Access) -> bool {
+    part is .Via(n, _) && held_of(n) is None && shared_grant(g, b, cx, n)
+}
+
+/// A `const` name `u` bound to a `str` or slice part of such a parameter
+/// views what that part does, as a part of a fixed temporary built from the
+/// parameter does (`named_part`). Nothing can move it, so nothing is read.
+pub fn named_lent(mut cx: Cx, u: usize, take part: Access) {
+    cx.depths[u] = cx.scopes.len()
+    note(mut cx, u, Origin.Param(part))
+}
+
 /// The origins a name of `part` of fixed temporary `k` takes. A scoped
 /// value has no origins per field ([own.origin]): a part borrows from all
 /// its value does, so it takes them all. If they are parts of one parameter
@@ -558,7 +572,7 @@ pub fn fixed_lent(g: Globals, src: Sources, b: Body, cx: Cx, formal: SigParam, a
 
 /// Whether `e` is a shared parameter of a fixed type passed on whole:
 /// `fixed_arg` lends its grant, which moves nothing, whatever it owns.
-fn forwarded(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr]) -> bool {
+pub fn forwarded(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr]) -> bool {
     ref x = b.exprs.get(e)
     match x.kind {
         .Local(u) => fixed_scoped(g, src, .Borrow, x.ty) && fixed_param(g, src, b, cx, u as usize) is Some(_) && x.ty == b.locals[u as usize].ty,
@@ -569,12 +583,21 @@ fn forwarded(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr]) -> bool {
 /// `s is p` with no bindings, of fixed value `s` (`fixed_view`): the test
 /// reads the fixed temporary it is built into, whose views need no loan.
 pub fn fixed_test(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], ty: Ty) -> Result[Rv, String] {
-    const t = if static_call(g, src, b, s) { static_temp(g, src, b, mut cx, s, b.exprs.get(s).ty)? } else { fixed_temp(g, src, b, mut cx, s)? }
+    ref sx = b.exprs.get(s)
+    // A parameter is tested through its grant: a value that is not a copy
+    // may not be built again in a temporary.
+    const at = if sx.kind is .Local(u) && forwarded(g, src, b, cx, s) {
+        Access.Via(u as usize, List.new())
+    } else if static_call(g, src, b, s) {
+        owner(static_temp(g, src, b, mut cx, s, b.exprs.get(s).ty)?)
+    } else {
+        owner(fixed_temp(g, src, b, mut cx, s)?)
+    }
     var ps = List[(Passing, Tree[()])].new()
     ps.push((Passing.ByBorrow, fixed_shape(g, src, b.exprs.get(s).ty)?))
     const k = stand(mut cx, Descriptor { params: ps, returns: Returns.Owned(shape(g, src, ty)?), locals: List.new() })
     var args = List[Arg].new()
-    args.push(Arg.Lend(owner(t)))
+    args.push(Arg.Lend(at))
     Ok(Rv.Call(Callee.Stand(k), args))
 }
 

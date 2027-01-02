@@ -27,19 +27,9 @@ import self.oc_build.{Cx, add, owner, deliver, temp, stand}
 import self.oc_args.{static_text, viewed}
 import self.oc_flow.{control, is_control}
 import self.oc_index.{index}
-import self.oc_view.{Origin, is_name, names, of_place, check_depth, touch}
+import self.oc_view.{Origin, shared_grant, is_name, names, of_place, check_depth, touch}
 import self.oc_slice.{slice_inert, literal_slice, untrimmed}
-import self.oc_static.{text_slot}
-
-/// A `var` text array: its local, how many loops enclose its declaration,
-/// and for each view put in it the value's expression and its name.
-pub struct TextVar {
-    pub local: u32
-    pub loops: usize
-    pub sites: List[(usize, usize)]
-    /// The array storage, distinct from the static strings it holds.
-    pub storage: usize?
-}
+import self.oc_sources.{hold_sites, holder_of, lender, put, put_name, put_text}
 
 /// `[]` or `[e; 0]` as an array of texts.
 pub fn empty_array(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], take dest: Dest) -> Result[(), String] {
@@ -142,31 +132,21 @@ pub fn declare_list(b: Body, mut cx: Cx, u: u32) -> Result[(), String] {
 /// Names array or list `u`'s views: the expressions `given`, then each
 /// element store. All watch static text until they are bound.
 fn declare(b: Body, mut cx: Cx, u: u32, take given: List[usize]) -> Result[(), String] {
-    var sites = List[(usize, usize)].new()
-    for y in given {
-        sites.push((y, cx.names))
-        cx.names += 1
-    }
+    var all = given
     for (_, bl) in b.blocks {
         for st in bl.stmts {
             if st is .Assign(p, y) && p.root is .Local(w) && w == u {
-                sites.push((y.index() as! usize, cx.names))
-                cx.names += 1
+                all.push(y.index() as! usize)
             }
         }
     }
-    const t = text_slot(mut cx)
-    for s in sites {
-        add(mut cx, Op.Watch(s.1, owner(t)))?
-    }
     var storage: usize? = None
-    if b.locals[u as usize].ty is .Array(_) && sites.is_empty() {
+    if b.locals[u as usize].ty is .Array(_) && all.is_empty() {
         const slot = temp(mut cx, Tree.Int(()))
         add(mut cx, Op.Assign(Dest.Init(owner(slot)), Rv.Use(Value.Lit(Tree.Int(0)))))?
         storage = Some(slot)
     }
-    cx.arrays.push(TextVar { local: u, loops: cx.loops.len(), sites, storage })
-    Ok(())
+    hold_sites(mut cx, u, all[..], storage)
 }
 
 /// Reversing an array of static strings changes only their order. A
@@ -260,8 +240,8 @@ pub fn list_call(g: Globals, src: Sources, b: Body, mut cx: Cx, f: u32, args: [C
         return Err("oc: a text list passed to a function of the program (not yet)".to_string())
     }
     const stores = args[0] is .Mut(_, _)
-    if stores && (cx.bodies > 0 || cx.loops.len() != cx.arrays[k].loops) {
-        return Err("oc: a text list changed in a loop it outlives, a `defer` or a closure (not yet)".to_string())
+    if stores && cx.bodies > 0 {
+        return Err("oc: a text list changed in a `defer` or a closure (not yet)".to_string())
     }
     for j in 1..args.len() {
         if stores && text_arg(b, args[j]) is Some(y) {
@@ -310,8 +290,8 @@ pub fn text_place(cx: Cx, p: Place) -> (usize, Id[Expr])? {
 /// `w[x] = e`: the value first, then the index, which may not change what
 /// the value views ([expr.order]).
 pub fn store_text(g: Globals, src: Sources, b: Body, mut cx: Cx, k: usize, x: Id[Expr], e: Id[Expr]) -> Result[(), String] {
-    if cx.bodies > 0 || cx.loops.len() != cx.arrays[k].loops {
-        return Err("oc: a text array element stored in a loop the array outlives, a `defer` or a closure (not yet)".to_string())
+    if cx.bodies > 0 {
+        return Err("oc: a text array element stored in a `defer` or a closure (not yet)".to_string())
     }
     const n = site(cx, k, e)?
     deliver(g, src, b, mut cx, e, Dest.Name(n))?
@@ -337,11 +317,10 @@ pub fn bind_element(g: Globals, src: Sources, b: Body, mut cx: Cx, n: usize, e: 
         return bind_element(g, src, b, mut cx, n, y)
     }
     if static_text(b, e) {
-        const t = text_slot(mut cx)
-        return add(mut cx, Op.Watch(n, owner(t)))
+        return put_text(mut cx, n)
     }
     if names(b, e) is Some(w) {
-        return bind_copy(b, mut cx, n, w)
+        return bind_copy(g, b, mut cx, n, w)
     }
     match x.kind {
         .Slice(base, _, _, _) if slice_inert(b, e) => bind_element(g, src, b, mut cx, n, base),
@@ -360,18 +339,26 @@ pub fn bind_element(g: Globals, src: Sources, b: Body, mut cx: Cx, n: usize, e: 
 
 /// Array name `n` as a copy of name `w`: it keeps what `w` views, from
 /// when `w` was bound.
-fn bind_copy(b: Body, mut cx: Cx, n: usize, w: u32) -> Result[(), String] {
+fn bind_copy(g: Globals, b: Body, mut cx: Cx, n: usize, w: u32) -> Result[(), String] {
     const u = w as usize
     if !is_name(b, w) || cx.dynamic[u] || cx.origins[u].len() != 1 {
         return Err("oc: a text array element copied from a name of this kind (not yet)".to_string())
     }
     if cx.origins[u][0] is .Place(a) {
         outlived(cx, n, a)?
-        return add(mut cx, Op.Alias(n, u))
+        return put_name(mut cx, n, u)
     }
-    if cx.origins[u][0] is .Text {
-        const t = text_slot(mut cx)
-        return add(mut cx, Op.Watch(n, owner(t)))
+    if cx.origins[u][0] is .Text || cx.origins[u][0] is .Param(_) {
+        return put_text(mut cx, n)
+    }
+    if cx.origins[u][0] is .Grant(h) && lender(cx, h) is Some(a) {
+        match a {
+            .Owner(_) => {
+                outlived(cx, n, a)?
+                return put(mut cx, n, take a)
+            },
+            .Via(k, _) => if shared_grant(g, b, cx, k) { return put_text(mut cx, n) },
+        }
     }
     Err("oc: a text array element copied from a name of this kind (not yet)".to_string())
 }
@@ -379,7 +366,7 @@ fn bind_copy(b: Body, mut cx: Cx, n: usize, w: u32) -> Result[(), String] {
 fn watch_origin(mut cx: Cx, n: usize, o: Origin) -> Result[(), String] {
     if o is .Place(a) {
         outlived(cx, n, a)?
-        return add(mut cx, Op.Watch(n, clone_access(a)))
+        return put(mut cx, n, clone_access(a))
     }
     Err("oc: a text array element viewing a parameter (not yet)".to_string())
 }
@@ -392,12 +379,8 @@ fn outlived(cx: Cx, n: usize, a: Access) -> Result[(), String] {
         }
         return Ok(())
     }
-    for v in cx.arrays {
-        for s in v.sites {
-            if s.1 == n {
-                return check_depth(cx, v.local as usize, a)
-            }
-        }
+    if holder_of(cx, n) is Some(k) {
+        return check_depth(cx, cx.arrays[k].local as usize, a)
     }
     Err("oc: a text array name without its array".to_string())
 }
