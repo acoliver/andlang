@@ -3,7 +3,7 @@
 // `piece_head`): a C `for (;;)` whose head steps the source and binds the
 // variable.
 
-import self.ir.{Block, IterSrc, copy_place}
+import self.ir.{Block, Expr, ExprKind, IterSrc, copy_place}
 import self.globals.{Globals, Sources}
 import self.emit_fn.{Val}
 
@@ -16,7 +16,23 @@ struct ForSource {
 }
 
 impl Globals {
-    pub fn em_for_each(mut self, src: Sources, id: u32, index: u32?, var_: u32, it: IterSrc, body: Id[Block]) -> Val {
+    /// A `for` loop, then the temporaries of its iterated expression are
+    /// destroyed ([own.drop]). Their frame is outside the loop's, so `break`
+    /// reaches the same cleanup and `continue` does none of it.
+    pub fn em_for_loop(mut self, src: Sources, e: Id[Expr], k: ExprKind) -> Val {
+        const depth = self.em_push_temps()
+        const v = match k {
+            .ForEach(id, index, var_, it, body) => self.em_for_each(src, id, index, var_, it, body),
+            _ => self.em_loop(src, e, k),
+        }
+        if !(v is .Never) {
+            self.em_close(src, depth)
+        }
+        self.em.frames.truncate(depth)
+        v
+    }
+
+    fn em_for_each(mut self, src: Sources, id: u32, index: u32?, var_: u32, it: IterSrc, body: Id[Block]) -> Val {
         const s = match self.em_iter_source(src, it, var_) {
             Some(s) => s,
             None => return Val.Never,

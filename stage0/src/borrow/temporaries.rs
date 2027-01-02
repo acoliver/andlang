@@ -6,6 +6,9 @@
 //! that, but may no longer be read if it views such a temporary (E0614).
 //! A match arm's value and a block's final expression destroy theirs too,
 //! so the value may not view one when it leaves (escape.rs).
+//!
+//! The temporaries of a `for` loop's iterated expression live until the loop
+//! ends, so a name declared in the loop may view them.
 
 use super::*;
 
@@ -19,13 +22,16 @@ pub(super) struct Temporaries {
     pub(super) entered: u32,
     /// The scopes the pass is in, innermost last.
     within: Vec<u32>,
+    /// Those of `within` that a `for` loop's iterated expression has, with
+    /// the block nesting of the loop.
+    loops: Vec<(u32, u32)>,
     /// The matched value a pattern bound each name from.
     pub(super) matched_at: Vec<Option<Span>>,
 }
 
 impl Temporaries {
     pub(super) fn new(locals: usize) -> Self {
-        Temporaries { entered: 0, within: Vec::new(), matched_at: vec![None; locals] }
+        Temporaries { entered: 0, within: Vec::new(), loops: Vec::new(), matched_at: vec![None; locals] }
     }
 }
 
@@ -42,6 +48,46 @@ impl Analyzer<'_> {
         self.temps.within.push(self.temps.entered);
         walk(self);
         self.temps.within.pop();
+    }
+
+    pub(super) fn block(&mut self, b: &Block, depth: u32) {
+        if self.f.holds_loop_source(b) {
+            self.with_loop_temps(depth - 1, |a| a.block_borrows(b, depth));
+        } else {
+            self.block_borrows(b, depth);
+        }
+    }
+
+    /// Runs `walk` on a `for` loop at block nesting `depth`, which destroys
+    /// the temporaries of its iterated expression when it ends.
+    pub(super) fn with_loop_temps(&mut self, depth: u32, walk: impl FnOnce(&mut Self)) {
+        self.with_temps(|a| {
+            a.temps.loops.push((a.temp_scope(), depth));
+            walk(a);
+            a.temps.loops.pop();
+        });
+    }
+
+    /// Reports a borrow with origins `o`, stored in `target`, of a temporary
+    /// that is destroyed before `target`.
+    pub(super) fn outlives_temp(&mut self, o: &Origins, target: LocalId, span: Span) -> bool {
+        for x in o {
+            let Origin::Temp(scope) = x else { continue };
+            let in_loop = self.temps.loops.iter().find(|(s, _)| s == scope);
+            let (end, before) = match in_loop {
+                Some((_, depth)) if self.depth[target] > *depth => continue,
+                Some(_) => ("when the loop ends", "before the loop"),
+                None => ("at the end of the statement", "first"),
+            };
+            self.error(
+                "E0614",
+                span,
+                format!("this borrows a temporary value, which is destroyed {end}"),
+                &format!("store the value in a binding {before}, and borrow from that binding"),
+            );
+            return true;
+        }
+        false
     }
 
     /// The origins of `e` after the scope that evaluated it has ended, and

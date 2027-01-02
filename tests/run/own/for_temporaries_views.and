@@ -1,0 +1,49 @@
+// spec: own.drop, own.ref.where, expr.loop
+// since: v0.09
+// stdout-file: for_temporaries_views.out
+// A `for` loop may iterate a view of a temporary, which lives until the loop
+// ends (#394).
+struct D { xs: [i64; 3] }
+
+impl Drop for D {
+    fn drop(mut self) { println("drop {self.xs[0]}") }
+}
+
+fn make(first: i64) -> D { D { xs: [first, 2, 3] } }
+fn view(d: D) -> [i64] { d.xs[..] }
+
+fn words() -> List[str] {
+    var l = List[str].new()
+    l.push("first")
+    l.push("second")
+    l
+}
+
+fn numbers() -> List[i64] {
+    var l = List[i64].new()
+    l.push(1)
+    l.push(2)
+    l
+}
+
+fn text() -> String { "a line long enough for the heap\nb".to_string() }
+
+fn main() {
+    for args in [["cargo", "run"][..], ["cargo"][..]] { println("{args.len()} {args[0]}") }
+    for s in ["a", "b"][..] { println(s) }
+    for s in words()[..] { println(s) }
+    for n in numbers()[..] { println("{n}") }
+    for x in view(make(7)) { println("{x}") }
+    // A name declared in the loop may hold the view; one in an outer loop
+    // may hold a view of that loop's temporaries.
+    for a in text().lines() {
+        var kept = ""
+        for b in text().lines() {
+            var inner = ""
+            inner = b
+            println(inner)
+        }
+        kept = a
+        println(kept)
+    }
+}

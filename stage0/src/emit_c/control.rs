@@ -42,6 +42,19 @@ impl<'a> FnEmitter<'a> {
         self.tmp
     }
 
+    /// Emits a `for` loop and then destroys the temporaries of its iterated
+    /// expression ([own.drop]). Their frame is outside the loop's, so
+    /// `break` reaches the same cleanup and `continue` does none of it.
+    pub(super) fn with_loop_temps(&mut self, emit: impl FnOnce(&mut Self) -> Val) -> Val {
+        let depth = self.push_temps();
+        let v = emit(self);
+        if !matches!(v, Val::Never) {
+            self.close(depth);
+        }
+        self.frames.truncate(depth);
+        v
+    }
+
     /// Emits a block nested one level deeper, assigning its value to
     /// `result`. Returns true if the block diverges.
     pub(super) fn branch(&mut self, b: &Block, result: Option<&str>) -> bool {

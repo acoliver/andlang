@@ -54,15 +54,6 @@ pub fn o_union(mut s: List[Origin], from: [Origin]) -> bool {
     grew
 }
 
-pub fn has_temp(s: [Origin]) -> bool {
-    for x in s {
-        if is_temp(x) {
-            return true
-        }
-    }
-    false
-}
-
 pub fn o_has(s: [Origin], o: Origin) -> bool {
     for x in s {
         if x == o {
@@ -372,6 +363,9 @@ pub struct BorrowCtx {
     /// and those it is in, innermost last.
     pub temp_count: u32
     pub temp_scopes: List[u32]
+    /// Those of `temp_scopes` that a `for` loop's iterated expression has,
+    /// with the block nesting of the loop.
+    pub temp_loops: List[(u32, u32)]
     /// The matched value a pattern bound each name from.
     pub matched_at: List[Span?]
 }
@@ -390,7 +384,7 @@ pub fn new_borrow_ctx(n: usize) -> BorrowCtx {
         binding_places: List.new(), loans: List.new(), direct_ref_places: List.new(), escape: None,
         held: List.new(), next_held: 0, held_conflict: None,
         now: no_paths(), frames: List.new(), defers: List.new(), assigned: List.new(), iterator_places: List.new(),
-        temp_count: 0, temp_scopes: List.new(), matched_at: List.new(),
+        temp_count: 0, temp_scopes: List.new(), temp_loops: List.new(), matched_at: List.new(),
     }
     for _ in 0..n {
         c.origins.push(List.new())

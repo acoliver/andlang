@@ -142,6 +142,20 @@ impl Body {
         false
     }
 
+    /// Whether `s` binds what a `for` loop iterates.
+    pub fn is_loop_source(self, s: Stmt) -> bool {
+        match s {
+            .Let(id, _) => self.locals[id as usize].iterates,
+            _ => false,
+        }
+    }
+
+    /// Whether `b` is a `for` loop with the binding of what it iterates.
+    pub fn holds_loop_source(self, b: Id[Block]) -> bool {
+        ref blk = self.blocks.get(b)
+        !blk.stmts.is_empty() && self.is_loop_source(blk.stmts[0])
+    }
+
     /// The clause check whose failure is the expression `e`.
     pub fn clause_check(self, e: Id[Expr]) -> ClauseCheck? {
         for c in self.clause_checks {
@@ -455,7 +469,7 @@ impl Globals {
 
     pub fn declare_local(mut self, name: str, decl: Span, ty: Ty, kind: LocalKind) -> u32 {
         const id = self.body.locals.len() as! u32
-        self.body.locals.push(Local { name: name.to_string(), ty, kind, decl, pattern: false, hidden: false, ref_temporary: false })
+        self.body.locals.push(Local { name: name.to_string(), ty, kind, decl, pattern: false, hidden: false, ref_temporary: false, iterates: false })
         const top = self.body.scopes.len() - 1
         self.body.scopes[top].push(id)
         id

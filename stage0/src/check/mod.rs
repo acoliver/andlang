@@ -335,6 +335,8 @@ struct LocalInfo {
     /// A temporary bound by `ref` or `mut ref`: stored like a `const` or a
     /// `var`, but it owns nothing to move ([own.move.explicit]).
     ref_temporary: bool,
+    /// Holds what a `for` loop iterates.
+    iterates: bool,
 }
 
 struct LoopCtx {

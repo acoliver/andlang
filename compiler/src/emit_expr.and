@@ -66,7 +66,7 @@ impl Globals {
             .Field(_, _) | .Index(_, _) | .Deref(_) => self.em_part_of_temp(src, e, k, false),
             .Unary(_, _) | .Binary(_, _, _) | .Convert(_, _) => self.em_operator(src, e, k),
             .If(_, _, _) | .Block(_) | .Loop(_, _) => self.em_branching(src, e, k),
-            .While(_, _, _) | .For(_, _, _, _, _, _) => self.em_loop(src, e, k),
+            .While(_, _, _) => self.em_loop(src, e, k),
             .Break(_, _) | .Continue(_) | .Return(_) => self.em_jump(src, k),
             .Call(_, _) | .Print(_, _) | .Panic(_) | .Format(_) => self.em_call_expr(src, e, k),
             .SizeOf(_, _) | .StrCall(_, _) | .FloatCall(_, _) | .Exit(_) => self.em_builtin(src, e, k),
@@ -81,7 +81,7 @@ impl Globals {
             .Slice(base, lo, hi, inclusive) => self.em_slice(src, e, base, lo, hi, inclusive),
             .Match(scrut, arms, moves) => self.em_match(src, e, scrut, arms[..], moves),
             .Is(x, pat, moves) => self.em_is(src, x, pat, moves),
-            .ForEach(id, index, var_, it, body) => self.em_for_each(src, id, index, var_, it, body),
+            .For(_, _, _, _, _, _) | .ForEach(_, _, _, _, _) => self.em_for_loop(src, e, k),
             .Closure(params, body, captures, lo, hi) => self.em_closure(src, e, params[..], body, captures[..], lo, hi),
             _ => panic("an expression kind the C emitter never sees"),
         }

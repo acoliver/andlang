@@ -1,0 +1,61 @@
+// spec: own.drop, own.ref.where, expr.loop
+// since: v0.09
+// expect-error: E0614 at 22:41
+// expect-error: E0614 at 28:38
+// expect-error: E0614 at 35:45
+// expect-error: E0613 at 41:41
+// expect-error: E0614 at 46:19
+// expect-error: E0614 at 54:14
+// expect-error: E0614 at 58:37
+// no-other-diagnostics
+// The temporaries of a `for` loop's iterated expression are destroyed when
+// the loop ends, so a view of one cannot leave the loop. The locals of a
+// block used as that expression are destroyed before the loop starts (#394).
+struct D { xs: [i64; 3] }
+fn make() -> D { D { xs: [1, 2, 3] } }
+fn view(d: D) -> [i64] { d.xs[..] }
+fn text() -> String { "a line long enough for the heap\nb".to_string() }
+fn names() -> List[String] { List[String].new() }
+
+fn assigned() {
+    var last = ""
+    for line in text().lines() { last = line }
+    println(last)
+}
+
+fn assigned_element() {
+    var last = ""
+    for name in names()[..] { last = name.as_str() }
+    println(last)
+}
+
+fn outer_loop() {
+    for _ in 0..2 {
+        var last = ""
+        for line in text().lines() { last = line }
+        println(last)
+    }
+}
+
+fn returned() -> str {
+    for line in text().lines() { return line }
+    ""
+}
+
+fn broken_out() {
+    const first = outer: loop {
+        for line in text().lines() { break outer line }
+        break ""
+    }
+    println(first)
+}
+
+fn block_slice() {
+    for x in { const d = make(); view(d) } { println("{x}") }
+}
+
+fn block_text() {
+    for line in { const t = text(); t.as_str() }.lines() { println(line) }
+}
+
+fn main() {}

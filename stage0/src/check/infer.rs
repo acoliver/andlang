@@ -264,6 +264,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             pattern: false,
             hidden: false,
             ref_temporary: false,
+            iterates: false,
         });
         self.scopes.last_mut().unwrap().push(id);
         id
@@ -281,6 +282,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             pattern: false,
             hidden: true,
             ref_temporary: false,
+            iterates: false,
         });
         (id, ir::Stmt::Let(id, Some(v)))
     }

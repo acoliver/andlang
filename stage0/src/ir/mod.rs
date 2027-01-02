@@ -309,6 +309,9 @@ pub struct Local {
     /// A temporary bound by `ref` or `mut ref`: stored like a `const` or a
     /// `var`, but it owns nothing to move ([own.move.explicit]).
     pub ref_temporary: bool,
+    /// Holds what a `for` loop iterates. The temporaries of its initializer
+    /// live until the loop ends ([own.drop]).
+    pub iterates: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

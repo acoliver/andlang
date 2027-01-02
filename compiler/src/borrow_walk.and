@@ -10,18 +10,32 @@ import self.ast.{Span}
 import self.types.{Ty}
 import self.ir.{Place, Root, Proj, Expr, ExprKind, Block, Stmt, LocalKind, IterSrc, Pat, local_place}
 import self.globals.{Globals, Sources}
-import self.borrow_types.{Origin, o_static, o_param, o_union, has_temp, is_param, is_local, is_temp, o_id}
+import self.borrow_types.{Origin, o_static, o_param, o_union, is_param, is_local, is_temp, o_id}
 import self.borrow_ir.{place_indices, iter_src_exprs}
 import self.borrow_flow.{lend_all}
 
 impl Globals {
     pub fn bw_block(mut self, src: Sources, b: Id[Block], depth: u32) {
+        if self.body.holds_loop_source(b) {
+            self.bw_enter_loop_temps(depth - 1)
+            self.bw_block_body(src, b, depth)
+            self.bw_leave_loop_temps()
+        } else {
+            self.bw_block_body(src, b, depth)
+        }
+    }
+
+    fn bw_block_body(mut self, src: Sources, b: Id[Block], depth: u32) {
         const outer = self.bw.defers.len()
         var stmts = self.take_stmts(b)
         for s in stmts {
-            self.bw_enter_temps()
-            self.bw_stmt(src, s, depth)
-            self.bw_leave_temps()
+            if self.body.is_loop_source(s) {
+                self.bw_stmt(src, s, depth)
+            } else {
+                self.bw_enter_temps()
+                self.bw_stmt(src, s, depth)
+                self.bw_leave_temps()
+            }
             self.bw_report_escape()
         }
         self.put_stmts(b, take stmts)
@@ -122,8 +136,7 @@ impl Globals {
 
     /// A borrow with origins `o` is stored in local `target`.
     pub fn bw_stored(mut self, o: [Origin], target: u32, span: Span) {
-        if has_temp(o) {
-            self.bw_error("E0614", span, "this borrows a temporary value, which is destroyed at the end of the statement".to_string(), "store the value in a binding first, and borrow from that binding")
+        if self.bw_outlives_temp(o, target, span) {
             return
         }
         for x in o {
