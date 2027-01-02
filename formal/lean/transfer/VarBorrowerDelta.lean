@@ -14,7 +14,7 @@ def replaceLoan (_old incoming : Bool) : Bool := incoming
 def liveBeforeStore (whole varBorrower liveAfter : Bool) : Bool :=
   liveAfter && !(whole && varBorrower)
 
-/-- The partial-place guard assumes an already resolved overlapping place.
+/-- The projected-place guard assumes an already resolved overlapping place.
     A destination's own authorized loan is excluded by the caller. -/
 def partialConflict (live overlaps frees exact : Bool) : Bool :=
   live && overlaps && (frees || exact)

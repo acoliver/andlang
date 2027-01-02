@@ -1,0 +1,73 @@
+name: Conversion field loans, liveness and receiver reservation delta (research only)
+on:
+  push:
+    branches:
+      - research/lean-z3-conversion
+    paths:
+      - formal/lean/transfer/FieldReservationDelta*.lean
+      - formal/lean/transfer/field_reservation_delta.py
+      - .github/workflows/conversion-field-reservation.yml
+permissions:
+  contents: read
+jobs:
+  lean:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check reviewed conversion inventory
+        run: |
+          python3 -B formal/port.py --since e38008109d408984d65d3d3eaabfefeedd8df058 --through 1ebbdd0a1c285042019c44e8ba3cd296bd0a0174 --pending
+          python3 -B formal/port_coverage.py --check
+      - name: Use pinned Lean 4.10.0
+        run: |
+          curl --fail --location --retry 3 https://github.com/leanprover/lean4/releases/download/v4.10.0/lean-4.10.0-linux.tar.zst -o "$RUNNER_TEMP/lean.tar.zst"
+          tar --zstd -xf "$RUNNER_TEMP/lean.tar.zst" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/lean-4.10.0-linux/bin" >> "$GITHUB_PATH"
+      - name: Replay reference statements and negative control
+        run: python3 -B formal/lean/transfer/field_reservation_delta.py --lean
+  runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Verify exact 67 new upstream blobs
+        run: python3 -B formal/lean/transfer/field_reservation_delta.py --pins-only
+      - name: Build stage0 and verified self-hosted compiler
+        run: |
+          work=$(mktemp -d "$RUNNER_TEMP/field-reservation.XXXXXXXX")
+          ./tools/bootstrap "$work" --verify
+          cargo build --release --package andlang-stage0 --bin andlang
+          echo "ANDC=$work/andlang3" >> "$GITHUB_ENV"
+      - name: Check updated receiver MIR cases
+        run: cargo test --release --package andlang-stage0 --test ownership_mir receiver_pairs -- --nocapture
+      - name: Check exact diagnostics, accepted controls, real interpreter, both native compilers, C bytes and Core
+        run: python3 -B formal/lean/transfer/field_reservation_delta.py "$ANDC" --stage0 target/release/andlang
+  graph:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Use pinned Lean 4.10.0
+        run: |
+          curl --fail --location --retry 3 https://github.com/leanprover/lean4/releases/download/v4.10.0/lean-4.10.0-linux.tar.zst -o "$RUNNER_TEMP/lean.tar.zst"
+          tar --zstd -xf "$RUNNER_TEMP/lean.tar.zst" -C "$RUNNER_TEMP"
+      - name: Attempt ordinary compiler graph and independent Rocq/Lean replay
+        run: |
+          chmod -R a+rwX formal
+          docker run --rm -v "$PWD:/work" -v "$RUNNER_TEMP/lean-4.10.0-linux:/lean:ro" -w /work rocq/rocq-prover:9.3 bash -lc '
+            set -eu
+            eval $(opam env)
+            export PATH="/lean/bin:$PATH"
+            work=$(mktemp -d)
+            ./tools/bootstrap "$work" --verify
+            make -C formal check
+            python3 -B formal/lean/transfer/field_reservation_delta.py "$work/andlang3" --graphs
+          '

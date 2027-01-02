@@ -97,8 +97,40 @@ LATEST = {
     "stage0/tests/self_host.rs": "9d3682b0ad32e82b3b5d7be13502d5b10f8149f3"
 }
 
+CURRENT = {
+    "compiler/src/borrow_cleanup_scan.and": "237a604e437507aa8913eb2d9b1407bb90a5565e",
+    "compiler/src/borrow_conflict.and": "b6e7f68ebf9d3a7feff4f2a516be1b1be46722a0",
+    "compiler/src/borrow_flow.and": "102f5ad053d8edb883fc3327087a9def5b10b7f7",
+    "compiler/src/borrow_held.and": "da31b11ef9164823539ac8390b88e84040527c51",
+    "compiler/src/borrow_live.and": "8cc729b488cd1b535bd997e836537651583ef52e",
+    "compiler/src/borrow_live_agg.and": "21ede823ee64edab020ce2f3416f6a55a0440e0d",
+    "compiler/src/borrow_live_closures.and": "f1de4bf243bc303e6bb0a37fcc2dd03d9a40158d",
+    "compiler/src/borrow_live_loops.and": "1fde7bf53d1668f4a48168ea38d0dcf9fe2a8c4b",
+    "compiler/src/borrow_live_query.and": "cdd79cec1011e0b4c1f25254932b91a8cc2b75c5",
+    "compiler/src/borrow_places.and": "977124cd7412264e88b0e486653a21fc1ed3f8a1",
+    "compiler/src/borrow_plan_members.and": "17fff829e45be9b672d0773f53b6fc3c3bb4506d",
+    "compiler/src/borrow_types.and": "bdc6a402953e3021578c7f2410faa20fc11f27ab",
+    "compiler/src/borrow_views.and": "f4cea1515f2e6027b0f57bdc071328c75a4ec0cf",
+    "compiler/src/check_excl.and": "610e0adf0c434dc51be61c1f1f53b374eba85cad",
+    "compiler/src/main.and": "96e5f363b5806c7e48aedecaf0aa5fa627fa27a5",
+    "stage0/src/borrow.rs": "dfa59206d2d3bc4d586d989713032c94a0943607",
+    "stage0/src/borrow/flow.rs": "fdd10ca869fc03a7e8dd6d9e759a0141c98ea05c",
+    "stage0/src/borrow/held.rs": "4dc28d5cf17a5da64e92be1ff1f5cea977c167a7",
+    "stage0/src/borrow/live.rs": "1cf2a0e314c7df3a2a8d844bd275dd470372b1d7",
+    "stage0/src/borrow/live/blocks/results/members.rs": "0a8e9ae18e7e6d53c7d7dd8a440a8bd5a542b6c8",
+    "stage0/src/borrow/live/closures.rs": "1c94a9228d80dcac64d7809aa833c5e7c4fac793",
+    "stage0/src/borrow/live/diagnostic.rs": "db9a0e121d198644ed76569ea66f997ccda9c937",
+    "stage0/src/borrow/live/loops.rs": "05a0a94f8d833b4ae6eb8bdee0b45435498bc1b8",
+    "stage0/src/borrow/live/places.rs": "52915a1b2845a77c1defef8dbb81bb183a7852f9",
+    "stage0/src/borrow/pattern.rs": "51e12a49c72cd111d9d52f765b38491d7c7f693c",
+    "stage0/src/check/args.rs": "ec1a667a263e7c535f389c7229741f673bbec2ed",
+    "stage0/tests/interpreter.rs": "7252bcb0956ee0a1344cad032a87ffc636c075fd",
+    "stage0/tests/module_parity.rs": "53f33a1a0843d409c275620f17ecec1ad405797e",
+    "stage0/tests/self_host.rs": "fc7f77ae71e5fc414719b1c66d27fdc18c76901a"
+}
+
 def check_pins():
-    for name, want in {**PINS, **DEPENDENCIES, **LATEST}.items():
+    for name, want in {**PINS, **DEPENDENCIES, **LATEST, **CURRENT}.items():
         got = blob_id((ROOT / name).read_bytes())
         if got != want:
             raise ValueError(f"upstream input drift: {name}: {got} != {want}")
@@ -164,7 +196,7 @@ def runtime(compiler, stage0):
         for name in ORACLE:
             r = run(binary, "check", ROOT / name)
             if r.returncode != 1 or r.stdout or not re.search(rb"error\[E06\d\d\]", r.stderr):
-                failures.append(f"{label} {name}: updated source refusal not established")
+                failures.append(f"{label} {name}: updated source refusal not established: {r.returncode}, {r.stderr[:200]!r}")
             else:
                 print(f"MATCH {label} {name} source rejection (not replay)", flush=True)
     for name in GOOD:

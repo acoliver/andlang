@@ -57,6 +57,16 @@ LATEST = {
     "stage0/tests/self_host.rs": "9d3682b0ad32e82b3b5d7be13502d5b10f8149f3"
 }
 
+CURRENT = {
+    "compiler/src/borrow_flow.and": "102f5ad053d8edb883fc3327087a9def5b10b7f7",
+    "compiler/src/borrow_types.and": "bdc6a402953e3021578c7f2410faa20fc11f27ab",
+    "stage0/src/borrow.rs": "dfa59206d2d3bc4d586d989713032c94a0943607",
+    "stage0/src/borrow/flow.rs": "fdd10ca869fc03a7e8dd6d9e759a0141c98ea05c",
+    "stage0/tests/interpreter.rs": "7252bcb0956ee0a1344cad032a87ffc636c075fd",
+    "stage0/tests/module_parity.rs": "53f33a1a0843d409c275620f17ecec1ad405797e",
+    "stage0/tests/self_host.rs": "fc7f77ae71e5fc414719b1c66d27fdc18c76901a"
+}
+
 def check_pins():
     # Check the historical exact input separately from the newer reviewed blobs.
     for name, want in PINS.items():
@@ -64,7 +74,7 @@ def check_pins():
             ["git", "-c", f"safe.directory={ROOT}", "rev-parse", f"{PRIOR_MAIN}:{name}"],
             cwd=ROOT, text=True).strip()
         got = blob_id((ROOT / name).read_bytes())
-        if old != want or got != LATEST.get(name, SUPERSEDING.get(name, want)):
+        if old != want or got != CURRENT.get(name, LATEST.get(name, SUPERSEDING.get(name, want))):
             raise ValueError(f"exchange/thread retry pin drift: {name}")
     print(f"MATCH {len(PINS)} exact exchange/thread inputs and reviewed replacements", flush=True)
 

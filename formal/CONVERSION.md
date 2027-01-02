@@ -679,6 +679,83 @@ the converter. These observations do not add historical proof credit.
 
 ## Current evidence
 
+### Field-path loans, field liveness and reserved receivers (2027-01-02)
+
+Upstream `1ebbdd0a1c285042019c44e8ba3cd296bd0a0174` since
+`e38008109d408984d65d3d3eaabfefeedd8df058` (13 commits, 67 paths;
+[#391](https://github.com/acoliver/andlang/pull/391),
+[#393](https://github.com/acoliver/andlang/pull/393),
+[#397](https://github.com/acoliver/andlang/pull/397)).
+Pure merge [`f1a057d0`](https://github.com/acoliver/andlang/commit/f1a057d025a376ae8dea25feb24c1344ccee96a4)
+retains both parents, conversion first. The independently reconstructed
+and Git merge-tree-verified result is `fb6057fb1d8c892d3df273cc281952c9b1a5deb0`;
+no changed upstream path overlaps conversion-only changes. No source
+or release gate is locally modified beyond that merge.
+
+Individual aggregate loans now retain the leading field path, with
+arrays/lists/enums not split here. Projection narrows a matched loan
+to its residual field path; storing adds leading field projections and
+stops at a nonfield projection. A pure named field replacement forgets
+only loans at or below that field, not ancestor or sibling loans.
+Liveness uses the prefix-comparability of field reads and held fields.
+The old sole-borrowing-field restriction from #389 is superseded
+where precise field loans/liveness apply. The source checker now
+reserves evaluated mutable arguments through the call; a mutable
+receiver is shared until activation, rejecting overlapping writes,
+moves and mutable lends during later argument evaluation while allowing
+reads. The previous receiver deferral behavior is superseded.
+
+[FieldReservationDelta.lean](lean/transfer/FieldReservationDelta.lean)
+adds 25 candidate roots about field prefix, residual and storage
+paths, field replacement, and resolved reached/overlap reservation
+guards. Independent statements, kernel replay and reversed controls are
+configured, not yet observed. Actual type-subtree numbering, alias and
+owner-origin traversal, sibling live-use expansion, CFG/loop join and
+widening, closures, nested re-reservation scheduling, compiler
+correspondence and full graph support remain unconverted. These are
+abstract predicates over resolved paths, not a theorem about the
+compiler or source execution; no new solver or proof credit.
+
+[Focused runner](lean/transfer/field_reservation_delta.py) pins all 67
+changed blobs. It checks 43 diagnostic rows across four new negative
+sources with both source checkers, and the actual self-hosted
+interpreter, both native outputs, C parity and Core for three legal
+sources. It also extracts the four renamed receiver failures
+(`recv_param_nested_write_bad`, `recv_write_bad`,
+`recv_field_write_bad`, `recv_hold_mut_bad`), the now-source-refused
+`recv_move_bad` and two legal controls from the exact upstream MIR
+test, checks source verdicts, and attempts actual `oc` graph replay.
+Both ordinary exporters are attempted for each of the seven new
+fixtures. Refused exports and mismatched verdicts stay pending.
+Other updated generated ownership suites and semantic cases remain
+pending. No rejected source executes. Older owned-delta pins retain
+their baseline identities and only supersede newly changed paths.
+
+Previously queued CI evidence, now observed: [stored-view Lean](https://github.com/acoliver/andlang/actions/runs/53287270029/job/165023465810)
+replayed 18 roots / 51 declarations (propext) and rejected two reversed
+controls; [runtime](https://github.com/acoliver/andlang/actions/runs/53287270029/job/165023465598)
+passed 32 exact rows with both checkers and three positive interpreter,
+native/C/Core cases. [Graph](https://github.com/acoliver/andlang/actions/runs/53287270029/job/165023465861)
+remains incomplete: exports refuse to produce graphs for scoped
+arrays, scoped results and a loop element type. The prior graph runner
+also incorrectly reported divergence even on a matching verdict;
+that reporting bug is corrected without changing the expectation.
+[Var-borrower graph](https://github.com/acoliver/andlang/actions/runs/53287269989/job/165023465385)
+confirmed three kernel-replayed source/graph divergences:
+`vs_both_good`, `vs_loophead_good`, `vs_selfassign_good`.
+The var-borrower Lean source escape scan was blocked by a word in a
+comment, now corrected without changing any theorem or scanner.
+The held-loan `og_ref_wide_bad.and` source refusal is still unresolved
+and is not given credit; its next retry logs actual checker status.
+
+Local verification: exact Git merge tree, 43 fixture metadata rows,
+three expected outputs, seven generated receiver source literals,
+candidate statement/root counts and Python syntax. Lean, Rocq, Z3
+and compiler binaries are not available in this environment; new
+kernel/runtime/graph results remain pending in the [research workflow](../.github/workflows/conversion-field-reservation.yml).
+Historical coverage inventory and compiler-3's work are unchanged.
+
+
 ### Stored views and mutable arrays of views (2027-01-02)
 
 Upstream `e38008109d408984d65d3d3eaabfefeedd8df058` since
