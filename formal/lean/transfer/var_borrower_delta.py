@@ -67,13 +67,23 @@ SUPERSEDING = {
     "stage0/tests/self_host.rs": "0c5f32f848a4fe3c10d45a76e4441ba721bc3af8"
 }
 
+# #389/#390 superseding these current-check inputs; original pins are retained.
+LATEST = {
+    "compiler/src/borrow_live_query.and": "72f1d7db723a4130b1f72257f85413e8a93d85e8",
+    "compiler/src/borrow_views.and": "681b5341e8b97ca91fae69a3e0eb6cdfeef0eddf",
+    "stage0/src/borrow/live.rs": "e433c525b3f5bc5042608e6fb481fc18f633c0b0",
+    "stage0/src/borrow/storage.rs": "46705088bc56d954c572ce644dc24dd458959cff",
+    "stage0/tests/interpreter.rs": "48286e9aad9bb47d9f8781600cd099cfab505bf3",
+    "stage0/tests/self_host.rs": "9d3682b0ad32e82b3b5d7be13502d5b10f8149f3"
+}
+
 def check_pins():
     for name, want in PINS.items():
         old = subprocess.check_output(
             ["git", "-c", f"safe.directory={ROOT}", "rev-parse", f"{PRIOR_MAIN}:{name}"],
             cwd=ROOT, text=True).strip()
         got = blob_id((ROOT / name).read_bytes())
-        if old != want or got != SUPERSEDING.get(name, want):
+        if old != want or got != LATEST.get(name, SUPERSEDING.get(name, want)):
             raise ValueError(f"var borrower retry pin drift: {name}")
     print(f"MATCH {len(PINS)} exact var borrower inputs and reviewed replacements", flush=True)
 

@@ -87,8 +87,18 @@ DEPENDENCIES = {
     "tests/run/ref/mut_places.out": "3936c2c91b6ef233d22f0ab7281bf338e634645e"
 }
 
+# #389/#390 superseding these current-check inputs; original pins are retained.
+LATEST = {
+    "compiler/src/borrow_live_agg.and": "063b881a36d203e356b3260ca7bb015dac6dafab",
+    "compiler/src/borrow_live_query.and": "72f1d7db723a4130b1f72257f85413e8a93d85e8",
+    "compiler/src/borrow_views.and": "681b5341e8b97ca91fae69a3e0eb6cdfeef0eddf",
+    "stage0/src/borrow/live.rs": "e433c525b3f5bc5042608e6fb481fc18f633c0b0",
+    "stage0/tests/interpreter.rs": "48286e9aad9bb47d9f8781600cd099cfab505bf3",
+    "stage0/tests/self_host.rs": "9d3682b0ad32e82b3b5d7be13502d5b10f8149f3"
+}
+
 def check_pins():
-    for name, want in {**PINS, **DEPENDENCIES}.items():
+    for name, want in {**PINS, **DEPENDENCIES, **LATEST}.items():
         got = blob_id((ROOT / name).read_bytes())
         if got != want:
             raise ValueError(f"upstream input drift: {name}: {got} != {want}")

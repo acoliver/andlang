@@ -679,6 +679,62 @@ the converter. These observations do not add historical proof credit.
 
 ## Current evidence
 
+### Stored views and mutable arrays of views (2027-01-02)
+
+Upstream `e38008109d408984d65d3d3eaabfefeedd8df058` since
+`5cbdc09afbdd37ba3217cf243a6e32655e78fb9f` (8 commits, 17 paths;
+[#389](https://github.com/acoliver/andlang/pull/389) and
+[#390](https://github.com/acoliver/andlang/pull/390)).
+Pure merge [`272f3e12`](https://github.com/acoliver/andlang/commit/272f3e12050e30c9bc16f7990e770af043089c3e)
+keeps the prior conversion first and upstream main second. Independent
+Git merge-tree and GitHub agree on `3c86f4c1245bb13e9699008228485926807a34a7`;
+no upstream path overlaps conversion-only tree changes. No Rocq proof
+declaration or release gate changed.
+
+The source checker now recognizes a stored view when a place projects
+through array, slice or borrowing-list indices, or the sole borrowing
+field of a tuple/struct. Dereferences, nonlocal/alias roots, unsupported
+indices, and unscoped projected types do not qualify. The new fallback
+preserves earlier reborrow/alias source priority. A nonalias mutable
+array with scoped elements now participates in var-borrower liveness,
+including whole-array mutable calls; replacement, later stores,
+joins and loop back-edges are exercised by source fixtures. Two prior
+fixtures now initialize views from independent storage while retaining
+their original diagnostic/output expectations.
+
+[StoredViewDelta.lean](lean/transfer/StoredViewDelta.lean) has 18
+candidate roots over resolved projection classifications, path
+composition, root eligibility, the stored-view fallback and the new
+array rule. Separate statements, kernel replay and reversed controls
+are configured. Actual type traversal (including sole-field and
+static-field records), alias analysis, source-to-place resolution,
+origin sets, last-use/replacement semantics, liveness/loop convergence
+and semantic correspondence to compiler walks remain unconverted.
+No kernel or solver proof credit yet.
+
+[Focused runner](lean/transfer/stored_view_delta.py) pins all 17
+changed upstream blobs, checks 32 exact diagnostic expectations across
+three negative fixtures with both checkers (29 E0601 and 3 E0603), and
+checks the two new legal fixtures and updated defer fixture via real
+self-hosted interpreter, both native outputs, C parity and Core.
+Rejected sources are not executed. Both ordinary graph exporters are
+attempted on all six sources; each emitted verdict is independently
+replayed through Rocq and Lean. Missing/refused exports or divergent
+verdicts remain unresolved rather than proof credit. Historical graph
+admission may have changed under the new stored-root recognition;
+the existing historical manifest is not edited or credited without
+fresh observations. The four current delta runners retain original
+input pins and supersede only their newly changed inputs.
+
+Locally verified: exact merge tree, 17 current and 11 prior modified
+blob identities, 32 diagnostic metadata entries and locations, all
+three expected-output files/inline outputs, Python/YAML syntax,
+candidate root/statement counts and baseline hash delta. Lean, Rocq,
+Z3 and compiler executables were unavailable locally. The [focused
+research workflow](../.github/workflows/conversion-stored-view.yml)
+must supply the new kernel and runtime results. Earlier focused
+CI was still queued at the start of the sync.
+
 ### Returned and held loans, closure bodies, and mutable argument checks (2027-01-02)
 
 Upstream `5cbdc09afbdd37ba3217cf243a6e32655e78fb9f` since

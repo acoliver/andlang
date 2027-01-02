@@ -36,6 +36,12 @@ SUPERSEDING = {
 }
 PRIOR_MAIN = "c480c436868e4369d27ac2d83f9e8b5308efcd8b"
 
+# #389/#390 superseding these current-check inputs; original pins are retained.
+LATEST = {
+    "stage0/tests/interpreter.rs": "48286e9aad9bb47d9f8781600cd099cfab505bf3",
+    "stage0/tests/self_host.rs": "9d3682b0ad32e82b3b5d7be13502d5b10f8149f3"
+}
+
 def check_pins():
     # A retry verifies the original #380 blobs in history, plus the exact
     # current reviewed replacements for the aggregate fixture-count files.
@@ -43,7 +49,7 @@ def check_pins():
         old = subprocess.check_output(["git", "-c", f"safe.directory={ROOT}", "rev-parse", f"{PRIOR_MAIN}:{name}"],
                                       cwd=ROOT, text=True).strip()
         got = blob_id((ROOT / name).read_bytes())
-        if old != want or got != SUPERSEDING.get(name, want):
+        if old != want or got != LATEST.get(name, SUPERSEDING.get(name, want)):
             raise ValueError(f"pattern retry pin drift: {name}")
     print(f"MATCH {len(PINS)} exact #380 original blob identities and reviewed replacements",
           flush=True)
