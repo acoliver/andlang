@@ -352,7 +352,7 @@ impl Globals {
                 return None
             }
         }
-        Some(self.fn_value(src, i, span))
+        Some(self.fn_value(src, i, span, bx.span))
     }
 
     /// `base[a, b, ...]` that is not a generic function: the base's own

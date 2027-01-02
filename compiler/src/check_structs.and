@@ -305,7 +305,7 @@ impl Globals {
         const b0 = cexpr(src, self.body.file, base)
         // `m.f`: a function of an imported module, as a value.
         match self.qualified_function(src, base, name) {
-            .Fn(f) => return self.fn_value(src, f, span),
+            .Fn(f) => return self.fn_value(src, f, span, name.span),
             .Other => return self.error_expr(span),
             .NotModule => {},
         }

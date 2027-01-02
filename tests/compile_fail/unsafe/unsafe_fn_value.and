@@ -1,11 +1,12 @@
 // spec: unsafe.ops, types.fn
 // since: v0.09
-// expect-error: E0901 at 24:15
-// expect-error: E0901 at 29:28
-// expect-error: E0901 at 34:10
-// expect-error: E0901 at 38:15
-// expect-error: E0901 at 39:31
-// expect-error: E0901 at 40:25
+// expect-error: E0901 at 25:15
+// expect-error: E0901 at 30:28
+// expect-error: E0901 at 35:10
+// expect-error: E0901 at 39:15
+// expect-error: E0901 at 40:31
+// expect-error: E0901 at 41:25
+// expect-error: E0901 at 46:5
 // no-other-diagnostics
 // An `unsafe fn` or a foreign function not marked `@safe` used as a value
 // outside `unsafe`: the function type does not say that a call needs it.
@@ -38,6 +39,11 @@ fn own() -> i64 {
     const f = danger
     const g: fn(i64) -> i64 = danger
     f(1) + g(1) + apply(danger)
+}
+
+// A direct call is one error, not two.
+fn direct(p: *mut u8) {
+    free(p)
 }
 
 fn main() {}

@@ -160,7 +160,7 @@ See [err.result].
 ## 3.15 Function types [types.fn] [core]
 
 - A function item has a unique zero-sized type that coerces to a function
-  type.
+  type. Using an `unsafe fn` as a value requires `unsafe` ([unsafe.ops]).
 - `fn(A, mut B, take C) -> R` is the type of a callable that borrows its
   environment. It is non-escaping: the same rules as a `ref` apply
   ([own.ref.where]). Parameter modes are part of the type.

@@ -1,23 +1,19 @@
-// spec: unsafe.ops, types.fn, ffi.extern
+// spec: unsafe.ops, types.fn
 // since: v0.09
-// stdout: 3 4\n8 5\n
-// Legal function values: a `@safe` foreign function, and a closure whose
-// body calls an unsafe or foreign function inside `unsafe`.
-extern "C" {
-    @safe fn abs(x: i32) -> i32
-    fn labs(x: i64) -> i64
-}
-
+// stdout: 8 6 7\n
+// See pointers.and for the corresponding foreign functions.
 unsafe fn twice(n: i64) -> i64 { n * 2 }
 
 fn apply(f: fn(i64) -> i64, n: i64) -> i64 { f(n) }
 
-fn apply32(f: fn(i32) -> i32, n: i32) -> i32 { f(n) }
+// Naming a function has no effect.
+pure fn named() -> i64 {
+    const _ = unsafe { twice }
+    7
+}
 
 fn main() {
-    const f = abs
-    println("{f(-3)} {apply32(abs, -4)}")
     const a = apply((n) => unsafe { twice(n) }, 4)
-    const b = apply((n) => unsafe { labs(n) }, -5)
-    println("{a} {b}")
+    const t = unsafe { twice }
+    println("{a} {t(3)} {named()}")
 }
