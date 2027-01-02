@@ -8,7 +8,7 @@ import self.ast.{Span}
 import self.types.{Ty}
 import self.ir.{Place, Expr, ExprKind, Block, CallArg, copy_place, local_place}
 import self.globals.{Globals, Sources}
-import self.borrow_types.{Origin, is_local, o_id, o_union}
+import self.borrow_types.{Origin, is_local, o_add, o_has, o_id, o_param, o_union}
 import self.borrow_held.{Broken, add_broken}
 import self.borrow_views.{root_eq, same_place, same_step}
 
@@ -222,9 +222,14 @@ impl Globals {
         copy_loans(self.bw.loans[id as usize][..])
     }
 
+    /// The local that `id` names a part of, or `id` itself.
+    fn named_local(self, id: u32) -> u32? {
+        if self.bw.alias[id as usize] { self.bw.alias_storage[id as usize] } else { Some(id) }
+    }
+
     /// The `var` that an assignment to `id` changes.
     fn assigned_var(self, id: u32) -> u32? {
-        const target = if self.bw.alias[id as usize] { self.bw.alias_storage[id as usize]? } else { id }
+        const target = self.named_local(id)?
         if self.bw_local_kind(target) is .Var { Some(target) } else { None }
     }
 
@@ -351,21 +356,25 @@ impl Globals {
         if args.len() != 2 {
             return
         }
-        const a = match args[0] {
-            .Mut(p, _) => copy_place(p),
+        const (a, at) = match args[0] {
+            .Mut(p, s) => (copy_place(p), s),
             _ => return,
         }
         match args[1] {
-            .Mut(b, _) => {
+            .Mut(b, from) => {
+                // Two parts of one local: it holds the same borrows as before.
+                if self.stored_local(a) is Some(id) && self.stored_local(b) == Some(id) {
+                    return
+                }
                 const from_a = self.held_by(src, a)
                 const from_b = self.held_by(src, b)
-                self.exchange_into(src, a, from_b.0[..], from_b.1[..])
-                self.exchange_into(src, b, from_a.0[..], from_a.1[..])
+                self.exchange_into(src, a, from_b.0[..], from_b.1[..], self.stored_local(b), from)
+                self.exchange_into(src, b, from_a.0[..], from_a.1[..], self.stored_local(a), at)
             },
             .Borrow(value) | .Take(value) => {
                 const o = self.bw_value(src, value)
                 const loans = self.reference_loans(src, value)
-                self.exchange_into(src, a, o[..], loans[..])
+                self.exchange_into(src, a, o[..], loans[..], None, self.body.exprs.get(value).span)
             },
             .MutView(_, _, _) => {},
         }
@@ -383,9 +392,55 @@ impl Globals {
         (self.bw_read_place(src, local_place(source)), loans)
     }
 
-    fn exchange_into(mut self, src: Sources, p: Place, o: [Origin], loans: [Loan]) {
+    /// The local that a store in `p` changes.
+    fn stored_local(self, p: Place) -> u32? {
+        match p.root {
+            .Local(id) => self.named_local(id),
+            .Static(_) => None,
+        }
+    }
+
+    /// A call may keep a borrow in `p`, besides what it held.
+    fn store_in_var(mut self, src: Sources, p: Place, o: [Origin], loans: [Loan]) {
         if self.assigned_root(p) is Some(target) && self.bw_scoped(src, self.bw_local_ty(target)) {
             self.bw_add(target, o)
+            self.store_loans(target, loans, p.path.is_empty())
+        }
+    }
+
+    /// The value at `span`, held by `from` if it is swapped, is stored in
+    /// `p` under the rules for an assignment. Origins ignore the order of
+    /// statements, so what a `var` gets from a `mut` parameter is also there
+    /// before the swap: it may go back to that parameter.
+    fn exchange_into(mut self, src: Sources, p: Place, o: [Origin], loans: [Loan], from: u32?, span: Span) {
+        const target = match self.stored_local(p) {
+            Some(t) => t,
+            None => return,
+        }
+        if !self.bw_scoped(src, self.place_ty(p)) {
+            return
+        }
+        var returned: Origin? = None
+        if from is Some(f) {
+            if self.bw_local_kind(target) is .Param(.Mut) {
+                if !o_has(self.bw.lent[f as usize][..], o_param(target)) {
+                    returned = Some(o_param(target))
+                }
+            } else if self.bw_local_kind(f) is .Param(.Mut) && o_has(o, o_param(f)) {
+                returned = Some(o_param(f))
+                if o_add(mut self.bw.origins[target as usize], o_param(f)) {
+                    self.bw.changed = true
+                }
+            }
+        }
+        var stored = List[Origin].new()
+        for x in o {
+            if returned != Some(x) {
+                stored.push(x)
+            }
+        }
+        self.bw_assign_local(target, stored[..], span)
+        if self.bw_local_kind(target) is .Var {
             self.store_loans(target, loans, p.path.is_empty())
         }
     }
@@ -485,7 +540,7 @@ impl Globals {
                 for loan in self.reference_loans(src, value) {
                     const _ = lend(mut loans, loan.place, false)
                 }
-                self.exchange_into(src, p, o[..], loans[..])
+                self.store_in_var(src, p, o[..], loans[..])
             }
         }
     }

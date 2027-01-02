@@ -1,0 +1,57 @@
+// spec: own.param, own.ref.where
+// since: v0.06
+// stdout-file: exchange_allowed.out
+// Exchanges that store no borrow beyond the call (#282): owned values,
+// static text, two parts of one parameter, and locals of one block.
+scoped struct Lex { src: str, pos: usize }
+
+scoped struct Two { a: str, b: str }
+
+struct Own { name: String, n: i64 }
+
+fn owned(mut a: String, mut b: String) { std.mem.swap(mut a, mut b) }
+
+fn fields(mut p: Own, mut q: Own) {
+    std.mem.swap(mut p.name, mut q.name)
+    std.mem.swap(mut p.n, mut q.n)
+}
+
+fn parts(mut t: Two) { std.mem.swap(mut t.a, mut t.b) }
+
+fn fixed(mut l: Lex, pos: usize) {
+    const _ = std.mem.replace(mut l.src, "fixed")
+    const _ = std.mem.replace(mut l.pos, pos)
+}
+
+fn fixed_swap(mut l: Lex) -> usize {
+    var v = "again"
+    std.mem.swap(mut l.src, mut v)
+    println("{l.src} {v}")
+    std.mem.swap(mut l.src, mut v)
+    v.len()
+}
+
+fn main() {
+    var a = "a".to_string()
+    var b = "b".to_string()
+    owned(mut a, mut b)
+    println("{a} {b}")
+    var p = Own { name: "one".to_string(), n: 1 }
+    var q = Own { name: "two".to_string(), n: 2 }
+    fields(mut p, mut q)
+    println("{p.name} {q.name}")
+    println("{p.n} {q.n}")
+    var t = Two { a: "x", b: "y" }
+    parts(mut t)
+    println("{t.a} {t.b}")
+    var l = Lex { src: a.as_str(), pos: 0 }
+    fixed(mut l, 7)
+    println("{l.src} {l.pos}")
+    const _ = fixed_swap(mut l)
+    const left = "left".to_string()
+    const right = "right".to_string()
+    var x = left.as_str()
+    var y = right.as_str()
+    std.mem.swap(mut x, mut y)
+    println("{x} {y}")
+}
