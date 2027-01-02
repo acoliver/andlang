@@ -290,8 +290,8 @@ impl Globals {
     }
 
     /// The local that `id` names a part of, or `id` itself.
-    fn named_local(self, id: u32) -> u32? {
-        if self.bw.alias[id as usize] { self.bw.alias_storage[id as usize] } else { Some(id) }
+    pub fn named_local(self, id: u32) -> u32? {
+        if self.bw.alias[id as usize] { self.bw.alias_target[id as usize] } else { Some(id) }
     }
 
     /// The `var` that an assignment to `id` changes.
@@ -500,7 +500,7 @@ impl Globals {
     }
 
     /// The local that a store in `p` changes.
-    fn stored_local(self, p: Place) -> u32? {
+    pub fn stored_local(self, p: Place) -> u32? {
         match p.root {
             .Local(id) => self.named_local(id),
             .Static(_) => None,
@@ -549,13 +549,6 @@ impl Globals {
         self.bw_assign_local(target, stored[..], span)
         if self.bw_local_kind(target) is .Var {
             self.store_loans(target, p, loans)
-        }
-    }
-
-    /// A borrow with origins `o` is assigned through the alias `id`.
-    pub fn add_through_alias(mut self, id: u32, o: [Origin]) {
-        if self.assigned_var(id) is Some(target) {
-            self.bw_add(target, o)
         }
     }
 

@@ -57,6 +57,7 @@ impl Analyzer<'_> {
         let Some(mut selected) = self.owned_alias_place(matched) else { return };
         selected.path.extend(path.iter().map(|&field| Proj::Field(field)));
         self.alias_storage[id] = self.owned_storage_root(&selected);
+        self.alias_target[id] = self.alias_storage[id];
         if !self.binding_places[id].contains(&selected) {
             // A later ref binding can reuse a unique target. An or-pattern
             // with different targets has no such single place.

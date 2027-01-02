@@ -1,0 +1,98 @@
+// spec: own.param, own.ref.where
+// since: v0.06
+// expect-error: E0610 at 24:9
+// expect-error: E0610 at 29:9
+// expect-error: E0610 at 34:13
+// expect-error: E0610 at 40:9
+// expect-error: E0610 at 46:9
+// expect-error: E0610 at 51:9
+// expect-error: E0610 at 56:13
+// expect-error: E0610 at 62:9
+// expect-error: E0610 at 67:38
+// expect-error: E0610 at 72:42
+// expect-error: E0614 at 81:13
+// expect-error: E0614 at 92:17
+// no-other-diagnostics
+// An assignment through a `mut ref` stores in the place it names, so a part
+// of a `mut` parameter cannot be given a borrow that way either (#392).
+scoped struct Lex { src: str, pos: usize }
+
+scoped struct Outer { lex: Lex }
+
+fn field(mut l: Lex, other: str) {
+    mut ref p = l.src
+    p = other
+}
+
+fn whole(mut s: str, other: str) {
+    mut ref p = s
+    p = other
+}
+
+fn part(mut o: Outer, other: str) {
+    mut ref p = o.lex
+    p.src = other
+}
+
+fn chain(mut o: Outer, other: str) {
+    mut ref p = o.lex
+    mut ref q = p.src
+    q = other
+}
+
+fn local_text(mut l: Lex) {
+    const s = "local".to_string()
+    mut ref p = l.src
+    p = s.as_str()
+}
+
+fn element(mut xs: List[str], other: str) {
+    mut ref p = xs[0]
+    p = other
+}
+
+fn each(mut xs: List[str], other: str) {
+    for x in mut xs {
+        x = other
+    }
+}
+
+fn slice_element(mut xs: [str], other: str) {
+    mut ref p = xs[0]
+    p = other
+}
+
+fn replace_element(mut xs: List[str], other: str) {
+    mut ref p = xs[0]
+    const _ = std.mem.replace(mut p, other)
+}
+
+fn replace_each(mut xs: List[str], other: str) {
+    for x in mut xs {
+        const _ = std.mem.replace(mut x, other)
+    }
+}
+
+fn inner_scope() {
+    var outer = "start"
+    if true {
+        const s = "inner".to_string()
+        mut ref p = outer
+        p = s.as_str()
+    }
+    println(outer)
+}
+
+fn inner_scope_element() {
+    var xs = List[str].new()
+    xs.push("start")
+    if true {
+        const s = "inner".to_string()
+        for x in mut xs {
+            x = s.as_str()
+        }
+    }
+    println(xs[0])
+}
+
+fn main() {}

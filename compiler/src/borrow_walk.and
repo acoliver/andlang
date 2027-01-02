@@ -93,6 +93,7 @@ impl Globals {
         const place = self.owned_alias_place(src, p)
         self.bw.alias_parents[i] = if place is Some(_) { self.inline_alias_root(src, p) } else { None }
         self.bw.alias_places[i] = place
+        self.bw.alias_target[i] = self.stored_local(p)
         self.bw.alias_storage[i] = match self.storage_root(src, p, false) {
             Some(root) => if self.bw.alias[root as usize] { self.bw.alias_storage[root as usize] } else { Some(root) },
             None => None,

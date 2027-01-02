@@ -1,0 +1,70 @@
+// spec: own.param, own.ref.where
+// since: v0.06
+// stdout: static 1 3 4\ncleared\nfilled\n6\n
+// Legal assignments through a `mut ref`: static text into a part of a `mut`
+// parameter, and a borrowed parameter into a local (#392).
+scoped struct Lex { src: str, pos: usize }
+
+fn reset(mut l: Lex) {
+    mut ref p = l.src
+    p = "static"
+}
+
+fn count(mut l: Lex) {
+    mut ref n = l.pos
+    n = l.pos + 1
+}
+
+fn clear(mut xs: List[str]) {
+    mut ref p = xs[0]
+    p = "cleared"
+}
+
+fn pick(other: str) -> usize {
+    var v = "start"
+    mut ref p = v
+    p = other
+    v.len()
+}
+
+fn local_struct(other: str) -> usize {
+    var l = Lex { src: "start", pos: 0 }
+    mut ref p = l.src
+    p = other
+    l.src.len()
+}
+
+fn fill(mut xs: List[str]) {
+    for x in mut xs {
+        x = "filled"
+    }
+}
+
+fn local_elements(other: str) -> usize {
+    var xs = List[str].new()
+    xs.push("a")
+    xs.push("b")
+    mut ref p = xs[0]
+    p = other
+    for x in mut xs {
+        x = other
+    }
+    xs[0].len() + xs[1].len()
+}
+
+fn main() {
+    var l = Lex { src: "start", pos: 0 }
+    reset(mut l)
+    count(mut l)
+    const a = pick("abc")
+    const b = local_struct("four")
+    println("{l.src} {l.pos} {a} {b}")
+    var xs = List[str].new()
+    xs.push("x")
+    clear(mut xs)
+    println(xs[0])
+    fill(mut xs)
+    println(xs[0])
+    const n = local_elements("abc")
+    println("{n}")
+}
