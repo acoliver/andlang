@@ -102,7 +102,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         let loc = self.loc(e.span);
         if let Some(function) = self.qualified_function(base, name) {
             return match function {
-                Ok(i) => self.fn_value(i, e.span),
+                Ok(i) => self.fn_value(i, e.span, name.span),
                 Err(d) => {
                     self.push(*d);
                     error_expr(loc)
@@ -294,7 +294,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
                 None => error_expr(loc),
             },
             Some(Item::Struct(sid)) => self.struct_name_value(sid, id.span, loc),
-            Some(Item::Fn(i)) => self.fn_value(i, id.span),
+            Some(Item::Fn(i)) => self.fn_value(i, id.span, id.span),
             None if Builtin::from_name(&id.name).is_some() => {
                 self.err(
                     "E0200",

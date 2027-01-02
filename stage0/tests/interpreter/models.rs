@@ -50,7 +50,7 @@ fn main() {
 }
 
 fn main() {
-    const callback = unmodeled_probe
+    const callback = unsafe { unmodeled_probe }
     println("{callback()}")
 }
 "#;
@@ -192,7 +192,7 @@ fn abs_premise_is_not_symbol_dispatch() {
         ("runtime", source.replace("abs", "and_rt_stream_flush"), "and_rt_stream_flush"),
         (
             "indirect",
-            format!("{DECL}fn main() {{ const f = abs; println(\"{{unsafe {{ f(-42) }}}}\") }}\n"),
+            format!("{DECL}fn main() {{ const f = unsafe {{ abs }}; println(\"{{f(-42)}}\") }}\n"),
             "abs",
         ),
     ] {

@@ -108,7 +108,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     }
 
     /// A function item used as a value ([types.fn]).
-    pub(super) fn fn_value(&mut self, i: usize, span: Span) -> ir::Expr {
+    pub(super) fn fn_value(&mut self, i: usize, span: Span, name_span: Span) -> ir::Expr {
         let loc = self.loc(span);
         if !self.g.fns[i].generics.is_empty() {
             let name = &self.g.fns[i].decl.name.name;
@@ -117,10 +117,19 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             self.push(Diagnostic::error("E0200", span, msg).with_help("wrap the function call in a closure"));
             return error_expr(loc);
         }
+        // The function type does not say that a call needs `unsafe`
+        // ([unsafe.ops]).
+        let decl = self.g.fns[i].decl;
+        if decl.unsafe_ || (decl.extern_c && !decl.safe) {
+            let what = if decl.extern_c { "foreign" } else { "unsafe" };
+            let name = &decl.name.name;
+            let msg = format!("using the {what} function `{name}` as a value");
+            self.require_unsafe_context(name_span, &msg);
+        }
         let sig = self.g.sigs[i].clone();
         let params = sig.params.iter().map(|p| (p.mode, p.ty)).collect();
         // A function defined with the C ABI is a bare C function pointer.
-        let c_abi = self.g.fns[i].decl.c_abi;
+        let c_abi = decl.c_abi;
         let ty = self.g.intern_fn(ir::FnTy { params, ret: sig.ret, c_abi });
         ir::Expr { kind: ir::ExprKind::FnRef(i), ty, loc }
     }
@@ -144,7 +153,7 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         if self.g.fns[i].generics.is_empty() || !args.iter().all(|a| gen::expr_to_type(a).is_some()) {
             return None;
         }
-        Some(self.fn_value(i, span))
+        Some(self.fn_value(i, span, base.span))
     }
 
     /// `f(args)` where `f` is a value of a function type.

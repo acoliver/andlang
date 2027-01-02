@@ -18,6 +18,12 @@ impl Globals {
     /// never in pure code.
     pub fn require_unsafe(mut self, span: Span, what: str) {
         self.require_pure(span, what)
+        self.require_unsafe_context(span, what)
+    }
+
+    /// E0901 outside `unsafe` code, for an operation that has no effect of
+    /// its own.
+    pub fn require_unsafe_context(mut self, span: Span, what: str) {
         if self.body.unsafe_depth == 0 {
             self.error_help("E0901", self.body.file, span, "{what} requires an `unsafe` block", "wrap it in `unsafe \{ ... \}` after checking the conditions it relies on")
         }

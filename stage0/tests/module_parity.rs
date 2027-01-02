@@ -253,6 +253,20 @@ fn an_inaccessible_method_is_e0306_and_its_arguments_are_checked() {
     agree("method", &cases);
 }
 
+#[test]
+fn unsafe_function_value_is_e0901_at_the_name() {
+    let main = "import self.m\nfn main() { const f = m.danger }\n";
+    let module = "pkg unsafe fn danger() {}\n";
+    let cases = [case(
+        "qualified unsafe function",
+        "",
+        &[("main.and", main), ("m.and", module)],
+        1,
+        &["src/main.and:2:25: error[E0901]: using the unsafe function `danger` as a value requires an `unsafe` block\n".to_string()],
+    )];
+    agree("unsafe-value", &cases);
+}
+
 /// The same in every module, the entry's first; a dependency of a
 /// dependency is not a dependency.
 #[test]
@@ -477,7 +491,7 @@ fn json_diagnostics_match_stage0() {
     assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
     let lines: usize = results.iter().flatten().sum();
     eprintln!("JSON diagnostics: {} programs, {lines} lines, all identical", results.len());
-    assert_eq!((results.len(), lines), (947, 2071), "programs and diagnostic lines");
+    assert_eq!((results.len(), lines), (948, 2078), "programs and diagnostic lines");
 }
 
 /// The diagnostic and the edit use the same byte offsets. Compare both

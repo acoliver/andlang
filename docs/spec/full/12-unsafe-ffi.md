@@ -13,7 +13,11 @@ These operations are permitted only inside an `unsafe` block or an
 5. implementing an `unsafe trait` (`unsafe impl Send for T`);
 6. accessing a field of a `@repr(C) union` ([full]);
 7. calling `std.mem` and `std.ptr` operations marked unsafe
-   (`transmute`, `MaybeUninit.assume_init`, `slice_from_raw_parts`, ...).
+   (`transmute`, `MaybeUninit.assume_init`, `slice_from_raw_parts`, ...);
+8. using an `unsafe fn`, including a foreign function not marked `@safe`, as
+   a value ([types.fn]). Calls through the value need no `unsafe`, so the
+   author of the enclosing block or `unsafe fn` promises that every such call
+   upholds the function's preconditions.
 
 An `unsafe` block is a promise by the programmer that the operations inside
 uphold the invariants in [`A-undefined-behavior.md`](A-undefined-behavior.md).

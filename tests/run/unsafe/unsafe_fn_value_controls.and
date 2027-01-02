@@ -1,0 +1,19 @@
+// spec: unsafe.ops, types.fn
+// since: v0.09
+// stdout: 8 6 7\n
+// See pointers.and for the corresponding foreign functions.
+unsafe fn twice(n: i64) -> i64 { n * 2 }
+
+fn apply(f: fn(i64) -> i64, n: i64) -> i64 { f(n) }
+
+// Naming a function has no effect.
+pure fn named() -> i64 {
+    const _ = unsafe { twice }
+    7
+}
+
+fn main() {
+    const a = apply((n) => unsafe { twice(n) }, 4)
+    const t = unsafe { twice }
+    println("{a} {t(3)} {named()}")
+}

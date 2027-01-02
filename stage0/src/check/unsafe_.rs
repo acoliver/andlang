@@ -34,6 +34,12 @@ impl FnChecker<'_, '_> {
     /// E0901 unless inside an `unsafe` block or function; never in pure code.
     pub(super) fn require_unsafe(&mut self, span: Span, what: &str) {
         self.require_pure(span, what);
+        self.require_unsafe_context(span, what);
+    }
+
+    /// E0901 unless inside an `unsafe` block or function, for an operation
+    /// that has no effect of its own.
+    pub(super) fn require_unsafe_context(&mut self, span: Span, what: &str) {
         if self.unsafe_depth == 0 {
             self.push(
                 Diagnostic::error("E0901", span, format!("{} requires an `unsafe` block", what))
