@@ -6,7 +6,7 @@
 
 import self.ast.{Span}
 import self.types.{Ty}
-import self.ir.{Place, Expr, ExprKind, Block, CallArg, copy_place, local_place}
+import self.ir.{Place, Proj, Expr, ExprKind, Block, CallArg, copy_place, local_place}
 import self.globals.{Globals, Sources}
 import self.borrow_types.{Origin, is_local, o_add, o_has, o_id, o_param, o_union}
 import self.borrow_held.{Broken, add_broken}
@@ -14,6 +14,10 @@ import self.borrow_views.{root_eq, same_place, same_step}
 
 /// An owned place that a binding borrows.
 pub struct Loan {
+    /// The field of the binding that holds the borrow, as a path through
+    /// tuples and structs. It ends at an array, a list or an enum: a loan of
+    /// any part of those is a loan of the whole.
+    pub held: List[u32]
     pub place: Place
     /// The binding refers to `place` itself, so a field of the binding is
     /// that field of `place`. Otherwise it may read any part of `place`.
@@ -72,11 +76,17 @@ fn same_span(a: Span, b: Span) -> bool { a.start == b.start && a.end == b.end }
 
 pub fn no_paths() -> Paths { Paths { reached: false, vars: List.new(), calls: List.new(), broken: List.new() } }
 
-/// Adds a loan of `place`, which is exact only if it is on every path.
-/// True if that changed `loans`.
+/// Adds a loan of `place` that any part of the binding may hold.
 pub fn lend(mut loans: List[Loan], place: Place, exact: bool) -> bool {
+    const whole = List[u32].new()
+    lend_held(mut loans, whole[..], place, exact)
+}
+
+/// Adds a loan of `place`, held by the field `held`, which is exact only if
+/// it is on every path. True if that changed `loans`.
+pub fn lend_held(mut loans: List[Loan], held: [u32], place: Place, exact: bool) -> bool {
     for k in 0..loans.len() {
-        if same_place(loans[k].place, place) {
+        if same_fields(loans[k].held[..], held) && same_place(loans[k].place, place) {
             const weaker = loans[k].exact && !exact
             if weaker {
                 loans[k].exact = false
@@ -84,20 +94,77 @@ pub fn lend(mut loans: List[Loan], place: Place, exact: bool) -> bool {
             return weaker
         }
     }
-    loans.push(Loan { place: copy_place(place), exact })
+    loans.push(Loan { held: copy_fields(held), place: copy_place(place), exact })
     true
+}
+
+fn same_fields(a: [u32], b: [u32]) -> bool {
+    if a.len() != b.len() {
+        return false
+    }
+    for k in 0..a.len() {
+        if a[k] != b[k] {
+            return false
+        }
+    }
+    true
+}
+
+fn copy_fields(from: [u32]) -> List[u32] {
+    var out = List[u32].new()
+    for f in from {
+        out.push(f)
+    }
+    out
+}
+
+/// The field that holds a loan within the part of its binding at `path`.
+/// None if another field holds it.
+pub fn held_within(held: [u32], path: [Proj]) -> List[u32]? {
+    var k: usize = 0
+    for step in path {
+        if k == held.len() {
+            return Some(List.new())
+        }
+        match step {
+            .Field(f) => {
+                if f != held[k] {
+                    return None
+                }
+                k += 1
+            },
+            _ => return Some(List.new()),
+        }
+    }
+    Some(copy_fields(held[k..]))
+}
+
+/// The field that holds a loan, held by `held` in a value, once that value is
+/// stored in the part of a binding at `path`.
+fn held_at(held: [u32], path: [Proj]) -> List[u32] {
+    var out = List[u32].new()
+    for step in path {
+        match step {
+            .Field(f) => out.push(f),
+            _ => return out,
+        }
+    }
+    for f in held {
+        out.push(f)
+    }
+    out
 }
 
 pub fn lend_all(mut loans: List[Loan], from: [Loan]) {
     for loan in from {
-        const _ = lend(mut loans, loan.place, loan.exact)
+        const _ = lend_held(mut loans, loan.held[..], loan.place, loan.exact)
     }
 }
 
 pub fn copy_loans(from: [Loan]) -> List[Loan] {
     var out = List[Loan].new()
     for loan in from {
-        out.push(Loan { place: copy_place(loan.place), exact: loan.exact })
+        out.push(Loan { held: copy_fields(loan.held[..]), place: copy_place(loan.place), exact: loan.exact })
     }
     out
 }
@@ -187,13 +254,13 @@ fn widen_each(mut head: List[VarLoans], again: [VarLoans]) -> bool {
 
 fn lend_again(mut loans: List[Loan], loan: Loan) -> bool {
     for k in 0..loans.len() {
-        if is_inside(loan.place, loans[k].place) {
+        if same_fields(loans[k].held[..], loan.held[..]) && is_inside(loan.place, loans[k].place) {
             const weaker = loans[k].exact
             loans[k].exact = false
             return weaker
         }
     }
-    lend(mut loans, loan.place, loan.exact)
+    lend_held(mut loans, loan.held[..], loan.place, loan.exact)
 }
 
 /// Whether `p` is a proper part of `outer`.
@@ -311,22 +378,27 @@ impl Globals {
         if whole && p.root is .Local(id) && !self.bw.alias[id as usize] {
             self.forget_loans(target)
         }
-        self.store_loans(target, loans[..], whole)
+        self.store_loans(target, p, loans[..])
     }
 
-    /// `target` may hold `loans` from here on, besides what it held.
-    fn store_loans(mut self, target: u32, loans: [Loan], whole: bool) {
+    /// `p`, which is `target`, a part of it or an alias of one, may hold
+    /// `loans` from here on, besides what it held.
+    fn store_loans(mut self, target: u32, p: Place, loans: [Loan]) {
         if !self.bw.now.reached {
             return
         }
+        const whole = p.path.is_empty()
+        const named = p.root is .Local(id) && id == target
         const k = var_index(mut self.bw.now.vars, target)
         for loan in loans {
             const exact = loan.exact && whole
-            const _ = lend(mut self.bw.now.vars[k].loans, loan.place, exact)
+            // An alias does not say which field of `target` it names.
+            const held = if named { held_at(loan.held[..], p.path[..]) } else { List.new() }
+            const _ = lend_held(mut self.bw.now.vars[k].loans, held[..], loan.place, exact)
             if !self.bw.assigned.is_empty() {
                 const last = self.bw.assigned.len() - 1
                 const j = var_index(mut self.bw.assigned[last], target)
-                const _ = lend(mut self.bw.assigned[last][j].loans, loan.place, exact)
+                const _ = lend_held(mut self.bw.assigned[last][j].loans, held[..], loan.place, exact)
             }
         }
     }
@@ -335,7 +407,7 @@ impl Globals {
     pub fn bind_loans(mut self, id: u32, loans: [Loan]) {
         lend_all(mut self.bw.loans[id as usize], loans)
         if !self.bw.alias[id as usize] && self.bw_local_kind(id) is .Var {
-            self.store_loans(id, loans, true)
+            self.store_loans(id, local_place(id), loans)
         }
     }
 
@@ -362,8 +434,14 @@ impl Globals {
         }
         match args[1] {
             .Mut(b, from) => {
-                // Two parts of one local: it holds the same borrows as before.
+                // Two parts of one local: each may hold what the other held.
                 if self.stored_local(a) is Some(id) && self.stored_local(b) == Some(id) {
+                    if self.assigned_root(a) is Some(target) {
+                        const from_a = self.held_by(src, a)
+                        const from_b = self.held_by(src, b)
+                        self.store_loans(target, a, from_b.1[..])
+                        self.store_loans(target, b, from_a.1[..])
+                    }
                     return
                 }
                 const from_a = self.held_by(src, a)
@@ -385,6 +463,9 @@ impl Globals {
             Some(s) => s,
             None => return (if p.root is .Local(_) { self.bw_read_place(src, p) } else { List.new() }, List.new()),
         }
+        if p.path.is_empty() && p.root is .Local(id) && id == source {
+            return (self.bw_read_place(src, p), self.local_loans(source))
+        }
         var loans = List[Loan].new()
         for loan in self.local_loans(source) {
             const _ = lend(mut loans, loan.place, loan.exact && p.path.is_empty())
@@ -404,7 +485,7 @@ impl Globals {
     fn store_in_var(mut self, src: Sources, p: Place, o: [Origin], loans: [Loan]) {
         if self.assigned_root(p) is Some(target) && self.bw_scoped(src, self.bw_local_ty(target)) {
             self.bw_add(target, o)
-            self.store_loans(target, loans, p.path.is_empty())
+            self.store_loans(target, p, loans)
         }
     }
 
@@ -441,7 +522,7 @@ impl Globals {
         }
         self.bw_assign_local(target, stored[..], span)
         if self.bw_local_kind(target) is .Var {
-            self.store_loans(target, loans, p.path.is_empty())
+            self.store_loans(target, p, loans)
         }
     }
 
@@ -573,7 +654,7 @@ impl Globals {
                 runs = runs || self.assigned_var(id) == Some(v.local)
             }
             if runs {
-                self.store_loans(v.local, v.loans[..], true)
+                self.store_loans(v.local, local_place(v.local), v.loans[..])
             }
         }
     }

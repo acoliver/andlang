@@ -74,7 +74,7 @@ impl Analyzer<'_> {
             part.path.extend(path.iter().map(|&field| Proj::Field(field)));
             self.collect_place_backing(&part, &mut lent);
         }
-        let loans = lent.into_iter().map(|place| flow::Loan { place, exact: false }).collect();
+        let loans = lent.into_iter().map(|place| flow::Loan::of_whole(place, false)).collect();
         self.bind_loans(id, loans);
     }
 }

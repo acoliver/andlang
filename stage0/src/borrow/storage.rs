@@ -23,7 +23,32 @@ impl Analyzer<'_> {
         origins.contains(&Origin::Local(owner)) || origins.contains(&Origin::Param(owner))
     }
 
+    /// Whether the views stored in `place`, a part of `view`, borrow `owner`.
+    /// Where no loan of `view` names the owner its origins do, the loans do
+    /// not say which field holds that borrow.
+    fn part_borrows_owner(&self, view: LocalId, place: &Place, owner: LocalId) -> bool {
+        let lent = |loans: &[flow::Loan]| loans.iter().any(|loan| loan.place.root == Root::Local(owner));
+        self.borrows_owner(view, owner) && (lent(&self.place_loans(place)) || !lent(self.local_loans(view)))
+    }
+
+    /// The part of a binding that `arg` reads views from, or slices.
+    fn stored_view_arg(&self, arg: &CallArg) -> Option<(LocalId, Place)> {
+        let (CallArg::Borrow(value) | CallArg::Take(value)) = arg else { return None };
+        let mut value = value;
+        while let ExprKind::Slice { base, .. } = &value.kind {
+            value = base;
+        }
+        let place = place_of(value)?;
+        if place.path.is_empty() && !matches!(place.root, Root::Local(id) if self.alias[id]) {
+            return None;
+        }
+        Some((self.stored_view_local(&place)?, place))
+    }
+
     pub(super) fn bound_view_of(&self, arg: &CallArg, owner: LocalId) -> Option<LocalId> {
+        if let Some((view, place)) = self.stored_view_arg(arg) {
+            return self.part_borrows_owner(view, &place, owner).then_some(view);
+        }
         let view = match arg {
             CallArg::Mut(p, _) => self.bound_place_source(p)?,
             CallArg::MutView(_, p, _) => {
@@ -90,14 +115,13 @@ impl Analyzer<'_> {
     }
 
     /// The binding that holds the views stored in `place`, a part of an array,
-    /// a list, a tuple or a struct. Its origins cover every view it holds, so
-    /// a field must be the only one that can borrow.
+    /// a list, a tuple or a struct. An alias stands for the binding it names.
     pub(super) fn stored_view_local(&self, place: &Place) -> Option<LocalId> {
         let Root::Local(id) = place.root else { return None };
         let mut ty = self.f.locals[id].ty;
         for projection in &place.path {
             let stored = match projection {
-                Proj::Field(field) => self.is_sole_borrowing_field(ty, *field as usize),
+                Proj::Field(_) => true,
                 Proj::Index(..) => matches!(ty, Ty::Array(_) | Ty::Slice(_)) || self.borrow_list(ty),
                 Proj::Deref => false,
             };
@@ -106,8 +130,9 @@ impl Analyzer<'_> {
             }
             ty = self.p.proj_ty(ty, projection);
         }
-        let holds = self.f.locals[id].kind == LocalKind::Const || self.var_borrower(id);
-        (holds && !self.alias[id] && self.scoped(ty)).then_some(id)
+        let holder = if self.alias[id] { self.alias_storage[id]? } else { id };
+        let holds = matches!(self.f.locals[holder].kind, LocalKind::Const | LocalKind::Var);
+        (holds && self.scoped(ty)).then_some(holder)
     }
 
     pub(super) fn retained_view_binding(&self, arg: &CallArg) -> Option<LocalId> {
@@ -135,10 +160,7 @@ impl Analyzer<'_> {
                 Root::Static(_) => return None,
             },
             ExprKind::AddrOf(p, _) => (self.bound_place_source(p)?, true),
-            ExprKind::Field(..) | ExprKind::Index(..) => {
-                let place = place_of(value)?;
-                (self.inline_alias_root(&place).or_else(|| self.stored_view_local(&place))?, false)
-            }
+            ExprKind::Field(..) | ExprKind::Index(..) => (self.inline_alias_root(&place_of(value)?)?, false),
             _ => return None,
         };
         let retains_borrow = match self.f.locals[view].kind {

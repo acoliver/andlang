@@ -365,7 +365,7 @@ impl Analyzer<'_> {
     }
 
     fn scan_place_use(&mut self, place: &Place, live: &mut LiveSet) {
-        live.extend(self.reborrow_local(place).or_else(|| self.stored_view_local(place)).map(LiveUse::Local));
+        live.extend(self.reborrow_local(place).or_else(|| self.sole_view_local(place)).map(LiveUse::Local));
         self.scan_live_indices(place, live);
     }
 
@@ -711,7 +711,7 @@ impl Analyzer<'_> {
             (ExprKind::Local(id), ty) if !matches!(ty, Ty::Fn(_)) && self.scoped(ty) => *id,
             // A part of a binding that holds borrows is one of those borrows.
             (ExprKind::Index(..) | ExprKind::Field(..), _) => {
-                return self.stored_view_local(&place_of(value)?);
+                return self.sole_view_local(&place_of(value)?);
             }
             (ExprKind::Move(place) | ExprKind::Take(place), ty)
                 if place.path.is_empty() && self.scoped(ty) =>
@@ -729,13 +729,13 @@ impl Analyzer<'_> {
         while let ExprKind::Slice { base, .. } = &view.kind {
             if matches!(base.ty, Ty::Array(_)) {
                 let place = place_of(base)?;
-                return self.reborrow_local(&place).or_else(|| self.stored_view_local(&place));
+                return self.reborrow_local(&place).or_else(|| self.sole_view_local(&place));
             }
             if base.ty == Ty::String {
                 return self.borrowed_place_local(&place_of(base)?);
             }
             if !matches!(base.ty, Ty::Str | Ty::Slice(_)) {
-                return self.stored_view_local(&place_of(base)?);
+                return self.sole_view_local(&place_of(base)?);
             }
             view = base;
         }

@@ -123,7 +123,7 @@ impl Globals {
         if p.root is .Local(id) && self.reads_list_view(src, p, id) {
             live_add(mut live, LiveUse.Local(id))
         }
-        self.add_local(mut live, or_else(self.reborrow_local(src, p), self.stored_view_local(src, p)))
+        self.add_local(mut live, or_else(self.reborrow_local(src, p), self.sole_view_local(src, p)))
         self.scan_live_indices(src, p, mut live)
     }
 
