@@ -89,6 +89,25 @@ fn only_views(g: Globals, src: Sources, t: Ty) -> bool {
     }
 }
 
+/// The scoped call given as the first argument of graph function `f` for a
+/// shared parameter of a fixed type (`rest(s.strip_prefix(p))`), bound as a
+/// scrutinee is and lent through that binding's grant until the consumer
+/// releases it. The callee is lent the whole origin (oc_elem.adapted), so
+/// a view it returns keeps every origin of the scoped result locked.
+pub fn scoped_given(g: Globals, src: Sources, b: Body, mut cx: Cx, f: u32, a: CallArg, mut ps: List[(Passing, Tree[()])]) -> Result[Pend?, String] {
+    ref formal = g.sigs[f as usize].params[0]
+    const .Borrow(e) = a else { return Ok(None) }
+    if cx.index[f as usize] is None || !fixed_scoped(g, src, formal.mode, formal.ty) || b.exprs.get(e).ty != formal.ty || !only_views(g, src, formal.ty) || !scoped_scrutinee(g, src, b, cx, e) {
+        return Ok(None)
+    }
+    const (h, origin) = open_taken(g, src, b, mut cx, e)?
+    if !(origin is .Int(_)) {
+        return Err("oc: a scoped result of other than text or a list lent to a call (not yet)".to_string())
+    }
+    ps.push((Passing.ByBorrow, origin))
+    Ok(Some(Pend.Ready(Arg.Held(h))))
+}
+
 /// Evaluates the call `e` and holds the view it returns until the
 /// consumer releases it (oc_build.release_to): the loan's number.
 pub fn open_view(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[usize, String] {

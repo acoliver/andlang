@@ -19,6 +19,7 @@
 // binding of a nested scoped part are refused. A jump out of the binding
 // ends it on its edge first (`oc_unwind`).
 
+import self.oc_static.{text_slot}
 import self.ir.{Expr, ExprKind, Pat, Place, Arm}
 import self.body.{Body}
 import self.types.{Ty}
@@ -98,7 +99,12 @@ pub fn scoped_call(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr]) -
         // Its stand-in keeps every text it is lent borrowed, as the source
         // checker does; static text is not lent and needs no loan.
         .Intrinsic("StripPrefix", args) => {
-            const (out, ps) = arguments(g, src, b, mut cx, args, false, Consumer.Builtin)?
+            var (out, ps) = arguments(g, src, b, mut cx, args, false, Consumer.Builtin)?
+            if out.is_empty() {
+                // All of it is static: the result views the static slot.
+                out.push(Arg.Lend(owner(text_slot(mut cx))))
+                ps.push((Passing.ByBorrow, Tree.Int(())))
+            }
             const d = Descriptor { params: ps, returns: Returns.Scoped(scoped_shape(g, src, x.ty)?, Origins.Default(false)), locals: List.new() }
             const (origin, from) = result_origins(d)?
             const k = stand(mut cx, take d)

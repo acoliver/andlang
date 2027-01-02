@@ -28,7 +28,7 @@ import self.oc_slice.{is_slice, slice_inert, slice_lent, static_texts, untrimmed
 import self.oc_static.{static_read, text_slot}
 import self.oc_statval.{literal_choice, static_input}
 import self.oc_stmt.{completed}
-import self.oc_taken.{open_view, static_given}
+import self.oc_taken.{open_view, scoped_given, static_given}
 import self.oc_texts.{text_element}
 import self.oc_release.{operand_done}
 import self.oc_view.{derived, lend, lend_derived, names}
@@ -802,6 +802,9 @@ fn function_input(g: Globals, src: Sources, b: Body, mut cx: Cx, f: u32, result:
         return Ok(Some(fixed_arg(g, src, b, mut cx, e, mut ps)?))
     }
     if pend.is_empty() && static_input(g, src, b, mut cx, formal, a, mut ps)? is Some(p) {
+        return Ok(Some(p))
+    }
+    if pend.is_empty() && scoped_given(g, src, b, mut cx, f, a, mut ps)? is Some(p) {
         return Ok(Some(p))
     }
     if static_given(g, src, b, mut cx, f, a, pend.is_empty(), mut ps)? is Some(p) {
