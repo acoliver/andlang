@@ -4,6 +4,7 @@
 // using a place that a live `mut ref` binding borrows (E0602).
 
 import self.ast.{Span}
+import self.types.{Ty}
 import self.ir.{Place, Proj, Expr, CallArg, copy_place}
 import self.globals.{Globals, Sources}
 import self.borrow_types.{LiveUse}
@@ -67,7 +68,7 @@ impl Globals {
             // A resolved destination uses its own mutable reference loan.
             .Local(id) if dest == Some(id) => Some(false),
             .Local(id) if self.var_borrower(id) => {
-                Some(self.loans_overlap(src, self.loans_at(id, span)[..], target))
+                Some(self.loans_overlap(src, id, self.loans_at(id, span)[..], target))
             },
             .Local(id) => {
                 // The write is authorized by the destination and its
@@ -86,7 +87,7 @@ impl Globals {
                 if self.any_overlaps(self.bw.binding_places[id as usize][..], target) {
                     return Some(true)
                 }
-                Some(self.loans_overlap(src, self.bw.loans[id as usize][..], target))
+                Some(self.loans_overlap(src, id, self.bw.loans[id as usize][..], target))
             },
             .Argument(s, c, _, _) | .FormattedView(s, c, _, _) | .AggregateMember(s, c, _, _) if c == owner => self.captured_overlaps(s, target),
             .StringSlice(s, c, _, _) | .IndexedSlice(s, c, _, _) | .ArraySubview(s, c, _, _) if c == owner => self.captured_overlaps(s, target),
@@ -112,14 +113,34 @@ impl Globals {
         false
     }
 
-    /// Whether a change of `target` affects what a binding with `loans`
+    /// Whether a change of `target` affects what binding `id`, with `loans`,
     /// reads. Overwriting a copy value frees nothing, so that matters only
-    /// to a binding that names the value itself. A type parameter may own
-    /// storage, and is not copy.
-    fn loans_overlap(self, src: Sources, loans: [Loan], target: Place) -> bool {
-        const frees = !self.ir_is_copy(src, self.place_ty(target))
+    /// to a binding that names the value itself or may refer to it. A type
+    /// parameter may own storage, and is not copy.
+    fn loans_overlap(self, src: Sources, id: u32, loans: [Loan], target: Place) -> bool {
+        const written = self.place_ty(target)
+        const any = !self.ir_is_copy(src, written) || self.refers_to(id, target)
         for loan in loans {
-            if (frees || loan.exact) && self.place_overlaps(loan.place, target) {
+            if (any || loan.exact) && self.place_overlaps(loan.place, target) {
+                return true
+            }
+        }
+        false
+    }
+
+    /// Whether a reference that binding `id` holds may refer to `target`, to
+    /// a value that `target` is a part of, or to a part of `target`.
+    fn refers_to(self, id: u32, target: Place) -> bool {
+        var t = self.root_ty(target.root)
+        var around = List[Ty].new()
+        around.push(t)
+        for pr in target.path {
+            t = self.proj_ty(t, pr)
+            around.push(t)
+        }
+        const within = self.owned_parts(t)
+        for r in self.referents(self.bw_local_ty(id)) {
+            if around.contains(r) || within.contains(r) {
                 return true
             }
         }

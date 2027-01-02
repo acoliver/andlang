@@ -160,11 +160,19 @@ impl Globals {
         if !self.can_lend(x.ty) {
             return List.new()
         }
+        self.storage_of(src, e)
+    }
+
+    /// Where the value of `e`, which is not scoped, is stored.
+    fn storage_of(self, src: Sources, e: Id[Expr]) -> List[Origin] {
         if self.place_of(e) is Some(p) {
             return self.bw_place_origins(src, p)
         }
+        ref x = self.body.exprs.get(e)
         match x.kind {
-            .Temp(y) => self.bw_borrow_of(src, y),
+            // What a reference or slice refers to is stored where it points.
+            .Deref(y) | .Index(y, _) if self.bw_scoped(src, self.body.exprs.get(y).ty) => self.bw_value(src, y),
+            .Temp(y) | .Deref(y) | .Index(y, _) | .Field(y, _) => self.storage_of(src, y),
             _ => {
                 var o = List[Origin].new()
                 o.push(o_temp(self.bw_temp_scope()))
@@ -202,9 +210,16 @@ impl Globals {
         o
     }
 
-    pub fn bw_arg(self, src: Sources, a: CallArg) -> List[Origin] {
+    /// What argument `a` lends to a call's result of type `result`.
+    pub fn bw_arg(self, src: Sources, a: CallArg, result: Ty) -> List[Origin] {
         match a {
-            .Borrow(v) => self.bw_borrow_of(src, v),
+            .Borrow(v) => {
+                const t = self.body.exprs.get(v).ty
+                if self.bw_scoped(src, t) {
+                    return self.bw_value(src, v)
+                }
+                if self.lends_to(t, result) { self.storage_of(src, v) } else { List.new() }
+            },
             .Take(v) => self.bw_value(src, v),
             .Mut(p, _) | .MutView(_, p, _) => self.bw_place_origins(src, p),
         }
@@ -241,7 +256,7 @@ impl Globals {
             .CallValue(c, args) => {
                 const _ = o_union(mut o, self.bw_value(src, c)[..])
                 for a in args {
-                    const _ = o_union(mut o, self.bw_arg(src, a)[..])
+                    const _ = o_union(mut o, self.bw_arg(src, a, x.ty)[..])
                 }
             },
             .Move(p) | .Take(p) => return self.bw_read_place(src, p),
@@ -273,7 +288,7 @@ impl Globals {
         match x.kind {
             .Intrinsic(_, args) => {
                 for a in args {
-                    const _ = o_union(mut o, self.bw_arg(src, a)[..])
+                    const _ = o_union(mut o, self.bw_arg(src, a, x.ty)[..])
                 }
             },
             .Call(t, args) | .GenericCall(t, _, args) => {
@@ -282,7 +297,7 @@ impl Globals {
                     if first_only && k > 0 {
                         break
                     }
-                    const _ = o_union(mut o, self.bw_arg(src, a)[..])
+                    const _ = o_union(mut o, self.bw_arg(src, a, x.ty)[..])
                 }
             },
             .Struct(_, fs) | .Variant(_, _, fs) => {
@@ -363,6 +378,70 @@ impl Globals {
                 false
             },
             _ => false,
+        }
+    }
+
+    /// Whether a call may return a `result` that borrows from an argument of
+    /// type `arg`: a view of storage that it owns, or a reference to a part
+    /// of it. A type parameter may hold anything.
+    pub fn lends_to(self, arg: Ty, result: Ty) -> bool {
+        if self.can_lend(arg) {
+            return true
+        }
+        const parts = self.owned_parts(arg)
+        for part in parts {
+            if part is .Param(_) {
+                return true
+            }
+        }
+        for t in self.referents(result) {
+            if parts.contains(t) {
+                return true
+            }
+        }
+        false
+    }
+
+    /// The types that the references in a value of `t` refer to.
+    pub fn referents(self, t: Ty) -> List[Ty] {
+        var found = List[Ty].new()
+        for part in self.owned_parts(t) {
+            if part is .Ref(r) {
+                found.push(self.tables.refs[r as usize].0)
+            }
+        }
+        found
+    }
+
+    /// `t` and the types of what it stores, inline or behind a pointer (a
+    /// `List`'s buffer).
+    pub fn owned_parts(self, t: Ty) -> List[Ty] {
+        var parts = List[Ty].new()
+        self.add_owned_parts(t, mut parts)
+        parts
+    }
+
+    fn add_owned_parts(self, t: Ty, mut parts: List[Ty]) {
+        if parts.contains(t) {
+            return
+        }
+        parts.push(t)
+        match t {
+            .Struct(s) => for f in self.structs[s as usize].fields {
+                self.add_owned_parts(f.ty, mut parts)
+            },
+            .Tuple(id) => for x in self.tables.tuples[id as usize] {
+                self.add_owned_parts(x, mut parts)
+            },
+            .Enum(e) => for v in self.enums[e as usize].variants {
+                for f in v.fields {
+                    self.add_owned_parts(f.ty, mut parts)
+                }
+            },
+            .Array(a) => self.add_owned_parts(self.tables.arrays[a as usize].0, mut parts),
+            .Boxed(b) => self.add_owned_parts(self.tables.boxes[b as usize], mut parts),
+            .Ptr(r) => self.add_owned_parts(self.tables.refs[r as usize].0, mut parts),
+            _ => {},
         }
     }
 
