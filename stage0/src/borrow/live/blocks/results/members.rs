@@ -376,7 +376,7 @@ impl Analyzer<'_> {
                 let (owner, place, value, source) = self.direct_argument_borrow(arg)?;
                 parts.push(ResultPart::Captured { owner, place, value, source });
             }
-            Member::Callee(id, expr) => parts.push(ResultPart::Stable(id, expr)),
+            Member::Callee(id, expr) => parts.push(ResultPart::Stable(ViewUse::whole(id), expr)),
             Member::BoxAddress(owner, span) => parts.push(ResultPart::BoxAddress(owner, span)),
             Member::RefAddress(id) => parts.push(ResultPart::RefAddress(id)),
             Member::Invoke(call) => parts.push(ResultPart::Invoke(call)),

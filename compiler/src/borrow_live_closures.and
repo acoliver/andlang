@@ -58,7 +58,7 @@ impl Globals {
 fn outside(live: [LiveUse], first: u32, end: u32) -> List[LiveUse] {
     var out = List[LiveUse].new()
     for u in live {
-        if u is .Local(id) && (id < first || id >= end) {
+        if u is .Local(view) && (view.id < first || view.id >= end) {
             out.push(u)
         }
     }

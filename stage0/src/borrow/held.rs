@@ -123,7 +123,7 @@ impl Analyzer<'_> {
     }
 
     fn held_overlaps(&self, held: &Held, target: &Place) -> bool {
-        self.loans_overlap(held.ty, &held.loans, target)
+        self.loans_overlap(held.ty, held.loans.iter(), target)
     }
 
     /// The parts of a matched place that `pat` moves out of it ([pat.bind]).

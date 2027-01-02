@@ -7,7 +7,7 @@ import self.types.{Ty}
 import self.ir.{Place, Root, Proj, Expr, ExprKind, CallArg, LocalKind, local_place, copy_place}
 import self.globals.{Globals, Sources}
 import self.borrow_ir.{copy_proj}
-import self.borrow_types.{Origin, o_local, o_param, o_has, o_union}
+import self.borrow_types.{Origin, o_local, o_param, o_has, o_union, ViewUse, whole, as_whole, or_view}
 import self.borrow_flow.{Loan}
 
 impl Globals {
@@ -64,16 +64,11 @@ impl Globals {
         if p.path.is_empty() && !self.bw.alias[owner as usize] && !self.bw_scoped(src, self.bw_local_ty(owner)) { Some(owner) } else { None }
     }
 
-    /// A `var` whose whole value is a view, reference or closure, or a list
-    /// or array of borrows. What it borrows depends on where it is read.
+    /// A `var` whose value is or holds a borrow. What it borrows depends on
+    /// where it is read.
     pub fn var_borrower(self, src: Sources, id: u32) -> bool {
         const t = self.bw_local_ty(id)
-        self.bw_local_kind(id) is .Var && !self.bw.alias[id as usize] && (t is .Str || t is .Slice(_) || t is .Ref(_) || t is .Fn(_) || self.borrow_list(src, t) || self.borrow_array(src, t))
-    }
-
-    /// An array whose elements hold borrows.
-    pub fn borrow_array(self, src: Sources, t: Ty) -> bool {
-        t is .Array(_) && self.bw_scoped(src, t)
+        self.bw_local_kind(id) is .Var && !self.bw.alias[id as usize] && (t is .Fn(_) || self.bw_scoped(src, t))
     }
 
     /// A list whose elements hold borrows.
@@ -256,8 +251,7 @@ impl Globals {
             ty = self.proj_ty(ty, pr)
         }
         const holder = if self.bw.alias[id as usize] { self.bw.alias_storage[id as usize]? } else { id }
-        const kind = self.bw_local_kind(holder)
-        const holds = kind is .Const || kind is .Var
+        const holds = self.bw_local_kind(holder) is .Const || self.var_borrower(src, holder)
         if holds && self.bw_scoped(src, ty) { Some(holder) } else { None }
     }
 
@@ -268,7 +262,8 @@ impl Globals {
         }
         ref x = self.body.exprs.get(value)
         if x.kind is .Slice(_, _, _, _) {
-            return self.subview_local(src, value)
+            const read = self.subview_local(src, value)?
+            return Some(read.id)
         }
         if or_else(self.stable_view_base(src, value), self.stable_as_str_source(src, value)) is Some(s) {
             return Some(s)
@@ -366,9 +361,9 @@ impl Globals {
         self.borrowed_place_local(src, self.place_of(base)?)
     }
 
-    pub fn retained_view_base(self, src: Sources, value: Id[Expr]) -> u32? {
+    pub fn retained_view_base(self, src: Sources, value: Id[Expr]) -> ViewUse? {
         if self.stable_as_str_source(src, value) is Some(s) {
-            return Some(s)
+            return Some(whole(s))
         }
         ref x = self.body.exprs.get(value)
         if !self.bw_scoped(src, x.ty) {
@@ -377,34 +372,34 @@ impl Globals {
         const id = match x.kind {
             .Local(id) if !(x.ty is .Fn(_)) => id,
             // A part of a binding that holds borrows is one of those borrows.
-            .Index(_, _) | .Field(_, _) => return self.sole_view_local(src, self.place_of(value)?),
+            .Index(_, _) | .Field(_, _) => return self.stored_view_use(src, self.place_of(value)?),
             .Move(p) | .Take(p) if p.path.is_empty() => match p.root {
                 .Local(id) => id,
                 .Static(_) => return None,
             },
             _ => return None,
         }
-        if self.bw_local_kind(id) is .Const && !self.bw.alias[id as usize] { Some(id) } else { None }
+        if self.bw_local_kind(id) is .Const && !self.bw.alias[id as usize] { Some(whole(id)) } else { None }
     }
 
-    pub fn subview_local(self, src: Sources, view0: Id[Expr]) -> u32? {
+    pub fn subview_local(self, src: Sources, view0: Id[Expr]) -> ViewUse? {
         // Each subview carries the same borrow, but its bounds still run.
         var view = view0
         while self.slice_base(view) is Some(base) {
             const bt = self.body.exprs.get(base).ty
             if bt is .Array(_) {
                 const place = self.place_of(base)?
-                return or_else(self.reborrow_local(src, place), self.sole_view_local(src, place))
+                return or_view(as_whole(self.reborrow_local(src, place)), self.stored_view_use(src, place))
             }
             if bt == Ty.String {
-                return self.borrowed_place_local(src, self.place_of(base)?)
+                return as_whole(self.borrowed_place_local(src, self.place_of(base)?))
             }
             if !(bt is .Str || bt is .Slice(_)) {
-                return self.sole_view_local(src, self.place_of(base)?)
+                return self.stored_view_use(src, self.place_of(base)?)
             }
             view = base
         }
-        or_else(self.retained_view_base(src, view), self.stable_view_base(src, view))
+        or_view(self.retained_view_base(src, view), as_whole(self.stable_view_base(src, view)))
     }
 
     /// The base of a slice expression.

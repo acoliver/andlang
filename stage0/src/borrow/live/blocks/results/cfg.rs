@@ -884,7 +884,7 @@ impl Analyzer<'_> {
             Op::Cleanup(block, successor) => self.scan_cleanup_block(block, successor, live),
             Op::Bind(pat) => kill_pattern_bindings(pat, live),
             Op::Initialize(id) => {
-                live.remove(&LiveUse::Local(id));
+                end_uses(live, id);
             }
             Op::Assign(place, span, uses) => {
                 live.extend(uses);
@@ -921,7 +921,8 @@ impl ResultPart<'_> {
             Self::BoxAddress(owner, creation) => {
                 Some(LiveUse::CleanupResult { slot, owner: *owner, creation: *creation })
             }
-            Self::Stable(id, _) | Self::RefAddress(id) => Some(LiveUse::Local(*id)),
+            Self::Stable(view, _) => Some(LiveUse::Local(*view)),
+            Self::RefAddress(id) => Some(LiveUse::whole(*id)),
             Self::Plain(_)
             | Self::Invoke(_)
             | Self::Cleanup(_)

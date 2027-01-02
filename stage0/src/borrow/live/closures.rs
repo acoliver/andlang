@@ -26,7 +26,7 @@ impl Analyzer<'_> {
         loop {
             let mut live = self.closure_exit.clone();
             self.scan_live_result(body, &mut live);
-            live.retain(|usage| matches!(usage, LiveUse::Local(id) if !(first..end).contains(id)));
+            live.retain(|usage| matches!(usage, LiveUse::Local(view) if !(first..end).contains(&view.id)));
             if live == self.closure_exit {
                 break;
             }

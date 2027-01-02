@@ -4,12 +4,16 @@ mod blocks;
 mod calls;
 mod closures;
 mod diagnostic;
+mod fields;
 mod loops;
 mod places;
 mod slices;
 
+pub(super) use fields::ViewUse;
+
 use super::*;
 use crate::ir::{BinOp, LoopId};
+use fields::end_uses;
 use std::borrow::Cow;
 
 #[derive(Clone, Copy)]
@@ -21,7 +25,7 @@ enum LoopHead<'a> {
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum LiveUse {
-    Local(LocalId),
+    Local(ViewUse),
     Iterator(LoopId),
     SplitText { id: LoopId, later_use: Option<Span>, capture: Option<(LocalId, Span)> },
     Argument { slot: usize, owner: LocalId, creation: Span, later_use: Option<Span> },
@@ -68,7 +72,7 @@ impl Analyzer<'_> {
         match stmt {
             Stmt::Expr(e) => self.scan_live_result(e, live),
             Stmt::Let(id, init) => {
-                live.remove(&LiveUse::Local(*id));
+                end_uses(live, *id);
                 if let Some(e) = init {
                     self.scan_live_result(e, live);
                 }
@@ -86,10 +90,10 @@ impl Analyzer<'_> {
     }
 
     fn bind_live_reference(&self, id: LocalId, place: &Place, live: &mut LiveSet) {
-        if live.remove(&LiveUse::Local(id)) && self.tracks_alias(id) {
-            live.extend(self.inline_alias_root(place).map(LiveUse::Local));
+        if end_uses(live, id) && self.tracks_alias(id) {
+            live.extend(self.inline_alias_root(place).map(LiveUse::whole));
         }
-        live.extend(self.alias_initializer_source(place).map(LiveUse::Local));
+        live.extend(self.alias_initializer_source(place).map(LiveUse::whole));
     }
 
     fn scan_live_assignment(&mut self, p: &Place, value: &Expr, span: Span, live: &mut LiveSet) {
@@ -108,13 +112,9 @@ impl Analyzer<'_> {
     fn scan_live_store(&mut self, place: &Place, span: Span, live: &mut LiveSet) {
         self.check_live_store(place, span, live);
         // A replaced `var` no longer borrows what it did.
-        if let (Root::Local(id), []) = (place.root, place.path.as_slice()) {
-            if self.var_borrower(id) {
-                live.remove(&LiveUse::Local(id));
-            }
-        }
+        self.end_replaced_uses(place, live);
         // A store through a borrow still needs the referent.
-        live.extend(self.reborrow_local(place).map(LiveUse::Local));
+        live.extend(self.reborrow_local(place).map(LiveUse::whole));
     }
 
     fn scan_live_indices(&mut self, p: &Place, live: &mut LiveSet) {
@@ -265,7 +265,7 @@ impl Analyzer<'_> {
                 if let Some(place) = place_of(base)
                     .filter(|p| self.ordered_stable_place(p) || self.slice_backing_source(p).is_some())
                 {
-                    live.extend(self.reborrow_local(&place).map(LiveUse::Local));
+                    live.extend(self.reborrow_local(&place).map(LiveUse::whole));
                     self.scan_inline_view(e, &place, live);
                 } else if let Some((_, place)) = self.direct_borrow_source(e) {
                     // The fixed-array pointer is formed only after the bounds.
@@ -309,7 +309,7 @@ impl Analyzer<'_> {
     fn scan_live_index(&mut self, e: &Expr, base: &Expr, index: &Expr, live: &mut LiveSet) {
         // The element is read after the index runs.
         if let Some(id) = self.borrow_list_local(base) {
-            live.insert(LiveUse::Local(id));
+            live.insert(LiveUse::whole(id));
             self.scan_live_result(index, live);
             return;
         }
@@ -365,7 +365,8 @@ impl Analyzer<'_> {
     }
 
     fn scan_place_use(&mut self, place: &Place, live: &mut LiveSet) {
-        live.extend(self.reborrow_local(place).or_else(|| self.sole_view_local(place)).map(LiveUse::Local));
+        let view = self.reborrow_local(place).map(ViewUse::whole).or_else(|| self.stored_view_use(place));
+        live.extend(view.map(LiveUse::Local));
         self.scan_live_indices(place, live);
     }
 
@@ -445,11 +446,11 @@ impl Analyzer<'_> {
                 }
                 return Some(captured(i, *owner, value, *source));
             }
-            let id = self.retained_view_local(value)?;
-            if matches!(value.kind, ExprKind::Local(local) if local == id) {
-                self.pending_view_uses.extend(later_use.map(|span| (id, span)));
+            let view = self.retained_view_local(value)?;
+            if matches!(value.kind, ExprKind::Local(local) if local == view.id) {
+                self.pending_view_uses.extend(later_use.map(|span| (view, span)));
             }
-            Some(LiveUse::Local(id))
+            Some(LiveUse::Local(view))
         }));
         for (i, (value, direct, referenced)) in values.into_iter().enumerate() {
             if let Some((owner, _)) = referenced {
@@ -642,9 +643,9 @@ impl Analyzer<'_> {
         Some((place, backing))
     }
 
-    fn retained_view_arg(&self, arg: &CallArg) -> Option<LocalId> {
+    fn retained_view_arg(&self, arg: &CallArg) -> Option<ViewUse> {
         if let Some((_, backing)) = self.borrowed_array_place(arg) {
-            return Some(backing);
+            return Some(ViewUse::whole(backing));
         }
         match arg {
             CallArg::Borrow(value) | CallArg::Take(value) => self.retained_view_local(value),
@@ -652,21 +653,20 @@ impl Analyzer<'_> {
         }
     }
 
-    fn mutable_arg_use(&self, arg: &CallArg) -> Option<LocalId> {
+    fn mutable_arg_use(&self, arg: &CallArg) -> Option<ViewUse> {
         match arg {
-            CallArg::Mut(place, _) => self.reborrow_local(place).or_else(|| {
-                let (Root::Local(id), []) = (place.root, place.path.as_slice()) else { return None };
-                let ty = self.f.locals[id].ty;
-                // The call may read the borrows that the list or array holds.
-                if self.var_borrower(id) && (self.borrow_list(ty) || self.borrow_array(ty)) {
-                    return Some(id);
+            CallArg::Mut(place, _) => self.reborrow_local(place).map(ViewUse::whole).or_else(|| {
+                // The call may read the borrows that the place holds.
+                let ty = self.p.place_ty(self.f, place);
+                if matches!(ty, Ty::Struct(_) | Ty::Tuple(_) | Ty::Enum(_) | Ty::Array(_)) {
+                    return self.stored_view_use(place);
                 }
-                if !matches!(ty, Ty::Slice(_)) {
+                let (Root::Local(id), [], Ty::Slice(_)) = (place.root, place.path.as_slice(), ty) else {
                     return None;
-                }
-                self.stable_view_local(id, ty)
+                };
+                self.stable_view_local(id, ty).map(ViewUse::whole)
             }),
-            CallArg::MutView(_, place, _) => self.borrowed_place_local(place),
+            CallArg::MutView(_, place, _) => self.borrowed_place_local(place).map(ViewUse::whole),
             _ => None,
         }
     }
@@ -685,14 +685,14 @@ impl Analyzer<'_> {
         scalar(value.ty) || self.retained_view_local(value).is_some()
     }
 
-    fn retained_view_local(&self, value: &Expr) -> Option<LocalId> {
+    fn retained_view_local(&self, value: &Expr) -> Option<ViewUse> {
         if matches!(value.kind, ExprKind::Slice { .. }) {
             return self.subview_local(value);
         }
         if let ExprKind::AddrOf(place, _) = &value.kind {
-            return self.reborrow_local(place);
+            return self.reborrow_local(place).map(ViewUse::whole);
         }
-        self.retained_view_base(value).or_else(|| self.stable_view_base(value))
+        self.retained_view_base(value).or_else(|| self.stable_view_base(value).map(ViewUse::whole))
     }
 
     pub(super) fn stable_as_str_source(&self, value: &Expr) -> Option<LocalId> {
@@ -703,15 +703,15 @@ impl Analyzer<'_> {
         self.borrowed_place_local(&place_of(base)?)
     }
 
-    fn retained_view_base(&self, value: &Expr) -> Option<LocalId> {
+    fn retained_view_base(&self, value: &Expr) -> Option<ViewUse> {
         if let Some(source) = self.stable_as_str_source(value) {
-            return Some(source);
+            return Some(ViewUse::whole(source));
         }
         let id = match (&value.kind, value.ty) {
             (ExprKind::Local(id), ty) if !matches!(ty, Ty::Fn(_)) && self.scoped(ty) => *id,
             // A part of a binding that holds borrows is one of those borrows.
             (ExprKind::Index(..) | ExprKind::Field(..), _) => {
-                return self.sole_view_local(&place_of(value)?);
+                return self.stored_view_use(&place_of(value)?);
             }
             (ExprKind::Move(place) | ExprKind::Take(place), ty)
                 if place.path.is_empty() && self.scoped(ty) =>
@@ -721,25 +721,28 @@ impl Analyzer<'_> {
             }
             _ => return None,
         };
-        (self.f.locals[id].kind == LocalKind::Const && !self.alias[id]).then_some(id)
+        (self.f.locals[id].kind == LocalKind::Const && !self.alias[id]).then_some(ViewUse::whole(id))
     }
 
-    pub(super) fn subview_local(&self, mut view: &Expr) -> Option<LocalId> {
+    pub(super) fn subview_local(&self, mut view: &Expr) -> Option<ViewUse> {
         // Each subview carries the same borrow, but its bounds still run.
         while let ExprKind::Slice { base, .. } = &view.kind {
             if matches!(base.ty, Ty::Array(_)) {
                 let place = place_of(base)?;
-                return self.reborrow_local(&place).or_else(|| self.sole_view_local(&place));
+                return self
+                    .reborrow_local(&place)
+                    .map(ViewUse::whole)
+                    .or_else(|| self.stored_view_use(&place));
             }
             if base.ty == Ty::String {
-                return self.borrowed_place_local(&place_of(base)?);
+                return self.borrowed_place_local(&place_of(base)?).map(ViewUse::whole);
             }
             if !matches!(base.ty, Ty::Str | Ty::Slice(_)) {
-                return self.sole_view_local(&place_of(base)?);
+                return self.stored_view_use(&place_of(base)?);
             }
             view = base;
         }
-        self.retained_view_base(view).or_else(|| self.stable_view_base(view))
+        self.retained_view_base(view).or_else(|| self.stable_view_base(view).map(ViewUse::whole))
     }
 
     fn scan_live_match(&mut self, scrutinee: &Expr, arms: &[crate::ir::Arm], live: &mut LiveSet) {
@@ -780,7 +783,7 @@ impl Analyzer<'_> {
         if let ExprKind::Closure { captures, .. } = &e.kind {
             for &(id, _) in captures {
                 if self.scoped(self.f.locals[id].ty) || self.tracks_alias(id) {
-                    reads.insert(LiveUse::Local(id));
+                    reads.insert(LiveUse::whole(id));
                 }
             }
             return true;
@@ -807,7 +810,21 @@ impl Analyzer<'_> {
         {
             return false;
         }
-        reads.extend(self.stable_view_base(e).map(LiveUse::Local));
+        reads.extend(self.stable_view_base(e).map(LiveUse::whole));
+        let place = match &e.kind {
+            ExprKind::Move(place) | ExprKind::Take(place) => Some(place.clone()),
+            _ => place_of(e),
+        };
+        if let Some(place) = place.filter(|place| matches!(place.path.first(), Some(Proj::Field(_)))) {
+            if matches!(place.root, Root::Local(id) if !self.alias[id] && self.scoped(self.f.locals[id].ty)) {
+                // Only the field is read, not the whole binding.
+                reads.extend(self.field_read(&place).map(LiveUse::Local));
+                return place.path.iter().all(|step| match step {
+                    Proj::Index(index, _) => self.collect_view_reads(index, reads),
+                    _ => true,
+                });
+            }
+        }
         // Move checking rewrites reads of consumed non-Copy bindings.
         let read = match &e.kind {
             ExprKind::Local(id) => Some(*id),
@@ -823,7 +840,7 @@ impl Analyzer<'_> {
                 || self.var_borrower(id)
                 || (self.f.locals[id].kind == LocalKind::Const && self.scoped(e.ty))
             {
-                reads.insert(LiveUse::Local(id));
+                reads.insert(LiveUse::whole(id));
             }
         }
         if let Some(args) = call_args(e) {
@@ -834,20 +851,13 @@ impl Analyzer<'_> {
         linear
     }
 
-    /// A `var` whose whole value is a view, reference or closure, or a list
-    /// or array of borrows. What it borrows depends on where it is read.
+    /// A `var` whose value is or holds a borrow. What it borrows depends on
+    /// where it is read.
     pub(super) fn var_borrower(&self, id: LocalId) -> bool {
         let local = &self.f.locals[id];
         local.kind == LocalKind::Var
             && !self.alias[id]
-            && (matches!(local.ty, Ty::Str | Ty::Slice(_) | Ty::Ref(_) | Ty::Fn(_))
-                || self.borrow_list(local.ty)
-                || self.borrow_array(local.ty))
-    }
-
-    /// An array whose elements hold borrows.
-    fn borrow_array(&self, ty: Ty) -> bool {
-        matches!(ty, Ty::Array(_)) && self.scoped(ty)
+            && (matches!(local.ty, Ty::Fn(_)) || self.scoped(local.ty))
     }
 
     /// The `var` that `base` reads, if it is a list of borrows.
@@ -866,19 +876,20 @@ impl Analyzer<'_> {
     fn borrower_name(&self, use_: LiveUse, owner: LocalId, span: Span) -> Option<Cow<'_, str>> {
         let local_name = |id: LocalId| Cow::Owned(format!("`{}`", self.f.locals[id].name));
         match use_ {
-            LiveUse::Local(id) if self.var_borrower(id) => self
-                .flow
-                .loans_at(id, span)
-                .iter()
+            LiveUse::Local(view) if self.var_borrower(view.id) => self
+                .loans_read(view, self.flow.loans_at(view.id, span))
                 .any(|loan| loan.place.root == Root::Local(owner))
-                .then(|| local_name(id)),
-            LiveUse::Local(id) => self.alias_storage[id]
-                .or(self.alias_box_owner[id])
+                .then(|| local_name(view.id)),
+            LiveUse::Local(view) => self.alias_storage[view.id]
+                .or(self.alias_box_owner[view.id])
                 .map_or_else(
-                    || self.borrows_owner(self.alias_borrow_source[id].unwrap_or(id), owner),
+                    || match self.alias_borrow_source[view.id] {
+                        Some(source) => self.borrows_owner(source, owner),
+                        None => self.use_borrows_owner(view, owner),
+                    },
                     |root| root == owner,
                 )
-                .then(|| local_name(id)),
+                .then(|| local_name(view.id)),
             LiveUse::Argument { owner: captured, .. } => {
                 (captured == owner).then_some(Cow::Borrowed("an earlier argument"))
             }
@@ -937,7 +948,7 @@ fn kill_pattern_bindings(pat: &crate::ir::Pat, live: &mut LiveSet) {
     let mut binds = Vec::new();
     crate::flow::pat_binds(pat, &mut Vec::new(), &mut binds);
     for (id, _) in binds {
-        live.remove(&LiveUse::Local(id));
+        end_uses(live, id);
     }
 }
 

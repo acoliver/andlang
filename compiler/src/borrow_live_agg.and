@@ -6,7 +6,7 @@ import self.ast.{Span}
 import self.types.{Ty}
 import self.ir.{Place, Proj, Expr, ExprKind, CallArg, copy_place}
 import self.globals.{Globals, Sources}
-import self.borrow_types.{LiveUse, live_add, live_remove}
+import self.borrow_types.{LiveUse, live_add, live_remove, whole, whole_use, as_whole, or_view, live_add_view}
 import self.borrow_shape.{Shape, scalar}
 import self.borrow_capture.{DirectView}
 import self.borrow_ir.{place_indices}
@@ -74,7 +74,7 @@ impl Globals {
         }
         // The element is read after the index runs.
         if self.borrow_list_local(src, base) is Some(id) {
-            live_add(mut live, LiveUse.Local(id))
+            live_add(mut live, whole_use(id))
             return self.scan_live_result(src, index, mut live)
         }
         var place = self.place_of(e)
@@ -121,9 +121,9 @@ impl Globals {
         // A list can be reached through a tuple or a struct. Its stored
         // views keep the containing binding's origins live as well.
         if p.root is .Local(id) && self.reads_list_view(src, p, id) {
-            live_add(mut live, LiveUse.Local(id))
+            live_add_view(mut live, or_view(self.field_read(src, p), Some(whole(id))))
         }
-        self.add_local(mut live, or_else(self.reborrow_local(src, p), self.sole_view_local(src, p)))
+        live_add_view(mut live, or_view(as_whole(self.reborrow_local(src, p)), self.stored_view_use(src, p)))
         self.scan_live_indices(src, p, mut live)
     }
 
@@ -229,17 +229,17 @@ impl Globals {
             }
             return live_add(mut live, member_use(formatting, slot, d.owner, self.espan(d.source.unwrap_or(v)), later_use))
         }
-        const id = match self.retained_view_local(src, v) {
-            Some(id) => id,
+        const view = match self.retained_view_local(src, v) {
+            Some(view) => view,
             None => return,
         }
         // The consumer uses a view binding it names after every value.
         ref x = self.body.exprs.get(v)
-        const named = x.kind is .Local(local) && local == id
+        const named = x.kind is .Local(local) && local == view.id
         if named && later_use is Some(span) {
-            self.bw.pending_view_uses.push((id, span))
+            self.bw.pending_view_uses.push((view, span))
         }
-        live_add(mut live, LiveUse.Local(id))
+        live_add(mut live, LiveUse.Local(view))
     }
 
     pub fn scan_captured_value(mut self, src: Sources, usage: LiveUse, p: Place, value: Id[Expr], source: Id[Expr]?, mut live: List[LiveUse]) {

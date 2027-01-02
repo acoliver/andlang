@@ -88,7 +88,7 @@ impl Analyzer<'_> {
                 continue;
             }
             if let Some((place, backing)) = self.borrowed_array_place(arg) {
-                live.insert(LiveUse::Local(backing));
+                live.insert(LiveUse::whole(backing));
                 self.scan_live_indices(&place, live);
                 continue;
             }
@@ -107,8 +107,9 @@ impl Analyzer<'_> {
         for arg in args {
             let (CallArg::Borrow(value) | CallArg::Take(value)) = arg else { continue };
             let ExprKind::Local(id) = value.kind else { continue };
-            if self.retained_view_arg(arg) == Some(id) {
-                self.pending_view_uses.push((id, span));
+            let view = ViewUse::whole(id);
+            if self.retained_view_arg(arg) == Some(view) {
+                self.pending_view_uses.push((view, span));
             }
         }
     }

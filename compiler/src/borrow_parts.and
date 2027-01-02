@@ -1,6 +1,6 @@
 // The parts of a result carried out of a scope (stage0/src/borrow/live/
 // blocks/results.rs `collect_result_parts` through
-// `is_sole_borrowing_field`): which borrows stay live while cleanup
+// `is_inline_static_projection`): which borrows stay live while cleanup
 // runs, and, with active scopes, the exits of members that may jump.
 
 import self.types.{Ty}
@@ -59,8 +59,8 @@ impl Globals {
             parts.push(Part.ReferencedView(r.0, copy_place(r.1), v))
             return true
         }
-        if !(self.ety(v) is .Fn(_)) && self.retained_result_local(src, v) is Some(id) {
-            parts.push(Part.Stable(id, v))
+        if !(self.ety(v) is .Fn(_)) && self.retained_view_local(src, v) is Some(view) {
+            parts.push(Part.Stable(view, v))
             return true
         }
         if self.direct_value_borrow(src, v) is Some(d) {
@@ -177,85 +177,5 @@ impl Globals {
             }
         }
         false
-    }
-
-    pub fn retained_result_local(self, src: Sources, v: Id[Expr]) -> u32? {
-        if self.retained_view_local(src, v) is Some(id) {
-            return Some(id)
-        }
-        const p = self.place_of(v)?
-        const id = match p.root {
-            .Local(id) if !p.path.is_empty() => id,
-            _ => return None,
-        }
-        const lt = self.bw_local_ty(id)
-        if self.bw.alias[id as usize] || !(self.bw_local_kind(id) is .Const) || !self.ir_is_copy(src, lt) {
-            return None
-        }
-        // Aggregate origins are not field-sensitive: each step must follow
-        // the only member that can carry borrows.
-        var t = lt
-        for pr in p.path {
-            const ok = match pr {
-                .Field(f) => self.is_sole_borrowing_field(src, t, f as usize),
-                .Index(i, _) => match t {
-                    .Array(a) => self.is_zero_literal(i) && self.tables.arrays[a as usize].1 == 1,
-                    _ => false,
-                },
-                .Deref => false,
-            }
-            if !ok {
-                return None
-            }
-            t = self.proj_ty(t, pr)
-        }
-        Some(id)
-    }
-
-    fn is_zero_literal(self, e: Id[Expr]) -> bool {
-        ref x = self.body.exprs.get(e)
-        match x.kind {
-            .Int(w) => w.is_zero() && !w.neg,
-            _ => false,
-        }
-    }
-
-    /// The binding that holds the views stored in `p`. A live use names a
-    /// whole binding, so each field must be the only one that can borrow.
-    pub fn sole_view_local(self, src: Sources, p: Place) -> u32? {
-        const id = self.stored_view_local(src, p)?
-        if !(p.root is .Local(root) && root == id) {
-            return None
-        }
-        var t = self.bw_local_ty(id)
-        for pr in p.path {
-            if pr is .Field(f) && !self.is_sole_borrowing_field(src, t, f as usize) {
-                return None
-            }
-            t = self.proj_ty(t, pr)
-        }
-        Some(id)
-    }
-
-    fn is_sole_borrowing_field(self, src: Sources, t: Ty, field: usize) -> bool {
-        var borrowed = List[usize].new()
-        match t {
-            .Struct(s) => {
-                for (i, f) in self.structs[s as usize].fields.enumerate() {
-                    if !f.static_ref && self.bw_scoped(src, f.ty) {
-                        borrowed.push(i)
-                    }
-                }
-            },
-            .Tuple(tu) => {
-                for (i, ft) in self.tables.tuples[tu as usize].enumerate() {
-                    if self.bw_scoped(src, ft) {
-                        borrowed.push(i)
-                    }
-                }
-            },
-            _ => return false,
-        }
-        borrowed.len() == 1 && borrowed[0] == field
     }
 }
