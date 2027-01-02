@@ -315,7 +315,7 @@ impl Globals {
             const (p, guarded) = a
             var v = List[u32].new()
             v.push(p)
-            if self.useful(mut pats, rows[..], v[..], [t][..]) is None {
+            if useful(self, mut pats, rows[..], v[..], [t][..]) is None {
                 unreachable.push(i)
             }
             if !guarded {
@@ -326,7 +326,7 @@ impl Globals {
         while missing.len() < 3 {
             var v = List[u32].new()
             v.push(WILD)
-            const w = match self.useful(mut pats, rows[..], v[..], [t][..]) {
+            const w = match useful(self, mut pats, rows[..], v[..], [t][..]) {
                 Some(w) => w[0],
                 None => break,
             }
@@ -341,67 +341,6 @@ impl Globals {
             missing.push(w)
         }
         Report { unreachable, missing }
-    }
-
-    /// If `v` is useful with respect to `rows`, a witness: one pattern per
-    /// column describing values that `v` matches and no row does.
-    fn useful(self, mut pats: Pats, rows: [List[u32]], v: [u32], tys: [Ty]) -> List[u32]? {
-        if v.is_empty() {
-            return if rows.is_empty() { Some(List.new()) } else { None }
-        }
-        const alts = pats.alts(v[0])
-        if !alts.is_empty() {
-            for a in alts {
-                var first = List[u32].new()
-                first.push(a)
-                const nv = joined(take first, v[1..])
-                if self.useful(mut pats, rows, nv[..], tys) is Some(w) {
-                    return Some(w)
-                }
-            }
-            return None
-        }
-        match pats.ctor_of(v[0]) {
-            // The column's ranges may cover parts of `x..=y`; each piece is
-            // either covered by a row or not.
-            Some((.Range(x, y), _)) => {
-                const rs = ranges(head_ctors(pats, rows)[..])
-                for piece in split(x, y, rs[..]) {
-                    const c = Ctor.Range(piece.0, piece.1)
-                    if self.useful_ctor(mut pats, rows, take c, [][..], v, tys) is Some(w) {
-                        return Some(w)
-                    }
-                }
-                None
-            },
-            Some((c, args)) => self.useful_ctor(mut pats, rows, take c, args[..], v, tys),
-            None => self.useful_wild(mut pats, rows, v, tys),
-        }
-    }
-
-    /// Usefulness of `_` in the first column: try each constructor of the
-    /// type, or, if one appears in no row, only the rows starting with `_`.
-    fn useful_wild(self, mut pats: Pats, rows: [List[u32]], v: [u32], tys: [Ty]) -> List[u32]? {
-        const t = tys[0]
-        const (all, missing) = self.column_ctors(t, head_ctors(pats, rows)[..])
-        match take missing {
-            None => {
-                for c in all {
-                    if self.useful_ctor(mut pats, rows, clone_ctor(c), [][..], v, tys) is Some(w) {
-                        return Some(w)
-                    }
-                }
-                None
-            },
-            Some(c) => {
-                const others = default_rows(pats, rows)
-                const rest = self.useful(mut pats, others[..], v[1..], tys[1..])?
-                const arity = self.ctor_fields(t, c).len()
-                var w = List[u32].new()
-                w.push(pats.add(DPat.Ctor(c, wilds(arity))))
-                Some(joined(take w, rest[..]))
-            },
-        }
     }
 
     /// The constructors of `t`, integers split at the ranges in `heads`, and
@@ -440,26 +379,6 @@ impl Globals {
             .Infinite => { missing = Some(Ctor.Other) },
         }
         (all, missing)
-    }
-
-    /// Usefulness of `v`, whose first pattern is constructor `c` with
-    /// fields `args` (all `_` if empty).
-    fn useful_ctor(self, mut pats: Pats, rows: [List[u32]], take c: Ctor, args: [u32], v: [u32], tys: [Ty]) -> List[u32]? {
-        const fts = self.ctor_fields(tys[0], c)
-        const arity = fts.len()
-        const nv = joined(if args.is_empty() { wilds(arity) } else { ids(args) }, v[1..])
-        var ntys = List[Ty].new()
-        for x in fts {
-            ntys.push(x)
-        }
-        for x in tys[1..] {
-            ntys.push(x)
-        }
-        const sub = specialize(pats, rows, c, arity)
-        const w = self.useful(mut pats, sub[..], nv[..], ntys[..])?
-        var out = List[u32].new()
-        out.push(pats.add(DPat.Ctor(c, ids(w[..arity]))))
-        Some(joined(take out, w[arity..]))
     }
 
     fn shape(self, t: Ty) -> Shape {
@@ -546,4 +465,86 @@ impl Globals {
         }
         pats.add(DPat.Ctor(c, args))
     }
+}
+
+/// If `v` is useful with respect to `rows`, a witness: one pattern per
+/// column describing values that `v` matches and no row does. The recursion
+/// takes `g` by `ref`: a borrowed `self` is copied into every frame (#41).
+fn useful(g: ref Globals, mut pats: Pats, rows: [List[u32]], v: [u32], tys: [Ty]) -> List[u32]? {
+    if v.is_empty() {
+        return if rows.is_empty() { Some(List.new()) } else { None }
+    }
+    const alts = pats.alts(v[0])
+    if !alts.is_empty() {
+        for a in alts {
+            var first = List[u32].new()
+            first.push(a)
+            const nv = joined(take first, v[1..])
+            if useful(g, mut pats, rows, nv[..], tys) is Some(w) {
+                return Some(w)
+            }
+        }
+        return None
+    }
+    match pats.ctor_of(v[0]) {
+        // The column's ranges may cover parts of `x..=y`; each piece is
+        // either covered by a row or not.
+        Some((.Range(x, y), _)) => {
+            const rs = ranges(head_ctors(pats, rows)[..])
+            for piece in split(x, y, rs[..]) {
+                const c = Ctor.Range(piece.0, piece.1)
+                if useful_ctor(g, mut pats, rows, take c, [][..], v, tys) is Some(w) {
+                    return Some(w)
+                }
+            }
+            None
+        },
+        Some((c, args)) => useful_ctor(g, mut pats, rows, take c, args[..], v, tys),
+        None => useful_wild(g, mut pats, rows, v, tys),
+    }
+}
+
+/// Usefulness of `_` in the first column: try each constructor of the
+/// type, or, if one appears in no row, only the rows starting with `_`.
+fn useful_wild(g: ref Globals, mut pats: Pats, rows: [List[u32]], v: [u32], tys: [Ty]) -> List[u32]? {
+    const t = tys[0]
+    const (all, missing) = g.column_ctors(t, head_ctors(pats, rows)[..])
+    match take missing {
+        None => {
+            for c in all {
+                if useful_ctor(g, mut pats, rows, clone_ctor(c), [][..], v, tys) is Some(w) {
+                    return Some(w)
+                }
+            }
+            None
+        },
+        Some(c) => {
+            const others = default_rows(pats, rows)
+            const rest = useful(g, mut pats, others[..], v[1..], tys[1..])?
+            const arity = g.ctor_fields(t, c).len()
+            var w = List[u32].new()
+            w.push(pats.add(DPat.Ctor(c, wilds(arity))))
+            Some(joined(take w, rest[..]))
+        },
+    }
+}
+
+/// Usefulness of `v`, whose first pattern is constructor `c` with
+/// fields `args` (all `_` if empty).
+fn useful_ctor(g: ref Globals, mut pats: Pats, rows: [List[u32]], take c: Ctor, args: [u32], v: [u32], tys: [Ty]) -> List[u32]? {
+    const fts = g.ctor_fields(tys[0], c)
+    const arity = fts.len()
+    const nv = joined(if args.is_empty() { wilds(arity) } else { ids(args) }, v[1..])
+    var ntys = List[Ty].new()
+    for x in fts {
+        ntys.push(x)
+    }
+    for x in tys[1..] {
+        ntys.push(x)
+    }
+    const sub = specialize(pats, rows, c, arity)
+    const w = useful(g, mut pats, sub[..], nv[..], ntys[..])?
+    var out = List[u32].new()
+    out.push(pats.add(DPat.Ctor(c, ids(w[..arity]))))
+    Some(joined(take out, w[arity..]))
 }
