@@ -44,6 +44,7 @@ import self.oc_release.{operand_start, operand_slots, end_args, if_scoped_ref, s
 import self.oc_view.{close_views, Origin, is_name, granted, names, statement_of, release_unused, arm_view, uses_name, shared_grant, note, copy_origin, derived}
 import self.oc_leaf.{leafy, writable}
 import self.oc_slice.{slice_access}
+import self.oc_select.{bind_renamed}
 import self.oc_static.{static_access}
 import self.oc_index.{is_indexed, indexed}
 import self.oc_elem.{collapsed, leaf_copy}
@@ -776,6 +777,9 @@ pub fn bind_addr(g: Globals, src: Sources, b: Body, mut cx: Cx, u: u32, p: Place
     if p.root is .Local(r) && b.locals[r as usize].kind is .Param(.Mut) && !(b.locals[r as usize].ty is .Ref(_)) {
         held_ref_as(g, src, b, mut cx, u, p, inner)?
         cx.stills[u as usize] = true
+        return Ok(())
+    }
+    if bind_renamed(b, mut cx, u, p)? {
         return Ok(())
     }
     const (part, how, ty) = matched_place(g, src, b, mut cx, p, false)?

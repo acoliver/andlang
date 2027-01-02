@@ -60,6 +60,7 @@ pub fn reset(g: Globals, src: Sources, b: Body, mut cx: Cx) -> Result[(), String
     cx.arrays = List.new()
     cx.lenders = List.new()
     cx.stills = List.new()
+    cx.renamed = List.new()
     cx.reached = List.new()
     cx.derefs = List.new()
     cx.leafy = List.new()

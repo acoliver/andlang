@@ -24,7 +24,7 @@ import self.oc_match.{shared_access}
 import self.oc_leaf.{leafy}
 import self.oc_store.{read_whole}
 import self.oc_static.{text_slot}
-import self.oc_select.{several_places}
+import self.oc_select.{several_places, slice_root}
 import self.oc_view.{is_name, touch}
 
 /// Whether reaching `p` goes through an element of a list or array or the
@@ -270,21 +270,21 @@ pub fn element_read(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) -> 
 /// places. The touch reads whichever it watches on this path, and nothing
 /// runs between it and the copy, whose value the graph does not track.
 fn selected_element(g: Globals, src: Sources, b: Body, mut cx: Cx, p: Place) -> Result[Rv?, String] {
-    const u = match p.root {
-        .Local(u) => u,
-        .Static(_) => return Ok(None),
+    const (u, k) = match slice_root(b, cx, p) {
+        Some(x) => x,
+        None => return Ok(None),
     }
-    if !is_name(b, u) || p.path.len() != 1 || !several_places(cx, u as usize) {
+    if p.path.len() != k + 1 || !several_places(cx, u as usize) {
         return Ok(None)
     }
     const ty = match b.locals[u as usize].ty {
-        .Slice(_) => projected(g, b.locals[u as usize].ty, p.path[0])?,
+        .Slice(_) => projected(g, b.locals[u as usize].ty, p.path[k])?,
         _ => return Ok(None),
     }
     if !g.ir_is_copy(src, ty) {
         return Ok(None)
     }
-    if p.path[0] is .Index(x, _) {
+    if p.path[k] is .Index(x, _) {
         index(g, src, b, mut cx, x)?
     }
     touch(b, mut cx, u)?

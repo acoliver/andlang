@@ -148,6 +148,8 @@ pub struct Cx {
     /// For each local, whether it is a `ref` standing still (oc_still):
     /// an alias of a slot holding what it views.
     pub stills: List[bool]
+    /// `ref` locals of a fixed slice name, with that name (oc_select).
+    pub renamed: List[(u32, u32)]
     // Graph functions a call reaches that is not emitted as a call
     // (oc_fixlocal.fixed_init): still dependencies of this function.
     pub reached: List[usize]

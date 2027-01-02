@@ -17,8 +17,8 @@ import self.oc_hand.{returns_scoped}
 import self.oc_leaf.{viewing}
 import self.oc_static.{text_slot}
 import self.oc_texts.{read_text}
-import self.ir.{Expr}
-import self.oc_view.{touch}
+import self.ir.{Expr, Place}
+import self.oc_view.{touch, is_name, fixed}
 
 /// Whether name `u` views one of several places, which one depending on
 /// the path, and each is a place or a part of a shared parameter.
@@ -29,6 +29,35 @@ pub fn several_places(cx: Cx, u: usize) -> bool {
         }
     }
     cx.origins[u].len() > 1 && !cx.dynamic[u]
+}
+
+/// Binds `ref u` to slice name `p` of `several_places`, if it is one. The
+/// name is fixed, so an element read through `u` is one read through it.
+pub fn bind_renamed(b: Body, mut cx: Cx, u: u32, p: Place) -> Result[bool, String] {
+    if p.root is .Local(r) && p.path.is_empty() && b.locals[r as usize].ty is .Slice(_) {
+        if is_name(b, r) && fixed(b, r) && several_places(cx, r as usize) {
+            touch(b, mut cx, r)?
+            cx.renamed.push((u, r))
+            return Ok(true)
+        }
+    }
+    Ok(false)
+}
+
+/// The slice name place `p` starts at and where its projections start:
+/// its root, or what its root is a `ref` of (`bind_renamed`).
+pub fn slice_root(b: Body, cx: Cx, p: Place) -> (u32, usize)? {
+    if p.root is .Local(u) {
+        for x in cx.renamed {
+            if x.0 == u && !p.path.is_empty() && p.path[0] is .Deref {
+                return Some((x.1, 1))
+            }
+        }
+        if is_name(b, u) {
+            return Some((u, 0))
+        }
+    }
+    None
 }
 
 /// Lends name `u` of `several_places`, or a dynamic one (oc_var), each of
