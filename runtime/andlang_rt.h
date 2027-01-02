@@ -42,6 +42,15 @@
 #define AND_SHARED
 #endif
 
+/* State each thread of a library's host needs its own copy of. A program
+ * has one thread, so there it is an ordinary variable and costs nothing
+ * extra to reach. */
+#ifdef AND_LIBRARY
+#define AND_PER_THREAD _Thread_local
+#else
+#define AND_PER_THREAD
+#endif
+
 #if defined(__GNUC__) || defined(__clang__)
 #define AND_NORETURN __attribute__((noreturn))
 #define AND_UNUSED __attribute__((unused))
@@ -83,8 +92,11 @@ typedef struct {
 #include <sys/resource.h>
 #include <unistd.h>
 /* Set while the runtime is inside stdio, so the stack-overflow handler
- * knows whether flushing stdout is safe. */
+ * knows whether flushing stdout is safe. A library installs no handler, so
+ * it leaves the flag alone: its host may call it on several threads. */
 AND_SHARED volatile sig_atomic_t and_in_io;
+#endif
+#if !defined(_WIN32) && !defined(AND_LIBRARY)
 #define AND_IO_BEGIN() (and_in_io = 1)
 #define AND_IO_END() (and_in_io = 0)
 #else
@@ -352,8 +364,9 @@ static AND_NORETURN AND_COLD AND_UNUSED void and_out_of_memory(void) {
 
 /* Debug builds count live allocations: every allocation the program
  * makes is freed by the destruction the compiler inserts, so a nonzero
- * count at a normal exit is a compiler bug ([own.drop]). */
-#ifdef AND_COUNT_ALLOCS
+ * count at a normal exit is a compiler bug ([own.drop]). A library checks
+ * nothing at exit, so it does not count. */
+#if defined(AND_COUNT_ALLOCS) && !defined(AND_LIBRARY)
 AND_SHARED long and_live_allocs;
 #define AND_COUNT(n) (and_live_allocs += (n))
 #else
@@ -412,7 +425,7 @@ static AND_UNUSED void and_c_free(void *p) {
 #define AND_SYM(name) AND_STR(__USER_LABEL_PREFIX__) name
 
 static AND_UNUSED void and_check_allocs(void) {
-#ifdef AND_COUNT_ALLOCS
+#if defined(AND_COUNT_ALLOCS) && !defined(AND_LIBRARY)
     if (and_live_allocs != 0) {
         fprintf(stderr, "error: %ld heap allocations were not freed at exit (checked in debug builds)\n",
                 and_live_allocs);
@@ -1429,9 +1442,21 @@ bool and_rt_env_var(uint8_t *name, size_t length, and_string *out) {
 #endif
 
 /* Private ABI for std.io: replaces *out with the system's message for an
- * error code. */
+ * error code. strerror may return a buffer all threads share, except on
+ * Windows, where each thread has its own. */
 void and_rt_os_error_message(int32_t code, and_string *out) {
+#if defined(_WIN32)
     const char *message = strerror(code);
+#else
+    char buffer[256] = "";
+#if defined(__GLIBC__)
+    /* _GNU_SOURCE selects the form that returns the message. */
+    const char *message = strerror_r(code, buffer, sizeof buffer);
+#else
+    strerror_r(code, buffer, sizeof buffer);
+    const char *message = buffer;
+#endif
+#endif
     size_t len = strlen(message);
     and_string_drop(out);
     *out = and_string_new();

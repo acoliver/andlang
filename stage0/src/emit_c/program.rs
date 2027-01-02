@@ -280,7 +280,7 @@ pub fn emit(p: &Program, source_location: &SourceLocation<'_>) -> String {
     let live_fns = || p.fns.iter().enumerate().filter(|(i, _)| live[*i]).map(|(_, f)| f);
     let mut head = String::new();
     let _ = writeln!(head, "static const char AND_FILE[] = {};", c_string(p.file_name.as_bytes()));
-    let _ = writeln!(head, "static AND_UNUSED and_location and_caller;");
+    let _ = writeln!(head, "static AND_UNUSED AND_PER_THREAD and_location and_caller;");
     let strings = emit_strings(live_fns(), &mut head);
     head.push('\n');
 
