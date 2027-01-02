@@ -256,7 +256,8 @@ impl Globals {
             ty = self.proj_ty(ty, pr)
         }
         const holder = if self.bw.alias[id as usize] { self.bw.alias_storage[id as usize]? } else { id }
-        const holds = self.bw_local_kind(holder) is .Const || self.var_borrower(src, holder)
+        const kind = self.bw_local_kind(holder)
+        const holds = kind is .Const || kind is .Var
         if holds && self.bw_scoped(src, ty) { Some(holder) } else { None }
     }
 

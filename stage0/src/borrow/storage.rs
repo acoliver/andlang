@@ -131,7 +131,7 @@ impl Analyzer<'_> {
             ty = self.p.proj_ty(ty, projection);
         }
         let holder = if self.alias[id] { self.alias_storage[id]? } else { id };
-        let holds = self.f.locals[holder].kind == LocalKind::Const || self.var_borrower(holder);
+        let holds = matches!(self.f.locals[holder].kind, LocalKind::Const | LocalKind::Var);
         (holds && self.scoped(ty)).then_some(holder)
     }
 
