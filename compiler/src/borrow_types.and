@@ -267,6 +267,9 @@ pub struct BorrowCtx {
     pub has_self: bool
     pub borrows_first: bool
     pub origins: List[List[Origin]]
+    /// The origins each local has other than by a swap with the `mut`
+    /// parameter they name. Any other may go back to that parameter.
+    pub lent: List[List[Origin]]
     /// Locals that stand for a borrowed place (`ref` bindings, loop
     /// variables over elements, borrowing pattern bindings): borrowing them
     /// borrows what they name.
@@ -332,7 +335,7 @@ pub struct BorrowCtx {
 pub fn new_borrow_ctx(n: usize) -> BorrowCtx {
     var c = BorrowCtx {
         fi: 0, n_params: 0, has_self: false, borrows_first: false,
-        origins: List.new(), alias: List.new(), alias_storage: List.new(), alias_places: List.new(),
+        origins: List.new(), lent: List.new(), alias: List.new(), alias_storage: List.new(), alias_places: List.new(),
         alias_parents: List.new(), alias_box_owner: List.new(), alias_borrow_source: List.new(),
         depth: List.new(), report: false, changed: false, reported: false, closures: List.new(),
         exclusive_captures: List.new(), reaching: List.new(),
@@ -345,6 +348,7 @@ pub fn new_borrow_ctx(n: usize) -> BorrowCtx {
     }
     for _ in 0..n {
         c.origins.push(List.new())
+        c.lent.push(List.new())
         c.alias.push(false)
         c.alias_storage.push(None)
         c.alias_places.push(None)

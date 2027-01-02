@@ -60,6 +60,7 @@ impl Globals {
 
     /// Adds origins `o` to local `id`.
     pub fn bw_add(mut self, id: u32, o: [Origin]) {
+        const _ = o_union(mut self.bw.lent[id as usize], o)
         if o_union(mut self.bw.origins[id as usize], o) {
             self.bw.changed = true
         }
