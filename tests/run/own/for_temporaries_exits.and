@@ -1,0 +1,177 @@
+// spec: own.drop, expr.loop
+// since: v0.09
+// stdout-file: for_temporaries_exits.out
+// The temporaries of a `for` loop's iterated expression, range bounds
+// included, are destroyed once, when the loop ends, however it ends (#394).
+struct D { name: String, xs: [i64; 3] }
+
+impl Drop for D {
+    fn drop(mut self) { println("  drop {self.name}") }
+}
+
+fn make(name: str) -> D { D { name: name.to_string(), xs: [1, 2, 3] } }
+fn view(d: D) -> [i64] { d.xs[..] }
+fn size(d: D) -> i64 { d.xs.len() as! i64 }
+fn text(d: D) -> str { "a\nb\nc" }
+
+fn finished() {
+    for x in view(make("finished")) { println("  {x}") }
+    println("  after")
+}
+
+fn broken() {
+    for x in view(make("broken")) {
+        if x == 2 { break }
+        println("  {x}")
+    }
+    println("  after")
+}
+
+fn continued() {
+    for x in view(make("continued")) {
+        if x == 2 { continue }
+        println("  {x}")
+    }
+    println("  after")
+}
+
+fn break_outer() {
+    outer: for x in view(make("outer")) {
+        for y in view(make("inner")) {
+            if y == 2 { break outer }
+            println("  {x} {y}")
+        }
+    }
+    println("  after")
+}
+
+fn continue_outer() {
+    outer: for x in view(make("outer")) {
+        if x == 3 { continue }
+        for y in view(make("inner")) {
+            if y == 2 { continue outer }
+            println("  {x} {y}")
+        }
+    }
+    println("  after")
+}
+
+fn returned() -> i64 {
+    for x in view(make("returned")) {
+        if x == 2 { return x * 10 }
+        println("  {x}")
+    }
+    0
+}
+
+fn even(x: i64) -> i64? { if x == 2 { None } else { Some(x) } }
+
+fn propagated() -> i64? {
+    for x in view(make("propagated")) {
+        println("  {even(x)?}")
+    }
+    Some(0)
+}
+
+fn bounds() {
+    for i in size(make("low")) - 3..size(make("high")) {
+        if i == 1 { continue }
+        println("  {i}")
+    }
+    for i in 0..=size(make("inclusive")) {
+        if i == 1 { break }
+        println("  {i}")
+    }
+    println("  after")
+}
+
+fn pieces() {
+    for line in text(make("lines")).lines() {
+        if line == "b" { continue }
+        println("  {line}")
+    }
+    for (i, x) in view(make("enumerated")).enumerate() {
+        if i == 1 { break }
+        println("  {i} {x}")
+    }
+    println("  after")
+}
+
+fn empty() {
+    for x in view(make("empty"))[3..] { println("  {x}") }
+    println("  after")
+}
+
+struct Countdown { owner: D, left: i64 }
+
+impl Iterator for Countdown {
+    type Item = i64
+    fn next(mut self) -> i64? {
+        if self.left == 0 { return None }
+        self.left -= 1
+        Some(self.left)
+    }
+}
+
+fn countdown(left: i64) -> Countdown { Countdown { owner: make("iterator"), left } }
+
+// The iterator is destroyed before the temporaries it was made from.
+fn iterator() {
+    for x in countdown(size(make("argument"))) {
+        if x == 1 { continue }
+        println("  {x}")
+    }
+    for x in countdown(size(make("argument"))) {
+        if x == 1 { break }
+        println("  {x}")
+    }
+    println("  after")
+}
+
+fn generic[T: Display](value: T) {
+    for x in view(make("generic")) {
+        if x == 2 { break }
+        println("  {value} {x}")
+    }
+    println("  after")
+}
+
+fn closure() {
+    const run = (stop: i64) -> i64 => {
+        for x in view(make("closure")) {
+            if x == stop { return x }
+            println("  {x}")
+        }
+        0
+    }
+    println("  {run(2)}")
+}
+
+fn main() {
+    println("finished")
+    finished()
+    println("break")
+    broken()
+    println("continue")
+    continued()
+    println("break outer")
+    break_outer()
+    println("continue outer")
+    continue_outer()
+    println("return")
+    println("  {returned()}")
+    println("?")
+    println("  {propagated() is None}")
+    println("bounds")
+    bounds()
+    println("pieces")
+    pieces()
+    println("empty")
+    empty()
+    println("iterator")
+    iterator()
+    println("generic")
+    generic("value")
+    println("closure")
+    closure()
+}

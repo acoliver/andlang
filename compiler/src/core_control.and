@@ -4,7 +4,7 @@
 
 import self.ast.{Span, BinOp}
 import self.types.{Ty, IntTy}
-import self.ir.{Block, Expr, IterSrc, Place}
+import self.ir.{Block, Expr, ExprKind, IterSrc, Place}
 import self.body.{Body}
 import self.globals.{Globals, Sources}
 import self.core.{CoreOp, CoreTerm, Rule, Lit, Prim, Input, Step}
@@ -19,9 +19,8 @@ impl Lower {
         const (ty, span) = (x.ty, x.span)
         match x.kind {
             .Loop(id, body) => self.loop_expr(g, src, b, ty, span, id, body),
-            .ForEach(id, index, var_, it, body) => self.for_each(g, src, b, span, id, index, var_, it, body),
+            .ForEach(_, _, _, _, _) | .For(_, _, _, _, _, _) => self.for_loop(g, src, b, span, x.kind),
             .While(id, c, body) => self.while_expr(g, src, b, span, id, c, body),
-            .For(id, var_, lo, hi, inclusive, body) => self.for_expr(g, src, b, span, id, var_, lo, hi, inclusive, body),
             .Break(id, v) => self.break_expr(g, src, b, span, id, v),
             .Continue(id) => {
                 const t = self.target(id, span)?
@@ -196,6 +195,23 @@ impl Lower {
             },
             None => Ok(Out.Unit),
         }
+    }
+
+    /// A `for` loop, then the temporaries of its iterated expression are
+    /// destroyed ([own.drop]). Their frame is outside the loop's target, so
+    /// `break` reaches the same cleanup and `continue` does none of it.
+    fn for_loop(mut self, g: Globals, src: Sources, b: Body, span: Span, k: ExprKind) -> Result[Out, Unsupported] {
+        const depth = self.push_temps()
+        const out = match k {
+            .ForEach(id, index, var_, it, body) => self.for_each(g, src, b, span, id, index, var_, it, body)?,
+            .For(id, var_, lo, hi, inclusive, body) => self.for_expr(g, src, b, span, id, var_, lo, hi, inclusive, body)?,
+            _ => panic("`control` sends only `for` loops to `for_loop`"),
+        }
+        if out is .Never || !self.close(g, src, b, depth, Span { start: 0, end: 0 })? {
+            self.frames.truncate(depth)
+            return Ok(Out.Never)
+        }
+        Ok(out)
     }
 
     /// `while`: the condition, evaluated again before each trip

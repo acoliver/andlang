@@ -7,6 +7,7 @@
 // expression destroy theirs too, so the value may not view one when it
 // leaves (borrow_escape.and).
 
+import self.ast.{Span}
 import self.ir.{Place, Expr, ExprKind, CallArg}
 import self.globals.{Globals, Sources}
 import self.borrow_types.{Origin, is_temp, o_id}
@@ -31,6 +32,44 @@ impl Globals {
 
     pub fn bw_leave_temps(mut self) {
         const _ = self.bw.temp_scopes.pop()
+    }
+
+    /// Enters a `for` loop at block nesting `depth`, which destroys the
+    /// temporaries of its iterated expression when it ends.
+    pub fn bw_enter_loop_temps(mut self, depth: u32) {
+        self.bw_enter_temps()
+        const scope = self.bw_temp_scope()
+        self.bw.temp_loops.push((scope, depth))
+    }
+
+    pub fn bw_leave_loop_temps(mut self) {
+        const _ = self.bw.temp_loops.pop()
+        self.bw_leave_temps()
+    }
+
+    /// Reports a borrow with origins `o`, stored in `target`, of a
+    /// temporary that is destroyed before `target`.
+    pub fn bw_outlives_temp(mut self, o: [Origin], target: u32, span: Span) -> bool {
+        for x in o {
+            if !is_temp(x) {
+                continue
+            }
+            var nesting: u32? = None
+            for (scope, depth) in self.bw.temp_loops {
+                if scope == o_id(x) {
+                    nesting = Some(depth)
+                }
+            }
+            const (end, before) = match nesting {
+                Some(depth) if self.bw.depth[target as usize] > depth => continue,
+                Some(_) => ("when the loop ends", "before the loop"),
+                None => ("at the end of the statement", "first"),
+            }
+            const help = "store the value in a binding {before}, and borrow from that binding"
+            self.bw_error("E0614", span, "this borrows a temporary value, which is destroyed {end}", help.as_str())
+            return true
+        }
+        false
     }
 
     /// The origins of `e` after the scope that evaluated it has ended, and

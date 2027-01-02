@@ -1,0 +1,70 @@
+finished
+  1
+  2
+  3
+  drop finished
+  after
+break
+  1
+  drop broken
+  after
+continue
+  1
+  3
+  drop continued
+  after
+break outer
+  1 1
+  drop inner
+  drop outer
+  after
+continue outer
+  1 1
+  drop inner
+  2 1
+  drop inner
+  drop outer
+  after
+return
+  1
+  drop returned
+  20
+?
+  1
+  drop propagated
+  true
+bounds
+  0
+  2
+  drop high
+  drop low
+  0
+  drop inclusive
+  after
+pieces
+  a
+  c
+  drop lines
+  0 1
+  drop enumerated
+  after
+empty
+  drop empty
+  after
+iterator
+  2
+  0
+  drop iterator
+  drop argument
+  2
+  drop iterator
+  drop argument
+  after
+generic
+  value 1
+  drop generic
+  after
+closure
+  1
+  drop closure
+  2

@@ -276,6 +276,18 @@ fn stmt_exprs_mention(s: &Stmt, place: &Place) -> bool {
     found
 }
 
+impl Function {
+    /// Whether `s` binds what a `for` loop iterates.
+    pub fn is_loop_source(&self, s: &Stmt) -> bool {
+        matches!(s, Stmt::Let(id, _) if self.locals[*id].iterates)
+    }
+
+    /// Whether `b` is a `for` loop with the binding of what it iterates.
+    pub fn holds_loop_source(&self, b: &Block) -> bool {
+        b.stmts.first().is_some_and(|s| self.is_loop_source(s))
+    }
+}
+
 impl Block {
     /// Visits values carried by breaks targeting this loop, including
     /// labeled breaks from nested loops.

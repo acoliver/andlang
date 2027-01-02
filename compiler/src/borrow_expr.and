@@ -100,14 +100,18 @@ impl Globals {
     fn bw_loop_kind(mut self, src: Sources, k: ExprKind, depth: u32) {
         match k {
             .ForEach(id, index, elem, it, body) => {
+                self.bw_enter_loop_temps(depth)
                 self.bw_for_each(src, id, elem, index, it, depth)
                 self.bw_for_body(src, id, body, depth)
+                self.bw_leave_loop_temps()
             },
             .For(id, elem, start, end, _, body) => {
                 self.bw.depth[elem as usize] = depth + 1
+                self.bw_enter_loop_temps(depth)
                 self.bw_expr(src, start, depth)
                 self.bw_expr(src, end, depth)
                 self.bw_for_body(src, id, body, depth)
+                self.bw_leave_loop_temps()
             },
             .While(id, c, b) => self.bw_while(src, id, c, b, depth),
             .Loop(id, b) => {

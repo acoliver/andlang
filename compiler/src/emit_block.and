@@ -32,7 +32,13 @@ pub fn int_of(t: Ty) -> IntTy {
 
 impl Globals {
     pub fn em_block(mut self, src: Sources, b: Id[Block]) -> Val {
-        const depth = self.em_push_scope()
+        const depth = self.em.frames.len()
+        // What the loop iterates is destroyed before the temporaries it
+        // may view.
+        if self.body.holds_loop_source(b) {
+            const _ = self.em_push_temps()
+        }
+        const _ = self.em_push_scope()
         const n = self.body.blocks.get(b).stmts.len()
         for i in 0..n {
             ref blk = self.body.blocks.get(b)
@@ -66,7 +72,10 @@ impl Globals {
             self.em_add_defer(b)
             return Val.Unit
         }
-        const depth = self.em_push_temps()
+        const depth = self.em.frames.len()
+        if !self.body.is_loop_source(s) {
+            const _ = self.em_push_temps()
+        }
         const v = self.em_stmt_inner(src, take s)
         if !(v is .Never) {
             self.em_close(src, depth)

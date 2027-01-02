@@ -116,8 +116,11 @@ impl<'a> FnEmitter<'a> {
             ExprKind::Intrinsic(f, args) => self.intrinsic(e, *f, args),
             ExprKind::Unary(..) | ExprKind::Binary(..) | ExprKind::Convert(..) => self.operator_expr(e),
             ExprKind::If(..) | ExprKind::Block(..) | ExprKind::Loop(..) => self.branch_expr(e),
-            ExprKind::While(..) | ExprKind::For { .. } => self.loop_expr(e),
-            ExprKind::ForEach { id, index, var, src, body } => self.for_each(*id, *index, *var, src, body),
+            ExprKind::While(..) => self.loop_expr(e),
+            ExprKind::For { .. } => self.with_loop_temps(|f| f.loop_expr(e)),
+            ExprKind::ForEach { id, index, var, src, body } => {
+                self.with_loop_temps(|f| f.for_each(*id, *index, *var, src, body))
+            }
             ExprKind::Break(..) | ExprKind::Continue(..) | ExprKind::Return(..) => self.jump_expr(e),
             ExprKind::GenericCall(..) => unreachable!("generic calls are only in templates"),
             ExprKind::Closure { .. }

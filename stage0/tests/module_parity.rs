@@ -477,7 +477,7 @@ fn json_diagnostics_match_stage0() {
     assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
     let lines: usize = results.iter().flatten().sum();
     eprintln!("JSON diagnostics: {} programs, {lines} lines, all identical", results.len());
-    assert_eq!((results.len(), lines), (947, 2071), "programs and diagnostic lines");
+    assert_eq!((results.len(), lines), (948, 2078), "programs and diagnostic lines");
 }
 
 /// The diagnostic and the edit use the same byte offsets. Compare both

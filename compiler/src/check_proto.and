@@ -58,6 +58,7 @@ impl Globals {
         }
         const usize_ty = Ty.Int(IntTy.Usize)
         const it = self.declare_hidden("(iter)", sspan, self.ty_of(init), LocalKind.Var)
+        self.body.locals[it as usize].iterates = true
         var outer = List[Stmt].new()
         outer.push(Stmt.Let(it, Some(init)))
         var count: u32? = None

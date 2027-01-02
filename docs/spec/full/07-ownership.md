@@ -117,6 +117,9 @@ scrutinee (`match take msg { ... }`) or a `for` iterable
   match arm's value and a block's final expression each count as a
   statement: their temporaries are destroyed before the code they lead to
   runs.
+- The temporaries of a `for` loop's iterated expression, range bounds
+  included, are destroyed when the loop ends, however it ends, after any
+  iterator the loop holds. `continue` to the next iteration keeps them.
 - Assigning to an initialized place destroys the old value after the new
   value is computed.
 - `defer` blocks run before the scope's bindings are destroyed
@@ -175,9 +178,10 @@ It may **not** appear: in a field of a non-scoped type, in a `static`, behind
 `take` closure's environment.
 
 A borrow stored in a local binding may not outlive what it borrows: a
-temporary (destroyed at the end of its statement, [own.drop]), or a local
-declared in a block that ends before the binding's (E0614). Write
-`ref s = make_string()` to keep a temporary alive for the block instead.
+temporary (destroyed at the end of its statement or `for` loop,
+[own.drop]), or a local declared in a block that ends before the binding's
+(E0614). Write `ref s = make_string()` to keep a temporary alive for the
+block instead.
 
 **Static borrows.** `str` and `[T]` values with static lifetime (string
 literals, `static` arrays) have type `ref(static) str` / `ref(static) [T]`.

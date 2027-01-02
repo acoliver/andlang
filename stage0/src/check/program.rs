@@ -607,6 +607,7 @@ impl<'a> Globals<'a> {
                 decl: p.span,
                 pattern: false,
                 ref_temporary: false,
+                iterates: false,
             })
             .collect();
         ir::Function {

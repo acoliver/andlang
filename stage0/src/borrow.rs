@@ -362,7 +362,7 @@ impl Analyzer<'_> {
 
     // ------------------------------------------------------------- walk
 
-    fn block(&mut self, b: &Block, depth: u32) {
+    fn block_borrows(&mut self, b: &Block, depth: u32) {
         let outer = self.defers();
         for s in &b.stmts {
             self.stmt(s, depth);
@@ -378,7 +378,11 @@ impl Analyzer<'_> {
     }
 
     fn stmt(&mut self, s: &Stmt, depth: u32) {
-        self.with_temps(|a| a.stmt_borrows(s, depth));
+        if self.f.is_loop_source(s) {
+            self.stmt_borrows(s, depth);
+        } else {
+            self.with_temps(|a| a.stmt_borrows(s, depth));
+        }
         self.report_escape();
     }
 
@@ -447,13 +451,7 @@ impl Analyzer<'_> {
 
     /// A borrow with origins `o` is stored in local `target`.
     fn stored(&mut self, o: &Origins, target: LocalId, span: Span) {
-        if o.iter().any(|x| matches!(x, Origin::Temp(_))) {
-            self.error(
-                "E0614",
-                span,
-                "this borrows a temporary value, which is destroyed at the end of the statement".into(),
-                "store the value in a binding first, and borrow from that binding",
-            );
+        if self.outlives_temp(o, target, span) {
             return;
         }
         for x in o {
@@ -815,8 +813,10 @@ impl Analyzer<'_> {
                 return self.match_borrows(scrutinee, arms, *moves, depth);
             }
             ExprKind::ForEach { id, var, index, src, body } => {
-                self.for_each_borrows(*id, *var, *index, src, depth);
-                return self.for_body_borrows(*id, body, depth);
+                return self.with_loop_temps(depth, |a| {
+                    a.for_each_borrows(*id, *var, *index, src, depth);
+                    a.for_body_borrows(*id, body, depth);
+                });
             }
             ExprKind::Binary(BinOp::And | BinOp::Or, l, r) => {
                 self.expr(l, depth);
@@ -834,9 +834,11 @@ impl Analyzer<'_> {
             ExprKind::While(id, c, b) => return self.while_borrows(*id, c, b, depth),
             ExprKind::For { id, var, start, end, body, .. } => {
                 self.depth[*var] = depth + 1;
-                self.expr(start, depth);
-                self.expr(end, depth);
-                return self.for_body_borrows(*id, body, depth);
+                return self.with_loop_temps(depth, |a| {
+                    a.expr(start, depth);
+                    a.expr(end, depth);
+                    a.for_body_borrows(*id, body, depth);
+                });
             }
             _ => {}
         }

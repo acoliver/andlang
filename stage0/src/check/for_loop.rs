@@ -186,6 +186,7 @@ impl FnChecker<'_, '_> {
             return Some(Src::Proto(Recv::Value(v)));
         };
         let hidden = self.declare("(iterable)", e.span, v.ty, LocalKind::Const);
+        self.locals[hidden].iterates = true;
         self.scopes.last_mut().unwrap().pop();
         Some(Src::Builtin((
             IterSrc::Elems(ir::Place::local(hidden), false, None),
@@ -365,6 +366,7 @@ impl FnChecker<'_, '_> {
             return error_expr(loc);
         }
         let it = self.declare("(iter)", span, init.ty, LocalKind::Var);
+        self.locals[it].iterates = true;
         self.scopes.last_mut().unwrap().pop();
         let mut outer = vec![ir::Stmt::Let(it, Some(init))];
         let count = if enumerate {

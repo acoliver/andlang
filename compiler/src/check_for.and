@@ -231,6 +231,7 @@ impl Globals {
             },
         }
         const h = self.declare_hidden("(iterable)", x.span, self.ty_of(v), LocalKind.Const)
+        self.body.locals[h as usize].iterates = true
         Some(.Builtin(Source { src: IterSrc.Elems(local_place(h), false, None), elem: et, is_ref: true, held: Some((h, v)) }))
     }
 

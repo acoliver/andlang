@@ -361,7 +361,13 @@ impl Lower {
     /// (`sem.desugar.block`, `sem.desugar.defer`, `sem.desugar.drop`).
     /// What follows a statement that never completes is not lowered.
     pub fn block(mut self, g: Globals, src: Sources, b: Body, id: Id[Block]) -> Result[Out, Unsupported] {
-        const depth = self.push_scope()
+        const depth = self.frames.len()
+        // What a loop iterates is destroyed before the temporaries it may
+        // view.
+        if b.holds_loop_source(id) {
+            const _ = self.push_temps()
+        }
+        const _ = self.push_scope()
         const out = self.block_body(g, src, b, id)?
         // A destruction reports no location of its own.
         const none = Span { start: 0, end: 0 }
@@ -379,7 +385,10 @@ impl Lower {
                 self.add_defer(body)
                 continue
             }
-            const td = self.push_temps()
+            const td = self.frames.len()
+            if !b.is_loop_source(s) {
+                const _ = self.push_temps()
+            }
             if self.stmt(g, src, b, s)? is .Never || !self.close(g, src, b, td, Span { start: 0, end: 0 })? {
                 return Ok(Out.Never)
             }

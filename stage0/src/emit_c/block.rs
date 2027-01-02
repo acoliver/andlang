@@ -6,7 +6,13 @@ impl<'a> FnEmitter<'a> {
     // -------------------------------------------------------- statements
 
     pub(super) fn block(&mut self, b: &Block) -> Val {
-        let depth = self.push_scope();
+        let depth = self.frames.len();
+        // What the loop iterates is destroyed before the temporaries it
+        // may view.
+        if self.func.holds_loop_source(b) {
+            self.push_temps();
+        }
+        self.push_scope();
         for s in &b.stmts {
             if let Val::Never = self.stmt(s) {
                 self.frames.truncate(depth);
@@ -42,7 +48,10 @@ impl<'a> FnEmitter<'a> {
             }
             return Val::Unit;
         }
-        let depth = self.push_temps();
+        let depth = self.frames.len();
+        if !self.func.is_loop_source(s) {
+            self.push_temps();
+        }
         // Bindings made while evaluating a discarded expression end with
         // that full expression. Moving destructures and `const ... else`
         // deliberately keep their bindings in the surrounding scope.
