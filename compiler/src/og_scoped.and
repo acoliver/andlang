@@ -39,6 +39,23 @@ pub fn str_scoped(g: Globals, src: Sources, mode: ParamMode, t: Ty) -> bool {
     }
 }
 
+/// Whether a parameter passed `m` of type `t` is such a struct moved in: a
+/// slot of its own, whose `str` fields view text the caller keeps lent until
+/// the call returns (oc_taken.struct_given).
+pub fn struct_taken(g: Globals, src: Sources, m: ParamMode, t: Ty) -> bool {
+    m is .Take && str_scoped(g, src, ParamMode.Borrow, t)
+}
+
+/// Whether local `k` of function `i` is a parameter struct_taken describes.
+pub fn taken_param(g: Globals, src: Sources, i: usize, b: Body, k: usize) -> bool {
+    ref l = b.locals[k]
+    if k >= g.sigs[i].params.len() || l.hidden || l.pattern || !(l.kind is .Param(.Take)) {
+        return false
+    }
+    ref formal = g.sigs[i].params[k]
+    formal.ty == l.ty && struct_taken(g, src, formal.mode, l.ty)
+}
+
 /// Refuses a write of the parameter `u` of struct type `t` whole or of
 /// one of its `str` fields, or a `mut` lend or reference of one.
 pub fn views_kept(g: Globals, b: Body, u: u32, t: Ty) -> Result[(), String] {

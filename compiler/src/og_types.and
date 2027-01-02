@@ -26,7 +26,7 @@ import self.og_graph.{Tree, Field, Passing, Descriptor, Returns, Access, Mode, O
 import self.ir_types.{decode_variant_field}
 import self.og_frozen.{inert_index}
 import self.og_box.{open_box}
-import self.og_scoped.{str_scoped, views_kept}
+import self.og_scoped.{str_scoped, views_kept, struct_taken}
 import self.og_slots.{scoped_slot, slot_shape, named_kind, fixed_const, mir_binding, stored_fn}
 import self.og_static.{static_result}
 import self.og_views_ok.{selectable, origin_indices, valid_originb}
@@ -335,7 +335,7 @@ fn graph_param(g: Globals, src: Sources, m: ParamMode, t: Ty) -> Result[(Passing
     if taken_text(m, t) {
         return Ok((Passing.ByBorrow, Tree.Int(())))
     }
-    if str_scoped(g, src, m, t) && t is .Struct(s) {
+    if (str_scoped(g, src, m, t) || struct_taken(g, src, m, t)) && t is .Struct(s) {
         var seen = List[Ty].new()
         return Ok((passing(m), fields_shape(g, src, s, 0, mut seen)?))
     }
@@ -590,13 +590,13 @@ pub fn described(g: Globals, src: Sources, i: usize, b: Body, mir: bool) -> Resu
         if !mir && p.ty is .Fn(_) {
             return Err("a function value parameter".to_string())
         }
-        if !mir && taken_text(p.mode, p.ty) {
-            return Err("a `take` `str` or slice parameter".to_string())
+        if !mir && (taken_text(p.mode, p.ty) || struct_taken(g, src, p.mode, p.ty)) {
+            return Err("a `take` parameter that holds views".to_string())
         }
         if !mir && p.ty is .Slice(_) && p.mode is .Mut {
             return Err("a `mut` slice parameter".to_string())
         }
-        if str_scoped(g, src, p.mode, p.ty) && p.ty is .Struct(_) {
+        if (str_scoped(g, src, p.mode, p.ty) || struct_taken(g, src, p.mode, p.ty)) && p.ty is .Struct(_) {
             views_kept(g, b, k as! u32, p.ty)?
         }
         params.push(graph_param(g, src, p.mode, p.ty)?)

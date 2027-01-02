@@ -18,7 +18,7 @@
 // `mut` or moves any part of it while the name is live.
 
 import self.body.{Body}
-import self.ir.{Expr, Pat}
+import self.ir.{Expr, Pat, CallArg}
 import self.types.{Ty}
 import self.globals.{Globals, Sources}
 import self.og_graph.{Access, Descriptor, Field}
@@ -346,7 +346,7 @@ pub fn lent_origins(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr], ns: 
             if k < g.sigs[f as usize].params.len() && plain(g, g.sigs[f as usize].params[k].ty) {
                 continue
             }
-            if k < args.len() && args[k] is .Borrow(y) && only_views(g, b.exprs.get(y).ty) && static_value(g, src, b, y) {
+            if k < args.len() && static_lent(g, src, b, args[k]) {
                 continue
             }
             // The value's loan on an argument passed `mut` is shared too,
@@ -361,6 +361,11 @@ pub fn lent_origins(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr], ns: 
         }
     }
     Ok(from)
+}
+
+/// Whether argument `a` is static text, which is not lent.
+pub fn static_lent(g: Globals, src: Sources, b: Body, a: CallArg) -> bool {
+    a is .Borrow(y) && only_views(g, b.exprs.get(y).ty) && static_value(g, src, b, y)
 }
 
 /// The place argument `a` lends: at the call, or since a later argument

@@ -28,7 +28,7 @@ import self.oc_slice.{is_slice, slice_inert, slice_lent, static_texts, untrimmed
 import self.oc_static.{static_read, text_slot}
 import self.oc_statval.{literal_choice, static_input}
 import self.oc_stmt.{completed}
-import self.oc_taken.{open_view, scoped_given, static_given}
+import self.oc_taken.{open_view, scoped_given, static_given, struct_given}
 import self.oc_texts.{text_element}
 import self.oc_release.{operand_done}
 import self.oc_view.{derived, lend, lend_derived, names}
@@ -817,6 +817,9 @@ fn function_input(g: Globals, src: Sources, b: Body, mut cx: Cx, f: u32, result:
         return Ok(Some(p))
     }
     const at = pend.len()
+    if struct_given(g, src, b, mut cx, f as usize, result, a, mut ps)? is Some(p) {
+        return Ok(Some(p))
+    }
     if temp_input(g, src, b, mut cx, f as usize, result, a, at, mut ps)? is Some(p) {
         return Ok(Some(p))
     }

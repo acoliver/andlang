@@ -15,7 +15,7 @@ import self.types.{Ty}
 import self.globals.{Globals, Sources, SigParam}
 import self.og_graph.{Tree, Passing, Descriptor, Returns}
 import self.og_facts.{clone_ty}
-import self.og_types.{scoped_kind, scoped_shape, shape, fixed_scoped, fixed_shape, copy_parts}
+import self.og_types.{struct_shape, scoped_kind, scoped_shape, shape, fixed_scoped, fixed_shape, copy_parts}
 import self.oc_args.{Pend}
 import self.oc_fixed.{fixed_temp}
 import self.oc_static.{only_text}
@@ -23,6 +23,8 @@ import self.oc_statval.{static_call, static_kept, static_temp}
 import self.oc_mir.{Arg, Callee, Dest, Op, Rv, Value}
 import self.oc_build.{Cx, add, temp_of, owner, stand, release_to}
 import self.oc_call.{view_call}
+import self.og_scoped.{struct_taken}
+import self.oc_scoped.{temp_slot}
 import self.oc_bind.{scoped_scrutinee, scoped_call, lends_temporary}
 
 /// The scoped call whose result the call `e` takes whole to return a
@@ -241,4 +243,22 @@ pub fn static_given(g: Globals, src: Sources, b: Body, mut cx: Cx, f: u32, a: Ca
     const t = if x.kind is .Local(_) { fixed_temp(g, src, b, mut cx, e)? } else { static_temp(g, src, b, mut cx, e, p.ty)? }
     ps.push((Passing.ByTake, sh))
     Ok(Some(Pend.Ready(Arg.Give(Value.Move(owner(t))))))
+}
+
+/// Scoped struct `a` moved into the next parameter of graph function `f`
+/// (og_scoped.struct_taken), which returns an owned value: built in a slot of
+/// its own, whose shadows the call uses until it returns (oc_touch).
+pub fn struct_given(g: Globals, src: Sources, b: Body, mut cx: Cx, f: usize, result: Ty, a: CallArg, mut ps: List[(Passing, Tree[()])]) -> Result[Pend?, String] {
+    ref sig = g.sigs[f]
+    ref p = sig.params[ps.len()]
+    const .Take(e) = a else { return Ok(None) }
+    if !struct_taken(g, src, p.mode, p.ty) {
+        return Ok(None)
+    }
+    if cx.index[f] is None || !(result == sig.ret) || result is .Never || scoped_kind(g, src, result) || p.ty != b.exprs.get(e).ty {
+        return Err("oc: a scoped struct moved into a call without an owned graph result (not yet)".to_string())
+    }
+    const slot = temp_slot(g, src, b, mut cx, e)?
+    ps.push((Passing.ByTake, struct_shape(g, src, p.ty)?))
+    Ok(Some(Pend.Ready(Arg.Give(Value.Move(owner(slot))))))
 }

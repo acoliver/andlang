@@ -32,12 +32,13 @@ import self.og_graph.{Tree, Access, Mode, Passing}
 import self.og_rows.{access_eqb}
 import self.og_facts.{clone_access, clone_ty}
 import self.og_types.{scoped_kind, shape, signature}
+import self.og_scoped.{taken_param}
 import self.og_slots.{scoped_slot, scoped_temp, slot_shape}
 import self.og_values.{default_value}
 import self.core_place.{place_in}
 import self.oc_mir.{Value, Rv, Dest, Op, Arg}
 import self.oc_build.{Cx, add, owner, deliver, place_access, temp_of}
-import self.oc_args.{Pend, evaluated, scoped_param}
+import self.oc_args.{Pend, evaluated, scoped_param, viewed}
 import self.oc_index.{is_indexed, indexed, own_storage}
 import self.oc_leaf.{tuple_lets}
 import self.oc_slice.{viewable, bounds, untrimmed}
@@ -51,7 +52,7 @@ import self.oc_touch.{Site}
 import self.oc_match.{shared_access}
 import self.oc_payload.{payload_slot}
 import self.oc_bind.{scoped_scrutinee, scoped_call, open_binding, unbind}
-import self.oc_named.{lent_origins, fixed_part, named_place, plain}
+import self.oc_named.{lent_origins, fixed_part, named_place, plain, static_lent}
 import self.og_views_ok.{origin_indices}
 
 /// A view a part of the value being built makes: the place, the fresh name
@@ -198,6 +199,7 @@ fn value_places(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr], mut seen
             None if static_field(g, b, e) => Ok(()),
             None => Err("oc: a scoped tuple of a view read from this place (not yet)".to_string()),
         },
+        .Take(p) if p.path.is_empty() && slot_root(cx, p) is Some(_) => named_places(g, src, b, cx, slot_root(cx, p).unwrap(), mut seen, mut out),
         .Slice(base, _, _, _) if text_or_slice(b.exprs.get(base).ty) => value_places(g, src, b, cx, base, mut seen, mut out),
         .Slice(base, _, _, _) => {
             add_place(place_of(g, src, b, cx, base, false)?, mut out)
@@ -240,11 +242,12 @@ fn call_places(g: Globals, src: Sources, b: Body, cx: Cx, f: usize, args: [CallA
         _ => return Err("oc: a scoped local set by a call of another kind".to_string()),
     }
     for k in ns {
-        if plain(g, g.sigs[f].params[k].ty) {
+        if plain(g, g.sigs[f].params[k].ty) || static_lent(g, src, b, args[k]) {
             continue
         }
         const a = match args[k] {
-            .Borrow(y) | .Take(y) => place_of(g, src, b, cx, y, true)?,
+            .Borrow(y) => place_of(g, src, b, cx, viewed(b, y), true)?,
+            .Take(y) => place_of(g, src, b, cx, y, true)?,
             .Mut(p, _) => place_at(g, src, b, cx, p, true)?,
             _ => return Err("oc: a scoped local set by a call that views another kind of argument (not yet)".to_string()),
         }
@@ -451,6 +454,12 @@ fn build(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr], m
         },
         .Local(w) if is_name(b, w) => name_part(b, mut cx, w, mut parts),
         .Local(_) | .Field(_, _) | .Index(_, _) => build_read(g, src, b, mut cx, v, mut parts),
+        .Take(p) if p.path.is_empty() && slot_root(cx, p) is Some(_) => {
+            const w = slot_root(cx, p).unwrap() as usize
+            read_whole(mut cx, owner(w))?
+            copy_names(mut cx, w, mut parts)?
+            add(mut cx, Op.Assign(Dest.Discard, Rv.Use(Value.Move(owner(w)))))
+        },
         .Slice(base, lo, hi, _) => build_slice(g, src, b, mut cx, u, base, lo, hi, mut parts),
         .Intrinsic("StringAsStr", args) if args.len() == 1 => match args[0] {
             .Borrow(y) => {
@@ -824,10 +833,10 @@ pub fn param_part(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr]) -> Res
     Ok(Some(a))
 }
 
-/// Whether local `k` is a scoped struct parameter lent shared, each `str`
+/// Whether local `k` is a scoped struct parameter lent shared or taken, each `str`
 /// field of which is a borrowed leaf that og_scoped.views_kept protects.
 fn lent_struct(g: Globals, src: Sources, b: Body, cx: Cx, k: usize) -> bool {
-    b.locals[k].kind is .Param(.Borrow) && cx.aliases[k] is None && scoped_param(g, src, b, cx, k)
+    cx.aliases[k] is None && ((b.locals[k].kind is .Param(.Borrow) && scoped_param(g, src, b, cx, k)) || taken_param(g, src, cx.i, b, k))
 }
 
 /// Whether a part of type `t` is one leaf of a slot (og_slots.slot_shape): a

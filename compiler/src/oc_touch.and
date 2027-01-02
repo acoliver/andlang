@@ -124,7 +124,13 @@ fn assigned(cx: Cx, d: Dest, rv: Rv, mut u: Uses) -> Result[(), String] {
                 match a {
                     .Lend(p) => note(mut u.after, slot_of(cx, p)),
                     .Held(h) => note(mut u.after, held_slot(cx, h)),
-                    .Give(v) => value(cx, v, mut u),
+                    .Give(v) => {
+                        value(cx, v, mut u)
+                        // A slot moved in whole: the call reads what it views.
+                        if v is .Move(p) && p is .Owner(q) && q.path.is_empty() {
+                            note(mut u.after, slot_of(cx, p))
+                        }
+                    },
                 }
             }
         },
