@@ -18,6 +18,7 @@ pub(super) enum Lang {
     Debug,
     Hash,
     Drop,
+    From,
     // The iteration protocol ([trait.iter]).
     Iterator,
     Iterable,
@@ -53,6 +54,7 @@ const NAMES: &[(Lang, &str)] = &[
     (Lang::Debug, "debug"),
     (Lang::Hash, "hash"),
     (Lang::Drop, "drop"),
+    (Lang::From, "from"),
     (Lang::Iterator, "iterator"),
     (Lang::Iterable, "iterable"),
     (Lang::IterableMut, "iterable_mut"),

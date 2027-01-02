@@ -35,6 +35,7 @@ fn show(r: Result[i64, str]) {
 }
 
 fn main() {
+    check_conversion()
     show(ratio_sum(12, 3, 4))
     show(ratio_sum(12, 0, 4))
     show(ratio_sum(12, 3, 0))
@@ -56,4 +57,36 @@ fn main() {
         None => println("outer none"),
     }
     const _ = checked_div(1, 0)
+}
+
+// A consuming conversion is observable exactly once on Err. A successful
+// call and a same-error hop must both bypass it.
+enum ReadError { Bad(String) }
+enum ServiceError { Read(String) }
+
+impl From[ReadError] for ServiceError {
+    fn from(take value: ReadError) -> ServiceError {
+        println("converted")
+        match take value { .Bad(s) => .Read(take s) }
+    }
+}
+
+fn read_value(fail: bool) -> Result[i32, ReadError] {
+    if fail { return Err(.Bad(String.from("bad input"))) }
+    Ok(17)
+}
+
+fn service(fail: bool) -> Result[i32, ServiceError] {
+    const n = read_value(fail)?
+    Ok(n + 1)
+}
+
+fn forward(fail: bool) -> Result[i32, ServiceError] {
+    const n = service(fail)?
+    Ok(n)
+}
+
+fn check_conversion() {
+    assert(forward(false) is Ok(18))
+    assert(forward(true) is Err(.Read(s)) && s.as_str() == "bad input")
 }

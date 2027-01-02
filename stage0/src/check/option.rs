@@ -52,18 +52,22 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             return error_expr(loc);
         };
         let ret = self.ret;
+        let mut conversion = None;
         let reid = match self.generic_of(ret) {
             Some((r, rg, rargs)) if rg == g => {
                 if g == ir::Generic::Result && !self.unify(rargs[1], args[1]) {
-                    let msg = format!(
-                        "`?` would return the error type `{}`, but the function's error type is `{}`",
-                        self.show(args[1]),
-                        self.show(rargs[1])
-                    );
-                    self.push(Diagnostic::error("E0450", span, msg).with_help(
-                        "convert the error with `match`; conversion through `From` arrives with traits (v0.07)",
-                    ));
-                    return error_expr(loc);
+                    conversion = self.error_conversion(args[1], rargs[1]);
+                    if conversion.is_none() {
+                        let msg = format!(
+                            "`?` would return the error type `{}`, but the function's error type is `{}`",
+                            self.show(args[1]),
+                            self.show(rargs[1])
+                        );
+                        self.push(Diagnostic::error("E0450", span, msg).with_help(
+                            "implement `From` for the result error type or convert the error with `match`",
+                        ));
+                        return error_expr(loc);
+                    }
                 }
                 r
             }
@@ -99,7 +103,10 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             }
             ir::Generic::Result | ir::Generic::User(_) => {
                 let (pat, err_id) = self.payload_arm(eid, bad_v, args[1], loc);
-                let e = self.local_expr(err_id, loc);
+                let mut e = self.local_expr(err_id, loc);
+                if let Some((f, known)) = conversion {
+                    e = self.user_call_known(f, &known, Some((Recv::Value(e), span)), &[], span);
+                }
                 let err =
                     ir::Expr { kind: ir::ExprKind::Variant(reid, 1, vec![(0, e)]), ty: Ty::Enum(reid), loc };
                 let ret = self.leave_fn(Some(err), loc);
@@ -107,6 +114,16 @@ impl<'g, 'a> FnChecker<'g, 'a> {
             }
         };
         outcome_match(v, ok_arm, bad_arm, loc)
+    }
+
+    /// Resolve the prelude trait by identity. Coherence rejects overlapping
+    /// impls before this lookup. Never chain conversions or search by name.
+    fn error_conversion(&mut self, src: Ty, dst: Ty) -> Option<(usize, Vec<(u32, Ty)>)> {
+        let trait_id = self.g.lang_trait(Lang::From)?;
+        let b = gen::Bound { trait_id, args: vec![self.resolve(src)] };
+        let (i, known) = self.g.find_impl(self.resolve(dst), &b)?;
+        let f = *self.g.impls[i].methods.get("from")?;
+        (self.g.sigs[f].params.len() == 1).then_some((f, known))
     }
 
     /// Library-only panic formatting. A generic error is inspected during

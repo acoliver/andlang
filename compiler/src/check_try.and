@@ -6,7 +6,8 @@
 import self.ast.{Expr as AstExpr, Span}
 import self.types.{Ty}
 import self.ir.{Expr, ExprKind, Pat, Arm, LocalKind}
-import self.globals.{Globals, Sources, Generic}
+import self.globals.{Globals, Sources, Generic, Bound}
+import self.check_user_calls.{Recv}
 
 impl Globals {
     /// The `Option`/`Result` instance `t` is: its id, whether it is an
@@ -38,6 +39,25 @@ impl Globals {
         (Pat.Variant(eid, v, fields), id)
     }
 
+    /// The same impl lookup as an ordinary trait call. Pass the already
+    /// checked payload through the consuming first parameter on Err only.
+    fn error_conversion(mut self, src: Sources, from_ty: Ty, to_ty: Ty) -> (u32, List[(u32, Ty)])? {
+        const tid = match self.lang.get("from".to_string()) {
+            Some(.Trait(id)) => id,
+            _ => return None,
+        }
+        var args = List[Ty].new()
+        args.push(self.resolve(from_ty))
+        const dst = self.resolve(to_ty)
+        const (i, known) = self.find_impl_declared(src, dst, Bound { trait_id: tid, args })?
+        for m in self.impls[i as usize].methods {
+            if m.0 == "from" && self.sigs[m.1 as usize].params.len() == 1 {
+                return Some((m.1, known))
+            }
+        }
+        None
+    }
+
     pub fn try_expr(mut self, src: Sources, inner: Id[AstExpr], span: Span) -> Id[Expr] {
         if self.jump_out_of_defer(None, span, "?") {
             return self.error_expr(span)
@@ -56,12 +76,16 @@ impl Globals {
         }
         const ret = self.body.ret
         var ro = self.outcome_of(ret)
+        var conversion: (u32, List[(u32, Ty)])? = None
         const reid = match take ro {
             Some((r, ropt, rargs)) if ropt == is_opt => {
                 if !is_opt && !self.unify(rargs[1], args[1]) {
-                    const msg = "`?` would return the error type `{self.show_ty(src, args[1])}`, but the function's error type is `{self.show_ty(src, rargs[1])}`"
-                    self.error_help("E0450", self.body.file, span, take msg, "convert the error with `match`; conversion through `From` arrives with traits (v0.07)")
-                    return self.error_expr(span)
+                    conversion = self.error_conversion(src, args[1], rargs[1])
+                    if conversion is None {
+                        const msg = "`?` would return the error type `{self.show_ty(src, args[1])}`, but the function's error type is `{self.show_ty(src, rargs[1])}`"
+                        self.error_help("E0450", self.body.file, span, take msg, "implement `From` for the result error type or convert the error with `match`")
+                        return self.error_expr(span)
+                    }
                 }
                 r
             },
@@ -81,7 +105,10 @@ impl Globals {
             arms.push(Arm { pat: Pat.Variant(eid, bad_v, List.new()), guard: None, body: ret })
         } else {
             const (bad_pat, err_id) = self.payload_pat(eid, bad_v, args[1], span)
-            const e = self.add_expr(ExprKind.Local(err_id), args[1], span)
+            var e = self.add_expr(ExprKind.Local(err_id), args[1], span)
+            if conversion is Some((f, known)) {
+                e = self.call_known(src, f, known[..], Some(Recv.Value(e)), span, [][..], span)
+            }
             var fields = List[(u32, Id[Expr])].new()
             fields.push((0, e))
             const err = self.add_expr(ExprKind.Variant(reid, 1, fields), Ty.Enum(reid), span)

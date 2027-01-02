@@ -1,0 +1,6 @@
+// Separate prelude unit so the previous C seed can build the new
+// compiler without needing to recognize a new lang item.
+@lang("from")
+pub trait From[T] {
+    fn from(take value: T) -> Self
+}
