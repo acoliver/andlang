@@ -57,6 +57,7 @@ pub fn check(p: &Program) -> Diagnostics {
             alias_storage: vec![None; f.locals.len()],
             alias_places: vec![None; f.locals.len()],
             alias_source: vec![None; f.locals.len()],
+            alias_own: vec![None; f.locals.len()],
             alias_parents: vec![None; f.locals.len()],
             alias_box_owner: vec![None; f.locals.len()],
             alias_borrow_source: vec![None; f.locals.len()],
@@ -127,6 +128,8 @@ struct Analyzer<'a> {
     alias_places: Vec<Option<Place>>,
     /// The place a `ref` binding names, if its root holds views.
     alias_source: Vec<Option<Place>>,
+    /// The storage an alias names in an owner that also holds views.
+    alias_own: Vec<Option<Place>>,
     /// Source aliases of explicit reborrows with resolved owned places.
     alias_parents: Vec<Option<LocalId>>,
     /// Owning box roots for aliases whose addresses are not inline storage.
@@ -467,8 +470,9 @@ impl Analyzer<'_> {
                     .alias_initializer_source(p)
                     .filter(|_| !p.path.is_empty())
                     .or_else(|| self.inline_alias_root(p).and_then(|root| self.alias_borrow_source[root]));
-                if let (false, Some(own)) = (self.tracks_alias(*id), self.scoped_storage(p)) {
-                    self.alias_box_owner[*id] = self.storage_root(&own, true);
+                self.alias_own[*id] = self.named_storage(p);
+                if let (false, Some(own)) = (self.tracks_alias(*id), &self.alias_own[*id]) {
+                    self.alias_box_owner[*id] = self.storage_root(own, true);
                 }
                 if self.report && self.alias_places[*id].is_none() {
                     for loan in self.alias_loans(p) {
@@ -840,6 +844,7 @@ impl Analyzer<'_> {
         let o = match src {
             IterSrc::Elems(p, ..) => {
                 self.alias[var] = true;
+                self.bind_element_owner(var, p);
                 let mut o = self.place_origins(p);
                 o.extend(self.read_place(p));
                 o

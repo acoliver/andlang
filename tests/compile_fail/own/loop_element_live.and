@@ -1,0 +1,90 @@
+// spec: own.excl, expr.loop
+// since: v0.07
+// expect-error: E0603 at 28:13
+// expect-error: E0603 at 37:13
+// expect-error: E0601 at 46:9
+// expect-error: E0603 at 56:13
+// expect-error: E0603 at 65:19
+// expect-error: E0603 at 74:13
+// expect-error: E0601 at 84:9
+// no-other-diagnostics
+fn one(s: str) -> List[String] {
+    var l = List[String].new()
+    l.push(s.to_string())
+    l
+}
+fn views(s: str) -> List[str] {
+    var l = List[str].new()
+    l.push(s)
+    l
+}
+struct Two { a: List[String], b: List[String] }
+fn eat(take d: List[String]) {}
+fn eat_views(take d: List[str]) {}
+
+fn before_break() {
+    const l = one("x")
+    for s in l {
+        eat(take l)
+        println(s)
+        break
+    }
+}
+
+fn before_return() {
+    const l = one("x")
+    for s in l {
+        eat(take l)
+        println(s)
+        return
+    }
+}
+
+fn grown() {
+    var l = one("x")
+    for s in l {
+        l.push("y".to_string())
+        println(s)
+        break
+    }
+}
+
+fn named_element() {
+    const l = one("x")
+    for s in l {
+        ref t = s
+        eat(take l)
+        println(t)
+        break
+    }
+}
+
+fn list_of_views() {
+    const l = views("x")
+    for s in l {
+        eat_views(take l)
+        println(s)
+        break
+    }
+}
+
+fn field() {
+    const t = Two { a: one("x"), b: one("y") }
+    for s in t.a {
+        eat(take t.a)
+        println(s)
+        break
+    }
+}
+
+fn through_slice() {
+    var l = one("x")
+    const view = l[..]
+    for s in view {
+        l.push("y".to_string())
+        println(s)
+        break
+    }
+}
+
+fn main() {}

@@ -146,7 +146,7 @@ impl Globals {
     /// What a borrow of `p` itself covers, besides what it views.
     fn collect_place_storage(self, src: Sources, p: Place, mut places: List[Place]) {
         self.collect_place_backing(src, p, mut places)
-        if self.scoped_storage(src, p) is Some(own) && !self.places_contain(places[..], own) {
+        if self.named_storage(src, p) is Some(own) && !self.places_contain(places[..], own) {
             places.push(copy_place(own))
         }
     }
@@ -375,7 +375,7 @@ impl Globals {
                 for loan in self.place_loans(src, p) {
                     const _ = lend(mut loans, loan.place, loan.exact)
                 }
-                if self.scoped_storage(src, p) is Some(own) {
+                if self.named_storage(src, p) is Some(own) {
                     const _ = lend(mut loans, own, false)
                 }
             },
@@ -385,6 +385,9 @@ impl Globals {
                 const owned = p.root is .Local(id) && !self.bw.alias[id as usize] && !self.bw_scoped(src, self.bw_local_ty(id))
                 for loan in self.place_loans(src, p) {
                     const _ = lend(mut loans, loan.place, loan.exact || owned)
+                }
+                if p.root is .Local(id) && self.bw.alias[id as usize] && self.named_storage(src, p) is Some(own) {
+                    const _ = lend(mut loans, own, false)
                 }
             },
             .Block(b) => self.collect_tail_loans(src, b, mut loans),
@@ -434,11 +437,7 @@ impl Globals {
         if p.path.is_empty() && p.root is .Local(id) && self.bw_local_ty(id) is .Ref(_) {
             return self.local_loans(id)
         }
-        var loans = self.place_loans(src, p)
-        if self.scoped_storage(src, p) is Some(own) {
-            const _ = lend(mut loans, own, false)
-        }
-        loans
+        self.place_loans(src, p)
     }
 
     /// `p` up to its first step into a list's buffer: changing the list

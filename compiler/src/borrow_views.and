@@ -76,6 +76,17 @@ impl Globals {
         if own { Some(self.inline_prefix(src, p)) } else { None }
     }
 
+    /// As `scoped_storage`, for a place that an alias may name.
+    pub fn named_storage(self, src: Sources, p: Place) -> Place? {
+        if p.root is .Local(id) && self.bw.alias[id as usize] && !self.through_view(p) {
+            return match self.bw.alias_own[id as usize] {
+                Some(own) => Some(copy_place(own)),
+                None => None,
+            }
+        }
+        self.scoped_storage(src, p)
+    }
+
     /// Whether `p` is reached through a reference or slice that its root
     /// holds, so that it is not stored in the root.
     pub fn through_view(self, p: Place) -> bool {
@@ -361,6 +372,14 @@ impl Globals {
     pub fn stable_view_local(self, id0: u32, ty: Ty) -> u32? {
         const id = if self.bw.alias[id0 as usize] { self.bw.alias_storage[id0 as usize]? } else { id0 }
         if self.bw_local_kind(id) is .Const && self.bw_local_ty(id) == ty { Some(id) } else { None }
+    }
+
+    /// The slice binding that `p` names, itself or through an alias.
+    pub fn stable_slice_local(self, p: Place) -> u32? {
+        match p.root {
+            .Local(id) if p.path.is_empty() && self.bw_local_ty(id) is .Slice(_) => self.stable_view_local(id, self.bw_local_ty(id)),
+            _ => None,
+        }
     }
 
     pub fn stable_view_base(self, src: Sources, base: Id[Expr]) -> u32? {

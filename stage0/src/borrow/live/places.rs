@@ -135,9 +135,9 @@ impl Analyzer<'_> {
     }
 
     /// What a borrow of `place` itself covers, besides what it views.
-    fn collect_place_storage(&self, place: &Place, places: &mut Vec<Place>) {
+    pub(in crate::borrow) fn collect_place_storage(&self, place: &Place, places: &mut Vec<Place>) {
         self.collect_place_backing(place, places);
-        places.extend(self.scoped_storage(place).filter(|own| !places.contains(own)));
+        places.extend(self.named_storage(place).filter(|own| !places.contains(own)));
     }
 
     /// The owned storage behind `place`, or what its root's view borrows.
@@ -258,9 +258,7 @@ impl Analyzer<'_> {
                 for loan in self.place_loans(place) {
                     lend(loans, Loan::of_whole(loan.place, loan.exact));
                 }
-                self.scoped_storage(place)
-                    .into_iter()
-                    .for_each(|own| lend(loans, Loan::of_whole(own, false)));
+                self.named_storage(place).into_iter().for_each(|own| lend(loans, Loan::of_whole(own, false)));
             }
             ExprKind::Local(id) => self.local_loans(*id).iter().for_each(|loan| lend(loans, loan.clone())),
             ExprKind::Closure { body, captures, .. } => for_each_capture(body, captures, &mut |place| {
@@ -269,6 +267,11 @@ impl Analyzer<'_> {
                     if !self.alias[id] && !self.scoped(self.f.locals[id].ty));
                 for loan in self.place_loans(place) {
                     lend(loans, Loan::of_whole(loan.place, loan.exact || owned));
+                }
+                if matches!(place.root, Root::Local(id) if self.alias[id]) {
+                    self.named_storage(place)
+                        .into_iter()
+                        .for_each(|own| lend(loans, Loan::of_whole(own, false)));
                 }
             }),
             ExprKind::Block(block) => tail(block, loans),
@@ -296,13 +299,7 @@ impl Analyzer<'_> {
             (Root::Local(id), []) if matches!(self.f.locals[id].ty, Ty::Ref(_)) => {
                 self.local_loans(id).to_vec()
             }
-            _ => {
-                let mut loans = self.place_loans(place);
-                self.scoped_storage(place)
-                    .into_iter()
-                    .for_each(|own| lend(&mut loans, Loan::of_whole(own, false)));
-                loans
-            }
+            _ => self.place_loans(place),
         }
     }
 

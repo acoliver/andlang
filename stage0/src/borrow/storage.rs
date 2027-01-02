@@ -18,6 +18,35 @@ impl Analyzer<'_> {
         own.then(|| self.inline_prefix(place))
     }
 
+    /// As [`Self::scoped_storage`], for a place that an alias may name.
+    pub(super) fn named_storage(&self, place: &Place) -> Option<Place> {
+        match place.root {
+            Root::Local(id) if self.alias[id] && !self.through_view(place) => self.alias_own[id].clone(),
+            _ => self.scoped_storage(place),
+        }
+    }
+
+    /// The loop variable `var` borrows an element of `p`, as `ref var = p[i]`
+    /// does. Reading it uses the borrow even if no iteration follows.
+    pub(super) fn bind_element_owner(&mut self, var: LocalId, p: &Place) {
+        self.alias_own[var] = self.named_storage(p);
+        let outer = self.inline_alias_root(p);
+        let source = self
+            .alias_initializer_source(p)
+            .or_else(|| self.stable_slice_local(p))
+            .or_else(|| outer.and_then(|root| self.alias_borrow_source[root]));
+        self.alias_borrow_source[var] = source;
+        if source.is_none() {
+            self.alias_box_owner[var] = match outer {
+                Some(root) => self.alias_storage[root].or(self.alias_box_owner[root]),
+                None => self
+                    .owned_storage_root(p)
+                    .or_else(|| self.list_element_owner(p))
+                    .or_else(|| self.scoped_storage(p).and_then(|_| self.storage_root(p, true))),
+            };
+        }
+    }
+
     /// Whether `place` is reached through a reference or slice that its root
     /// holds, so that it is not stored in the root.
     pub(super) fn through_view(&self, place: &Place) -> bool {

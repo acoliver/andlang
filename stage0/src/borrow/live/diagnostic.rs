@@ -185,7 +185,9 @@ impl Analyzer<'_> {
                 &self.loans[view.id]
             };
             let loans = self.loans_read(view, known);
-            let borrows = view.id != owner && self.loans_overlap(self.f.locals[view.id].ty, loans, own);
+            let named = self.alias_own[view.id].as_ref().is_some_and(|place| place.overlaps(own));
+            let borrows =
+                view.id != owner && (named || self.loans_overlap(self.f.locals[view.id].ty, loans, own));
             borrows.then(|| (owner, use_, format!("`{}`", self.f.locals[view.id].name)))
         })
     }

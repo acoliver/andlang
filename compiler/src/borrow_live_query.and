@@ -271,7 +271,8 @@ impl Globals {
             .Local(view) => {
                 const id = view.id
                 const ok = match or_else(self.bw.alias_storage[id as usize], self.bw.alias_box_owner[id as usize]) {
-                    Some(root) => root == owner,
+                    // The list an alias names may hold views of `owner`.
+                    Some(root) => root == owner || self.bw.alias_own[id as usize] is Some(_) && self.use_borrows_owner(src, view, owner),
                     None => match self.bw.alias_borrow_source[id as usize] {
                         Some(source) => self.borrows_owner(src, source, owner),
                         None => self.use_borrows_owner(src, view, owner),

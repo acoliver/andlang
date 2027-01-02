@@ -82,7 +82,8 @@ impl Globals {
             } else {
                 self.loans_read(src, view, self.bw.loans[id as usize][..])
             }
-            if id != owner && self.loans_overlap(src, self.bw_local_ty(id), read[..], own) {
+            const named = self.bw.alias_own[id as usize] is Some(place) && self.place_overlaps(place, own)
+            if id != owner && (named || self.loans_overlap(src, self.bw_local_ty(id), read[..], own)) {
                 return Some(Conflict { owner, use_: u, view: "`{self.body.locals[id as usize].name}`" })
             }
         }

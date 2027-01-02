@@ -1,0 +1,71 @@
+// spec: own.excl, expr.loop
+// since: v0.07
+// stdout-file: loop_element_live.out
+fn one(s: str) -> List[String] {
+    var l = List[String].new()
+    l.push(s.to_string())
+    l
+}
+fn views(s: str) -> List[str] {
+    var l = List[str].new()
+    l.push(s)
+    l
+}
+struct Two { a: List[String], b: List[String] }
+fn eat(take d: List[String]) {}
+fn eat_views(take d: List[str]) {}
+
+fn read_first() {
+    const l = one("read first")
+    for s in l {
+        println(s)
+        eat(take l)
+        break
+    }
+}
+
+fn returns() {
+    const l = one("returns")
+    for s in l {
+        println(s)
+        eat(take l)
+        return
+    }
+}
+
+fn other_field() {
+    const t = Two { a: one("other field"), b: one("y") }
+    for s in t.a {
+        eat(take t.b)
+        println(s)
+        break
+    }
+}
+
+fn grown_after() {
+    var l = one("grown after")
+    for s in l {
+        println(s)
+        l.push("y".to_string())
+        break
+    }
+    println("{l.len()}")
+}
+
+fn copied() {
+    const l = views("copied")
+    for s in l {
+        const text = s
+        eat_views(take l)
+        println(text)
+        break
+    }
+}
+
+fn main() {
+    read_first()
+    returns()
+    other_field()
+    grown_after()
+    copied()
+}
