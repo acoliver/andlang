@@ -1,20 +1,21 @@
 // spec: own.excl
 // since: v0.2
-// expect-error: E0601 at 41:20
-// expect-error: E0601 at 48:20
-// expect-error: E0601 at 55:20
-// expect-error: E0601 at 62:20
-// expect-error: E0601 at 69:24
-// expect-error: E0601 at 76:22
-// expect-error: E0601 at 84:20
-// expect-error: E0601 at 92:24
-// expect-error: E0601 at 100:20
-// expect-error: E0601 at 107:23
-// expect-error: E0601 at 114:23
-// expect-error: E0601 at 121:23
-// expect-error: E0601 at 128:20
-// expect-error: E0601 at 136:18
-// expect-error: E0601 at 144:20
+// expect-error: E0601 at 42:20
+// expect-error: E0601 at 49:20
+// expect-error: E0601 at 56:20
+// expect-error: E0601 at 63:20
+// expect-error: E0601 at 70:24
+// expect-error: E0601 at 77:22
+// expect-error: E0601 at 85:20
+// expect-error: E0601 at 93:24
+// expect-error: E0601 at 101:20
+// expect-error: E0601 at 108:23
+// expect-error: E0601 at 115:23
+// expect-error: E0601 at 122:23
+// expect-error: E0601 at 129:20
+// expect-error: E0601 at 137:18
+// expect-error: E0601 at 145:20
+// expect-error: E0601 at 153:20
 // no-other-diagnostics
 // A view read from a field of a tuple or struct borrows what was stored in that
 // field, so that owner cannot change in the same call (#217).
@@ -144,6 +145,14 @@ fn field_of_alias() {
     both1(r.1, mut t)
 }
 
+fn swapped_fields() {
+    var s = "a long enough text to be on the heap".to_string()
+    var t = "another text long enough for the heap".to_string()
+    var w = (s.as_str(), t.as_str())
+    std.mem.swap(mut w.0, mut w.1)
+    both1(w.1, mut s)
+}
+
 fn main() {
     first_of_pair()
     second_of_pair()
@@ -160,4 +169,5 @@ fn main() {
     pair_from_branch()
     alias_of_field()
     field_of_alias()
+    swapped_fields()
 }

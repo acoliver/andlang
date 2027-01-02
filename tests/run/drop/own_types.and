@@ -1,0 +1,34 @@
+// spec: own.drop, trait.impl
+// since: v0.07
+// stdout: 2\nend\ndrop mode\ndrop held 2\ndrop guard 1\n
+// A program may implement `Drop` for its own types, generic ones and ones
+// holding library types included. The library's own `Drop` impls still run
+// for the lists here.
+struct Guard { id: i64 }
+
+impl Drop for Guard {
+    fn drop(mut self) { println("drop guard {self.id}") }
+}
+
+struct Held[T] { items: List[T] }
+
+impl[T] Drop for Held[T] {
+    fn drop(mut self) { println("drop held {self.items.len()}") }
+}
+
+enum Mode { On(String), Off }
+
+impl Drop for Mode {
+    fn drop(mut self) { println("drop mode") }
+}
+
+fn main() {
+    const g = Guard { id: 1 }
+    var items = List[String].new()
+    items.push("a".to_string())
+    items.push("b".to_string())
+    const h = Held { items: take items }
+    const m = Mode.On("x".to_string())
+    println("{h.items.len()}")
+    println("end")
+}

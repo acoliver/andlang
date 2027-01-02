@@ -93,7 +93,7 @@ impl Globals {
         var c = runtime_header("andlang_rt.h").unwrap()
         c.push_str("\n")
         c.push_str("static const char AND_FILE[] = {c_string(src.file_name.as_str())};\n")
-        c.push_str("AND_SHARED and_location and_caller;\n\n")
+        c.push_str("AND_SHARED AND_PER_THREAD and_location and_caller;\n\n")
         self.emit_types(src, mut c)
         self.emit_statics(src, mut c)
         c.push_str("\n")

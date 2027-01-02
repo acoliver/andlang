@@ -1,0 +1,85 @@
+// spec: own.param, own.ref.where
+// since: v0.06
+// expect-error: E0610 at 22:33
+// expect-error: E0610 at 26:29
+// expect-error: E0610 at 31:22
+// expect-error: E0610 at 35:42
+// expect-error: E0610 at 40:42
+// expect-error: E0610 at 45:38
+// expect-error: E0610 at 50:33
+// expect-error: E0610 at 55:33
+// expect-error: E0610 at 62:33
+// expect-error: E0614 at 71:37
+// expect-error: E0614 at 80:46
+// no-other-diagnostics
+// `std.mem.swap` and `std.mem.replace` store in the places they are given,
+// so the rules on assigning a borrow apply to them too (#282).
+scoped struct Lex { src: str, pos: usize }
+
+scoped struct Buf { text: String, src: str }
+
+fn swap_params(mut l: Lex, mut other: str) {
+    std.mem.swap(mut l.src, mut other)
+}
+
+fn swap_whole(mut a: str, mut b: str) {
+    std.mem.swap(mut a, mut b)
+}
+
+fn swap_second(mut l: Lex, s: String) {
+    var v = s.as_str()
+    std.mem.swap(mut v, mut l.src)
+}
+
+fn replace_param(mut l: Lex, other: str) {
+    const _ = std.mem.replace(mut l.src, other)
+}
+
+fn replace_local(mut l: Lex) {
+    const s = "local".to_string()
+    const _ = std.mem.replace(mut l.src, s.as_str())
+}
+
+fn replace_through_ref(mut l: Lex, other: str) {
+    mut ref p = l.src
+    const _ = std.mem.replace(mut p, other)
+}
+
+fn swap_own_text(mut b: Buf) {
+    var v = b.text.as_str()
+    std.mem.swap(mut b.src, mut v)
+}
+
+fn swap_back_own_text(mut b: Buf) {
+    var v = "x"
+    std.mem.swap(mut b.src, mut v)
+    v = b.text.as_str()
+    std.mem.swap(mut b.src, mut v)
+}
+
+fn swap_between(mut a: Lex, mut b: Lex) {
+    var v = "x"
+    std.mem.swap(mut a.src, mut v)
+    std.mem.swap(mut b.src, mut v)
+}
+
+fn swap_inner() {
+    var outer = "start"
+    if true {
+        const s = "inner".to_string()
+        var v = s.as_str()
+        std.mem.swap(mut outer, mut v)
+    }
+    println(outer)
+}
+
+fn replace_inner() {
+    var outer = "start"
+    if true {
+        const s = "inner".to_string()
+        const _ = std.mem.replace(mut outer, s.as_str())
+    }
+    println(outer)
+}
+
+fn main() {}
