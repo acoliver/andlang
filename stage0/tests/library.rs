@@ -87,6 +87,108 @@ fn a_shared_library_exports_only_its_exports() {
     assert_eq!(names, ["textstat_label", "textstat_lines", "textstat_longest_line", "textstat_words"]);
 }
 
+/// The C flags of a debug and a release build (compiler/src/driver.and
+/// `cc_flags`), for tests that compile a library's emitted C themselves.
+const MODES: [(&str, &[&str]); 2] = [("debug", &["-O1", "-DAND_COUNT_ALLOCS"]), ("release", &["-O2"])];
+
+/// Compiles `source` with `mode`'s flags and `args` as `exe`.
+fn compile(source: &Path, mode: &[&str], args: &[&str], exe: &Path) -> std::process::Output {
+    let cc = std::env::var("CC").unwrap_or_else(|_| "cc".to_string());
+    Command::new(&cc)
+        .args(["-std=c11", "-g", "-fno-strict-aliasing", "-fwrapv", "-ffp-contract=off", "-w", "-pthread"])
+        .arg("-DAND_CONTRACTS=1")
+        .args(mode)
+        .arg(source)
+        .args(args)
+        .arg("-lm")
+        .arg("-o")
+        .arg(exe)
+        .output()
+        .unwrap()
+}
+
+/// The C of `tests/lib/threads.and`, written to `dir`.
+fn threads_c(dir: &Path) -> PathBuf {
+    let o = andlang(&["emit-c", "--lib", "--error-format=short", "tests/lib/threads.and"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let c = dir.join("threads.c");
+    std::fs::write(&c, o.stdout).unwrap();
+    c
+}
+
+/// A host may call a library on several threads, so the library writes no
+/// state they share: the caller location is each thread's own, and neither
+/// the I/O flag nor the allocation count, which only a program reads, is
+/// written (#264).
+#[test]
+fn a_library_shares_no_state_between_threads() {
+    let dir = work("andlang-lib-thread-state");
+    let c = threads_c(&dir);
+    let library = format!("-DLIBRARY_C=\"{}\"", c.display());
+    for (name, mode) in MODES {
+        let exe = dir.join(name);
+        let o = compile(&fixtures::root().join("tests/lib/threads_state.c"), mode, &[&library], &exe);
+        assert!(o.status.success(), "{name}: {}", String::from_utf8_lossy(&o.stderr));
+        let run = Command::new(&exe).output().unwrap();
+        assert_eq!(run.status.code(), Some(0), "{name}: 3 is a shared caller location, 4 a written I/O flag");
+        let nm = Command::new("nm").arg(&exe).output().unwrap();
+        assert!(nm.status.success(), "nm: {}", String::from_utf8_lossy(&nm.stderr));
+        assert!(
+            !String::from_utf8_lossy(&nm.stdout).contains("and_live_allocs"),
+            "{name} counts allocations"
+        );
+    }
+}
+
+/// Two threads in one library at once, as built for a host (both kinds of
+/// library), and under the thread sanitizer where the C compiler has one
+/// that works (on macOS 26.4 even an empty program crashes under it).
+#[test]
+fn two_threads_call_one_library() {
+    let dir = work("andlang-lib-threads");
+    let threads_host = fixtures::root().join("tests/lib/threads_host.c");
+    let run = |exe: &Path| {
+        let o = Command::new(exe).output().unwrap();
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(o.status.success(), "{}: {:?} {err}", exe.display(), o.status);
+        assert_eq!(String::from_utf8_lossy(&o.stdout).lines().count(), 400, "{}", exe.display());
+    };
+    let ext = if cfg!(target_os = "macos") { "dylib" } else { "so" };
+    let rpath = format!("-Wl,-rpath,{}", dir.display());
+    for (kind, file) in
+        [("--lib=static", "libthreads.a".to_string()), ("--lib=shared", format!("libthreads.{ext}"))]
+    {
+        let lib = dir.join(file);
+        build(kind, "threads", &lib);
+        let exe = dir.join(&kind[6..]);
+        let o = compile(&threads_host, &[], &[lib.to_str().unwrap(), &rpath], &exe);
+        assert!(o.status.success(), "{kind}: {}", String::from_utf8_lossy(&o.stderr));
+        run(&exe);
+    }
+
+    let empty = dir.join("empty.c");
+    std::fs::write(&empty, "int main(void) { return 0; }\n").unwrap();
+    let probe = dir.join("empty");
+    let works = compile(&empty, &["-fsanitize=thread"], &[], &probe).status.success()
+        && Command::new(&probe).output().unwrap().status.success();
+    // A passing test's output is hidden, so a skip on Linux, where CI
+    // relies on these runs, would go unseen.
+    if cfg!(target_os = "linux") {
+        assert!(works, "no working thread sanitizer");
+    }
+    if !works {
+        eprintln!("skipped the sanitized runs: no working thread sanitizer");
+        return;
+    }
+    let c = threads_c(&dir);
+    for (name, mode) in MODES {
+        let exe = dir.join(format!("sanitized-{name}"));
+        let o = compile(&threads_host, mode, &["-fsanitize=thread", c.to_str().unwrap()], &exe);
+        assert!(o.status.success(), "{name}: {}", String::from_utf8_lossy(&o.stderr));
+        run(&exe);
+    }
+}
+
 /// What `--lib` refuses: a library that exports nothing, a command that
 /// needs a program, and a build with nowhere to write.
 #[test]

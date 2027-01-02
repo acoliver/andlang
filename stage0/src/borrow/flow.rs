@@ -78,6 +78,9 @@ pub(super) struct Flow {
     /// the span its conflict is reported at. The live check runs after the
     /// walk, and needs what each `var` borrowed there.
     changes: BTreeMap<Span, Views>,
+    /// The origins each local has other than by a swap with the `mut`
+    /// parameter they name. Any other may go back to that parameter.
+    lent: BTreeSet<(LocalId, Origin)>,
 }
 
 impl Flow {
@@ -185,9 +188,25 @@ fn holds_fn(p: &Program, t: Ty, seen: &mut Vec<Ty>) -> bool {
 }
 
 impl Analyzer<'_> {
+    pub(super) fn add(&mut self, id: LocalId, o: &Origins) {
+        self.flow.lent.extend(o.iter().map(|&x| (id, x)));
+        for &x in o {
+            self.changed |= self.origins[id].insert(x);
+        }
+    }
+
+    /// The local that `id` names a part of, or `id` itself.
+    fn named_local(&self, id: LocalId) -> Option<LocalId> {
+        if self.alias[id] {
+            self.alias_storage[id]
+        } else {
+            Some(id)
+        }
+    }
+
     /// The `var` that an assignment to `id` changes.
     fn assigned_var(&self, id: LocalId) -> Option<LocalId> {
-        let target = if self.alias[id] { self.alias_storage[id]? } else { id };
+        let target = self.named_local(id)?;
         (self.f.locals[target].kind == LocalKind::Var).then_some(target)
     }
 
@@ -238,16 +257,19 @@ impl Analyzer<'_> {
     /// given. The result of `replace` is read after this, so the places keep
     /// their old loans too.
     fn exchange_loans(&mut self, args: &[CallArg]) {
-        let [CallArg::Mut(a, _), other] = args else { return };
+        let [CallArg::Mut(a, at), other] = args else { return };
         match other {
-            CallArg::Mut(b, _) => {
+            // Two parts of one local: it holds the same borrows as before.
+            CallArg::Mut(b, _) if self.stored_local(a).is_some_and(|id| self.stored_local(b) == Some(id)) => {
+            }
+            CallArg::Mut(b, from) => {
                 let (from_a, from_b) = (self.held_by(a), self.held_by(b));
-                self.exchange_into(a, from_b);
-                self.exchange_into(b, from_a);
+                self.exchange_into(a, from_b, self.stored_local(b), from.span);
+                self.exchange_into(b, from_a, self.stored_local(a), at.span);
             }
             CallArg::Borrow(value) | CallArg::Take(value) => {
                 let held = (self.value(value), self.reference_loans(value));
-                self.exchange_into(a, held);
+                self.exchange_into(a, held, None, value.loc.span);
             }
             CallArg::MutView(..) => {}
         }
@@ -261,11 +283,43 @@ impl Analyzer<'_> {
         (self.read_place(&Place::local(source)), loans)
     }
 
-    fn exchange_into(&mut self, place: &Place, (origins, loans): (Origins, Vec<Loan>)) {
-        let Root::Local(id) = place.root else { return };
-        let Some(target) = self.assigned_var(id) else { return };
-        if self.scoped(self.f.locals[target].ty) {
-            self.add(target, &origins);
+    /// The local that a store in `place` changes.
+    fn stored_local(&self, place: &Place) -> Option<LocalId> {
+        let Root::Local(id) = place.root else { return None };
+        self.named_local(id)
+    }
+
+    fn is_mut_param(&self, id: LocalId) -> bool {
+        self.f.locals[id].kind == LocalKind::Param(ParamMode::Mut)
+    }
+
+    /// The value at `span`, held by `from` if it is swapped, is stored in
+    /// `place` under the rules for an assignment. Origins ignore the order of
+    /// statements, so what a `var` gets from a `mut` parameter is also there
+    /// before the swap: it may go back to that parameter.
+    fn exchange_into(
+        &mut self,
+        place: &Place,
+        (mut origins, loans): (Origins, Vec<Loan>),
+        from: Option<LocalId>,
+        span: Span,
+    ) {
+        let Some(target) = self.stored_local(place) else { return };
+        if !self.scoped(self.p.place_ty(self.f, place)) {
+            return;
+        }
+        if let Some(from) = from {
+            if self.is_mut_param(target) {
+                let held = Origin::Param(target);
+                if !self.flow.lent.contains(&(from, held)) {
+                    origins.remove(&held);
+                }
+            } else if self.is_mut_param(from) && origins.remove(&Origin::Param(from)) {
+                self.changed |= self.origins[target].insert(Origin::Param(from));
+            }
+        }
+        self.assign_local(target, &origins, span);
+        if self.f.locals[target].kind == LocalKind::Var {
             self.store_loans(target, loans, place.path.is_empty());
         }
     }
