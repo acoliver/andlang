@@ -223,7 +223,8 @@ impl Lower {
             .Done(_, _) => return Err(self.refuse(span, "a static of a type not held yet")),
             _ => return Err(self.refuse(span, "a static that was not evaluated")),
         }
-        const addr = self.compute(Prim.StaticAddr(self.static_index(g, i)), [][..], span, Rule.Read)
+        const index = self.static_index(g, i)
+        const addr = self.compute(Prim.StaticAddr(index), [][..], span, Rule.Read)
         const slot = self.fb.slot()
         self.store(slot, addr, span, Rule.Read)
         Ok((slot, t))

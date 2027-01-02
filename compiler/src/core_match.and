@@ -118,13 +118,15 @@ impl Lower {
         if !binds.is_empty() {
             self.bound(g, b, p, chosen[..], clone_owner(s.owner), span)
         }
-        self.store(result, self.lit(Lit.Bool(true), span), span, Rule.Is)
+        const yes = self.lit(Lit.Bool(true), span)
+        self.store(result, yes, span, Rule.Is)
         self.end(CoreTerm.Goto(end), span, Rule.Is)
         self.fb.start(fail)
         for x in binds {
             self.mark_moved(x.0, List.new(), span)
         }
-        self.store(result, self.lit(Lit.Bool(false), span), span, Rule.Is)
+        const no = self.lit(Lit.Bool(false), span)
+        self.store(result, no, span, Rule.Is)
         self.end(CoreTerm.Goto(end), span, Rule.Is)
         self.fb.start(end)
         const x = self.fb.value()
@@ -203,9 +205,9 @@ impl Lower {
                 self.bind(g, src, b, id, v, t, at, span)
                 Ok(())
             },
-            .Int(w) => self.test_eq(v, self.int_lit(w, t, span)?, fail, span),
-            .Bool(x) => self.test_eq(v, self.lit(Lit.Bool(x), span), fail, span),
-            .Str(s) => self.test_eq(v, self.lit(Lit.Str(s.clone()), span), fail, span),
+            .Int(w) => self.test_int(v, w, t, fail, span),
+            .Bool(x) => self.test_lit(v, Lit.Bool(x), fail, span),
+            .Str(s) => self.test_lit(v, Lit.Str(s.clone()), fail, span),
             .Range(lo, hi) => {
                 const l = self.int_lit(lo, t, span)?
                 self.test(Prim.Compare(BinOp.Ge), v, l, fail, span)
@@ -229,7 +231,8 @@ impl Lower {
                     const next = if k + 1 == alts.len() { fail } else { self.fb.new_block() }
                     self.pat(g, src, b, v, t, q, at, next, span)?
                     if which is Some(slot) {
-                        self.store(slot, self.lit(Lit.Int(wide(false, k as! u64), IntTy.Usize), span), span, Rule.Pattern)
+                        const index = self.lit(Lit.Int(wide(false, k as! u64), IntTy.Usize), span)
+                        self.store(slot, index, span, Rule.Pattern)
                     }
                     self.end(CoreTerm.Goto(ok), span, Rule.Pattern)
                     if k + 1 < alts.len() {
@@ -290,6 +293,16 @@ impl Lower {
             .Char => Ok(self.lit(Lit.Char(w.mag as! u32), span)),
             _ => Err(self.refuse(span, "a pattern literal of this type")),
         }
+    }
+
+    fn test_int(mut self, v: u32, w: Wide, t: Ty, fail: u32, span: Span) -> Result[(), Unsupported] {
+        const x = self.int_lit(w, t, span)?
+        self.test_eq(v, x, fail, span)
+    }
+
+    fn test_lit(mut self, v: u32, take l: Lit, fail: u32, span: Span) -> Result[(), Unsupported] {
+        const x = self.lit(take l, span)
+        self.test_eq(v, x, fail, span)
     }
 
     fn test_eq(mut self, v: u32, x: u32, fail: u32, span: Span) -> Result[(), Unsupported] {

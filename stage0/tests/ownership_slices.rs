@@ -224,9 +224,9 @@ fn main() {
         ("recv_bounds", "t.add(r.a.as_str()[..t.b.len()], 0)", Legal),
         ("recv_reslice", "t.add(r.a[..][..r.b.len()], 0)", Legal),
         ("recv_activation", "p.add(r.a.as_str()[..], 0)", Illegal),
-        ("recv_bound_mut", "t.add(r.a.as_str()[..t.tick()], 0)", Legal),
+        ("recv_bound_mut", "t.add(r.a.as_str()[..t.tick()], 0)", Illegal),
         ("recv_later_mut", "t.add(r.a.as_str()[..], edit(mut p.b))", Illegal),
-        ("recv_receiver_mut", "t.add(r.a.as_str()[..], t.tick())", Legal),
+        ("recv_receiver_mut", "t.add(r.a.as_str()[..], t.tick())", Illegal),
         ("recv_released", "t.add(r.a.as_str()[..t.b.len()], 0); p.b.clear(); t.b.clear()", Legal),
     ] {
         let source = format!("{prelude}    {expr}\n}}\n");

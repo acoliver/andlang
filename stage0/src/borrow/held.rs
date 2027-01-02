@@ -18,6 +18,8 @@ pub(super) struct Held {
     /// The captured places that a closure argument changes when it runs.
     changes: Vec<Place>,
     span: Span,
+    /// Passed as `mut`: borrowed shared until the call starts.
+    reserved: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -43,6 +45,7 @@ pub(super) struct HeldConflict {
     broken: Broken,
     creation: Span,
     call: Span,
+    reserved: bool,
 }
 
 impl Analyzer<'_> {
@@ -61,17 +64,34 @@ impl Analyzer<'_> {
         for arg in held {
             let Some(broken) = now.broken.remove(&arg.id) else { continue };
             if self.held_conflict.is_none() {
-                self.held_conflict = Some(HeldConflict { broken, creation: arg.span, call: call.loc.span });
+                self.held_conflict = Some(HeldConflict {
+                    broken,
+                    creation: arg.span,
+                    call: call.loc.span,
+                    reserved: arg.reserved,
+                });
             }
         }
     }
 
     fn hold(&mut self, arg: &CallArg) {
-        // Exclusivity of `mut` arguments is checked with the call's types.
-        let (CallArg::Borrow(value) | CallArg::Take(value)) = arg else { return };
         if self.flow.now.is_none() {
             return;
         }
+        let value = match arg {
+            CallArg::Borrow(value) | CallArg::Take(value) => value,
+            // A `mut self` receiver is borrowed shared until the call
+            // ([own.excl]). The call's types exclude any other use of a
+            // `mut` argument.
+            CallArg::Mut(place, loc) | CallArg::MutView(_, place, loc) => {
+                let id = self.next_held();
+                let ty = self.p.place_ty(self.f, place);
+                let loans = self.place_loans(place);
+                let held = Held { id, ty, loans, changes: Vec::new(), span: loc.span, reserved: true };
+                self.flow.held.push(held);
+                return;
+            }
+        };
         let mut loans = Vec::new();
         // A copy is passed by value, except an array.
         let by_address = !self.p.is_copy(value.ty) || matches!(value.ty, Ty::Array(_));
@@ -82,9 +102,8 @@ impl Analyzer<'_> {
             self.reference_loans(value).into_iter().for_each(|loan| flow::lend(&mut loans, loan));
         }
         let changes = self.closure_changes(value);
-        let id = self.flow.next_held;
-        self.flow.next_held += 1;
-        let held = Held { id, ty: value.ty, loans, changes, span: value.loc.span };
+        let id = self.next_held();
+        let held = Held { id, ty: value.ty, loans, changes, span: value.loc.span, reserved: false };
         for earlier in &self.flow.held {
             let target = earlier
                 .changes
@@ -99,6 +118,11 @@ impl Analyzer<'_> {
             }
         }
         self.flow.held.push(held);
+    }
+
+    fn next_held(&mut self) -> usize {
+        self.flow.next_held += 1;
+        self.flow.next_held - 1
     }
 
     /// `place` changes here, in a conflict reported at `span`.
@@ -158,7 +182,9 @@ impl Analyzer<'_> {
     }
 
     pub(super) fn report_held_conflict(&mut self) {
-        let Some(HeldConflict { broken, creation, call }) = self.held_conflict.take() else { return };
+        let Some(HeldConflict { broken, creation, call, reserved }) = self.held_conflict.take() else {
+            return;
+        };
         let (operation, code, help) = match broken.change {
             Change::Move => {
                 (BorrowOperation::Move, "E0603", "use the view for the last time before moving its owner")
@@ -174,9 +200,18 @@ impl Analyzer<'_> {
                 "use the view for the last time before the mutable call",
             ),
         };
+        let help = match broken.change {
+            _ if !reserved => help,
+            Change::Move => "the call uses its receiver after evaluating its arguments",
+            _ => "evaluate the argument before the call: `const k = ...`",
+        };
         let owner = broken.owner;
         let use_ = live::LiveUse::Argument { slot: 0, owner, creation, later_use: Some(call) };
-        let view = if broken.change == Change::Closure { "a later argument" } else { "an earlier argument" };
+        let view = match broken.change {
+            _ if reserved => "the receiver of the call",
+            Change::Closure => "a later argument",
+            _ => "an earlier argument",
+        };
         let conflict = (owner, use_, view.to_string());
         self.report_live_conflict(conflict, operation, code, broken.span, help);
     }

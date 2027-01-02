@@ -488,7 +488,8 @@ impl Lower {
             const path = self.steps_here(at.steps[..], span)
             self.emit(CoreOp.Get(old, at.slot, take path), span, Rule.CompoundAssign)
         }
-        const out = self.compute(prim, [old, self.fb.here(rhs, span)][..], span, Rule.CompoundAssign)
+        const right = self.fb.here(rhs, span)
+        const out = self.compute(prim, [old, right][..], span, Rule.CompoundAssign)
         if at.steps.is_empty() {
             self.emit(CoreOp.Store(at.slot, Input.Copy(out)), span, Rule.CompoundAssign)
         } else {

@@ -45,7 +45,7 @@ impl Globals {
                 }
                 const conflict = match out[j] {
                     .Mut(q, _) | .MutView(_, q, _) => self.places_overlap(q, place) || (!(i == 0 && two_phase) && self.index_mentions(q, place)),
-                    .Borrow(v) if i == 0 && two_phase => self.borrow_overlaps(src, v, place),
+                    .Borrow(v) | .Take(v) if i == 0 && two_phase => self.borrow_overlaps(src, v, place),
                     .Borrow(v) | .Take(v) => self.mentions(v, place),
                 }
                 if conflict {

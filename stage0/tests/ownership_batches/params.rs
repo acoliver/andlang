@@ -3,18 +3,17 @@
 
 use super::{pin::Pin::*, pins};
 
-/// A two-phase `mut self` receiver that is a local's field path (oc_args
-/// `fixed_receiver`, batch 33) stays pending while the arguments run and is
-/// lent `mut` at the call, so an argument may use it, even lend it `mut`. An
-/// indexed receiver is located first and stays reserved. A shared receiver is
-/// still held across an argument that writes it (not yet).
+/// A two-phase `mut self` receiver is reserved while the arguments run and
+/// lent `mut` at the call, whether it is a local, a field or an element: an
+/// argument may read it, but not write it or lend it `mut` ([own.excl]). A
+/// shared receiver is held the same way.
 #[test]
 fn two_phase_field_receiver() {
     pins(&[
-        ("b33_t_mut_receiver_mut_inner_call", "struct S { n: i64 }\nimpl S {\n    fn g(mut self) -> i64 { self.n += 1; self.n }\n    fn h(mut self, x: i64) -> i64 { self.n += x; self.n }\n    fn read(self, x: i64) -> i64 { self.n + x }\n}\nfn f(mut s: S) -> i64 { s.h(s.g()) }\nfn main() {}\n", Legal, "f"),
-        ("b33_t_mut_receiver_two_inner_calls", "struct S { n: i64 }\nimpl S {\n    fn g(mut self) -> i64 { self.n += 1; self.n }\n    fn h(mut self, x: i64) -> i64 { self.n += x; self.n }\n    fn read(self, x: i64) -> i64 { self.n + x }\n}\nfn f(mut s: S) -> i64 { s.h(s.g() + s.g()) }\nfn main() {}\n", Legal, "f"),
-        ("b33_t_field_receiver_mut_inner_call", "struct S { n: i64 }\nimpl S {\n    fn g(mut self) -> i64 { self.n += 1; self.n }\n    fn h(mut self, x: i64) -> i64 { self.n += x; self.n }\n    fn read(self, x: i64) -> i64 { self.n + x }\n}\nstruct W { s: S, m: i64 }\nfn f(mut w: W) -> i64 { w.s.h(w.s.g()) }\nfn main() {}\n", Legal, "f"),
-        ("b33_t_receiver_written_by_argument", "struct S { n: i64 }\nimpl S {\n    fn g(mut self) -> i64 { self.n += 1; self.n }\n    fn h(mut self, x: i64) -> i64 { self.n += x; self.n }\n    fn read(self, x: i64) -> i64 { self.n + x }\n}\nfn f(mut s: S) -> i64 { s.h({ s.n = 5; 1 }) }\nfn main() {}\n", Legal, "f"),
+        ("b33_f_mut_receiver_mut_inner_call", "struct S { n: i64 }\nimpl S {\n    fn g(mut self) -> i64 { self.n += 1; self.n }\n    fn h(mut self, x: i64) -> i64 { self.n += x; self.n }\n    fn read(self, x: i64) -> i64 { self.n + x }\n}\nfn f(mut s: S) -> i64 { s.h(s.g()) }\nfn main() {}\n", Illegal, "f"),
+        ("b33_f_mut_receiver_two_inner_calls", "struct S { n: i64 }\nimpl S {\n    fn g(mut self) -> i64 { self.n += 1; self.n }\n    fn h(mut self, x: i64) -> i64 { self.n += x; self.n }\n    fn read(self, x: i64) -> i64 { self.n + x }\n}\nfn f(mut s: S) -> i64 { s.h(s.g() + s.g()) }\nfn main() {}\n", Illegal, "f"),
+        ("b33_f_field_receiver_mut_inner_call", "struct S { n: i64 }\nimpl S {\n    fn g(mut self) -> i64 { self.n += 1; self.n }\n    fn h(mut self, x: i64) -> i64 { self.n += x; self.n }\n    fn read(self, x: i64) -> i64 { self.n + x }\n}\nstruct W { s: S, m: i64 }\nfn f(mut w: W) -> i64 { w.s.h(w.s.g()) }\nfn main() {}\n", Illegal, "f"),
+        ("b33_f_receiver_written_by_argument", "struct S { n: i64 }\nimpl S {\n    fn g(mut self) -> i64 { self.n += 1; self.n }\n    fn h(mut self, x: i64) -> i64 { self.n += x; self.n }\n    fn read(self, x: i64) -> i64 { self.n + x }\n}\nfn f(mut s: S) -> i64 { s.h({ s.n = 5; 1 }) }\nfn main() {}\n", Illegal, "f"),
         ("b33_f_indexed_receiver_reserved", "struct S { n: i64 }\nimpl S {\n    fn g(mut self) -> i64 { self.n += 1; self.n }\n    fn h(mut self, x: i64) -> i64 { self.n += x; self.n }\n    fn read(self, x: i64) -> i64 { self.n + x }\n}\nfn f(mut xs: List[S], i: usize) -> i64 { xs[i].h(xs[i].g()) }\nfn main() {}\n", IllegalHole, "f"),
         ("b33_r_indexed_receiver_list_grows", "struct S { n: i64 }\nimpl S {\n    fn g(mut self) -> i64 { self.n += 1; self.n }\n    fn h(mut self, x: i64) -> i64 { self.n += x; self.n }\n    fn read(self, x: i64) -> i64 { self.n + x }\n}\nfn f(mut xs: List[S]) -> i64 { xs[0].h({ for k in 0..100 { xs.push(S { n: k }) }; 1 }) }\nfn main() {}\n", IllegalUnbuiltHole, "f"),
         ("b33_f_shared_receiver_mut_inner_call", "struct S { n: i64 }\nimpl S {\n    fn g(mut self) -> i64 { self.n += 1; self.n }\n    fn h(mut self, x: i64) -> i64 { self.n += x; self.n }\n    fn read(self, x: i64) -> i64 { self.n + x }\n}\nfn f(mut s: S) -> i64 { s.read(s.g()) }\nfn main() {}\n", Illegal, "f"),

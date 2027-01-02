@@ -55,9 +55,11 @@ impl Globals {
     }
 
     pub fn binary_expr(mut self, src: Sources, op: BinOp, op_span: Span, lhs: Id[AstExpr], rhs: Id[AstExpr], span: Span) -> Id[Expr] {
-        const l = self.deref_value(self.expr(src, lhs))
+        const left = self.expr(src, lhs)
+        const l = self.deref_value(left)
         const lt = self.ty_of(l)
-        const r = self.deref_value(self.expr_hint(src, rhs, Some(lt)))
+        const right = self.expr_hint(src, rhs, Some(lt))
+        const r = self.deref_value(right)
         if self.user_comparison(src, op, l, r, op_span) is Some(call) {
             self.body.exprs.get_mut(call).span = span
             return call

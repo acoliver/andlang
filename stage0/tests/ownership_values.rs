@@ -53,16 +53,13 @@ fn value_pairs() {
     }
 }
 
-/// An argument of a two-phase call that writes or moves a plain local
-/// receiver, for a generic method as for any other. The receiver is lent
-/// after the arguments (batch 33), so a write is sound and the MIR accepts
-/// it; a move still leaves the call a moved receiver, which `check`
-/// accepts (#217) and the MIR rejects.
+/// An argument of a two-phase call may not write or move the receiver
+/// ([own.excl]), for a generic method as for any other.
 #[test]
-fn a_generic_receiver_is_lent_after_its_arguments() {
+fn a_generic_receiver_is_reserved_for_its_arguments() {
     for (name, source, expected) in [
-        ("generic_receiver_arg_moves", "fn grow(mut v: List[usize]) -> usize { v.push(9); 0 }\nfn eat(take v: List[usize]) -> usize { 0 }\nfn mk() -> List[usize] {\n    var v = List[usize].new()\n    v.push(1)\n    v.push(2)\n    v\n}\nfn main() {\n    var v = mk()\n    const a = v.remove(eat(take v))\n    println(\"{a}\")\n}\n", IllegalHole),
-        ("generic_receiver_arg_writes", "fn grow(mut v: List[usize]) -> usize { v.push(9); 0 }\nfn eat(take v: List[usize]) -> usize { 0 }\nfn mk() -> List[usize] {\n    var v = List[usize].new()\n    v.push(1)\n    v.push(2)\n    v\n}\nfn main() {\n    var v = mk()\n    const a = v.remove(grow(mut v))\n    println(\"{a}\")\n}\n", Legal),
+        ("generic_receiver_arg_moves", "fn grow(mut v: List[usize]) -> usize { v.push(9); 0 }\nfn eat(take v: List[usize]) -> usize { 0 }\nfn mk() -> List[usize] {\n    var v = List[usize].new()\n    v.push(1)\n    v.push(2)\n    v\n}\nfn main() {\n    var v = mk()\n    const a = v.remove(eat(take v))\n    println(\"{a}\")\n}\n", Illegal),
+        ("generic_receiver_arg_writes", "fn grow(mut v: List[usize]) -> usize { v.push(9); 0 }\nfn eat(take v: List[usize]) -> usize { 0 }\nfn mk() -> List[usize] {\n    var v = List[usize].new()\n    v.push(1)\n    v.push(2)\n    v\n}\nfn main() {\n    var v = mk()\n    const a = v.remove(grow(mut v))\n    println(\"{a}\")\n}\n", Illegal),
     ] {
         pin(name, source, expected);
     }

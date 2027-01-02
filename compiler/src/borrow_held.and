@@ -23,6 +23,8 @@ pub struct Held {
     /// The captured places that a closure argument changes when it runs.
     pub changes: List[Place]
     pub span: Span
+    /// Passed as `mut`: borrowed shared until the call starts.
+    pub reserved: bool
 }
 
 pub copy enum HeldChange {
@@ -47,6 +49,7 @@ pub copy struct HeldConflict {
     pub broken: Broken
     pub creation: Span
     pub call: Span
+    pub reserved: bool
 }
 
 /// Adds `b` unless its argument has changed already; true if it was added.
@@ -80,8 +83,9 @@ impl Globals {
             for k in start..self.bw.held.len() {
                 const id = self.bw.held[k].id
                 const creation = self.bw.held[k].span
+                const reserved = self.bw.held[k].reserved
                 if self.take_broken(id) is Some(broken) && self.bw.held_conflict is None {
-                    self.bw.held_conflict = Some(HeldConflict { broken, creation, call: self.espan(call) })
+                    self.bw.held_conflict = Some(HeldConflict { broken, creation, call: self.espan(call), reserved })
                 }
             }
         }
@@ -98,13 +102,21 @@ impl Globals {
     }
 
     fn hold(mut self, src: Sources, a: CallArg) {
-        // Exclusivity of `mut` arguments is checked with the call's types.
-        const value = match a {
-            .Borrow(v) | .Take(v) => v,
-            _ => return,
-        }
         if !self.bw.now.reached {
             return
+        }
+        const value = match a {
+            .Borrow(v) | .Take(v) => v,
+            // A `mut self` receiver is borrowed shared until the call
+            // ([own.excl]). The call's types exclude any other use of a
+            // `mut` argument.
+            .Mut(p, span) | .MutView(_, p, span) => {
+                const id = self.next_held()
+                const ty = self.place_ty(p)
+                const loans = self.place_loans(src, p)
+                self.bw.held.push(Held { id, ty, loans, changes: List.new(), span, reserved: true })
+                return
+            },
         }
         const ty = self.body.exprs.get(value).ty
         var loans = List[Loan].new()
@@ -118,17 +130,21 @@ impl Globals {
             lend_all(mut loans, more[..])
         }
         const changes = self.closure_changes(value)
-        const id = self.bw.next_held
-        self.bw.next_held += 1
+        const id = self.next_held()
         const earlier = self.bw.held.len()
         const span = self.espan(value)
-        self.bw.held.push(Held { id, ty, loans, changes, span })
+        self.bw.held.push(Held { id, ty, loans, changes, span, reserved: false })
         for k in 0..earlier {
             if self.changed_by(src, k, earlier) is Some(owner) {
                 const broken = Broken { id, change: .Closure, owner, span: self.bw.held[k].span }
                 const _ = add_broken(mut self.bw.now.broken, broken)
             }
         }
+    }
+
+    fn next_held(mut self) -> usize {
+        self.bw.next_held += 1
+        self.bw.next_held - 1
     }
 
     /// The owner of what running held closure `k` changes under held
@@ -299,8 +315,22 @@ impl Globals {
             .Lend | .Closure => ("E0601", "mut"),
         }
         const use_ = LiveUse.Argument(0, c.broken.owner, c.creation, Some(c.call))
-        const view = if c.broken.change is .Closure { "a later argument" } else { "an earlier argument" }
+        const view = if c.reserved {
+            "the receiver of the call"
+        } else if c.broken.change is .Closure {
+            "a later argument"
+        } else {
+            "an earlier argument"
+        }
         const conflict = Conflict { owner: c.broken.owner, use_, view: view.to_string() }
-        self.report_live_conflict(conflict, code, c.broken.span, what)
+        if !c.reserved {
+            self.report_live_conflict(conflict, code, c.broken.span, what)
+            return
+        }
+        const help = match c.broken.change {
+            .Move => "the call uses its receiver after evaluating its arguments",
+            _ => "evaluate the argument before the call: `const k = ...`",
+        }
+        self.report_conflict(conflict, code, c.broken.span, what, help)
     }
 }

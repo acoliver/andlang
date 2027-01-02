@@ -156,19 +156,23 @@ impl Globals {
     }
 
     pub fn report_live_conflict(mut self, c: Conflict, code: str, span: Span, what: str) {
-        const owner = self.body.locals[c.owner as usize].name.clone()
-        const msg = match what {
-            "move" => "cannot move `{owner}` while {c.view} still borrows it",
-            "assign" => "cannot assign to `{owner}` while {c.view} still borrows it",
-            "read" => "cannot use `{owner}` while {c.view} borrows it exclusively",
-            _ => "`{owner}` is passed as `mut` while {c.view} still borrows it",
-        }
         const help = match what {
             "move" => "use the view for the last time before moving its owner",
             "assign" => "use the view for the last time before assigning to its owner",
             "read" if c.use_ is .Local(view) && self.bw_local_ty(view.id) is .Fn(_) => "finish using the closure before borrowing its capture",
             "read" => "use the `mut ref` binding for the last time before using its place",
             _ => "use the view for the last time before the mutable call",
+        }
+        self.report_conflict(c, code, span, what, help)
+    }
+
+    pub fn report_conflict(mut self, c: Conflict, code: str, span: Span, what: str, help: str) {
+        const owner = self.body.locals[c.owner as usize].name.clone()
+        const msg = match what {
+            "move" => "cannot move `{owner}` while {c.view} still borrows it",
+            "assign" => "cannot assign to `{owner}` while {c.view} still borrows it",
+            "read" => "cannot use `{owner}` while {c.view} borrows it exclusively",
+            _ => "`{owner}` is passed as `mut` while {c.view} still borrows it",
         }
         const note = self.conflict_note(c, what)
         self.bw_error_extra(code, span, take msg, help, borrow_extra(take note))
