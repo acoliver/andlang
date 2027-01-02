@@ -9,6 +9,8 @@ import self.ir.{Expr, ExprKind, Place, Proj, Block, Pat, LocalKind, IterSrc, cop
 import self.globals.{Globals, Sources}
 import self.flow.{St, FlowState, LoopAcc, clone_state, clone_path, join, kill, dead, new_acc, state_eq}
 import self.ir_types.{variant_field}
+import self.check_is.{clone_pat}
+import self.diag.{related_extra}
 
 /// One iteration of a loop, from its head.
 copy enum LoopStep {
@@ -303,6 +305,51 @@ impl Globals {
                 s.st[id as usize] = St.Init
             }
         }
+        if from is None {
+            self.check_one_owner(src, pat, None)
+        }
+    }
+
+    /// Each part of a matched temporary has one owner: in `a @ p`, `a` takes
+    /// the whole value, so `p` may bind only copies of its parts ([own.move]).
+    /// `owner` is the binding that took the value around `p`.
+    fn check_one_owner(mut self, src: Sources, p: Pat, owner: u32?) {
+        match p {
+            .Bind(id, sub) => {
+                var next = owner
+                if !self.ir_is_copy(src, self.body.locals[id as usize].ty) {
+                    match owner {
+                        Some(first) => self.second_owner(id, first),
+                        None => { next = Some(id) },
+                    }
+                }
+                if sub is Some(sp) {
+                    const inner = clone_pat(self.body.pats.get(sp))
+                    self.check_one_owner(src, inner, next)
+                }
+            },
+            .Tuple(ps) | .Or(ps) => {
+                for sp in ps {
+                    self.check_one_owner(src, sp, owner)
+                }
+            },
+            .Struct(_, fs) | .Variant(_, _, fs) => {
+                for f in fs {
+                    self.check_one_owner(src, f.1, owner)
+                }
+            },
+            // Beneath a borrow nothing moves ([pat.bind]).
+            _ => {},
+        }
+    }
+
+    fn second_owner(mut self, id: u32, first: u32) {
+        const name = self.body.locals[id as usize].name.clone()
+        const owner = self.body.locals[first as usize].name.clone()
+        const span = self.body.locals[id as usize].decl
+        const extra = related_extra(self.body.locals[first as usize].decl, "moved here")
+        const msg = "cannot bind `{name}`: its value was moved into `{owner}`"
+        self.flow_report_extra(.Local(id), "E0505", span, take msg, "keep one of the two bindings, or match on a place to borrow both", take extra)
     }
 
     /// A binding moves its part out of a matched temporary ([pat.bind]):
