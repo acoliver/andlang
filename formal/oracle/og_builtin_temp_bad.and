@@ -1,7 +1,7 @@
 // `andlang og` lowers this into formal/theories/OgBuiltinTempBad.v: the
 // element `v[k]` is lent to `starts_with` before `drain(mut v)`, computed
 // for its second argument, pops it, so the element is read after it is
-// freed. stage0 and the self-hosted compiler accept it (#217); the
+// freed. stage0 and the self-hosted compiler reject it (#351); the
 // candidate and Rocq's validate10 reject the `mut` lend under the held
 // loan of `v`.
 fn drain(mut v: List[String]) -> String {

@@ -6,7 +6,7 @@ import self.ast.{Span}
 import self.types.{Ty}
 import self.ir.{Place, Proj, Expr, CallArg, copy_place}
 import self.globals.{Globals, Sources}
-import self.borrow_types.{LiveUse, live_add, live_remove}
+import self.borrow_types.{LiveUse, live_add, live_remove, whole_use}
 
 impl Globals {
     /// Where `consumer` uses the view it captures: itself, if it is
@@ -169,7 +169,7 @@ impl Globals {
                 return
             }
             if self.borrowed_place_local(src, q) is Some(id) {
-                live_add(mut live, LiveUse.Local(id))
+                live_add(mut live, whole_use(id))
                 return self.scan_inline_view(src, view, q, mut live)
             }
         }

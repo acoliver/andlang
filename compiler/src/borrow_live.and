@@ -15,7 +15,7 @@ import self.ast.{Span}
 import self.types.{Ty}
 import self.ir.{Place, Expr, Block, Stmt}
 import self.globals.{Globals, Sources}
-import self.borrow_types.{LiveUse, live_add, live_remove, live_extend, live_copy}
+import self.borrow_types.{LiveUse, live_add, live_remove, live_extend, live_copy, end_uses, whole_use}
 import self.borrow_shape.{Shape, LoopHead, scalar, copy_iter_src}
 import self.borrow_ir.{copy_proj}
 import self.borrow_plan.{Scope, Jump, Part, JumpResult, CleanupPath}
@@ -27,6 +27,7 @@ impl Globals {
         }
         var live = List[LiveUse].new()
         self.scan_live_block(src, body, mut live)
+        self.scan_closure_bodies(src, body)
         if self.bw.aggregate_limit is Some(span) {
             const msg = "borrow checking exceeded its branch limit for this aggregate".to_string()
             self.bw_error("E0605", span, take msg, "split the aggregate into smaller expressions using local bindings")
@@ -87,7 +88,7 @@ impl Globals {
         match s {
             .Expr(e) => self.scan_live_result(src, e, mut live),
             .Let(id, init) => {
-                const _ = live_remove(mut live, LiveUse.Local(id))
+                const _ = end_uses(mut live, id)
                 if init is Some(e) {
                     self.scan_live_result(src, e, mut live)
                 }
@@ -107,8 +108,7 @@ impl Globals {
     }
 
     pub fn bind_live_reference(self, src: Sources, id: u32, p: Place, mut live: List[LiveUse]) {
-        const tracked = self.tracks_alias(id) || self.bw.alias_box_owner[id as usize] is Some(_)
-        if live_remove(mut live, LiveUse.Local(id)) && tracked {
+        if end_uses(mut live, id) && self.tracks_alias(id) {
             self.add_local(mut live, self.inline_alias_root(src, p))
         }
         self.add_local(mut live, self.alias_initializer_source(src, p))
@@ -116,7 +116,7 @@ impl Globals {
 
     pub fn add_local(self, mut live: List[LiveUse], id: u32?) {
         if id is Some(i) {
-            live_add(mut live, LiveUse.Local(i))
+            live_add(mut live, whole_use(i))
         }
     }
 
@@ -137,9 +137,7 @@ impl Globals {
         self.check_live_store(src, p, span, live[..])
         // A replacement ends the old value's live range. A write to
         // just one element cannot retire all loans of the container.
-        if p.path.is_empty() && p.root is .Local(id) && self.bw_local_kind(id) is .Var {
-            const _ = live_remove(mut live, LiveUse.Local(id))
-        }
+        self.end_replaced_uses(src, p, mut live)
         // A store through a borrow still needs the referent.
         self.add_local(mut live, self.reborrow_local(src, p))
     }
@@ -162,9 +160,10 @@ impl Globals {
         // surrounding control flow. Captured views are read at creation.
         ref closure = self.body.exprs.get(e)
         if closure.kind is .Closure(_, _, caps, _, _) {
+            self.check_live_closure(src, e, live[..])
             for c in caps {
                 if self.bw_scoped(src, self.bw_local_ty(c.0)) || self.tracks_alias(c.0) {
-                    live_add(mut live, LiveUse.Local(c.0))
+                    live_add(mut live, whole_use(c.0))
                 }
             }
             return
@@ -322,6 +321,6 @@ impl Globals {
 /// Pattern bindings do not exist while the tested value is evaluated.
 pub fn kill_binds(binds: [u32], mut live: List[LiveUse]) {
     for id in binds {
-        const _ = live_remove(mut live, LiveUse.Local(id))
+        const _ = end_uses(mut live, id)
     }
 }

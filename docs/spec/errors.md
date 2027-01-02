@@ -86,7 +86,7 @@ error. Ranges are described in [`../design/tooling.md`](../design/tooling.md).
 | E0720 | Ambiguous method from multiple traits | [expr.method] |
 | E0801 | Non-exhaustive match | [expr.match] |
 | E0802 | Refutable pattern where irrefutable is required | [pat.refute] |
-| E0810 | Or-pattern alternatives bind different names | [pat.forms] |
+| E0810 | Or-pattern alternatives bind different names, or move a name in one and borrow it in another | [pat.forms] |
 | E0811 | Float literal pattern | [pat.forms] |
 | E0812 | Empty range pattern (`5..=1`, `3..3`) | [pat.forms] |
 | E0813 | Struct or variant pattern does not mention every field (add `..`) | [pat.forms] |

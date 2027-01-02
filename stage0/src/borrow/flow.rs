@@ -12,15 +12,55 @@ use std::rc::Rc;
 /// An owned place that a binding borrows.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Loan {
+    /// The field of the binding that holds the borrow, as a path through
+    /// tuples and structs. It ends at an array, a list or an enum: a loan of
+    /// any part of those is a loan of the whole.
+    pub(super) held: Vec<u32>,
     pub(super) place: Place,
     /// The binding refers to `place` itself, so a field of the binding is
     /// that field of `place`. Otherwise it may read any part of `place`.
     pub(super) exact: bool,
 }
 
+impl Loan {
+    /// A loan that any part of the binding may hold.
+    pub(super) fn of_whole(place: Place, exact: bool) -> Loan {
+        Loan { held: Vec::new(), place, exact }
+    }
+
+    /// The same loan, held by the part of the binding at `path`. None if
+    /// another field holds it.
+    pub(super) fn held_within(&self, path: &[Proj]) -> Option<Vec<u32>> {
+        let mut held = self.held.as_slice();
+        for step in path {
+            match (step, held) {
+                (Proj::Field(field), [first, rest @ ..]) if field == first => held = rest,
+                (Proj::Field(_), [_, ..]) => return None,
+                _ => return Some(Vec::new()),
+            }
+        }
+        Some(held.to_vec())
+    }
+
+    /// The same loan, of a value stored in the part of a binding at `path`.
+    fn stored_at(self, path: &[Proj]) -> Loan {
+        let mut held: Vec<u32> = path
+            .iter()
+            .map_while(|step| match step {
+                Proj::Field(field) => Some(*field),
+                _ => None,
+            })
+            .collect();
+        if held.len() == path.len() {
+            held.extend(self.held);
+        }
+        Loan { held, ..self }
+    }
+}
+
 /// Adds `loan`, which is exact only if it is on every path.
 pub(super) fn lend(loans: &mut Vec<Loan>, loan: Loan) {
-    match loans.iter_mut().find(|known| known.place == loan.place) {
+    match loans.iter_mut().find(|known| known.held == loan.held && known.place == loan.place) {
         Some(known) => known.exact &= loan.exact,
         None => loans.push(loan),
     }
@@ -29,11 +69,13 @@ pub(super) fn lend(loans: &mut Vec<Loan>, loan: Loan) {
 type VarLoans = BTreeMap<LocalId, Vec<Loan>>;
 
 #[derive(Clone, Default, PartialEq)]
-struct Views {
+pub(super) struct Views {
     /// The loans of each assigned `var`.
     vars: VarLoans,
     /// What the closures made so far assign to each `var` when called.
     calls: VarLoans,
+    /// The held arguments whose places have changed.
+    pub(super) broken: BTreeMap<usize, held::Broken>,
 }
 
 /// A `defer` block, which runs at each exit from the block it is in.
@@ -63,12 +105,19 @@ struct Frame {
 #[derive(Default)]
 pub(super) struct Flow {
     /// None where the walk cannot be reached, and outside the reporting walk.
-    now: Option<Views>,
+    pub(super) now: Option<Views>,
+    /// The arguments evaluated so far of each call the walk is in.
+    pub(super) held: Vec<held::Held>,
+    pub(super) next_held: usize,
     frames: Vec<Frame>,
     /// The `defer` blocks of the blocks the walk is in, innermost last.
     defers: Vec<Deferred>,
     /// What each closure the walk is in assigns, innermost last.
     assigned: Vec<VarLoans>,
+    /// The loans where a place is moved, assigned or passed as `mut`, by
+    /// the span its conflict is reported at. The live check runs after the
+    /// walk, and needs what each `var` borrowed there.
+    changes: BTreeMap<Span, Views>,
     /// The origins each local has other than by a swap with the `mut`
     /// parameter they name. Any other may go back to that parameter.
     lent: BTreeSet<(LocalId, Origin)>,
@@ -86,6 +135,20 @@ impl Flow {
     pub(super) fn loans(&self, id: LocalId) -> Option<&[Loan]> {
         self.now.as_ref()?.vars.get(&id).map(Vec::as_slice)
     }
+
+    /// A place changes here, in a conflict reported at `span`. Code that is
+    /// walked more than once may borrow something else each time.
+    pub(super) fn change(&mut self, span: Span) {
+        if self.now.is_some() {
+            let known = join(self.changes.remove(&span), self.now.clone());
+            self.changes.extend(known.map(|views| (span, views)));
+        }
+    }
+
+    /// What `var` `id` borrowed at the change reported at `span`.
+    pub(super) fn loans_at(&self, id: LocalId, span: Span) -> &[Loan] {
+        self.changes.get(&span).and_then(|views| views.vars.get(&id)).map_or(&[], Vec::as_slice)
+    }
 }
 
 fn join(a: Option<Views>, b: Option<Views>) -> Option<Views> {
@@ -95,7 +158,14 @@ fn join(a: Option<Views>, b: Option<Views>) -> Option<Views> {
     };
     lend_each(&mut a.vars, b.vars);
     lend_each(&mut a.calls, b.calls);
+    join_broken(&mut a, b.broken);
     Some(a)
+}
+
+fn join_broken(known: &mut Views, more: BTreeMap<usize, held::Broken>) {
+    for (id, broken) in more {
+        known.broken.entry(id).or_insert(broken);
+    }
 }
 
 fn lend_each(known: &mut VarLoans, more: VarLoans) {
@@ -115,6 +185,7 @@ fn join_again(head: Option<Views>, again: Option<Views>) -> Option<Views> {
     };
     widen_each(&mut head.vars, again.vars);
     widen_each(&mut head.calls, again.calls);
+    join_broken(&mut head, again.broken);
     Some(head)
 }
 
@@ -123,7 +194,8 @@ fn widen_each(head: &mut VarLoans, again: VarLoans) {
         let known = head.entry(id).or_default();
         for loan in loans {
             let outer = known.iter_mut().find(|outer| {
-                outer.place.root == loan.place.root
+                outer.held == loan.held
+                    && outer.place.root == loan.place.root
                     && outer.place.path.len() < loan.place.path.len()
                     && loan.place.path.starts_with(&outer.place.path)
             });
@@ -186,20 +258,25 @@ impl Analyzer<'_> {
         if self.flow.now.is_none() {
             return;
         }
-        let whole = place.path.is_empty();
         let loans = self.reference_loans(value);
-        if whole && !self.alias[id] {
-            self.forget_loans(target);
+        if !self.alias[id] {
+            self.forget_part(target, &place.path);
         }
-        self.store_loans(target, loans, whole);
+        self.store_loans(target, place, loans);
     }
 
-    /// `target` may hold `loans` from here on, besides what it held.
-    fn store_loans(&mut self, target: LocalId, loans: Vec<Loan>, whole: bool) {
+    /// `place`, which is `target`, a part of it or an alias of one, may hold
+    /// `loans` from here on, besides what it held.
+    fn store_loans(&mut self, target: LocalId, place: &Place, loans: Vec<Loan>) {
+        let whole = place.path.is_empty();
+        let named = place.root == Root::Local(target);
         let Some(now) = &mut self.flow.now else { return };
         let known = now.vars.entry(target).or_default();
         for loan in loans {
             let loan = Loan { exact: loan.exact && whole, ..loan };
+            // An alias does not say which field of `target` it names.
+            let loan =
+                if named { loan.stored_at(&place.path) } else { Loan::of_whole(loan.place, loan.exact) };
             if let Some(assigned) = self.flow.assigned.last_mut() {
                 lend(assigned.entry(target).or_default(), loan.clone());
             }
@@ -211,7 +288,19 @@ impl Analyzer<'_> {
     pub(super) fn bind_loans(&mut self, id: LocalId, loans: Vec<Loan>) {
         loans.iter().for_each(|loan| lend(&mut self.loans[id], loan.clone()));
         if !self.alias[id] && self.f.locals[id].kind == LocalKind::Var {
-            self.store_loans(id, loans, true);
+            self.store_loans(id, &Place::local(id), loans);
+        }
+    }
+
+    /// What `id` held in the field at `path` is replaced. An element or a
+    /// payload is not a field: the rest of its unit may hold the same loan.
+    fn forget_part(&mut self, id: LocalId, path: &[Proj]) {
+        if path.is_empty() {
+            return self.forget_loans(id);
+        }
+        let Some(loans) = self.flow.now.as_mut().and_then(|now| now.vars.get_mut(&id)) else { return };
+        if path.iter().all(|step| matches!(step, Proj::Field(_))) {
+            loans.retain(|loan| loan.held.len() < path.len() || loan.held_within(path).is_none());
         }
     }
 
@@ -228,8 +317,13 @@ impl Analyzer<'_> {
     fn exchange_loans(&mut self, args: &[CallArg]) {
         let [CallArg::Mut(a, at), other] = args else { return };
         match other {
-            // Two parts of one local: it holds the same borrows as before.
+            // Two parts of one local: each may hold what the other held.
             CallArg::Mut(b, _) if self.stored_local(a).is_some_and(|id| self.stored_local(b) == Some(id)) => {
+                let Root::Local(id) = a.root else { return };
+                let Some(target) = self.assigned_var(id) else { return };
+                let ((_, from_a), (_, from_b)) = (self.held_by(a), self.held_by(b));
+                self.store_loans(target, a, from_b);
+                self.store_loans(target, b, from_a);
             }
             CallArg::Mut(b, from) => {
                 let (from_a, from_b) = (self.held_by(a), self.held_by(b));
@@ -248,7 +342,11 @@ impl Analyzer<'_> {
         let Root::Local(id) = place.root else { return Default::default() };
         let Some(source) = self.assigned_var(id) else { return (self.read_place(place), Vec::new()) };
         let mut loans = self.local_loans(source).to_vec();
-        loans.iter_mut().for_each(|loan| loan.exact &= place.path.is_empty());
+        if *place != Place::local(source) {
+            for loan in &mut loans {
+                *loan = Loan::of_whole(loan.place.clone(), loan.exact && place.path.is_empty());
+            }
+        }
         (self.read_place(&Place::local(source)), loans)
     }
 
@@ -260,6 +358,16 @@ impl Analyzer<'_> {
 
     fn is_mut_param(&self, id: LocalId) -> bool {
         self.f.locals[id].kind == LocalKind::Param(ParamMode::Mut)
+    }
+
+    /// A call may keep a borrow in `place`, besides what it held.
+    fn store_in_var(&mut self, place: &Place, origins: &Origins, loans: Vec<Loan>) {
+        let Root::Local(id) = place.root else { return };
+        let Some(target) = self.assigned_var(id) else { return };
+        if self.scoped(self.f.locals[target].ty) {
+            self.add(target, origins);
+            self.store_loans(target, place, loans);
+        }
     }
 
     /// The value at `span`, held by `from` if it is swapped, is stored in
@@ -289,7 +397,7 @@ impl Analyzer<'_> {
         }
         self.assign_local(target, &origins, span);
         if self.f.locals[target].kind == LocalKind::Var {
-            self.store_loans(target, loans, place.path.is_empty());
+            self.store_loans(target, place, loans);
         }
     }
 
@@ -297,6 +405,23 @@ impl Analyzer<'_> {
     pub(super) fn add_through_alias(&mut self, id: LocalId, o: &Origins) {
         if let Some(target) = self.assigned_var(id) {
             self.add(target, o);
+        }
+    }
+
+    /// A call may keep a consumed borrow in a value it is given as `mut`:
+    /// `views.push(s.as_str())`. A borrowed parameter cannot be stored
+    /// ([own.param]).
+    fn store_arguments(&mut self, args: &[CallArg]) {
+        for (i, arg) in args.iter().enumerate() {
+            let CallArg::Mut(place, _) = arg else { continue };
+            for (j, other) in args.iter().enumerate() {
+                let CallArg::Take(value) = other else { continue };
+                if j != i && self.scoped(value.ty) {
+                    let (origins, mut loans) = (self.value(value), self.reference_loans(value));
+                    loans.iter_mut().for_each(|loan| *loan = Loan::of_whole(loan.place.clone(), false));
+                    self.store_in_var(place, &origins, loans);
+                }
+            }
         }
     }
 
@@ -316,9 +441,14 @@ impl Analyzer<'_> {
                         origins.extend(self.read_place(place));
                     }
                 }
-                CallArg::Borrow(value) | CallArg::Take(value) => {
+                CallArg::Borrow(value) => {
                     if holds_fn(self.p, value.ty, &mut Vec::new()) {
-                        origins.extend(self.arg(arg));
+                        origins.extend(self.borrow_of(value));
+                    }
+                }
+                CallArg::Take(value) => {
+                    if holds_fn(self.p, value.ty, &mut Vec::new()) {
+                        origins.extend(self.value(value));
                     }
                 }
             }
@@ -336,7 +466,7 @@ impl Analyzer<'_> {
         }
         for (target, loans) in calls {
             if reached.iter().any(|&id| self.assigned_var(id) == Some(target)) {
-                self.store_loans(target, loans, true);
+                self.store_loans(target, &Place::local(target), loans);
             }
         }
     }
@@ -399,6 +529,44 @@ impl Analyzer<'_> {
         self.temps.entered = after;
     }
 
+    /// Keeps the loans at each place that `e` changes, once its operands
+    /// have been evaluated.
+    pub(super) fn record_changes(&mut self, e: &Expr) {
+        match &e.kind {
+            ExprKind::Move(p) | ExprKind::Take(p) => {
+                self.flow.change(e.loc.span);
+                self.break_held(p, held::Change::Move, e.loc.span);
+            }
+            ExprKind::Closure { .. } => {
+                self.flow.change(e.loc.span);
+                for place in self.closure_changes(e) {
+                    self.break_held(&place, held::Change::Lend, e.loc.span);
+                }
+            }
+            ExprKind::Call(_, args)
+            | ExprKind::CallValue(_, args)
+            | ExprKind::GenericCall(_, _, args)
+            | ExprKind::Intrinsic(_, args) => {
+                for arg in args {
+                    let (CallArg::Mut(p, loc) | CallArg::MutView(_, p, loc)) = arg else { continue };
+                    self.flow.change(loc.span);
+                    if !held::is_shared_addr_of(self.p, e) {
+                        self.break_held(p, held::Change::Lend, loc.span);
+                    }
+                }
+            }
+            ExprKind::Is(value, pat, true) => {
+                self.break_held_by_pattern(value, pat);
+                let mut binds = Vec::new();
+                crate::flow::pat_binds(pat, &mut Vec::new(), &mut binds);
+                for (id, _) in binds {
+                    self.flow.change(self.f.locals[id].decl);
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// Runs `walk` on code that may be skipped.
     pub(super) fn optional(&mut self, walk: impl FnOnce(&mut Self)) {
         let skipped = self.flow.now.clone();
@@ -417,6 +585,7 @@ impl Analyzer<'_> {
             }
             ExprKind::CallValue(callee, args) => self.run_closures(Some(callee), args),
             ExprKind::Call(_, args) | ExprKind::GenericCall(_, _, args) | ExprKind::Intrinsic(_, args) => {
+                self.store_arguments(args);
                 self.run_closures(None, args);
             }
             _ => {}
@@ -463,6 +632,8 @@ impl Analyzer<'_> {
             if let Some(again) = &mut again {
                 again.vars.retain(|&var, _| self.depth[var] <= depth);
                 again.calls.retain(|&var, _| self.depth[var] <= depth);
+                // The body's own calls hold their arguments anew on each pass.
+                again.broken.retain(|id, _| self.flow.held.iter().any(|held| held.id == *id));
             }
             let next = join_again(head.clone(), again);
             if next == head {
@@ -500,9 +671,12 @@ impl Analyzer<'_> {
     /// `var` holds here.
     pub(super) fn closure_body_borrows(&mut self, body: &Expr, depth: u32) {
         let before = self.flow.now.clone();
+        // What the body changes, it changes when it runs: see `closure_changes`.
+        let held = std::mem::take(&mut self.flow.held);
         self.flow.assigned.push(VarLoans::new());
         self.repeated(None, depth, |a| a.expr(body, depth));
         let assigned = self.flow.assigned.pop().unwrap_or_default();
+        self.flow.held = held;
         self.flow.now = before;
         if let Some(now) = &mut self.flow.now {
             lend_each(&mut now.calls, assigned);
@@ -530,6 +704,9 @@ impl Analyzer<'_> {
         for arm in arms {
             self.flow.now.clone_from(&before);
             self.bind_pat(scrutinee, &arm.pat, moves, depth + 1);
+            if moves {
+                self.break_held_by_pattern(scrutinee, &arm.pat);
+            }
             if let Some(guard) = &arm.guard {
                 self.condition(guard, depth);
                 before = join(before, self.flow.now.clone());

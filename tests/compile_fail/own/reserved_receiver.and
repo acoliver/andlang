@@ -1,0 +1,111 @@
+// spec: own.excl
+// since: v0.09
+// expect-error: E0603 at 45:15
+// expect-error: E0603 at 50:17
+// expect-error: E0601 at 56:24
+// expect-error: E0601 at 61:20
+// expect-error: E0601 at 66:22
+// expect-error: E0603 at 71:17
+// expect-error: E0603 at 77:19
+// expect-error: E0601 at 83:13
+// expect-error: E0603 at 89:19
+// expect-error: E0601 at 95:23
+// no-other-diagnostics
+// A `mut self` receiver is borrowed shared while the other arguments are
+// evaluated, so none of them may assign, move or mutably borrow it.
+struct C { n: i64, s: String }
+
+impl C {
+    fn add(mut self, k: i64) {
+        self.n += k
+        self.s.push_str("!")
+    }
+}
+
+struct Outer { c: C }
+
+fn mk(n: i64) -> C { C { n, s: "s".to_string() } }
+fn eat(take c: C) -> i64 { c.n }
+fn eat_s(take s: String) -> i64 { s.len() as! i64 }
+fn grow(mut cs: List[C]) -> i64 {
+    cs.clear()
+    1
+}
+fn bump(mut c: C) -> i64 {
+    c.n += 1
+    c.n
+}
+fn bump_n(mut n: i64) -> i64 {
+    n += 1
+    n
+}
+
+fn moved() {
+    var c = mk(1)
+    c.add(eat(take c))
+}
+
+fn field_moved() {
+    var c = mk(1)
+    c.add(eat_s(take c.s))
+}
+
+fn list_lent() {
+    var cs = List[C].new()
+    cs.push(mk(1))
+    cs[0].add(grow(mut cs))
+}
+
+fn lent() {
+    var c = mk(1)
+    c.add(bump(mut c))
+}
+
+fn field_lent() {
+    var c = mk(1)
+    c.add(bump_n(mut c.n))
+}
+
+fn assigned() {
+    var c = mk(1)
+    c.add({ c = mk(5)
+        1 })
+}
+
+fn field_assigned() {
+    var c = mk(1)
+    c.add({ c.n = 9
+        1 })
+}
+
+fn nested_call() {
+    var c = mk(1)
+    c.add({ c.add(1)
+        2 })
+}
+
+fn owner_assigned() {
+    var o = Outer { c: mk(1) }
+    o.c.add({ o = Outer { c: mk(5) }
+        1 })
+}
+
+fn closure_in_block() {
+    var c = mk(1)
+    c.add({ const f = () => { c.n = 9 }
+        f()
+        1 })
+}
+
+fn main() {
+    moved()
+    field_moved()
+    list_lent()
+    lent()
+    field_lent()
+    assigned()
+    field_assigned()
+    nested_call()
+    owner_assigned()
+    closure_in_block()
+}

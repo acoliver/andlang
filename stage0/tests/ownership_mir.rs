@@ -291,22 +291,17 @@ fn view_pairs() {
     }
 }
 
-/// A `mut self` receiver written before the method name is lent at the
-/// call, after the other arguments, when it is a local or parameter with
-/// field projections only: the arguments may read, write or lend it `mut`
-/// (`p.add(p.grow())`, `p.add(bump(mut p.n))`, `p.put(p.size(),
-/// p.grow())`), as the emitted code evaluates them before it uses the
-/// receiver (batch 33). A view an argument keeps, or a move out of it
-/// (`p.add(take_pad(take p))`, which the source checkers accept, #217),
-/// still conflicts at the call. Any other receiver is reserved while the
-/// arguments run, and a held argument keeps that reservation innermost by
-/// re-reserving it.
+/// A `mut self` receiver is reserved while the other arguments run and lent
+/// `mut` at the call ([own.excl]): an argument may read it, but not write it
+/// (`p.add(bump(mut p.n))`), lend it `mut` (`p.add(p.grow())`) or move it
+/// (`p.add(take_pad(take p))`). A view an argument keeps conflicts at the
+/// call. A held argument keeps the reservation innermost by re-reserving it.
 #[test]
 fn receiver_pairs() {
     for (name, source) in [
         ("recv_reserved_again_good", "struct Item { n: i64, name: String }\nstruct Holder { items: Item, other: Item }\nstruct Pad { n: i64, name: String }\nimpl Pad {\n    fn size(self) -> i64 { self.n }\n    fn mix(mut self, q: Pad, a: i64, s: str, b: i64) { self.n = self.n + q.n + a + b }\n}\nfn main() {\n    var p = Pad { n: 1, name: \"a\".to_string() }\n    const q = Pad { n: 2, name: \"b\".to_string() }\n    const r = Holder { items: Item { n: 3, name: \"c\".to_string() }, other: Item { n: 4, name: \"d\".to_string() } }\n    p.mix(q, p.size(), r.items.name.as_str(), q.size())\n    println(\"{p.n}\")\n}\n"),
         ("recv_param_nested_good", "struct Item { n: i64 }\nstruct Pair { items: Item, other: Item }\nimpl Item {\n    fn size(self) -> i64 { self.n }\n    fn add(mut self, k: i64) { self.n = self.n + k }\n    fn link(mut self, o: Item, k: i64) -> i64 { self.n = self.n + o.n + k; self.n }\n}\nfn use_pair(mut r: Pair) {\n    r.items.add(r.other.link(r.items, r.items.size()))\n}\nfn main() {\n    var r = Pair { items: Item { n: 1 }, other: Item { n: 2 } }\n    use_pair(mut r)\n    println(\"{r.items.n}\")\n}\n"),
-        ("recv_param_nested_write_good", "struct Item { n: i64 }\nstruct Pair { items: Item, other: Item }\nimpl Item {\n    fn size(self) -> i64 { self.n }\n    fn add(mut self, k: i64) { self.n = self.n + k }\n    fn link(mut self, o: Item, k: i64) -> i64 { self.n = self.n + o.n + k; self.n }\n}\nfn use_pair(mut r: Pair) {\n    r.items.add(r.items.link(r.other, r.other.size()))\n}\nfn main() {\n    var r = Pair { items: Item { n: 1 }, other: Item { n: 2 } }\n    use_pair(mut r)\n    println(\"{r.items.n}\")\n}\n"),
+        ("recv_param_nested_write_bad", "struct Item { n: i64 }\nstruct Pair { items: Item, other: Item }\nimpl Item {\n    fn size(self) -> i64 { self.n }\n    fn add(mut self, k: i64) { self.n = self.n + k }\n    fn link(mut self, o: Item, k: i64) -> i64 { self.n = self.n + o.n + k; self.n }\n}\nfn use_pair(mut r: Pair) {\n    r.items.add(r.items.link(r.other, r.other.size()))\n}\nfn main() {\n    var r = Pair { items: Item { n: 1 }, other: Item { n: 2 } }\n    use_pair(mut r)\n    println(\"{r.items.n}\")\n}\n"),
         ("recv_held_view_bad", "struct Pad { n: i64, name: String }\nimpl Pad {\n    fn size(self) -> i64 { self.n }\n    fn note(mut self, s: str, k: i64) { self.name.push_str(s); self.n = self.n + k }\n}\nfn main() {\n    var p = Pad { n: 1, name: \"a\".to_string() }\n    const v = p.name.as_str()\n    p.note(v, p.size())\n}\n"),
         ("recv_read_good", "struct Pad { n: i64, name: String }\nimpl Pad {\n    fn size(self) -> i64 { self.n }\n    fn add(mut self, k: i64) { self.n = self.n + (k) }\n    fn put(mut self, a: i64, b: i64) { self.n = self.n + (a + b) }\n    fn grow(mut self) -> i64 { self.n = self.n + (1); self.n }\n    fn eat(take self) -> i64 { self.n }\n    fn note(mut self, s: str, k: i64) { self.name.push_str(s); self.n = self.n + (k) }\n    fn link(mut self, o: Pad, k: i64) { self.n = self.n + (o.n + k) }\n}\nfn take_pad(take p: Pad) -> i64 { p.n }\nfn bump(mut x: i64) -> i64 { x = x + 1; x }\n\nfn main() {\n    var p = Pad { n: 1, name: \"a\".to_string() }\n    var q = Pad { n: 2, name: \"b\".to_string() }\n    p.add(p.size())\n    p.put(p.size(), p.size())\n    println(\"{p.n}\")\n}\n"),
         ("recv_other_mut_good", "struct Pad { n: i64, name: String }\nimpl Pad {\n    fn size(self) -> i64 { self.n }\n    fn add(mut self, k: i64) { self.n = self.n + (k) }\n    fn put(mut self, a: i64, b: i64) { self.n = self.n + (a + b) }\n    fn grow(mut self) -> i64 { self.n = self.n + (1); self.n }\n    fn eat(take self) -> i64 { self.n }\n    fn note(mut self, s: str, k: i64) { self.name.push_str(s); self.n = self.n + (k) }\n    fn link(mut self, o: Pad, k: i64) { self.n = self.n + (o.n + k) }\n}\nfn take_pad(take p: Pad) -> i64 { p.n }\nfn bump(mut x: i64) -> i64 { x = x + 1; x }\n\nfn main() {\n    var p = Pad { n: 1, name: \"a\".to_string() }\n    var q = Pad { n: 2, name: \"b\".to_string() }\n    p.add(q.grow())\n    println(\"{q.n}\")\n}\n"),
@@ -314,17 +309,15 @@ fn receiver_pairs() {
         ("recv_nested_good", "struct Pad { n: i64, name: String }\nimpl Pad {\n    fn size(self) -> i64 { self.n }\n    fn add(mut self, k: i64) { self.n = self.n + (k) }\n    fn put(mut self, a: i64, b: i64) { self.n = self.n + (a + b) }\n    fn grow(mut self) -> i64 { self.n = self.n + (1); self.n }\n    fn eat(take self) -> i64 { self.n }\n    fn note(mut self, s: str, k: i64) { self.name.push_str(s); self.n = self.n + (k) }\n    fn link(mut self, o: Pad, k: i64) { self.n = self.n + (o.n + k) }\n}\nfn take_pad(take p: Pad) -> i64 { p.n }\nfn bump(mut x: i64) -> i64 { x = x + 1; x }\n\nfn main() {\n    var p = Pad { n: 1, name: \"a\".to_string() }\n    var q = Pad { n: 2, name: \"b\".to_string() }\n    p.add(q.size() + p.size())\n}\n"),
         ("recv_view_after_good", "struct Pad { n: i64, name: String }\nimpl Pad {\n    fn size(self) -> i64 { self.n }\n    fn add(mut self, k: i64) { self.n = self.n + (k) }\n    fn put(mut self, a: i64, b: i64) { self.n = self.n + (a + b) }\n    fn grow(mut self) -> i64 { self.n = self.n + (1); self.n }\n    fn eat(take self) -> i64 { self.n }\n    fn note(mut self, s: str, k: i64) { self.name.push_str(s); self.n = self.n + (k) }\n    fn link(mut self, o: Pad, k: i64) { self.n = self.n + (o.n + k) }\n}\nfn take_pad(take p: Pad) -> i64 { p.n }\nfn bump(mut x: i64) -> i64 { x = x + 1; x }\n\nfn main() {\n    var p = Pad { n: 1, name: \"a\".to_string() }\n    var q = Pad { n: 2, name: \"b\".to_string() }\n    const v = p.name.as_str()\n    println(v)\n    p.add(p.size())\n}\n"),
         ("recv_view_bad", "struct Pad { n: i64, name: String }\nimpl Pad {\n    fn size(self) -> i64 { self.n }\n    fn add(mut self, k: i64) { self.n = self.n + (k) }\n    fn put(mut self, a: i64, b: i64) { self.n = self.n + (a + b) }\n    fn grow(mut self) -> i64 { self.n = self.n + (1); self.n }\n    fn eat(take self) -> i64 { self.n }\n    fn note(mut self, s: str, k: i64) { self.name.push_str(s); self.n = self.n + (k) }\n    fn link(mut self, o: Pad, k: i64) { self.n = self.n + (o.n + k) }\n}\nfn take_pad(take p: Pad) -> i64 { p.n }\nfn bump(mut x: i64) -> i64 { x = x + 1; x }\n\nfn main() {\n    var p = Pad { n: 1, name: \"a\".to_string() }\n    var q = Pad { n: 2, name: \"b\".to_string() }\n    const v = p.name.as_str()\n    p.add(p.size())\n    println(v)\n}\n"),
-        ("recv_write_good", "struct Pad { n: i64, name: String }\nimpl Pad {\n    fn size(self) -> i64 { self.n }\n    fn add(mut self, k: i64) { self.n = self.n + (k) }\n    fn put(mut self, a: i64, b: i64) { self.n = self.n + (a + b) }\n    fn grow(mut self) -> i64 { self.n = self.n + (1); self.n }\n    fn eat(take self) -> i64 { self.n }\n    fn note(mut self, s: str, k: i64) { self.name.push_str(s); self.n = self.n + (k) }\n    fn link(mut self, o: Pad, k: i64) { self.n = self.n + (o.n + k) }\n}\nfn take_pad(take p: Pad) -> i64 { p.n }\nfn bump(mut x: i64) -> i64 { x = x + 1; x }\n\nfn main() {\n    var p = Pad { n: 1, name: \"a\".to_string() }\n    var q = Pad { n: 2, name: \"b\".to_string() }\n    p.add(p.grow())\n}\n"),
+        ("recv_write_bad", "struct Pad { n: i64, name: String }\nimpl Pad {\n    fn size(self) -> i64 { self.n }\n    fn add(mut self, k: i64) { self.n = self.n + (k) }\n    fn put(mut self, a: i64, b: i64) { self.n = self.n + (a + b) }\n    fn grow(mut self) -> i64 { self.n = self.n + (1); self.n }\n    fn eat(take self) -> i64 { self.n }\n    fn note(mut self, s: str, k: i64) { self.name.push_str(s); self.n = self.n + (k) }\n    fn link(mut self, o: Pad, k: i64) { self.n = self.n + (o.n + k) }\n}\nfn take_pad(take p: Pad) -> i64 { p.n }\nfn bump(mut x: i64) -> i64 { x = x + 1; x }\n\nfn main() {\n    var p = Pad { n: 1, name: \"a\".to_string() }\n    var q = Pad { n: 2, name: \"b\".to_string() }\n    p.add(p.grow())\n}\n"),
         ("recv_move_bad", "struct Pad { n: i64, name: String }\nimpl Pad {\n    fn size(self) -> i64 { self.n }\n    fn add(mut self, k: i64) { self.n = self.n + (k) }\n    fn put(mut self, a: i64, b: i64) { self.n = self.n + (a + b) }\n    fn grow(mut self) -> i64 { self.n = self.n + (1); self.n }\n    fn eat(take self) -> i64 { self.n }\n    fn note(mut self, s: str, k: i64) { self.name.push_str(s); self.n = self.n + (k) }\n    fn link(mut self, o: Pad, k: i64) { self.n = self.n + (o.n + k) }\n}\nfn take_pad(take p: Pad) -> i64 { p.n }\nfn bump(mut x: i64) -> i64 { x = x + 1; x }\n\nfn main() {\n    var p = Pad { n: 1, name: \"a\".to_string() }\n    var q = Pad { n: 2, name: \"b\".to_string() }\n    p.add(take_pad(take p))\n}\n"),
-        ("recv_field_write_good", "struct Pad { n: i64, name: String }\nimpl Pad {\n    fn size(self) -> i64 { self.n }\n    fn add(mut self, k: i64) { self.n = self.n + (k) }\n    fn put(mut self, a: i64, b: i64) { self.n = self.n + (a + b) }\n    fn grow(mut self) -> i64 { self.n = self.n + (1); self.n }\n    fn eat(take self) -> i64 { self.n }\n    fn note(mut self, s: str, k: i64) { self.name.push_str(s); self.n = self.n + (k) }\n    fn link(mut self, o: Pad, k: i64) { self.n = self.n + (o.n + k) }\n}\nfn take_pad(take p: Pad) -> i64 { p.n }\nfn bump(mut x: i64) -> i64 { x = x + 1; x }\n\nfn main() {\n    var p = Pad { n: 1, name: \"a\".to_string() }\n    var q = Pad { n: 2, name: \"b\".to_string() }\n    p.add(bump(mut p.n))\n}\n"),
-        ("recv_hold_mut_good", "struct Pad { n: i64, name: String }\nimpl Pad {\n    fn size(self) -> i64 { self.n }\n    fn add(mut self, k: i64) { self.n = self.n + (k) }\n    fn put(mut self, a: i64, b: i64) { self.n = self.n + (a + b) }\n    fn grow(mut self) -> i64 { self.n = self.n + (1); self.n }\n    fn eat(take self) -> i64 { self.n }\n    fn note(mut self, s: str, k: i64) { self.name.push_str(s); self.n = self.n + (k) }\n    fn link(mut self, o: Pad, k: i64) { self.n = self.n + (o.n + k) }\n}\nfn take_pad(take p: Pad) -> i64 { p.n }\nfn bump(mut x: i64) -> i64 { x = x + 1; x }\n\nfn main() {\n    var p = Pad { n: 1, name: \"a\".to_string() }\n    var q = Pad { n: 2, name: \"b\".to_string() }\n    p.put(p.size(), p.grow())\n}\n"),
+        ("recv_field_write_bad", "struct Pad { n: i64, name: String }\nimpl Pad {\n    fn size(self) -> i64 { self.n }\n    fn add(mut self, k: i64) { self.n = self.n + (k) }\n    fn put(mut self, a: i64, b: i64) { self.n = self.n + (a + b) }\n    fn grow(mut self) -> i64 { self.n = self.n + (1); self.n }\n    fn eat(take self) -> i64 { self.n }\n    fn note(mut self, s: str, k: i64) { self.name.push_str(s); self.n = self.n + (k) }\n    fn link(mut self, o: Pad, k: i64) { self.n = self.n + (o.n + k) }\n}\nfn take_pad(take p: Pad) -> i64 { p.n }\nfn bump(mut x: i64) -> i64 { x = x + 1; x }\n\nfn main() {\n    var p = Pad { n: 1, name: \"a\".to_string() }\n    var q = Pad { n: 2, name: \"b\".to_string() }\n    p.add(bump(mut p.n))\n}\n"),
+        ("recv_hold_mut_bad", "struct Pad { n: i64, name: String }\nimpl Pad {\n    fn size(self) -> i64 { self.n }\n    fn add(mut self, k: i64) { self.n = self.n + (k) }\n    fn put(mut self, a: i64, b: i64) { self.n = self.n + (a + b) }\n    fn grow(mut self) -> i64 { self.n = self.n + (1); self.n }\n    fn eat(take self) -> i64 { self.n }\n    fn note(mut self, s: str, k: i64) { self.name.push_str(s); self.n = self.n + (k) }\n    fn link(mut self, o: Pad, k: i64) { self.n = self.n + (o.n + k) }\n}\nfn take_pad(take p: Pad) -> i64 { p.n }\nfn bump(mut x: i64) -> i64 { x = x + 1; x }\n\nfn main() {\n    var p = Pad { n: 1, name: \"a\".to_string() }\n    var q = Pad { n: 2, name: \"b\".to_string() }\n    p.put(p.size(), p.grow())\n}\n"),
     ] {
         let out = oc(name, source);
         let want = if name.ends_with("_bad") { "false" } else { "true" };
         assert_eq!(verdict(&out), want, "{name}: {}", String::from_utf8_lossy(&out.stderr));
-        if want == "true" || name == "recv_view_bad" || name == "recv_held_view_bad" {
-            assert_eq!(check(name).status.success(), want == "true", "{name}: check disagrees");
-        }
+        assert_eq!(check(name).status.success(), want == "true", "{name}: check disagrees");
     }
 }
 
@@ -769,14 +762,17 @@ fn var_view_pairs() {
     }
 }
 
-/// Where the source narrows a `var` view to its nearest assignment on a
-/// straight line in one block, the MIR keeps the union and rejects: these
-/// are accepted by `check`, rejected here, never the other way.
+/// Where the source narrows a `var` view to the assignments that reach a
+/// use, the MIR keeps the union and rejects: these are accepted by
+/// `check`, rejected here, never the other way.
 #[test]
 fn var_view_narrowing_is_stricter() {
     for (name, source) in [
+        ("vs_both_good", "fn main() {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    if true { v = \"x\" } else { v = \"y\" }\n    s.clear()\n    println(v)\n}\n"),
         ("vs_join_good", "fn show(n: i64) {\n    var s = \"abc\".to_string()\n    var v = \"initial\"\n    v = match n { 0 => s.as_str(), _ => \"literal\" }\n    v = \"safe\"\n    s.clear()\n    println(v)\n}\nfn main() { show(0) }\n"),
         ("vs_loop_good", "fn main() {\n    var s = \"ab\".to_string()\n    var held = \"x\"\n    var k = 0\n    while k < 3 {\n        k = k + 1\n        held = \"y\"\n        s.push_str(\"c\")\n        held = s.as_str()\n        println(held)\n    }\n    held = \"z\"\n    s.clear()\n    println(held)\n}\n"),
+        ("vs_loophead_good", "fn main() {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    v = \"safe\"\n    var r = \"r\".to_string()\n    var i = 0\n    while i < 2 {\n        s.clear()\n        println(v)\n        v = r.as_str()\n        i = i + 1\n    }\n}\n"),
+        ("vs_selfassign_good", "fn main() {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    v = \"safe\"\n    v = v\n    s.clear()\n    println(v)\n}\n"),
         ("vs_two_good", "fn main() {\n    var a = \"a\".to_string()\n    var b = \"b\".to_string()\n    var v = a.as_str()\n    println(v)\n    v = b.as_str()\n    a.clear()\n    println(v)\n    b.clear()\n}\n"),
     ] {
         let out = oc(name, source);
@@ -792,16 +788,13 @@ fn var_view_narrowing_is_stricter() {
 fn var_view_unions_never_validate() {
     for (name, source) in [
         ("vs_ref_alias_before", "fn main() {\n    var s = \"abc\".to_string()\n    var v = \"x\"\n    const w = v\n    v = s.as_str()\n    s.clear()\n    println(w)\n}\n"),
-        ("vs_ref_both", "fn main() {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    if true { v = \"x\" } else { v = \"y\" }\n    s.clear()\n    println(v)\n}\n"),
         ("vs_ref_escape", "fn main() {\n    var v = \"outer\"\n    if true {\n        var s = \"local\".to_string()\n        var w = s.as_str()\n        v = w\n    }\n}\n"),
         ("vs_ref_escape_later", "fn main() {\n    var v = \"outer\"\n    if true {\n        var s = \"local\".to_string()\n        var w = \"x\"\n        v = w\n        w = s.as_str()\n    }\n    println(v)\n}\n"),
         ("vs_ref_interp", "fn main() {\n    var v: str\n    var w = \"ok\"\n    println(\"{v} { { v = w; 1 } }\")\n}\n"),
-        ("vs_ref_loophead", "fn main() {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    v = \"safe\"\n    var r = \"r\".to_string()\n    var i = 0\n    while i < 2 {\n        s.clear()\n        println(v)\n        v = r.as_str()\n        i = i + 1\n    }\n}\n"),
         ("vs_ref_mixed_arm", "fn show(p: str) {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    const w = if true { v } else { p }\n    s.clear()\n    println(w)\n}\nfn main() {\n    var t = \"t\".to_string()\n    show(t.as_str())\n}\n"),
         ("vs_ref_mixed_arm_rev", "fn show(p: str) {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    const w = if true { p } else { v }\n    s.clear()\n    println(w)\n}\nfn main() {\n    var t = \"t\".to_string()\n    show(t.as_str())\n}\n"),
         ("vs_ref_mixed_escape", "fn main() {\n    const w = if true {\n        var s = \"abc\".to_string()\n        var v = s.as_str()\n        v\n    } else { return; }\n}\n"),
         ("vs_ref_mixed_uninit", "fn main() {\n    var v: str\n    const w = if true { v } else { return; }\n}\n"),
-        ("vs_ref_selfassign", "fn main() {\n    var s = \"abc\".to_string()\n    var v = s.as_str()\n    v = \"safe\"\n    v = v\n    s.clear()\n    println(v)\n}\n"),
     ] {
         let out = oc(name, source);
         let code = out.status.code();

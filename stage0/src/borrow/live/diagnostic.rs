@@ -1,6 +1,7 @@
 //! Explain the conflict selected by the live-borrow check.
 
 use super::*;
+use crate::borrow::flow::Loan;
 use crate::diag::{BorrowConflict, BorrowOperation};
 
 impl Analyzer<'_> {
@@ -167,10 +168,10 @@ impl Analyzer<'_> {
         self.direct_ref_target(place)
     }
 
-    fn live_borrow_of(&self, p: &Place, live: &LiveSet) -> Option<(LocalId, LiveUse, String)> {
+    fn live_borrow_of(&self, p: &Place, span: Span, live: &LiveSet) -> Option<(LocalId, LiveUse, String)> {
         if let Some(owner) = self.whole_owner(p) {
             return live.iter().find_map(|&use_| {
-                self.borrower_name(use_, owner).map(|name| (owner, use_, name.into_owned()))
+                self.borrower_name(use_, owner, span).map(|name| (owner, use_, name.into_owned()))
             });
         }
         let element_owner = self.list_element_owner(p);
@@ -180,8 +181,6 @@ impl Analyzer<'_> {
             Cow::Owned(self.owned_alias_place(p).or_else(|| self.direct_mut_ref_destination(p))?)
         };
         let owner = element_owner.or_else(|| self.owned_storage_root(&target))?;
-        // Overwriting a copy value frees nothing a view could read. A type
-        // parameter may own storage, and is not copy.
         let frees = !self.p.is_copy(self.p.place_ty(self.f, &target));
         let destination_alias = match (p.root, &target) {
             (Root::Local(id), Cow::Owned(_)) => Some(id),
@@ -190,15 +189,24 @@ impl Analyzer<'_> {
         live.iter().find_map(|&use_| {
             let overlaps = match use_ {
                 // A resolved destination uses its own mutable reference loan.
-                LiveUse::Local(id) if destination_alias == Some(id) => false,
-                LiveUse::Local(id) => {
+                LiveUse::Local(view) if destination_alias == Some(view.id) => false,
+                LiveUse::Local(view) if self.var_borrower(view.id) => {
+                    let loans = self.loans_read(view, self.flow.loans_at(view.id, span));
+                    self.loans_overlap(self.f.locals[view.id].ty, loans, &target)
+                }
+                LiveUse::Local(view) => {
+                    let id = view.id;
                     // The write is authorized by the destination and its parents, not its children.
                     let mut chain = std::iter::successors(destination_alias, |&id| self.alias_parents[id]);
                     match self.alias_places[id].as_ref() {
                         Some(place) if !chain.any(|parent| parent == id) => place.overlaps(&target),
                         _ => {
                             self.binding_places[id].iter().any(|place| place.overlaps(&target))
-                                || frees && self.loans[id].iter().any(|loan| loan.place.overlaps(&target))
+                                || self.loans_overlap(
+                                    self.f.locals[id].ty,
+                                    self.loans_read(view, &self.loans[id]),
+                                    &target,
+                                )
                         }
                     }
                 }
@@ -222,11 +230,39 @@ impl Analyzer<'_> {
             if !overlaps {
                 return None;
             }
-            self.borrower_name(use_, owner).map(|name| (owner, use_, name.into_owned()))
+            self.borrower_name(use_, owner, span).map(|name| (owner, use_, name.into_owned()))
         })
     }
 
-    fn report_live_conflict(
+    /// Whether a change of `target` affects what a value of type `ty`, with
+    /// `loans`, reads. Overwriting a copy value frees nothing, so that matters
+    /// only to a borrow that names the value itself or may refer to it. A type
+    /// parameter may own storage, and is not copy.
+    pub(in crate::borrow) fn loans_overlap<'l>(
+        &self,
+        ty: Ty,
+        mut loans: impl Iterator<Item = &'l Loan>,
+        target: &Place,
+    ) -> bool {
+        let written = self.p.place_ty(self.f, target);
+        let any = !self.p.is_copy(written) || self.refers_to(ty, target);
+        loans.any(|loan| (any || loan.exact) && loan.place.overlaps(target))
+    }
+
+    /// Whether a reference in a value of type `ty` may refer to `target`, to
+    /// a value that `target` is a part of, or to a part of `target`.
+    fn refers_to(&self, ty: Ty, target: &Place) -> bool {
+        let mut place = Place { root: target.root, path: Vec::new() };
+        let mut around = vec![self.p.place_ty(self.f, &place)];
+        for projection in &target.path {
+            place.path.push(projection.clone());
+            around.push(self.p.place_ty(self.f, &place));
+        }
+        let within = owned_parts(self.p, self.p.place_ty(self.f, target));
+        referents(self.p, ty).iter().any(|t| around.contains(t) || within.contains(t))
+    }
+
+    pub(in crate::borrow) fn report_live_conflict(
         &mut self,
         conflict: (LocalId, LiveUse, String),
         operation: BorrowOperation,
@@ -245,7 +281,7 @@ impl Analyzer<'_> {
             capture.filter(|(captured, _)| *captured == owner_id).map(|(_, span)| span)
         };
         let local = match use_ {
-            LiveUse::Local(id) => Some(&self.f.locals[id]),
+            LiveUse::Local(view) => Some(&self.f.locals[view.id]),
             _ => None,
         };
         let msg = match operation {
@@ -272,7 +308,7 @@ impl Analyzer<'_> {
                 | LiveUse::StringSlice { creation, .. }
                 | LiveUse::IndexedSlice { creation, .. }
                 | LiveUse::ArraySubview { creation, .. } => Some(creation),
-                LiveUse::Local(id) => capture_span(self.binding_captures[id]),
+                LiveUse::Local(view) => capture_span(self.binding_captures[view.id]),
                 LiveUse::SplitText { capture, .. } => capture_span(capture),
                 LiveUse::Iterator(_) => {
                     iterator.and_then(|target| target.captures.into_iter().find_map(capture_span))
@@ -287,9 +323,11 @@ impl Analyzer<'_> {
                 | LiveUse::ArraySubview { later_use, .. } => later_use,
                 LiveUse::SplitText { later_use, .. } => later_use,
                 LiveUse::Iterator(_) => iterator.map(|target| target.span),
-                LiveUse::Local(id) => {
-                    self.pending_view_uses.iter().rev().find_map(|&(view, span)| (view == id).then_some(span))
-                }
+                LiveUse::Local(read) => self
+                    .pending_view_uses
+                    .iter()
+                    .rev()
+                    .find_map(|&(view, span)| (view == read).then_some(span)),
                 LiveUse::CleanupResult { .. } => None,
             },
         };
@@ -299,6 +337,9 @@ impl Analyzer<'_> {
     pub(super) fn check_live_expr(&mut self, e: &Expr, live: &LiveSet) {
         if self.reported || live.is_empty() {
             return;
+        }
+        if matches!(e.kind, ExprKind::Closure { .. }) {
+            return self.check_live_closure(e, live);
         }
         if let Some(place) = place_of(e) {
             self.check_live_read(&place, e.loc.span, live);
@@ -311,7 +352,7 @@ impl Analyzer<'_> {
             return;
         }
         if let ExprKind::Move(p) | ExprKind::Take(p) = &e.kind {
-            if let Some(conflict) = self.live_borrow_of(p, live) {
+            if let Some(conflict) = self.live_borrow_of(p, e.loc.span, live) {
                 self.report_live_conflict(
                     conflict,
                     BorrowOperation::Move,
@@ -328,6 +369,22 @@ impl Analyzer<'_> {
         }
     }
 
+    /// A closure borrows what it changes exclusively, from where it is made.
+    fn check_live_closure(&mut self, closure: &Expr, live: &LiveSet) {
+        for place in self.closure_changes(closure) {
+            if let Some(conflict) = self.live_borrow_of(&place, closure.loc.span, live) {
+                self.report_live_conflict(
+                    conflict,
+                    BorrowOperation::MutableArgument,
+                    "E0601",
+                    closure.loc.span,
+                    "use the view for the last time before the mutable call",
+                );
+                return;
+            }
+        }
+    }
+
     /// A binding statement moves the parts its pattern binds out of a
     /// matched place, without a `Move` node ([pat.bind]).
     pub(super) fn check_live_pattern_moves(&mut self, value: &Expr, pat: &crate::ir::Pat, live: &LiveSet) {
@@ -340,7 +397,7 @@ impl Analyzer<'_> {
             }
             let mut part = place.clone();
             part.path.extend(path.into_iter().map(Proj::Field));
-            if let Some(conflict) = self.live_borrow_of(&part, live) {
+            if let Some(conflict) = self.live_borrow_of(&part, self.f.locals[id].decl, live) {
                 self.report_live_conflict(
                     conflict,
                     BorrowOperation::Move,
@@ -385,7 +442,7 @@ impl Analyzer<'_> {
             return;
         }
         let exclusive = live.iter().find_map(|&use_| match use_ {
-            LiveUse::Local(id)
+            LiveUse::Local(ViewUse { id, .. })
                 if id != root
                     && self.f.locals[id].kind == LocalKind::Ref(true)
                     && self.alias_places[id].as_ref().is_some_and(|place| place.overlaps(p)) =>
@@ -398,7 +455,7 @@ impl Analyzer<'_> {
         let Some(owner) = self.owned_storage_root(p) else { return };
         let view = format!("`{}`", self.f.locals[id].name);
         self.report_live_conflict(
-            (owner, LiveUse::Local(id), view),
+            (owner, LiveUse::whole(id), view),
             BorrowOperation::Read,
             "E0602",
             span,
@@ -407,7 +464,7 @@ impl Analyzer<'_> {
     }
 
     pub(super) fn check_live_store(&mut self, p: &Place, span: Span, live: &LiveSet) {
-        if let Some(conflict) = self.live_borrow_of(p, live) {
+        if let Some(conflict) = self.live_borrow_of(p, span, live) {
             self.report_live_conflict(
                 conflict,
                 BorrowOperation::Assign,
@@ -422,7 +479,7 @@ impl Analyzer<'_> {
         let Some(args) = call_args(e) else { return };
         for arg in args {
             let (CallArg::Mut(p, loc) | CallArg::MutView(_, p, loc)) = arg else { continue };
-            if let Some(conflict) = self.live_borrow_of(p, live) {
+            if let Some(conflict) = self.live_borrow_of(p, loc.span, live) {
                 self.report_live_conflict(
                     conflict,
                     BorrowOperation::MutableArgument,

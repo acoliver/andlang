@@ -1,0 +1,153 @@
+// spec: own.excl
+// since: v0.2
+// expect-error: E0601 at 53:21
+// expect-error: E0601 at 59:21
+// expect-error: E0601 at 66:21
+// expect-error: E0601 at 72:21
+// expect-error: E0603 at 78:17
+// expect-error: E0601 at 84:20
+// expect-error: E0601 at 91:21
+// expect-error: E0601 at 98:21
+// expect-error: E0601 at 104:18
+// expect-error: E0601 at 110:24
+// expect-error: E0601 at 116:20
+// expect-error: E0601 at 123:21
+// expect-error: E0601 at 129:23
+// expect-error: E0601 at 135:26
+// no-other-diagnostics
+// A value read out of an array, a list or a tuple of views borrows what those
+// views borrow, so their owner cannot change while a call uses it (#217).
+fn wipe(mut s: String) -> usize {
+    s = "zzzzzzzzzzzzzzzzzzzzzzzz".to_string()
+    0
+}
+
+fn gone(take s: String) -> usize { 0 }
+
+fn show(xs: [str]) {
+    for x in xs {
+        println(x)
+    }
+}
+
+fn one(x: str) { println(x) }
+
+fn both(xs: [str], mut s: String) {
+    s = "zzzzzzzzzzzzzzzzzzzzzzzz".to_string()
+    show(xs)
+}
+
+fn both1(x: str, mut s: String) {
+    s = "zzzzzzzzzzzzzzzzzzzzzzzz".to_string()
+    one(x)
+}
+
+fn both2(xs: [str; 2], mut s: String) {
+    s = "zzzzzzzzzzzzzzzzzzzzzzzz".to_string()
+    one(xs[0])
+}
+
+fn slice_beside_mut() {
+    var s = "a long enough text to be on the heap".to_string()
+    const w = [s.as_str(), "x"]
+    both(w[..], mut s)
+}
+
+fn element_beside_mut() {
+    var s = "a long enough text to be on the heap".to_string()
+    const w = [s.as_str(), "x"]
+    both1(w[0], mut s)
+}
+
+fn list_slice_beside_mut() {
+    var s = "a long enough text to be on the heap".to_string()
+    var w = List[str].new()
+    w.push(s.as_str())
+    both(w[..], mut s)
+}
+
+fn slice_bound_writes() {
+    var s = "a long enough text to be on the heap".to_string()
+    const w = [s.as_str(), "x"]
+    show(w[wipe(mut s)..])
+}
+
+fn slice_bound_moves() {
+    const s = "a long enough text to be on the heap".to_string()
+    const w = [s.as_str(), "x"]
+    show(w[gone(take s)..])
+}
+
+fn index_writes() {
+    var s = "a long enough text to be on the heap".to_string()
+    const w = [s.as_str(), "x"]
+    one(w[wipe(mut s)])
+}
+
+fn list_element_beside_mut() {
+    var s = "a long enough text to be on the heap".to_string()
+    var w = List[str].new()
+    w.push(s.as_str())
+    both1(w[0], mut s)
+}
+
+fn list_bound_writes() {
+    var s = "a long enough text to be on the heap".to_string()
+    var w = List[str].new()
+    w.push(s.as_str())
+    show(w[wipe(mut s)..])
+}
+
+fn array_beside_mut() {
+    var s = "a long enough text to be on the heap".to_string()
+    const w = [s.as_str(), "x"]
+    both2(w, mut s)
+}
+
+fn nested_slice_beside_mut() {
+    var s = "a long enough text to be on the heap".to_string()
+    const w = [[s.as_str(), "x"], ["y", "z"]]
+    both(w[0][..], mut s)
+}
+
+fn tuple_field_beside_mut() {
+    var s = "a long enough text to be on the heap".to_string()
+    const w = (s.as_str(), 1)
+    both1(w.0, mut s)
+}
+
+fn named_slice_element() {
+    var s = "a long enough text to be on the heap".to_string()
+    const w = [s.as_str(), "x"]
+    const v = w[..]
+    both1(v[0], mut s)
+}
+
+fn text_bound_writes() {
+    var s = "a long enough text to be on the heap".to_string()
+    const w = [s.as_str(), "x"]
+    one(w[0][wipe(mut s)..])
+}
+
+fn printed_index_writes() {
+    var s = "a long enough text to be on the heap".to_string()
+    const w = [s.as_str(), "x"]
+    println("{w[wipe(mut s)]}")
+}
+
+fn main() {
+    slice_beside_mut()
+    element_beside_mut()
+    list_slice_beside_mut()
+    slice_bound_writes()
+    slice_bound_moves()
+    index_writes()
+    list_element_beside_mut()
+    list_bound_writes()
+    array_beside_mut()
+    nested_slice_beside_mut()
+    tuple_field_beside_mut()
+    named_slice_element()
+    text_bound_writes()
+    printed_index_writes()
+}

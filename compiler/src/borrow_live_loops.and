@@ -8,7 +8,7 @@ import self.ast.{Span}
 import self.types.{Ty}
 import self.ir.{Place, Expr, Block, CallArg, IterSrc, copy_place}
 import self.globals.{Globals, Sources}
-import self.borrow_types.{LiveUse, LoopTargets, Origin, o_union, is_local, is_param, o_id, live_add, live_remove, live_extend, live_copy, live_cmp, o_has, o_local, o_param}
+import self.borrow_types.{LiveUse, LoopTargets, Origin, o_union, is_local, is_param, o_id, live_add, live_remove, live_extend, live_copy, live_cmp, o_has, o_local, o_param, ViewUse, whole, whole_use, same_view, end_uses, live_add_view}
 import self.borrow_shape.{LoopHead}
 import self.borrow_ir.{arg_exprs}
 
@@ -38,7 +38,7 @@ impl Globals {
         }
         for i in 0..args.len() {
             if refs[i] is None {
-                self.add_local(mut live, self.retained_view_arg(src, args[i]))
+                live_add_view(mut live, self.retained_view_arg(src, args[i]))
             }
         }
         const later_use = self.call_later_use(call, args)
@@ -80,8 +80,8 @@ impl Globals {
             }
             ref x = self.body.exprs.get(v)
             const named = if x.kind is .Local(id) { Some(id) } else { None }
-            if named is Some(id) && self.retained_view_arg(src, a) == Some(id) {
-                self.bw.pending_view_uses.push((id, span))
+            if named is Some(id) && self.retained_view_arg(src, a) is Some(view) && same_view(view, whole(id)) {
+                self.bw.pending_view_uses.push((view, span))
             }
         }
     }
@@ -120,7 +120,7 @@ impl Globals {
             return
         }
         if self.borrowed_array_place(src, a) is Some(b) {
-            live_add(mut live, LiveUse.Local(b.1))
+            live_add(mut live, whole_use(b.1))
             return self.scan_live_indices(src, b.0, mut live)
         }
         match a {
@@ -256,15 +256,16 @@ impl Globals {
         }
     }
 
-    pub fn element_source_reads(self, src: Sources, p: Place) -> List[u32] {
-        var out = List[u32].new()
+    pub fn element_source_reads(self, src: Sources, p: Place) -> List[ViewUse] {
+        var out = List[ViewUse].new()
         if self.slice_backing_source(src, p) is Some(s) {
-            out.push(s)
+            out.push(whole(s))
         }
         if p.root is .Local(id) {
-            const k = self.bw_local_kind(id)
-            if (self.tracks_alias(id) && self.storage_root(src, p, false) is Some(_)) || (k is .Const && self.bw_scoped(src, self.bw_local_ty(id))) {
-                out.push(id)
+            if self.tracks_alias(id) && self.storage_root(src, p, false) is Some(_) {
+                out.push(whole(id))
+            } else if self.field_read(src, p) is Some(view) {
+                out.push(view)
             }
         }
         out
@@ -325,9 +326,9 @@ impl Globals {
             .Finite(v, index, _) => {
                 // Each iteration binds new locals; the source can also be
                 // exhausted before entering the body.
-                const _ = live_remove(mut before, LiveUse.Local(v))
+                const _ = end_uses(mut before, v)
                 if index is Some(x) {
-                    const _ = live_remove(mut before, LiveUse.Local(x))
+                    const _ = end_uses(mut before, x)
                 }
                 live_extend(mut before, exit)
                 // A later step may read storage the element does not

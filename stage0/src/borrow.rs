@@ -28,8 +28,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod escape;
 mod flow;
+mod held;
 mod live;
 mod pattern;
+mod storage;
 mod temporaries;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -64,6 +66,7 @@ pub fn check(p: &Program) -> Diagnostics {
             reported: false,
             closures: Vec::new(),
             live_loops: Vec::new(),
+            closure_exit: BTreeSet::new(),
             enclosing_defers: Vec::new(),
             loop_input_defer_base: 0,
             prepared_split: Vec::new(),
@@ -78,6 +81,7 @@ pub fn check(p: &Program) -> Diagnostics {
             iterator_places: BTreeMap::new(),
             direct_ref_places: vec![None; f.locals.len()],
             escape: None,
+            held_conflict: None,
             temps: temporaries::Temporaries::new(f.locals.len()),
         };
         for &id in &f.params {
@@ -103,6 +107,7 @@ pub fn check(p: &Program) -> Diagnostics {
         }
         a.report_escape();
         a.check_live_borrows(&f.body);
+        a.report_held_conflict();
     }
     diags
 }
@@ -135,13 +140,16 @@ struct Analyzer<'a> {
     /// declared in each and its result type.
     closures: Vec<(usize, Ty)>,
     live_loops: Vec<live::LoopTargets>,
+    /// What a `return` leaves live: in a closure body, the captured borrows
+    /// that the next call reads.
+    closure_exit: live::LiveSet,
     enclosing_defers: Vec<std::rc::Rc<Block>>,
     loop_input_defer_base: usize,
     prepared_split: Vec<(crate::ir::LoopId, Origins)>,
     capture_slots: usize,
     owned_capture_places: BTreeMap<usize, Place>,
     aggregate_limit: Cell<Option<Span>>,
-    pending_view_uses: Vec<(LocalId, Span)>,
+    pending_view_uses: Vec<(live::ViewUse, Span)>,
     binding_captures: Vec<Option<(LocalId, Span)>>,
     binding_places: Vec<Vec<Place>>,
     /// Every owned place the value of a `const` or `ref` binding may read,
@@ -154,6 +162,7 @@ struct Analyzer<'a> {
     direct_ref_places: Vec<Option<Place>>,
     /// What a view that left its scope in this statement borrows from.
     escape: Option<(Origin, Span)>,
+    held_conflict: Option<held::HeldConflict>,
     temps: temporaries::Temporaries,
 }
 
@@ -214,11 +223,20 @@ impl Analyzer<'_> {
         if !can_lend(self.p, e.ty) {
             return Origins::new();
         }
+        self.storage_of(e)
+    }
+
+    /// Where the value of `e`, which is not scoped, is stored.
+    fn storage_of(&self, e: &Expr) -> Origins {
         if let Some(p) = place_of(e) {
             return self.place_origins(&p);
         }
         match &e.kind {
-            ExprKind::Temp(x) => self.borrow_of(x),
+            // What a reference or slice refers to is stored where it points.
+            ExprKind::Deref(x) | ExprKind::Index(x, _) if self.scoped(x.ty) => self.value(x),
+            ExprKind::Temp(x) | ExprKind::Deref(x) | ExprKind::Index(x, _) | ExprKind::Field(x, _) => {
+                self.storage_of(x)
+            }
             _ => [Origin::Temp(self.temp_scope())].into_iter().collect(),
         }
     }
@@ -246,7 +264,7 @@ impl Analyzer<'_> {
             ExprKind::CallValue(c, args) => {
                 o.extend(self.value(c));
                 for a in args {
-                    o.extend(self.arg(a));
+                    o.extend(self.arg(a, e.ty));
                 }
             }
             ExprKind::Move(p) | ExprKind::Take(p) => return self.read_place(p),
@@ -262,7 +280,7 @@ impl Analyzer<'_> {
             ExprKind::Slice { base, .. } => return self.borrow_of(base),
             ExprKind::Intrinsic(_, args) => {
                 for a in args {
-                    o.extend(self.arg(a));
+                    o.extend(self.arg(a, e.ty));
                 }
             }
             ExprKind::Call(target, args) | ExprKind::GenericCall(target, _, args) => {
@@ -271,7 +289,7 @@ impl Analyzer<'_> {
                     if first_only && k > 0 {
                         break;
                     }
-                    o.extend(self.arg(a));
+                    o.extend(self.arg(a, e.ty));
                 }
             }
             ExprKind::Struct(_, fs) | ExprKind::Variant(_, _, fs) => {
@@ -311,9 +329,12 @@ impl Analyzer<'_> {
         callee.borrows_first || callee.params.first().is_some_and(|&id| callee.locals[id].name == "self")
     }
 
-    fn arg(&self, a: &CallArg) -> Origins {
+    /// What argument `a` lends to a call's result of type `result`.
+    fn arg(&self, a: &CallArg, result: Ty) -> Origins {
         match a {
-            CallArg::Borrow(v) => self.borrow_of(v),
+            CallArg::Borrow(v) if self.scoped(v.ty) => self.value(v),
+            CallArg::Borrow(v) if lends_to(self.p, v.ty, result) => self.storage_of(v),
+            CallArg::Borrow(_) => Origins::new(),
             CallArg::Take(v) => self.value(v),
             CallArg::Mut(p, _) => self.place_origins(p),
             CallArg::MutView(_, p, _) => self.place_origins(p),
@@ -417,6 +438,7 @@ impl Analyzer<'_> {
                 });
                 self.alias_box_owner[*id] = self
                     .box_address_owner(p)
+                    .or_else(|| self.list_element_owner(p))
                     .or_else(|| self.inline_alias_root(p).and_then(|root| self.alias_box_owner[root]));
                 self.alias_borrow_source[*id] = self
                     .alias_initializer_source(p)
@@ -434,6 +456,9 @@ impl Analyzer<'_> {
             Stmt::Assign(p, e) | Stmt::CompoundAssign(p, _, e, _) => {
                 self.expr(e, depth);
                 p.for_each_index(&mut |i| self.expr(i, depth));
+                let span = if let Stmt::CompoundAssign(_, _, _, loc) = s { loc.span } else { e.loc.span };
+                self.flow.change(span);
+                self.break_held(p, held::Change::Assign, span);
                 if !self.scoped(e.ty) {
                     return;
                 }
@@ -620,8 +645,8 @@ impl Analyzer<'_> {
         }
     }
 
-    // Origins describe whole locals, not field paths. Use them here only
-    // for a whole owner and a view or alias already bound before the call.
+    // Only for a whole owner, and a view or alias already bound before the
+    // call. Origins describe whole locals: loans tell its fields apart.
     fn check_bound_view_args(&mut self, args: &[CallArg]) {
         if !self.report || self.reported {
             return;
@@ -649,132 +674,22 @@ impl Analyzer<'_> {
     fn check_static_mut_args(&mut self, args: &[CallArg]) {
         for (k, a) in args.iter().enumerate() {
             let (CallArg::Mut(p, loc) | CallArg::MutView(_, p, loc)) = a else { continue };
+            let stored = self.p.place_ty(self.f, p);
             let mut o = Origins::new();
             for (j, b) in args.iter().enumerate() {
                 if j != k {
-                    o.extend(self.arg(b));
+                    o.extend(self.arg(b, stored));
                 }
             }
             self.check_static_field(p, &o, loc.span);
         }
     }
 
-    fn whole_owner(&self, p: &Place) -> Option<LocalId> {
-        let Root::Local(owner) = p.root else { return None };
-        (p.path.is_empty() && !self.alias[owner] && !self.scoped(self.f.locals[owner].ty)).then_some(owner)
-    }
-
-    fn borrows_owner(&self, view: LocalId, owner: LocalId) -> bool {
-        let origins = &self.origins[view];
-        origins.contains(&Origin::Local(owner)) || origins.contains(&Origin::Param(owner))
-    }
-
-    fn bound_view_of(&self, arg: &CallArg, owner: LocalId) -> Option<LocalId> {
-        let view = match arg {
-            CallArg::Mut(p, _) => self.bound_place_source(p)?,
-            CallArg::MutView(_, p, _) => {
-                self.inline_alias_root(p).or_else(|| self.stable_ref_projection(p))?
-            }
-            _ => self.retained_view_binding(arg)?,
-        };
-        self.borrows_owner(view, owner).then_some(view)
-    }
-
-    fn bound_place_source(&self, place: &Place) -> Option<LocalId> {
-        self.inline_alias_root(place)
-            .or_else(|| self.stable_ref_projection(place))
-            .or_else(|| self.slice_place_backing(place).map(|(id, _)| id))
-    }
-
-    fn inline_alias_root(&self, p: &Place) -> Option<LocalId> {
-        self.storage_root(p, false).filter(|&id| self.alias[id])
-    }
-
-    fn owned_storage_root(&self, place: &Place) -> Option<LocalId> {
-        let root = self.storage_root(place, true)?;
-        self.whole_owner(&Place::local(root))
-    }
-
-    fn owned_alias_place(&self, place: &Place) -> Option<Place> {
-        if self.owned_storage_root(place).is_some() {
-            return Some(place.clone());
-        }
-        let id = self.inline_alias_root(place)?;
-        let mut source = self.alias_places[id].clone()?;
-        source.path.extend(place.path.iter().cloned());
-        Some(source)
-    }
-
-    fn box_address_owner(&self, place: &Place) -> Option<LocalId> {
-        if !place.path.iter().any(|proj| matches!(proj, Proj::Deref)) {
-            return None;
-        }
-        // Storage-root tracking permits Box dereferences after inline projections.
-        // The whole-owner check excludes the separate root-reference case.
-        self.owned_storage_root(place)
-    }
-
-    // Fields and fixed-array elements stay inside the root storage.
-    // A box owns the storage behind its dereference; other pointers and
-    // views can reach unrelated storage.
-    fn storage_root(&self, p: &Place, follow_owner: bool) -> Option<LocalId> {
-        let Root::Local(id) = p.root else { return None };
-        let mut ty = self.f.locals[id].ty;
-        for (depth, projection) in p.path.iter().enumerate() {
-            match projection {
-                Proj::Field(_) => {}
-                Proj::Index(..) if matches!(ty, Ty::Array(_)) => {}
-                Proj::Deref if follow_owner && matches!(ty, Ty::Boxed(_)) => {}
-                // The root reference has tracked origins; a reference
-                // reached through a field may have different origins.
-                Proj::Deref if follow_owner && depth == 0 && matches!(ty, Ty::Ref(_)) => {}
-                _ => return None,
-            }
-            ty = self.p.proj_ty(ty, projection);
-        }
-        Some(id)
-    }
-
-    fn retained_view_binding(&self, arg: &CallArg) -> Option<LocalId> {
-        let (CallArg::Borrow(value) | CallArg::Take(value)) = arg else { return None };
-        if matches!(value.kind, ExprKind::Slice { .. }) {
-            return self.subview_local(value);
-        }
-        if let Some(source) = self.stable_view_base(value).or_else(|| self.stable_as_str_source(value)) {
-            return Some(source);
-        }
-        // A borrowed array is passed by address even when it is Copy.
-        if matches!(arg, CallArg::Borrow(_)) && matches!(value.ty, Ty::Array(_)) {
-            let place = place_of(value)?;
-            return self
-                .inline_alias_root(&place)
-                .or_else(|| self.stable_ref_projection(&place))
-                .or_else(|| self.slice_backing_source(&place));
-        }
-        // Move checking has already rewritten consumed non-Copy locals.
-        let (view, reborrow) = match &value.kind {
-            ExprKind::Local(view) => (*view, false),
-            ExprKind::Move(p) | ExprKind::Take(p) if p.path.is_empty() => match p.root {
-                Root::Local(view) => (view, false),
-                Root::Static(_) => return None,
-            },
-            ExprKind::AddrOf(p, _) => (self.bound_place_source(p)?, true),
-            ExprKind::Field(..) | ExprKind::Index(..) => (self.inline_alias_root(&place_of(value)?)?, false),
-            _ => return None,
-        };
-        let retains_borrow = match self.f.locals[view].kind {
-            LocalKind::Const => self.scoped(value.ty),
-            // Do not count ordinary copied reads as retained borrows.
-            LocalKind::Ref(_) => matches!(arg, CallArg::Borrow(_)) && !self.p.is_copy(value.ty),
-            _ => false,
-        };
-        (reborrow || retains_borrow).then_some(view)
-    }
-
     /// The borrows an expression creates and the rules on them; `depth`
     /// is the block nesting, for borrows that may not outlive a block.
     fn expr(&mut self, e: &Expr, depth: u32) {
         self.expr_borrows(e, depth);
+        self.record_changes(e);
         self.flow_after(e);
     }
 
@@ -788,6 +703,7 @@ impl Analyzer<'_> {
             | ExprKind::Intrinsic(_, args) => {
                 self.check_bound_view_args(args);
                 self.check_static_mut_args(args);
+                return self.call_borrows(e, args, depth);
             }
             ExprKind::Closure { params, body, locals, .. } => {
                 return self.closure_borrows(e.ty, params, body, locals.0, depth)
@@ -909,7 +825,7 @@ impl Analyzer<'_> {
                 _ => {}
             }
             for place in places {
-                flow::lend(&mut self.loans[var], flow::Loan { place, exact: false });
+                flow::lend(&mut self.loans[var], flow::Loan::of_whole(place, false));
             }
             let mut places = self.iterator_places.remove(&id).unwrap_or_default();
             self.collect_iterator_places(src, &mut places);
@@ -962,6 +878,48 @@ fn can_lend(p: &Program, t: Ty) -> bool {
         }
     }
     go(p, t, &mut Vec::new())
+}
+
+/// Whether a call may return a `result` that borrows from an argument of
+/// type `arg`: a view of storage that it owns, or a reference to a part of
+/// it. A type parameter may hold anything.
+fn lends_to(p: &Program, arg: Ty, result: Ty) -> bool {
+    let parts = owned_parts(p, arg);
+    can_lend(p, arg)
+        || parts.iter().any(|part| matches!(part, Ty::Param(_)))
+        || referents(p, result).iter().any(|t| parts.contains(t))
+}
+
+/// The types that the references in a value of `t` refer to.
+fn referents(p: &Program, t: Ty) -> Vec<Ty> {
+    let parts = owned_parts(p, t).into_iter();
+    parts.filter_map(|part| if let Ty::Ref(r) = part { Some(p.refs[r as usize].0) } else { None }).collect()
+}
+
+/// `t` and the types of what it stores, inline or behind a pointer (a
+/// `List`'s buffer).
+fn owned_parts(p: &Program, t: Ty) -> Vec<Ty> {
+    fn go(p: &Program, t: Ty, parts: &mut Vec<Ty>) {
+        if parts.contains(&t) {
+            return;
+        }
+        parts.push(t);
+        match t {
+            Ty::Struct(s) => p.structs[s as usize].fields.iter().for_each(|f| go(p, f.ty, parts)),
+            Ty::Tuple(id) => p.tuples[id as usize].iter().for_each(|&x| go(p, x, parts)),
+            Ty::Enum(e) => {
+                let fields = p.enums[e as usize].variants.iter().flat_map(|v| &v.fields);
+                fields.for_each(|f| go(p, f.ty, parts));
+            }
+            Ty::Array(a) => go(p, p.arrays[a as usize].0, parts),
+            Ty::Boxed(b) => go(p, p.boxes[b as usize], parts),
+            Ty::Ptr(r) => go(p, p.refs[r as usize].0, parts),
+            _ => {}
+        }
+    }
+    let mut parts = Vec::new();
+    go(p, t, &mut parts);
+    parts
 }
 
 /// Whether `t` is or contains an exclusive borrow.

@@ -144,17 +144,19 @@ impl Analyzer<'_> {
         }
     }
 
-    pub(super) fn element_source_reads(&self, place: &Place) -> impl Iterator<Item = LocalId> {
+    pub(super) fn element_source_reads(&self, place: &Place) -> impl Iterator<Item = ViewUse> {
         let root = match place.root {
             Root::Local(id) => {
-                let local = &self.f.locals[id];
-                ((self.tracks_alias(id) && self.storage_root(place, false).is_some())
-                    || (local.kind == LocalKind::Const && self.scoped(local.ty)))
-                .then_some(id)
+                let alias = self.tracks_alias(id) && self.storage_root(place, false).is_some();
+                if alias {
+                    Some(ViewUse::whole(id))
+                } else {
+                    self.field_read(place)
+                }
             }
             Root::Static(_) => None,
         };
-        self.slice_backing_source(place).into_iter().chain(root)
+        self.slice_backing_source(place).map(ViewUse::whole).into_iter().chain(root)
     }
 
     fn iterator_capture(&self, text: &Expr) -> Option<(LocalId, Span)> {
@@ -172,7 +174,7 @@ impl Analyzer<'_> {
     }
 
     fn scan_string_source(&mut self, text: &Expr, live: &mut LiveSet) {
-        live.extend(self.stable_view_base(text).map(LiveUse::Local));
+        live.extend(self.stable_view_base(text).map(LiveUse::whole));
         self.scan_live_result(text, live);
     }
 
@@ -266,9 +268,9 @@ impl Analyzer<'_> {
             LoopHead::Finite { var, index, .. } => {
                 // Each iteration binds new locals; the source can also
                 // be exhausted before entering the body.
-                before.remove(&LiveUse::Local(var));
+                end_uses(&mut before, var);
                 if let Some(index) = index {
-                    before.remove(&LiveUse::Local(index));
+                    end_uses(&mut before, index);
                 }
                 before.extend(exit.iter().copied());
                 // A future step may read storage that the element does

@@ -2,10 +2,11 @@
 // and loops (stage0/src/borrow/live/places.rs). Freeing one of them while
 // the view is live is a conflict.
 
+import self.types.{Ty}
 import self.ir.{Place, Root, Expr, ExprKind, Block, CallArg, IterSrc, copy_place}
 import self.globals.{Globals, Sources}
 import self.borrow_ir.{copy_proj}
-import self.borrow_flow.{Loan, lend, lend_all}
+import self.borrow_flow.{Loan, lend, lend_held, lend_all, held_within}
 
 impl Globals {
     // Each recorded place is a possible backing store. An unresolved part
@@ -23,14 +24,17 @@ impl Globals {
             .AddrOf(p, _) | .Move(p) | .Take(p) => self.collect_place_backing(src, p, mut places),
             .Temp(y) | .Deref(y) | .Index(y, _) | .Field(y, _) | .Repeat(y, _) => self.collect_value_places(src, y, mut places),
             .Slice(base, _, _, _) => self.collect_borrowed_places(src, base, mut places),
-            .Intrinsic(_, args) => self.collect_arg_places(src, args[..], mut places),
+            .Closure(_, body, caps, _, _) => for p in self.capture_places(body, caps[..]) {
+                self.collect_place_backing(src, p, mut places)
+            },
+            .Intrinsic(_, args) => self.collect_arg_places(src, args[..], x.ty, mut places),
             .CallValue(c, args) => {
                 self.collect_value_places(src, c, mut places)
-                self.collect_arg_places(src, args[..], mut places)
+                self.collect_arg_places(src, args[..], x.ty, mut places)
             },
             .Call(t, args) | .GenericCall(t, _, args) => {
                 const count = if self.derives_from_first(t as usize) && args.len() > 1 { 1 } else { args.len() }
-                self.collect_arg_places(src, args[..count], mut places)
+                self.collect_arg_places(src, args[..count], x.ty, mut places)
             },
             .Struct(_, fs) | .Variant(_, _, fs) => for f in fs {
                 self.collect_value_places(src, f.1, mut places)
@@ -76,10 +80,17 @@ impl Globals {
         }
     }
 
-    fn collect_arg_places(self, src: Sources, args: [CallArg], mut places: List[Place]) {
+    fn collect_arg_places(self, src: Sources, args: [CallArg], result: Ty, mut places: List[Place]) {
         for a in args {
             match a {
-                .Borrow(v) => self.collect_borrowed_places(src, v, mut places),
+                .Borrow(v) => {
+                    const t = self.body.exprs.get(v).ty
+                    if self.bw_scoped(src, t) {
+                        self.collect_value_places(src, v, mut places)
+                    } else if self.lends_to(t, result) {
+                        self.collect_storage_places(src, v, mut places)
+                    }
+                },
                 .Take(v) => self.collect_value_places(src, v, mut places),
                 .Mut(p, _) | .MutView(_, p, _) => self.collect_place_backing(src, p, mut places),
             }
@@ -90,8 +101,24 @@ impl Globals {
         const t = self.body.exprs.get(value).ty
         if self.bw_scoped(src, t) {
             self.collect_value_places(src, value, mut places)
-        } else if self.can_lend(t) && self.place_of(value) is Some(p) {
+        } else if self.can_lend(t) {
+            self.collect_storage_places(src, value, mut places)
+        }
+    }
+
+    /// The owned places where `value`, which is not scoped, may be stored.
+    fn collect_storage_places(self, src: Sources, value: Id[Expr], mut places: List[Place]) {
+        if self.place_of(value) is Some(p) {
             self.collect_place_backing(src, p, mut places)
+            return
+        }
+        ref x = self.body.exprs.get(value)
+        match x.kind {
+            .Deref(y) | .Index(y, _) if self.bw_scoped(src, self.body.exprs.get(y).ty) => {
+                self.collect_value_places(src, y, mut places)
+            },
+            .Temp(y) | .Deref(y) | .Index(y, _) | .Field(y, _) => self.collect_storage_places(src, y, mut places),
+            _ => {},
         }
     }
 
@@ -105,7 +132,7 @@ impl Globals {
     }
 
     /// The owned places that `p` may name, through any references.
-    fn place_loans(self, src: Sources, p: Place) -> List[Loan] {
+    pub fn place_loans(self, src: Sources, p: Place) -> List[Loan] {
         var loans = List[Loan].new()
         const inline = self.inline_prefix(src, p)
         const whole = inline.path.len() == p.path.len()
@@ -122,17 +149,21 @@ impl Globals {
         const named = !is_ref || (!inline.path.is_empty() && inline.path[0] is .Deref)
         const skip: usize = if is_ref { 1 } else { 0 }
         for loan in self.local_loans(id) {
+            const held = match held_within(loan.held[..], inline.path[..]) {
+                Some(h) => h,
+                None => continue,
+            }
             if named && loan.exact {
                 var part = copy_place(loan.place)
                 for k in skip..inline.path.len() {
                     part.path.push(copy_proj(inline.path[k]))
                 }
                 if self.owned_storage_root(src, part) is Some(_) {
-                    const _ = lend(mut loans, part, whole)
+                    const _ = lend_held(mut loans, held[..], part, whole)
                     continue
                 }
             }
-            const _ = lend(mut loans, loan.place, false)
+            const _ = lend_held(mut loans, held[..], loan.place, false)
         }
         loans
     }
@@ -140,19 +171,100 @@ impl Globals {
     /// What a binding initialized with `value` borrows.
     pub fn reference_loans(self, src: Sources, value: Id[Expr]) -> List[Loan] {
         var loans = List[Loan].new()
-        if self.body.exprs.get(value).ty is .Ref(_) {
+        const t = self.body.exprs.get(value).ty
+        if t is .Ref(_) || t is .Fn(_) {
             self.collect_reference_loans(src, value, mut loans)
         } else {
-            self.collect_inexact_loans(src, value, mut loans)
+            self.collect_field_loans(src, value, mut loans)
         }
         loans
+    }
+
+    /// What `value` borrows, each loan held by the field of a tuple or struct
+    /// that stores it.
+    fn collect_field_loans(self, src: Sources, value: Id[Expr], mut loans: List[Loan]) {
+        ref x = self.body.exprs.get(value)
+        if !(x.ty is .Struct(_) || x.ty is .Tuple(_)) {
+            self.collect_inexact_loans(src, value, mut loans)
+            return
+        }
+        if self.only_static_value(src, value) {
+            return
+        }
+        if self.place_of(value) is Some(p) {
+            self.collect_stored_loans(src, p, mut loans)
+            return
+        }
+        match x.kind {
+            .Move(p) | .Take(p) => self.collect_stored_loans(src, p, mut loans),
+            .Struct(_, fs) => for f in fs {
+                self.collect_loans_of_field(src, f.0, f.1, mut loans)
+            },
+            .Tuple(xs) => for (i, y) in xs.enumerate() {
+                self.collect_loans_of_field(src, i as! u32, y, mut loans)
+            },
+            .Temp(y) => self.collect_field_loans(src, y, mut loans),
+            .Block(b) => self.collect_tail_field_loans(src, b, mut loans),
+            .If(_, t, el) => {
+                self.collect_tail_field_loans(src, t, mut loans)
+                if el is Some(b) {
+                    self.collect_tail_field_loans(src, b, mut loans)
+                }
+            },
+            .Match(_, arms, _) => for a in arms {
+                self.collect_field_loans(src, a.body, mut loans)
+            },
+            .Loop(id, b) => {
+                var values = List[Id[Expr]].new()
+                self.bw_break_values(id, b, mut values)
+                for v in values {
+                    self.collect_field_loans(src, v, mut loans)
+                }
+            },
+            _ => self.collect_inexact_loans(src, value, mut loans),
+        }
+    }
+
+    fn collect_stored_loans(self, src: Sources, p: Place, mut loans: List[Loan]) {
+        for loan in self.place_loans(src, p) {
+            const _ = lend_held(mut loans, loan.held[..], loan.place, false)
+        }
+    }
+
+    fn collect_loans_of_field(self, src: Sources, field: u32, value: Id[Expr], mut loans: List[Loan]) {
+        var part = List[Loan].new()
+        self.collect_field_loans(src, value, mut part)
+        for loan in part {
+            var held = List[u32].new()
+            held.push(field)
+            for f in loan.held {
+                held.push(f)
+            }
+            const _ = lend_held(mut loans, held[..], loan.place, loan.exact)
+        }
+    }
+
+    fn collect_tail_field_loans(self, src: Sources, b: Id[Block], mut loans: List[Loan]) {
+        if self.body.blocks.get(b).tail is Some(t) {
+            self.collect_field_loans(src, t, mut loans)
+        }
     }
 
     fn collect_reference_loans(self, src: Sources, value: Id[Expr], mut loans: List[Loan]) {
         ref x = self.body.exprs.get(value)
         match x.kind {
-            .AddrOf(p, _) => lend_all(mut loans, self.place_loans(src, p)[..]),
+            // A reference does not say which field of its target is read.
+            .AddrOf(p, _) => for loan in self.place_loans(src, p) {
+                const _ = lend(mut loans, loan.place, loan.exact)
+            },
             .Local(id) => lend_all(mut loans, self.local_loans(id)[..]),
+            .Closure(_, body, caps, _, _) => for p in self.capture_places(body, caps[..]) {
+                // The closure uses an owned place itself, not a view of it.
+                const owned = p.root is .Local(id) && !self.bw.alias[id as usize] && !self.bw_scoped(src, self.bw_local_ty(id))
+                for loan in self.place_loans(src, p) {
+                    const _ = lend(mut loans, loan.place, loan.exact || owned)
+                }
+            },
             .Block(b) => self.collect_tail_loans(src, b, mut loans),
             .If(_, t, Some(el)) => {
                 self.collect_tail_loans(src, t, mut loans)
@@ -163,6 +275,22 @@ impl Globals {
             },
             _ => self.collect_inexact_loans(src, value, mut loans),
         }
+    }
+
+    /// The places through which a closure uses what it captures. It borrows
+    /// only those, not the whole of each captured local ([own.excl]).
+    fn capture_places(self, body: Id[Expr], caps: [(u32, bool)]) -> List[Place] {
+        var used = List[Place].new()
+        self.used_places(body, mut used)
+        var out = List[Place].new()
+        for p in used {
+            for c in caps {
+                if p.root is .Local(id) && id == c.0 {
+                    out.push(copy_place(p))
+                }
+            }
+        }
+        out
     }
 
     fn collect_tail_loans(self, src: Sources, b: Id[Block], mut loans: List[Loan]) {

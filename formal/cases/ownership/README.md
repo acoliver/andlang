@@ -31,7 +31,7 @@ the checker lands. CI's proof replay does not run this separate command.
 The compiler's test suite does, in `stage0/tests/formal_cases.rs`. Stage0 keeps its
 historical baseline. The self-hosted compiler runs the strict gate for
 both execution modes. All 22 negatives must be rejected at the marked
-operation, including the 15 reported as CLOSED relative to stage0.
+operation, including the 8 reported as CLOSED relative to stage0.
 These checks cover specific cases of the existing live-borrow pass.
 They do not establish soundness of the planned replacement checker.
 
@@ -78,7 +78,7 @@ indirect calls, a generic `take` of a nested call result and a temporary
 used by `println`. It also checks that a read of an array conflicts with
 a live exclusive loan, but not after its last use.
 
-Two known gaps remain outside the pairs. **Check only; do not run.**
+Two gaps were found outside the pairs. **Check only; do not run.**
 
 - In the [three-argument case](https://github.com/acoliver/andlang/issues/99#issuecomment-7670635062),
   adding an unrelated `take other: String` parameter and passing
@@ -87,7 +87,8 @@ Two known gaps remain outside the pairs. **Check only; do not run.**
   checkers accept it for `x: Named` and `x: ref Named`. The self-hosted
   checker rejects both two-argument forms with E0601. Evaluating
   `const n = change(mut a)` before `read(a, n, "extra".to_string())` is
-  legal. [ArgumentThird.v](../../theories/ArgumentThird.v) covers the
+  legal. Both checkers now reject the three-argument forms (#351).
+  [ArgumentThird.v](../../theories/ArgumentThird.v) covers the
   modeled conflict, not the source checker.
 - The checker can accept a write within the origin of a returned view
   before its last use. The cases below distinguish a call borrowing a
@@ -128,5 +129,8 @@ for two integer fields. It makes no claim about source lowering.
 
 At `090d1f96` the self-hosted compiler accepts all seven legal neighbors
 and rejects both direct conflicts. It misses both trailing-argument
-conflicts and all three returned-view conflicts. The runner reports five
-failures. Promote the pairs when fixed.
+conflicts and all three returned-view conflicts, which is five failures.
+Since the borrow check follows `var` views (#217), it rejects the three
+returned-view conflicts too. Since it holds each argument until the call
+returns (#351), it rejects the trailing-argument conflicts, and the runner
+reports no failures.

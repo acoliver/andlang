@@ -1,0 +1,28 @@
+// spec: pat.forms, pat.bind
+// since: v0.2
+// expect-error: E0810 at 12:13
+// expect-error: E0810 at 19:16
+// no-other-diagnostics
+// Every alternative must move a name or every one must borrow it (#265).
+struct T { n: i64 }
+enum E { A(T), B(T) }
+
+fn borrow_then_move(r: ref E, take e: E) -> i64 {
+    match (r, e) {
+        (.A(x), .A(_)) | (_, .B(x)) => x.n,
+        _ => 0,
+    }
+}
+
+fn move_then_borrow(r: ref E, take e: E) -> i64 {
+    match (r, e) {
+        (_, .B(x)) | (.A(x), .A(_)) => x.n,
+        _ => 0,
+    }
+}
+
+fn main() {
+    const p = E.A(T { n: 1 })
+    println("{borrow_then_move(p, E.B(T { n: 3 }))}")
+    println("{move_then_borrow(p, E.B(T { n: 3 }))}")
+}

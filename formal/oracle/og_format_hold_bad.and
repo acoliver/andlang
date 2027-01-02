@@ -2,7 +2,7 @@
 // lent to `both` before its formatted second argument is computed, and a
 // part of the format lends `s` `mut`. The earlier lend is held while the
 // format is computed, so the candidate and Rocq's validate10 reject the
-// `mut` lend. stage0 and the self-hosted checker accept it.
+// `mut` lend. stage0 and the self-hosted checker reject it.
 fn bump(mut s: String) -> String {
     s.push_str("c")
     "done".to_string()

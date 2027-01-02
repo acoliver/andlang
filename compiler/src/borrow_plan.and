@@ -14,6 +14,7 @@
 
 import self.ast.{Span}
 import self.ir.{Place, Expr, Block}
+import self.borrow_types.{ViewUse}
 
 /// The statements `start..end` of a block (stage0's `&[Stmt]`).
 pub copy struct Scope {
@@ -152,7 +153,7 @@ pub enum Part {
     /// The condition, the jump, and whether it exits when true.
     ConditionalExit(Id[Expr], Box[JumpArm], bool),
     ExitingPrefix(SequencePrefix, Id[Expr]),
-    Stable(u32, Id[Expr]),
+    Stable(ViewUse, Id[Expr]),
     /// The owner, its place, and the view.
     ReferencedView(u32, Place, Id[Expr]),
     /// The owner, the place borrowed, the value, and the slice it comes from.

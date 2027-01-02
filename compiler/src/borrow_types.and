@@ -7,7 +7,8 @@
 import self.ast.{Span}
 import self.ir.{Place, Block}
 import self.types.{Ty}
-import self.borrow_flow.{Loan, Paths, FlowFrame, Deferred, VarLoans, no_paths}
+import self.borrow_held.{Held, HeldConflict}
+import self.borrow_flow.{Loan, Paths, Change, FlowFrame, Deferred, VarLoans, no_paths}
 
 /// What a borrow may borrow from, as an ordered key: the static data,
 /// then the parameters, the locals, and the temporaries, each by id (stage0's
@@ -62,10 +63,38 @@ pub fn o_has(s: [Origin], o: Origin) -> bool {
     false
 }
 
+/// A binding that is read later, or the field of it that is (stage0's
+/// `ViewUse`). `part` numbers the fields within the type of the binding, each
+/// before its own fields, and is 0 for the whole binding.
+pub copy struct ViewUse {
+    pub id: u32
+    pub part: usize
+}
+
+pub fn whole(id: u32) -> ViewUse {
+    ViewUse { id, part: 0 }
+}
+
+pub fn whole_use(id: u32) -> LiveUse {
+    LiveUse.Local(whole(id))
+}
+
+pub fn as_whole(id: u32?) -> ViewUse? {
+    if id is Some(i) { Some(whole(i)) } else { None }
+}
+
+pub fn same_view(a: ViewUse, b: ViewUse) -> bool {
+    a.id == b.id && a.part == b.part
+}
+
+pub fn or_view(a: ViewUse?, b: ViewUse?) -> ViewUse? {
+    if a is Some(_) { a } else { b }
+}
+
 /// A borrow still needed later in the function, while a statement
 /// sequence is scanned backwards (stage0's `LiveUse`).
 pub copy enum LiveUse {
-    Local(u32),
+    Local(ViewUse),
     Iterator(u32),
     SplitText(u32, Span?, (u32, Span)?),
     Argument(usize, u32, Span, Span?),
@@ -131,7 +160,11 @@ pub fn live_cmp(a: LiveUse, b: LiveUse) -> i32 {
         return r
     }
     match (a, b) {
-        (.Local(x), .Local(y)) | (.Iterator(x), .Iterator(y)) => cmp_u(x as u64, y as u64),
+        (.Local(x), .Local(y)) => {
+            const c = cmp_u(x.id as u64, y.id as u64)
+            if c != 0 { c } else { cmp_u(x.part as u64, y.part as u64) }
+        },
+        (.Iterator(x), .Iterator(y)) => cmp_u(x as u64, y as u64),
         (.SplitText(x, l1, c1), .SplitText(y, l2, c2)) => {
             var c = cmp_u(x as u64, y as u64)
             if c == 0 {
@@ -195,6 +228,20 @@ pub fn live_remove(mut s: LiveSet, u: LiveUse) -> bool {
     false
 }
 
+/// Ends every live use of `id`; true if there was one.
+pub fn end_uses(mut s: LiveSet, id: u32) -> bool {
+    const before = s.len()
+    var i: usize = 0
+    while i < s.len() {
+        if s[i] is .Local(view) && view.id == id {
+            const _ = s.remove(i)
+        } else {
+            i += 1
+        }
+    }
+    s.len() != before
+}
+
 pub fn live_has(s: [LiveUse], u: LiveUse) -> bool {
     for x in s {
         if live_cmp(x, u) == 0 {
@@ -218,10 +265,10 @@ pub fn live_copy(s: [LiveUse]) -> LiveSet {
     out
 }
 
-/// Adds `Local(id)` when there is one.
-pub fn live_add_local(mut s: LiveSet, id: u32?) {
-    if id is Some(i) {
-        live_add(mut s, LiveUse.Local(i))
+/// Adds the use of `view` when there is one.
+pub fn live_add_view(mut s: LiveSet, view: ViewUse?) {
+    if view is Some(v) {
+        live_add(mut s, LiveUse.Local(v))
     }
 }
 
@@ -236,15 +283,6 @@ pub struct LoopTargets {
     pub source: (u32, List[Origin])?
     pub captures: [(u32, Span)?; 2]
     /// The owned places the iterator may read.
-    pub places: List[Place]
-}
-
-/// The definition of a live mutable view on a straight-line path.
-/// The backward scan reuses it until it reaches the defining statement.
-pub struct ReachingView {
-    pub local: u32
-    pub start: usize
-    pub origins: List[Origin]
     pub places: List[Place]
 }
 
@@ -282,12 +320,13 @@ pub struct BorrowCtx {
     pub reported: bool
     /// Closure binding and local it captures exclusively.
     pub exclusive_captures: List[(u32, u32)]
-    /// Origins of mutable descriptors with a known reaching definition.
-    pub reaching: List[ReachingView]
     /// The closures being analyzed, innermost last: the first local
     /// declared in each and its result type.
     pub closures: List[(usize, Ty)]
     pub live_loops: List[LoopTargets]
+    /// What a `return` leaves live: in a closure body, the captured borrows
+    /// that the next call reads.
+    pub closure_exit: List[LiveUse]
     pub enclosing_defers: List[Id[Block]]
     pub loop_input_defer_base: usize
     pub prepared_split: List[(u32, List[Origin])]
@@ -295,7 +334,7 @@ pub struct BorrowCtx {
     /// Sorted by slot.
     pub owned_capture_places: List[(usize, Place)]
     pub aggregate_limit: Span?
-    pub pending_view_uses: List[(u32, Span)]
+    pub pending_view_uses: List[(ViewUse, Span)]
     pub binding_captures: List[(u32, Span)?]
     pub binding_places: List[List[Place]]
     /// Every owned place the value of a `const` or `ref` binding may read,
@@ -303,6 +342,8 @@ pub struct BorrowCtx {
     pub loans: List[List[Loan]]
     /// The loans of each `var` at the point the walk has reached.
     pub now: Paths
+    /// The loans of each `var` where a place changes.
+    pub changes: List[Change]
     pub frames: List[FlowFrame]
     /// The `defer` blocks of the blocks the walk is in, innermost last.
     pub defers: List[Deferred]
@@ -314,6 +355,10 @@ pub struct BorrowCtx {
     pub direct_ref_places: List[Place?]
     /// What a view that left its scope in this statement borrows from.
     pub escape: (Origin, Span)?
+    /// The arguments evaluated so far of each call the walk is in.
+    pub held: List[Held]
+    pub next_held: usize
+    pub held_conflict: HeldConflict?
     /// The scopes that destroy temporaries: how many this pass has entered,
     /// and those it is in, innermost last.
     pub temp_count: u32
@@ -332,11 +377,12 @@ pub fn new_borrow_ctx(n: usize) -> BorrowCtx {
         origins: List.new(), lent: List.new(), alias: List.new(), alias_storage: List.new(), alias_places: List.new(),
         alias_parents: List.new(), alias_box_owner: List.new(), alias_borrow_source: List.new(),
         depth: List.new(), report: false, changed: false, reported: false, closures: List.new(),
-        exclusive_captures: List.new(), reaching: List.new(),
-        live_loops: List.new(), enclosing_defers: List.new(), loop_input_defer_base: 0,
+        exclusive_captures: List.new(), changes: List.new(),
+        live_loops: List.new(), closure_exit: List.new(), enclosing_defers: List.new(), loop_input_defer_base: 0,
         prepared_split: List.new(), capture_slots: 0, owned_capture_places: List.new(),
         aggregate_limit: None, pending_view_uses: List.new(), binding_captures: List.new(),
         binding_places: List.new(), loans: List.new(), direct_ref_places: List.new(), escape: None,
+        held: List.new(), next_held: 0, held_conflict: None,
         now: no_paths(), frames: List.new(), defers: List.new(), assigned: List.new(), iterator_places: List.new(),
         temp_count: 0, temp_scopes: List.new(), temp_loops: List.new(), matched_at: List.new(),
     }

@@ -4,9 +4,10 @@
 // using a place that a live `mut ref` binding borrows (E0602).
 
 import self.ast.{Span}
+import self.types.{Ty}
 import self.ir.{Place, Proj, Expr, CallArg, copy_place}
 import self.globals.{Globals, Sources}
-import self.borrow_types.{LiveUse}
+import self.borrow_types.{LiveUse, same_view, whole_use}
 import self.borrow_flow.{Loan}
 import self.borrow_ir.{place_indices}
 import self.diag.{BorrowNote, borrow_extra}
@@ -29,11 +30,11 @@ pub struct Conflict {
 
 impl Globals {
     /// The first live borrow (in the set's order) of storage that `p`
-    /// overlaps.
-    pub fn live_borrow_of(self, src: Sources, p: Place, live: [LiveUse]) -> Conflict? {
+    /// overlaps, at the change reported at `span`.
+    pub fn live_borrow_of(self, src: Sources, p: Place, span: Span, live: [LiveUse]) -> Conflict? {
         if self.whole_owner(src, p) is Some(owner) {
             for u in live {
-                if self.borrower_name(u, owner) is Some(name) {
+                if self.borrower_name(src, u, owner, span) is Some(name) {
                     return Some(Conflict { owner, use_: u, view: name })
                 }
             }
@@ -49,11 +50,11 @@ impl Globals {
         const owner = self.owned_storage_root(src, target)?
         const dest: u32? = if !owned && p.root is .Local(id) { Some(id) } else { None }
         for u in live {
-            const overlaps = match self.use_overlaps(src, u, owner, dest, target) {
+            const overlaps = match self.use_overlaps(src, u, owner, dest, target, span) {
                 Some(o) => o,
                 None => continue,
             }
-            if overlaps && self.borrower_name(u, owner) is Some(name) {
+            if overlaps && self.borrower_name(src, u, owner, span) is Some(name) {
                 return Some(Conflict { owner, use_: u, view: name })
             }
         }
@@ -62,11 +63,16 @@ impl Globals {
 
     /// Whether live use `u` borrows storage overlapping `target` of
     /// `owner`; None if it cannot (stage0's `find_map` skips it).
-    fn use_overlaps(self, src: Sources, u: LiveUse, owner: u32, dest: u32?, target: Place) -> bool? {
+    fn use_overlaps(self, src: Sources, u: LiveUse, owner: u32, dest: u32?, target: Place, span: Span) -> bool? {
         match u {
             // A resolved destination uses its own mutable reference loan.
-            .Local(id) if dest == Some(id) => Some(false),
-            .Local(id) => {
+            .Local(view) if dest == Some(view.id) => Some(false),
+            .Local(view) if self.var_borrower(src, view.id) => {
+                const read = self.loans_read(src, view, self.loans_at(view.id, span)[..])
+                Some(self.loans_overlap(src, self.bw_local_ty(view.id), read[..], target))
+            },
+            .Local(view) => {
+                const id = view.id
                 // The write is authorized by the destination and its
                 // parents, not its children.
                 var chain = dest
@@ -80,17 +86,11 @@ impl Globals {
                 if !in_chain && self.bw.alias_places[id as usize] is Some(ap) {
                     return Some(self.place_overlaps(ap, target))
                 }
-                for view in self.bw.reaching {
-                    if view.local == id {
-                        return Some(self.any_overlaps(view.places[..], target))
-                    }
-                }
                 if self.any_overlaps(self.bw.binding_places[id as usize][..], target) {
                     return Some(true)
                 }
-                // Overwriting a copy value frees nothing a view could read.
-                // A type parameter may own storage, and is not copy.
-                Some(self.loans_overlap(self.bw.loans[id as usize][..], target) && !self.ir_is_copy(src, self.place_ty(target)))
+                const read = self.loans_read(src, view, self.bw.loans[id as usize][..])
+                Some(self.loans_overlap(src, self.bw_local_ty(id), read[..], target))
             },
             .Argument(s, c, _, _) | .FormattedView(s, c, _, _) | .AggregateMember(s, c, _, _) if c == owner => self.captured_overlaps(s, target),
             .StringSlice(s, c, _, _) | .IndexedSlice(s, c, _, _) | .ArraySubview(s, c, _, _) if c == owner => self.captured_overlaps(s, target),
@@ -116,9 +116,34 @@ impl Globals {
         false
     }
 
-    fn loans_overlap(self, loans: [Loan], target: Place) -> bool {
+    /// Whether a change of `target` affects what a value of type `ty`, with
+    /// `loans`, reads. Overwriting a copy value frees nothing, so that matters
+    /// only to a borrow that names the value itself or may refer to it. A type
+    /// parameter may own storage, and is not copy.
+    pub fn loans_overlap(self, src: Sources, ty: Ty, loans: [Loan], target: Place) -> bool {
+        const written = self.place_ty(target)
+        const any = !self.ir_is_copy(src, written) || self.refers_to(ty, target)
         for loan in loans {
-            if self.place_overlaps(loan.place, target) {
+            if (any || loan.exact) && self.place_overlaps(loan.place, target) {
+                return true
+            }
+        }
+        false
+    }
+
+    /// Whether a reference in a value of type `ty` may refer to `target`, to
+    /// a value that `target` is a part of, or to a part of `target`.
+    fn refers_to(self, ty: Ty, target: Place) -> bool {
+        var t = self.root_ty(target.root)
+        var around = List[Ty].new()
+        around.push(t)
+        for pr in target.path {
+            t = self.proj_ty(t, pr)
+            around.push(t)
+        }
+        const within = self.owned_parts(t)
+        for r in self.referents(ty) {
+            if around.contains(r) || within.contains(r) {
                 return true
             }
         }
@@ -130,20 +155,24 @@ impl Globals {
         Some(self.place_overlaps(p, target))
     }
 
-    fn report_live_conflict(mut self, c: Conflict, code: str, span: Span, what: str) {
+    pub fn report_live_conflict(mut self, c: Conflict, code: str, span: Span, what: str) {
+        const help = match what {
+            "move" => "use the view for the last time before moving its owner",
+            "assign" => "use the view for the last time before assigning to its owner",
+            "read" if c.use_ is .Local(view) && self.bw_local_ty(view.id) is .Fn(_) => "finish using the closure before borrowing its capture",
+            "read" => "use the `mut ref` binding for the last time before using its place",
+            _ => "use the view for the last time before the mutable call",
+        }
+        self.report_conflict(c, code, span, what, help)
+    }
+
+    pub fn report_conflict(mut self, c: Conflict, code: str, span: Span, what: str, help: str) {
         const owner = self.body.locals[c.owner as usize].name.clone()
         const msg = match what {
             "move" => "cannot move `{owner}` while {c.view} still borrows it",
             "assign" => "cannot assign to `{owner}` while {c.view} still borrows it",
             "read" => "cannot use `{owner}` while {c.view} borrows it exclusively",
             _ => "`{owner}` is passed as `mut` while {c.view} still borrows it",
-        }
-        const help = match what {
-            "move" => "use the view for the last time before moving its owner",
-            "assign" => "use the view for the last time before assigning to its owner",
-            "read" if c.use_ is .Local(id) && self.bw_local_ty(id) is .Fn(_) => "finish using the closure before borrowing its capture",
-            "read" => "use the `mut ref` binding for the last time before using its place",
-            _ => "use the view for the last time before the mutable call",
         }
         const note = self.conflict_note(c, what)
         self.bw_error_extra(code, span, take msg, help, borrow_extra(take note))
@@ -157,11 +186,11 @@ impl Globals {
         var creation: Span? = None
         var later_use: Span? = None
         match c.use_ {
-            .Local(id) => {
-                binding = Some(id)
-                creation = capture_of(self.bw.binding_captures[id as usize], c.owner)
+            .Local(view) => {
+                binding = Some(view.id)
+                creation = capture_of(self.bw.binding_captures[view.id as usize], c.owner)
                 for u in self.bw.pending_view_uses {
-                    if u.0 == id {
+                    if same_view(u.0, view) {
                         later_use = Some(u.1)
                     }
                 }
@@ -212,6 +241,10 @@ impl Globals {
         if self.bw.reported || live.is_empty() {
             return
         }
+        ref expression = self.body.exprs.get(e)
+        if expression.kind is .Closure(_, _, _, _, _) {
+            return self.check_live_closure(src, e, live)
+        }
         if self.place_of(e) is Some(p) {
             self.check_live_read(src, p, self.espan(e), live)
             // Only index operands remain to be checked inside a place.
@@ -222,7 +255,7 @@ impl Globals {
             }
             return
         }
-        if self.moved_place(e) is Some(p) && self.live_borrow_of(src, p, live) is Some(c) {
+        if self.moved_place(e) is Some(p) && self.live_borrow_of(src, p, self.espan(e), live) is Some(c) {
             return self.report_live_conflict(c, "E0603", self.espan(e), "move")
         }
         for k in self.expr_kids(e) {
@@ -233,12 +266,22 @@ impl Globals {
         }
     }
 
+    /// A closure borrows what it changes exclusively, from where it is made.
+    pub fn check_live_closure(mut self, src: Sources, e: Id[Expr], live: [LiveUse]) {
+        const changes = self.closure_changes(e)
+        for p in changes {
+            if self.live_borrow_of(src, p, self.espan(e), live) is Some(c) {
+                return self.report_live_conflict(c, "E0601", self.espan(e), "mut")
+            }
+        }
+    }
+
     /// A binding statement moves the parts its pattern binds out of a
     /// matched place, without a `Move` node ([pat.bind]).
     pub fn check_live_pattern_moves(mut self, src: Sources, e: Id[Expr], live: [LiveUse]) {
         const moves = self.pattern_moves(src, e)
         for m in moves {
-            if self.live_borrow_of(src, m.0, live) is Some(c) {
+            if self.live_borrow_of(src, m.0, m.1, live) is Some(c) {
                 return self.report_live_conflict(c, "E0603", m.1, "move")
             }
         }
@@ -316,12 +359,12 @@ impl Globals {
             return
         }
         for u in live {
-            if u is .Local(id) && self.bw.exclusive_captures.contains((id, root)) {
-                return self.report_capture_read(id, root, span)
+            if u is .Local(read) && self.bw.exclusive_captures.contains((read.id, root)) {
+                return self.report_capture_read(read.id, root, span)
             }
-            if u is .Local(id) && id != root && self.bw_local_kind(id) is .Ref(true) && self.bw.alias_places[id as usize] is Some(ap) && self.place_overlaps(ap, p) {
+            if u is .Local(read) && read.id != root && self.bw_local_kind(read.id) is .Ref(true) && self.bw.alias_places[read.id as usize] is Some(ap) && self.place_overlaps(ap, p) {
                 const owner = self.owned_storage_root(src, p).unwrap()
-                const view = "`{self.body.locals[id as usize].name}`"
+                const view = "`{self.body.locals[read.id as usize].name}`"
                 return self.report_live_conflict(Conflict { owner, use_: u, view }, "E0602", span, "read")
             }
         }
@@ -329,11 +372,11 @@ impl Globals {
 
     pub fn report_capture_read(mut self, id: u32, owner: u32, span: Span) {
         const view = "closure `{self.body.locals[id as usize].name}`"
-        self.report_live_conflict(Conflict { owner, use_: .Local(id), view }, "E0602", span, "read")
+        self.report_live_conflict(Conflict { owner, use_: whole_use(id), view }, "E0602", span, "read")
     }
 
     pub fn check_live_store(mut self, src: Sources, p: Place, span: Span, live: [LiveUse]) {
-        if self.live_borrow_of(src, p, live) is Some(c) {
+        if self.live_borrow_of(src, p, span, live) is Some(c) {
             self.report_live_conflict(c, "E0603", span, "assign")
         }
     }
@@ -348,7 +391,7 @@ impl Globals {
                 .Mut(p, s) | .MutView(_, p, s) => (copy_place(p), s),
                 _ => continue,
             }
-            if self.live_borrow_of(src, p, live) is Some(c) {
+            if self.live_borrow_of(src, p, span, live) is Some(c) {
                 return self.report_live_conflict(c, "E0601", span, "mut")
             }
         }

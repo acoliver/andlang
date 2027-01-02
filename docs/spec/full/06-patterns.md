@@ -16,7 +16,8 @@
 | Or | any alternative | `1 | 2 | 3` |
 
 - In an or-pattern, every alternative must bind the same names with the
-  same types (E0810).
+  same types (E0810). A name whose type is not copy must also be moved by
+  every alternative or borrowed by every alternative ([pat.bind]).
 - Float literal patterns are not allowed (E0811); use guards.
 - A range pattern must not be empty (E0812). `a..` extends to the type's
   maximum.

@@ -333,7 +333,8 @@ impl Lower {
         const (items, len, pos) = (self.fb.slot(), self.fb.slot(), self.fb.slot())
         self.store(items, seq, span, Rule.ForEach)
         self.store(len, n, span, Rule.ForEach)
-        self.store(pos, self.lit(Lit.Int(wide(false, 0), IntTy.Usize), span), span, Rule.ForEach)
+        const zero = self.lit(Lit.Int(wide(false, 0), IntTy.Usize), span)
+        self.store(pos, zero, span, Rule.ForEach)
         // `char_indices` gives each character's byte offset.
         var offsets: u32? = None
         if starts is Some(st) {
@@ -350,7 +351,8 @@ impl Lower {
         const k = self.fb.value()
         self.emit(CoreOp.Load(k, pos), span, Rule.ForEach)
         if !(b.locals[var_ as usize].ty is .Unit) {
-            self.store(var_, self.element_of(items, k, span), span, Rule.ForEach)
+            const element = self.element_of(items, k, span)
+            self.store(var_, element, span, Rule.ForEach)
         }
         // The elements are counted from 0 in order, so the index is the
         // position, except a character's, which is its byte offset.
@@ -381,7 +383,8 @@ impl Lower {
         const (first, len, pos) = (self.fb.slot(), self.fb.slot(), self.fb.slot())
         self.store(first, ptr, span, Rule.ForEach)
         self.store(len, n, span, Rule.ForEach)
-        self.store(pos, self.lit(Lit.Int(wide(false, 0), IntTy.Usize), span), span, Rule.ForEach)
+        const zero = self.lit(Lit.Int(wide(false, 0), IntTy.Usize), span)
+        self.store(pos, zero, span, Rule.ForEach)
         const (head, trip, step, exit) = (self.fb.new_block(), self.fb.new_block(), self.fb.new_block(), self.fb.new_block())
         self.end(CoreTerm.Goto(head), span, Rule.ForEach)
         self.fb.start(head)
@@ -393,7 +396,8 @@ impl Lower {
         const vt = b.locals[var_ as usize].ty
         if !(vt is .Unit) {
             self.emit(CoreOp.Load(base, first), span, Rule.ForEach)
-            self.store(var_, self.compute(Prim.Raw("PtrAdd"), [base, k][..], span, Rule.ForEach), span, Rule.ForEach)
+            const element = self.compute(Prim.Raw("PtrAdd"), [base, k][..], span, Rule.ForEach)
+            self.store(var_, element, span, Rule.ForEach)
             var steps = List[Step].new()
             steps.push(Step.Deref)
             self.bind_alias(var_, Located { slot: var_, steps, ty: vt })

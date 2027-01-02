@@ -1,0 +1,66 @@
+// Liveness inside closure bodies (stage0/src/borrow/live/closures.rs).
+
+import self.ir.{Expr, Block}
+import self.globals.{Globals, Sources}
+import self.borrow_types.{LiveUse, live_copy}
+import self.borrow_live_loops.{live_eq}
+
+impl Globals {
+    /// Creating a closure only reads its captures, so the scan of the code
+    /// around it skips the body. Each body is scanned here on its own.
+    pub fn scan_closure_bodies(mut self, src: Sources, body: Id[Block]) {
+        var top = List[Id[Expr]].new()
+        self.walk_block_exprs(body, mut top)
+        for e in top {
+            self.scan_closures_in(src, e)
+        }
+    }
+
+    fn scan_closures_in(mut self, src: Sources, e: Id[Expr]) {
+        if self.bw.reported {
+            return
+        }
+        ref x = self.body.exprs.get(e)
+        const closure: (Id[Expr], u32, u32)? = match x.kind {
+            .Closure(_, body, _, first, end) => Some((body, first, end)),
+            _ => None,
+        }
+        if closure is Some((body, first, end)) {
+            self.scan_closure_body(src, body, first, end)
+        }
+        for k in self.expr_kids(e) {
+            self.scan_closures_in(src, k)
+        }
+    }
+
+    /// A closure can be called again after it returns, so the captured
+    /// borrows that are live at its start are also live at its end.
+    fn scan_closure_body(mut self, src: Sources, body: Id[Expr], first: u32, end: u32) {
+        const report = self.bw.report
+        self.bw.report = false
+        while true {
+            var live = live_copy(self.bw.closure_exit[..])
+            self.scan_live_result(src, body, mut live)
+            const captured = outside(live[..], first, end)
+            if live_eq(captured[..], self.bw.closure_exit[..]) {
+                break
+            }
+            self.bw.closure_exit = captured
+        }
+        self.bw.report = report
+        var live = live_copy(self.bw.closure_exit[..])
+        self.scan_live_result(src, body, mut live)
+        self.bw.closure_exit.clear()
+    }
+}
+
+/// The locals in `live` declared outside `first..end`.
+fn outside(live: [LiveUse], first: u32, end: u32) -> List[LiveUse] {
+    var out = List[LiveUse].new()
+    for u in live {
+        if u is .Local(view) && (view.id < first || view.id >= end) {
+            out.push(u)
+        }
+    }
+    out
+}

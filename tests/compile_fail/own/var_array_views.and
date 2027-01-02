@@ -1,0 +1,199 @@
+// spec: own.excl
+// since: v0.2
+// expect-error: E0601 at 61:21
+// expect-error: E0601 at 67:21
+// expect-error: E0601 at 73:18
+// expect-error: E0601 at 79:20
+// expect-error: E0601 at 85:21
+// expect-error: E0601 at 91:5
+// expect-error: E0601 at 98:5
+// expect-error: E0601 at 105:5
+// expect-error: E0601 at 112:5
+// expect-error: E0601 at 120:5
+// expect-error: E0603 at 129:9
+// expect-error: E0603 at 136:20
+// expect-error: E0601 at 144:5
+// expect-error: E0601 at 154:5
+// expect-error: E0601 at 163:9
+// expect-error: E0601 at 170:5
+// expect-error: E0601 at 177:5
+// no-other-diagnostics
+// A `var` array of views borrows what its elements borrow until it is replaced
+// or last used, as a `const` array does (#217).
+fn wipe(mut s: String) -> usize {
+    s = "zzzzzzzzzzzzzzzzzzzzzzzz".to_string()
+    0
+}
+
+fn gone(take s: String) -> usize { 0 }
+
+fn show(xs: [str]) {
+    for x in xs {
+        println(x)
+    }
+}
+
+fn show_mut(mut xs: [str; 2]) {
+    println(xs[0])
+    xs[0] = "shown"
+}
+
+fn one(x: str) { println(x) }
+
+fn both(xs: [str], mut s: String) {
+    s = "zzzzzzzzzzzzzzzzzzzzzzzz".to_string()
+    show(xs)
+}
+
+fn both1(x: str, mut s: String) {
+    s = "zzzzzzzzzzzzzzzzzzzzzzzz".to_string()
+    one(x)
+}
+
+fn both2(xs: [str; 2], mut s: String) {
+    s = "zzzzzzzzzzzzzzzzzzzzzzzz".to_string()
+    one(xs[0])
+}
+
+fn element_beside_mut() {
+    var s = "a long enough text to be on the heap".to_string()
+    var w = [s.as_str(), "x"]
+    both1(w[0], mut s)
+}
+
+fn slice_beside_mut() {
+    var s = "a long enough text to be on the heap".to_string()
+    var w = [s.as_str(), "x"]
+    both(w[..], mut s)
+}
+
+fn array_beside_mut() {
+    var s = "a long enough text to be on the heap".to_string()
+    var w = [s.as_str(), "x"]
+    both2(w, mut s)
+}
+
+fn index_writes() {
+    var s = "a long enough text to be on the heap".to_string()
+    var w = [s.as_str(), "x"]
+    one(w[wipe(mut s)])
+}
+
+fn bound_writes() {
+    var s = "a long enough text to be on the heap".to_string()
+    var w = [s.as_str(), "x"]
+    show(w[wipe(mut s)..])
+}
+
+fn changed_before_element() {
+    var s = "a long enough text to be on the heap".to_string()
+    var w = [s.as_str(), "x"]
+    s.clear()
+    one(w[0])
+}
+
+fn changed_before_slice() {
+    var s = "a long enough text to be on the heap".to_string()
+    var w = [s.as_str(), "x"]
+    s.clear()
+    show(w[..])
+}
+
+fn changed_before_print() {
+    var s = "a long enough text to be on the heap".to_string()
+    var w = [s.as_str(), "x"]
+    s.clear()
+    println(w[0])
+}
+
+fn changed_before_copy() {
+    var s = "a long enough text to be on the heap".to_string()
+    var w = [s.as_str(), "x"]
+    s.clear()
+    const x = w[0]
+    one(x)
+}
+
+fn changed_before_loop() {
+    var s = "a long enough text to be on the heap".to_string()
+    var w = [s.as_str(), "x"]
+    s.clear()
+    for x in w {
+        one(x)
+    }
+}
+
+fn assigned_before_element() {
+    var s = "a long enough text to be on the heap".to_string()
+    var w = [s.as_str(), "x"]
+    s = "new".to_string()
+    one(w[0])
+}
+
+fn moved_before_element() {
+    var s = "a long enough text to be on the heap".to_string()
+    var w = [s.as_str(), "x"]
+    const n = gone(take s)
+    one(w[n])
+}
+
+fn element_stored_later() {
+    var s = "a long enough text to be on the heap".to_string()
+    var w = ["y", "x"]
+    w[1] = s.as_str()
+    s.clear()
+    one(w[1])
+}
+
+fn stored_on_one_path() {
+    var s = "a long enough text to be on the heap".to_string()
+    var w = ["y", "x"]
+    if s.len() > 3 {
+        w = [s.as_str(), "x"]
+    }
+    s.clear()
+    one(w[0])
+}
+
+fn read_on_next_pass() {
+    var s = "a long enough text to be on the heap".to_string()
+    var w = [s.as_str(), "x"]
+    for i in 0..2 {
+        one(w[0])
+        s.clear()
+    }
+}
+
+fn changed_before_mut_call() {
+    var s = "a long enough text to be on the heap".to_string()
+    var w = [s.as_str(), "x"]
+    s.clear()
+    show_mut(mut w)
+}
+
+fn nested_array() {
+    var s = "a long enough text to be on the heap".to_string()
+    var w = [[s.as_str(), "x"], ["y", "z"]]
+    s.clear()
+    one(w[0][0])
+}
+
+fn main() {
+    element_beside_mut()
+    slice_beside_mut()
+    array_beside_mut()
+    index_writes()
+    bound_writes()
+    changed_before_element()
+    changed_before_slice()
+    changed_before_print()
+    changed_before_copy()
+    changed_before_loop()
+    assigned_before_element()
+    moved_before_element()
+    element_stored_later()
+    stored_on_one_path()
+    read_on_next_pass()
+    changed_before_mut_call()
+    nested_array()
+}

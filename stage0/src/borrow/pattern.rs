@@ -36,6 +36,9 @@ impl Analyzer<'_> {
             let borrows = (place.is_some() && !moves) || through;
             if borrows && !self.p.is_copy(self.f.locals[id].ty) {
                 self.alias[id] = true;
+                if let Some(matched) = place.as_ref().filter(|_| !moves && !through) {
+                    self.record_pattern_place(id, matched, &path);
+                }
             }
             if self.scoped(self.f.locals[id].ty) || self.alias[id] {
                 self.add(id, &o);
@@ -44,6 +47,21 @@ impl Analyzer<'_> {
                     self.lend_to_binding(id, &places, part, &path);
                 }
             }
+        }
+    }
+
+    /// A pattern borrows the selected payload. Replacing an ancestor
+    /// overlaps it, but writing a sibling does not. Alternative patterns
+    /// may bind the same name to more than one projection.
+    fn record_pattern_place(&mut self, id: LocalId, matched: &Place, path: &[u32]) {
+        let Some(mut selected) = self.owned_alias_place(matched) else { return };
+        selected.path.extend(path.iter().map(|&field| Proj::Field(field)));
+        self.alias_storage[id] = self.owned_storage_root(&selected);
+        if !self.binding_places[id].contains(&selected) {
+            // A later ref binding can reuse a unique target. An or-pattern
+            // with different targets has no such single place.
+            self.alias_places[id] = self.binding_places[id].is_empty().then(|| selected.clone());
+            self.binding_places[id].push(selected);
         }
     }
 
@@ -56,7 +74,7 @@ impl Analyzer<'_> {
             part.path.extend(path.iter().map(|&field| Proj::Field(field)));
             self.collect_place_backing(&part, &mut lent);
         }
-        let loans = lent.into_iter().map(|place| flow::Loan { place, exact: false }).collect();
+        let loans = lent.into_iter().map(|place| flow::Loan::of_whole(place, false)).collect();
         self.bind_loans(id, loans);
     }
 }

@@ -44,8 +44,8 @@ impl Globals {
                     continue
                 }
                 const conflict = match out[j] {
-                    .Mut(q, _) | .MutView(_, q, _) => self.places_overlap(q, place),
-                    .Borrow(v) if i == 0 && two_phase => self.borrow_overlaps(src, v, place),
+                    .Mut(q, _) | .MutView(_, q, _) => self.places_overlap(q, place) || (!(i == 0 && two_phase) && self.index_mentions(q, place)),
+                    .Borrow(v) | .Take(v) if i == 0 && two_phase => self.borrow_overlaps(src, v, place),
                     .Borrow(v) | .Take(v) => self.mentions(v, place),
                 }
                 if conflict {
@@ -123,6 +123,16 @@ impl Globals {
         }
     }
 
+    /// Whether an index within `p` mentions `place`: `xs[n]` reads `n`.
+    fn index_mentions(mut self, p: Place, place: Place) -> bool {
+        for pr in p.path {
+            if pr is .Index(i, _) && self.mentions(i, place) {
+                return true
+            }
+        }
+        false
+    }
+
     /// Whether `e` reads, moves, borrows or assigns a place overlapping
     /// `place`.
     pub fn mentions(mut self, e: Id[Expr], place: Place) -> bool {
@@ -132,12 +142,7 @@ impl Globals {
                 if self.places_overlap(p, place) {
                     return true
                 }
-                for pr in p.path {
-                    if pr is .Index(i, _) && self.mentions(i, place) {
-                        return true
-                    }
-                }
-                return false
+                return self.index_mentions(p, place)
             },
             None => {},
         }

@@ -3,10 +3,12 @@
 // `borrower_name`; blocks/results/members.rs `is_inline_call_value`,
 // `projected_mut_address`, `call_callee`).
 
+import self.ast.{Span}
 import self.types.{Ty}
 import self.ir.{Place, Proj, Expr, ExprKind, CallArg, LocalKind, local_place, copy_place}
 import self.globals.{Globals, Sources}
-import self.borrow_types.{LiveUse, Origin, o_local, o_param, o_has, live_add}
+import self.borrow_types.{LiveUse, Origin, o_local, o_param, o_has, live_add, ViewUse, whole, whole_use, as_whole, or_view, live_add_view}
+import self.borrow_live_fields.{names_owner}
 import self.borrow_shape.{scalar, copy_iter_src}
 import self.borrow_capture.{DirectView}
 import self.borrow_views.{root_eq, or_else}
@@ -86,9 +88,9 @@ impl Globals {
         Some((p, backing))
     }
 
-    pub fn retained_view_arg(self, src: Sources, a: CallArg) -> u32? {
+    pub fn retained_view_arg(self, src: Sources, a: CallArg) -> ViewUse? {
         if self.borrowed_array_place(src, a) is Some(b) {
-            return Some(b.1)
+            return Some(whole(b.1))
         }
         match a {
             .Borrow(v) | .Take(v) => self.retained_view_local(src, v),
@@ -96,20 +98,23 @@ impl Globals {
         }
     }
 
-    pub fn mutable_arg_use(self, src: Sources, a: CallArg) -> u32? {
+    pub fn mutable_arg_use(self, src: Sources, a: CallArg) -> ViewUse? {
         match a {
             .Mut(p, _) => {
                 if self.reborrow_local(src, p) is Some(id) {
-                    return Some(id)
+                    return Some(whole(id))
                 }
-                const id = match p.root {
-                    .Local(id) if p.path.is_empty() => id,
-                    _ => return None,
+                // The call may read the borrows that the place holds.
+                const t = self.place_ty(p)
+                if t is .Struct(_) || t is .Tuple(_) || t is .Enum(_) || t is .Array(_) || self.borrow_list(src, t) {
+                    return self.stored_view_use(src, p)
                 }
-                const t = self.bw_local_ty(id)
-                if t is .Slice(_) { self.stable_view_local(id, t) } else { None }
+                match p.root {
+                    .Local(id) if p.path.is_empty() && t is .Slice(_) => as_whole(self.stable_view_local(id, t)),
+                    _ => None,
+                }
             },
-            .MutView(_, p, _) => self.borrowed_place_local(src, p),
+            .MutView(_, p, _) => as_whole(self.borrowed_place_local(src, p)),
             _ => None,
         }
     }
@@ -118,15 +123,15 @@ impl Globals {
         scalar(self.ety(v)) || self.owned_call_input(src, v) || self.retained_view_local(src, v) is Some(_)
     }
 
-    pub fn retained_view_local(self, src: Sources, v: Id[Expr]) -> u32? {
+    pub fn retained_view_local(self, src: Sources, v: Id[Expr]) -> ViewUse? {
         if self.slice_base(v) is Some(_) {
             return self.subview_local(src, v)
         }
         ref x = self.body.exprs.get(v)
         if x.kind is .AddrOf(p, _) {
-            return self.reborrow_local(src, p)
+            return as_whole(self.reborrow_local(src, p))
         }
-        or_else(self.retained_view_base(src, v), self.stable_view_base(src, v))
+        or_view(self.retained_view_base(src, v), as_whole(self.stable_view_base(src, v)))
     }
 
     pub fn direct_member_view(self, src: Sources, v: Id[Expr], formatting: bool) -> DirectView? {
@@ -183,20 +188,39 @@ impl Globals {
     /// The views an expression scanned as a whole reads; false if it may
     /// branch, loop or jump (stage0's `collect_view_reads`).
     pub fn collect_view_reads(self, src: Sources, e: Id[Expr], mut reads: List[LiveUse]) -> bool {
+        ref x = self.body.exprs.get(e)
+        if x.kind is .Closure(_, _, caps, _, _) {
+            for c in caps {
+                if self.bw_scoped(src, self.bw_local_ty(c.0)) || self.tracks_alias(c.0) {
+                    live_add(mut reads, whole_use(c.0))
+                }
+            }
+            return true
+        }
         if !self.linear_kind(e) {
             return false
         }
         self.add_local(mut reads, self.stable_view_base(src, e))
+        // Only the field is read, not the whole binding.
+        if self.read_field_place(src, e) is Some(p) {
+            live_add_view(mut reads, self.field_read(src, p))
+            for step in p.path {
+                if step is .Index(i, _) && !self.collect_view_reads(src, i, mut reads) {
+                    return false
+                }
+            }
+            return true
+        }
         if self.read_local(src, e) is Some(id) {
             const k = self.bw_local_kind(id)
             const list = k is .Var && self.list_elem(self.ety(e)) is Some(_)
-            if self.tracks_alias(id) || ((k is .Const || list) && self.bw_scoped(src, self.ety(e))) || self.mutable_descriptor(id) {
-                live_add(mut reads, LiveUse.Local(id))
+            if self.tracks_alias(id) || ((k is .Const || list) && self.bw_scoped(src, self.ety(e))) || self.var_borrower(src, id) {
+                live_add(mut reads, whole_use(id))
             }
         }
         if self.call_args_of(e) is Some(args) {
             for a in args {
-                self.add_local(mut reads, self.mutable_arg_use(src, a))
+                live_add_view(mut reads, self.mutable_arg_use(src, a))
             }
         }
         for k in self.expr_kids(e) {
@@ -237,13 +261,21 @@ impl Globals {
     }
 
     /// How a diagnostic names the live borrow `u` of `owner`, if it
-    /// borrows `owner`.
-    pub fn borrower_name(self, u: LiveUse, owner: u32) -> String? {
+    /// borrows `owner` at the change reported at `span`.
+    pub fn borrower_name(self, src: Sources, u: LiveUse, owner: u32, span: Span) -> String? {
         match u {
-            .Local(id) => {
+            .Local(view) if self.var_borrower(src, view.id) => {
+                const read = self.loans_read(src, view, self.loans_at(view.id, span)[..])
+                if names_owner(read[..], owner) { Some("`{self.body.locals[view.id as usize].name}`") } else { None }
+            },
+            .Local(view) => {
+                const id = view.id
                 const ok = match or_else(self.bw.alias_storage[id as usize], self.bw.alias_box_owner[id as usize]) {
                     Some(root) => root == owner,
-                    None => self.borrows_owner(self.bw.alias_borrow_source[id as usize].unwrap_or(id), owner),
+                    None => match self.bw.alias_borrow_source[id as usize] {
+                        Some(source) => self.borrows_owner(src, source, owner),
+                        None => self.use_borrows_owner(src, view, owner),
+                    },
                 }
                 if ok { Some("`{self.body.locals[id as usize].name}`") } else { None }
             },
@@ -264,11 +296,11 @@ impl Globals {
                 }
                 None
             },
-            .Iterator(id) => self.iterator_name(id, owner),
+            .Iterator(id) => self.iterator_name(src, id, owner),
         }
     }
 
-    fn iterator_name(self, id: u32, owner: u32) -> String? {
+    fn iterator_name(self, src: Sources, id: u32, owner: u32) -> String? {
         var k = self.bw.live_loops.len()
         while k > 0 {
             k -= 1
@@ -286,7 +318,7 @@ impl Globals {
                 None => return None,
             }
             // Keep the element name when it borrows the same owner.
-            if self.borrows_owner(v, owner) {
+            if self.borrows_owner(src, v, owner) {
                 return Some("`{self.body.locals[v as usize].name}`")
             }
             return Some("the iterator".to_string())
