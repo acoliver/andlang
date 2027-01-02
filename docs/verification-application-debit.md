@@ -98,9 +98,9 @@ The same distinction is demonstrated positively by `wrong_counterexample_not_str
 
 ## Evidence for open design questions
 
-No §19.10 proposal or PR #285 rule is adopted here. The example supplies limited evidence for two points:
+This note adopts no §19.10 rule. The example supplies limited evidence for two points:
 
 - Requirements must be independently fixed. If a candidate can replace the exact fee law with `result < balance`, the wrong implementation passes. This agrees with D028’s separation of implementation, adequacy and requirements; it does not choose a protected-claim policy.
 - `front` is indispensable. The Rocq theorem is true of hand-written arithmetic functions, but alone says nothing about the Andlang body. Replay must reconstruct the goal from source and checked Core and report the source-to-Core premise as open unless separately proved.
 
-The example does not exercise startup preconditions, invariant behavior during clause evaluation, or writing guards. It gives no evidence for choosing among the corresponding #285 alternatives.
+The example does not exercise startup preconditions, invariant behavior during clause evaluation, or writing guards. It gives no evidence for the [rules on them](design/application-verification.md#rules-added-on-2027-01-02) adopted with #285.
