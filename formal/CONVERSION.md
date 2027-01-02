@@ -679,6 +679,84 @@ the converter. These observations do not add historical proof credit.
 
 ## Current evidence
 
+### Returned and held loans, closure bodies, and mutable argument checks (2027-01-02)
+
+Upstream `5cbdc09afbdd37ba3217cf243a6e32655e78fb9f` since
+`5dae1b9a03af86ba866ec12464062371903b4c77` (23 commits, 64 paths;
+[#378](https://github.com/acoliver/andlang/pull/378),
+[#381](https://github.com/acoliver/andlang/pull/381),
+[#382](https://github.com/acoliver/andlang/pull/382),
+[#386](https://github.com/acoliver/andlang/pull/386)).
+Pure merge [`1db76a2b`](https://github.com/acoliver/andlang/commit/1db76a2bb3fb29c98c5c1803c7370e6dd3d1abfe)
+preserves the prior conversion and main in that order. Independent Git
+merge-tree `793989f4925d0beadeb0cde65d7b9647b90ab1b2` agrees with GitHub;
+none of the 64 upstream paths overlap the conversion-only tree changes.
+The two ownership case files and seven oracle comments changed upstream;
+no Rocq proof declaration or release gate changed.
+
+Returned-reference borrowing now considers storage, type parameters and
+result referents, including references from intermediate expressions.
+Each evaluated call argument keeps its loans until the call returns;
+a broken loan is tracked only on paths that reach the call and attached
+to a fresh argument ID. Copies moved by value and shared address-of
+are exempt; closure creation and captured writes can conflict.
+Closure bodies receive their own backward scan with captured live uses
+carried across possible repeated invocations. The compiler now also
+tracks payload loans, list elements and potentially stored scoped
+values passed to mutable destinations. Same-call index dependencies
+include both argument orders and the swap/replace exclusivity rule.
+Non-Copy or-pattern alternatives cannot disagree on moving versus
+borrowing a name. Other mutation of a two-phase mut-self receiver
+during later arguments remains outside the new checker rule (open
+upstream). Earlier #376 partial-overlap guard is superseded by the
+additional possible-reference condition; the earlier proof statements
+remain pinned to their original abstraction, not the current rule.
+
+[HeldLoanDelta.lean](lean/transfer/HeldLoanDelta.lean) provides 27
+candidate roots for abstract type eligibility, overlap, held-membership
+record/join/report, storing a possible loan, closure-exit membership,
+index conflict and mixed binding modes. Independently elaborated
+statements, kernel replay and two reversed controls are configured.
+Type and storage traversal, alias resolution, argument identity and
+lifetime correspondence, control-flow/closure fixed-point termination
+and semantic adequacy of the full compiler walk remain unconverted.
+No Lean credit until a replay succeeds; no solver proof credit.
+
+[Focused runner](lean/transfer/held_loan_delta.py) pins all 64 changed
+paths and four unchanged dependencies. It checks 59 exact diagnostics
+across six new rejection fixtures with both checkers, and tests four new
+positive fixtures plus the reordered `mut_places` against the real
+self-hosted interpreter, both native outputs, C parity and Core.
+Five newly closed stage0 ownership pairs plus two trailing-argument
+challenges are checked separately. Seven oracle comments record
+new source rejections; three unchanged `og_ref_*_bad` oracle files
+have newly reported checker rejections from #378 and are included
+without editing their historical headers. All ten must be checked,
+and any emitted graph must be independently replayed, not credited
+merely for source rejection. The three #198 graph-test sources now
+reject before lowering, while the replacement moved-index fixture and
+updated hoisted-argument fixture retain the upstream graph-refusal
+expectations. No negative program is executed. For the six negative
+and five legal fixtures, ordinary graph and MIR exports are attempted
+and replayed independently with actual verdicts. False on a legal
+source, no graph, or a mismatch remains pending, not a soundness claim.
+Upstream graph regression runs separately.
+
+The previous var-borrower, exchange/thread, and pattern runners are
+updated with exact superseding blob pins while retaining original
+historical inputs, and the var-borrower MIR replay test now expects
+status 0 for a successfully exported false verdict. This follows the
+existing `ownership_mir.py` contract, not the source-check exit code.
+The full historical MIR manifest still needs reconciliation of changed
+source admission and #376 fixture digest; no historical replay claims
+or mapping/coverage totals were edited. New delta observations are
+separate until verified. Prior focused runs were still queued at the
+start of this sync. Local exact tree validation, changed fixture/oracle
+hashes, Python/YAML syntax, diagnostic metadata counts and five exact
+Rust source literal extractions passed. Lean and compiler executables
+were unavailable locally; [research CI](../.github/workflows/conversion-held-loan.yml)
+must supply kernel and actual runtime results.
+
 ### Span-indexed variable borrower liveness (2027-01-02)
 
 Upstream `5dae1b9a03af86ba866ec12464062371903b4c77` since

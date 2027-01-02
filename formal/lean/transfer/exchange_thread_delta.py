@@ -41,13 +41,14 @@ GOOD = ROOT / "tests/run/ref/exchange_allowed.and"
 
 PRIOR_MAIN = "726d3a06b6faf384409a3473c4e83a67ab83b647"
 SUPERSEDING = {
-    "compiler/src/borrow_flow.and": "d8c976e3bd34b47c73f92df30a699858a87bb477",
-    "compiler/src/borrow_types.and": "5e4ac2e5c842cf1b24e487df4414c8b28d5aa3dc",
-    "stage0/src/borrow.rs": "4bd834daa1f1827f3153d769618fcb7d8868547c",
-    "stage0/src/borrow/flow.rs": "4c56fb06e4eb55aae2c25c6103fc8ca1a1c28cdd",
-    "stage0/tests/interpreter.rs": "170b07fdef7278e19fc534b130375aef41c6710e",
-    "stage0/tests/module_parity.rs": "3f253f7f4702c93e936ad38015bd32ba7fee686b",
-    "stage0/tests/self_host.rs": "0fd3598bbfaf26723328f86247ba86dc752098c6"
+    "compiler/src/borrow_flow.and": "d20efb0c9f9f64e82af20acdff0ff06c1f0161cf",
+    "compiler/src/borrow_types.and": "6dbe37b573fd8d5440beab68bfb1372d0a1a7557",
+    "stage0/src/borrow.rs": "2ca3160769435c17d0906c556869ed16844b0f82",
+    "stage0/src/borrow/flow.rs": "8b8ac327f87928af964d1693da4cba186e86993c",
+    "stage0/tests/interpreter.rs": "8aaf0af1862deaae6580718804b50b47cd73fc60",
+    "stage0/tests/module_parity.rs": "b4323c50e394ac25286dad3722cbb2cb1381c4cf",
+    "stage0/tests/self_host.rs": "0c5f32f848a4fe3c10d45a76e4441ba721bc3af8",
+    "compiler/src/borrow.and": "391311005a3005a2fb6d7119c08fb0c61aa0ee20"
 }
 
 def check_pins():

@@ -44,12 +44,38 @@ PINS = {
 BAD = ROOT / "tests/compile_fail/own/var_borrower_live.and"
 GOOD = ROOT / "tests/run/own/var_borrower_controls.and"
 
+PRIOR_MAIN = "5dae1b9a03af86ba866ec12464062371903b4c77"
+SUPERSEDING = {
+    "compiler/src/borrow_cleanup_scan.and": "c1ae9f10105a5d0de9970e25f1d48eb5e974e3c8",
+    "compiler/src/borrow_conflict.and": "2dedfa7cc211a142abb4f24e091a67656e325089",
+    "compiler/src/borrow_expr.and": "7a597cb6748860610b05e8c018a84a5419320615",
+    "compiler/src/borrow_flow.and": "d20efb0c9f9f64e82af20acdff0ff06c1f0161cf",
+    "compiler/src/borrow_live_query.and": "d851a63357dcb2a41b4613eecf10eb3facae74fc",
+    "compiler/src/borrow_places.and": "e2d01a4afb0a0ee867b575049f0c280f46021168",
+    "compiler/src/borrow_types.and": "6dbe37b573fd8d5440beab68bfb1372d0a1a7557",
+    "compiler/src/borrow_views.and": "a851c6629cd2f60835e1a46b8c4f12166266f8a1",
+    "compiler/src/borrow_walk.and": "f592f244ca29235e169883a6d72b23aef30da206",
+    "formal/cases/ownership/README.md": "2ebbf6e1438edea49db96e93ccf5357d686f4da2",
+    "formal/cases/ownership/check.py": "dd7930c90e6cc8ca9bd95965ed8bb960ca3380de",
+    "stage0/src/borrow.rs": "2ca3160769435c17d0906c556869ed16844b0f82",
+    "stage0/src/borrow/flow.rs": "8b8ac327f87928af964d1693da4cba186e86993c",
+    "stage0/src/borrow/live.rs": "56c27839a18a091ed8f8284ec46b57d33970831b",
+    "stage0/src/borrow/live/diagnostic.rs": "bf4f4e4b0a8e01bfcb57754eeb33dcd68468a514",
+    "stage0/src/borrow/live/places.rs": "d297c8f3d9b64792829ca35df315c838c45a9f31",
+    "stage0/tests/interpreter.rs": "8aaf0af1862deaae6580718804b50b47cd73fc60",
+    "stage0/tests/module_parity.rs": "b4323c50e394ac25286dad3722cbb2cb1381c4cf",
+    "stage0/tests/self_host.rs": "0c5f32f848a4fe3c10d45a76e4441ba721bc3af8"
+}
+
 def check_pins():
     for name, want in PINS.items():
+        old = subprocess.check_output(
+            ["git", "-c", f"safe.directory={ROOT}", "rev-parse", f"{PRIOR_MAIN}:{name}"],
+            cwd=ROOT, text=True).strip()
         got = blob_id((ROOT / name).read_bytes())
-        if got != want:
-            raise ValueError(f"upstream input drift: {name}: {got} != {want}")
-    print(f"MATCH {len(PINS)} exact new upstream path identities", flush=True)
+        if old != want or got != SUPERSEDING.get(name, want):
+            raise ValueError(f"var borrower retry pin drift: {name}")
+    print(f"MATCH {len(PINS)} exact var borrower inputs and reviewed replacements", flush=True)
 
 def lean_check():
     source = HERE / "VarBorrowerDelta.lean"
@@ -196,7 +222,7 @@ def graphs(compiler):
                 assert (checked.returncode, checked.stdout, checked.stderr) == (0, b"", b"")
                 graph = run(compiler, "oc", path)
                 verdict = re.findall(rb"main_rows result after = (true|false)\.", graph.stdout)
-                assert graph.returncode == 1 and verdict == [b"false"], (graph.returncode, verdict)
+                assert graph.returncode == 0 and verdict == [b"false"], (graph.returncode, verdict)
                 cwd = Path.cwd()
                 try:
                     os.chdir(temp)

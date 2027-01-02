@@ -27,9 +27,12 @@ BAD = ROOT / "tests/compile_fail/own/at_binding_moves.and"
 GOOD = ROOT / "tests/run/own/at_binding_controls.and"
 
 SUPERSEDING = {
-    "stage0/tests/interpreter.rs": "170b07fdef7278e19fc534b130375aef41c6710e",
-    "stage0/tests/module_parity.rs": "3f253f7f4702c93e936ad38015bd32ba7fee686b",
-    "stage0/tests/self_host.rs": "0fd3598bbfaf26723328f86247ba86dc752098c6"
+    "stage0/tests/interpreter.rs": "8aaf0af1862deaae6580718804b50b47cd73fc60",
+    "stage0/tests/module_parity.rs": "b4323c50e394ac25286dad3722cbb2cb1381c4cf",
+    "stage0/tests/self_host.rs": "0c5f32f848a4fe3c10d45a76e4441ba721bc3af8",
+    "compiler/src/flow_branch.and": "77cdef57131c1b49be6fa98cfca23fc74249a615",
+    "stage0/src/flow/walk.rs": "bc7fab69e571830427863438ecac7b5a9886aa92",
+    "stage0/tests/ownership_graph.rs": "1fde50233030d16dc2b2d778e3c56cbd98de3293"
 }
 PRIOR_MAIN = "c480c436868e4369d27ac2d83f9e8b5308efcd8b"
 
