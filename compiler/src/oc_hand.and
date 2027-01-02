@@ -47,6 +47,7 @@ import self.oc_region.{declare}
 import self.oc_unwind.{leaving, run_out, to_body, resume}
 import self.oc_flow.{break_values}
 import self.oc_give.{returned_place}
+import self.core_place.{place_in}
 import self.oc_slice.{bounds, untrimmed}
 import self.oc_statval.{static_value, static_temp}
 import self.oc_leaf.{viewing}
@@ -328,6 +329,7 @@ fn viewed(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut kept: 
     match x.kind {
         .Str(_) => Ok(true),
         .Local(_) => origin_text(g, src, b, cx, v),
+        .Field(_, _) => origin_part(g, src, b, cx, v),
         .Slice(base, lo, hi, _) => {
             const t = b.exprs.get(base).ty
             const ok = if t is .Str || t is .Slice(_) { viewed(g, src, b, mut cx, base, mut kept)? } else { kept_place(g, src, b, mut cx, base, mut kept)? }
@@ -342,6 +344,20 @@ fn viewed(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut kept: 
         },
         _ => Ok(false),
     }
+}
+
+/// Whether text or slice `e` is a field, by fields alone, of a shared scoped
+/// parameter the result may view. The function cannot write the parameter,
+/// and the caller keeps what its parts view lent through the whole argument.
+fn origin_part(g: Globals, src: Sources, b: Body, cx: Cx, e: Id[Expr]) -> Result[bool, String] {
+    const Some(p) = place_in(b, e) else { return Ok(false) }
+    const .Local(k) = p.root else { return Ok(false) }
+    for q in p.path {
+        if !(q is .Field(_)) {
+            return Ok(false)
+        }
+    }
+    Ok(scoped_kind(g, src, b.locals[k as usize].ty) && origin_root(g, src, b, cx, k as usize)?)
 }
 
 /// Names what a handed view of `y`, a part of a parameter the result may

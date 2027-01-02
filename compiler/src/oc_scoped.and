@@ -475,7 +475,7 @@ fn build(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr], m
 fn build_call(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut parts: List[Part]) -> Result[(), String] {
     const kept = cx.open.len()
     const (rv, origin, ns) = scoped_call(g, src, b, mut cx, e)?
-    const from = lent_origins(g, b, cx, e, ns[..], rv)?
+    const from = lent_origins(g, src, b, cx, e, ns[..], rv)?
     const (_, h) = open_binding(g, src, mut cx, b.exprs.get(e).ty, kept, take rv, take origin, None)?
     cx.ops.push(Op.Release(h))
     unbind(mut cx, h)

@@ -81,7 +81,7 @@ pub fn bind_scrutinee(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr]
     const kept = cx.open.len()
     const (rv, origin, ns) = scoped_call(g, src, b, mut cx, s)?
     lends_temporary(g, src, cx, ns[..], rv)?
-    const from = match lent_origins(g, b, cx, s, ns[..], rv) {
+    const from = match lent_origins(g, src, b, cx, s, ns[..], rv) {
         Ok(l) => Some(l),
         Err(_) => None,
     }
