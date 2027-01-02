@@ -227,6 +227,8 @@ is **derived** from the function's parameters by this rule:
 - If the function has a `self` parameter, the result borrows from `self`.
 - Otherwise, the result borrows from **all** borrowed (non-`take`)
   parameters.
+- In both cases it also borrows what a `take` argument of a scoped type
+  views and what a closure argument borrows.
 - `-> mut ref T` requires the derived-from parameters to be `mut` (E0612).
 
 At the call site, the returned borrow keeps the derived-from arguments

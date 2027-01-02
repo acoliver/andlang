@@ -93,7 +93,7 @@ fn relative_to(root: str, p: str) -> String {
 fn check_links(text: str, rel: str, file_path: str, mut bad_links: List[String]) {
     var i: usize = 0
     const n = text.len()
-    const dir = path.parent(file_path).unwrap_or(String.from("."))
+    const dir = path.parent(file_path).unwrap_or(".")
     while i < n {
         if text.byte_at(i) == b']' && i + 1 < n && text.byte_at(i + 1) == b'(' {
             match scan_link(text, i + 1) {

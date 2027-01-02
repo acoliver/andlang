@@ -1,0 +1,79 @@
+// spec: own.ref.return, own.excl
+// since: v0.09
+// expect-error: E0603 at 39:9
+// expect-error: E0603 at 46:9
+// expect-error: E0603 at 53:9
+// expect-error: E0603 at 62:9
+// expect-error: E0603 at 69:9
+// expect-error: E0613 at 25:48
+// expect-error: E0613 at 26:53
+// expect-error: E0613 at 27:53
+// expect-error: E0613 at 28:40
+// no-other-diagnostics
+// A method's result also borrows what a `take` argument views and what a
+// closure argument borrows, besides `self`.
+struct W { n: i64 }
+
+trait Or { fn or_trait[T](self, take d: T) -> T }
+
+impl Or for W { fn or_trait[T](self, take d: T) -> T { d } }
+
+impl W {
+    fn or[T](self, take d: T) -> T { d }
+    fn keep[T](self, take d: List[T]) -> List[T] { d }
+    fn run[T](self, f: fn() -> T) -> T { f() }
+    fn own_text(self, take d: String) -> str { d.as_str() }
+    fn own_list(self, take d: List[str]) -> [str] { d[..] }
+    fn own_array(self, take d: [str; 2]) -> [str] { d[..] }
+    fn borrowed(self, d: str) -> str { d }
+}
+
+fn mk() -> String { "a long enough text to be on the heap".to_string() }
+
+fn eat(take s: String) {}
+
+fn prelude_method() {
+    const s = mk()
+    const n: str? = None
+    const v = n.unwrap_or(s.as_str())
+    eat(take s)
+    println(v)
+}
+
+fn generic_method() {
+    const s = mk()
+    const v = W { n: 1 }.or(s.as_str())
+    eat(take s)
+    println(v)
+}
+
+fn trait_method() {
+    const s = mk()
+    const v = W { n: 1 }.or_trait(s.as_str())
+    eat(take s)
+    println(v)
+}
+
+fn list_of_views() {
+    const s = mk()
+    var l: List[str] = List.new()
+    l.push(s.as_str())
+    const v = W { n: 1 }.keep(take l)
+    eat(take s)
+    println(v[0])
+}
+
+fn closure_result() {
+    const s = mk()
+    const v = W { n: 1 }.run(() => s.as_str())
+    eat(take s)
+    println(v)
+}
+
+fn main() {
+    prelude_method()
+    generic_method()
+    trait_method()
+    list_of_views()
+    closure_result()
+}
