@@ -64,10 +64,15 @@ impl Globals {
     }
 
     /// A `var` whose whole value is a view, reference or closure, or a list
-    /// of borrows. What it borrows depends on where it is read.
+    /// or array of borrows. What it borrows depends on where it is read.
     pub fn var_borrower(self, src: Sources, id: u32) -> bool {
         const t = self.bw_local_ty(id)
-        self.bw_local_kind(id) is .Var && !self.bw.alias[id as usize] && (t is .Str || t is .Slice(_) || t is .Ref(_) || t is .Fn(_) || self.borrow_list(src, t))
+        self.bw_local_kind(id) is .Var && !self.bw.alias[id as usize] && (t is .Str || t is .Slice(_) || t is .Ref(_) || t is .Fn(_) || self.borrow_list(src, t) || self.borrow_array(src, t))
+    }
+
+    /// An array whose elements hold borrows.
+    pub fn borrow_array(self, src: Sources, t: Ty) -> bool {
+        t is .Array(_) && self.bw_scoped(src, t)
     }
 
     /// A list whose elements hold borrows.
