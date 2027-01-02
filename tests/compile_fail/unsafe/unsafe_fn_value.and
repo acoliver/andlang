@@ -1,0 +1,43 @@
+// spec: unsafe.ops, types.fn
+// since: v0.09
+// expect-error: E0901 at 24:15
+// expect-error: E0901 at 29:28
+// expect-error: E0901 at 34:10
+// expect-error: E0901 at 38:15
+// expect-error: E0901 at 39:31
+// expect-error: E0901 at 40:25
+// no-other-diagnostics
+// An `unsafe fn` or a foreign function not marked `@safe` used as a value
+// outside `unsafe`: the function type does not say that a call needs it.
+extern "C" {
+    fn free(p: *mut u8)
+}
+
+unsafe fn danger(n: i64) -> i64 { n }
+
+fn apply(f: fn(i64) -> i64) -> i64 { f(1) }
+
+fn give(f: fn(*mut u8), p: *mut u8) { f(p) }
+
+fn foreign(p: *mut u8) {
+    // The type is inferred.
+    const f = free
+    f(p)
+}
+
+fn annotated(p: *mut u8) {
+    const f: fn(*mut u8) = free
+    f(p)
+}
+
+fn passed(p: *mut u8) {
+    give(free, p)
+}
+
+fn own() -> i64 {
+    const f = danger
+    const g: fn(i64) -> i64 = danger
+    f(1) + g(1) + apply(danger)
+}
+
+fn main() {}
