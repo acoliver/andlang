@@ -68,6 +68,16 @@ fn user_part(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], f: u32)
     if !cx.trusted[f as usize] && k is None {
         return Err("oc: a user formatting method (not yet)".to_string())
     }
+    if b.exprs.get(e).ty is .Slice(_) && place_in(b, e) is None {
+        const h = held_view(g, src, b, mut cx, e)?
+        if cx.trusted[f as usize] || !cx.live {
+            return Ok(())
+        }
+        return match h {
+            Some(n) => method_call(g, src, mut cx, f, k.unwrap(), n, false),
+            None => Err("oc: a static slice formatted by a graph method (not yet)".to_string()),
+        }
+    }
     // A place is read where it is; a computed value is the temporary
     // that owns it (oc_args.evaluated). An element is its list's leaf,
     // and so is a view a library iterator returned (oc_leaf).
@@ -210,22 +220,26 @@ fn text_part(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr], mut tou
         const _ = open_view(g, src, b, mut cx, e)?
         return Ok(())
     }
-    // Use the ordinary argument path, including index evaluation and
-    // the temporary that owns a computed String.
+    const _ = held_view(g, src, b, mut cx, e)?
+    Ok(())
+}
+
+/// Holds the text or slice operand `e` shared until the format is built
+/// (finish_text); `None` if it views only static text. This is the ordinary
+/// argument path, including index evaluation and the temporary that owns a
+/// computed String.
+fn held_view(g: Globals, src: Sources, b: Body, mut cx: Cx, e: Id[Expr]) -> Result[usize?, String] {
     var ps = List[(Passing, Tree[()])].new()
     var earlier = List[Pend].new()
     const part = lent(g, src, b, mut cx, e, mut ps, mut earlier)?
     match part {
-        .Static => {},
-        .Lend(a, .Shared) | .Ready(.Lend(a)) => {
-            const _ = hold(mut cx, Mode.Shared, clone_access(a), false)?
-        },
+        .Static => Ok(None),
+        .Lend(a, .Shared) | .Ready(.Lend(a)) => Ok(Some(hold(mut cx, Mode.Shared, clone_access(a), false)?)),
         // A slice with computed bounds is already held shared, until
         // finish_text releases it.
-        .Ready(.Held(_)) => {},
-        _ => return Err("oc: a text operand other than shared text".to_string()),
+        .Ready(.Held(h)) => Ok(Some(h)),
+        _ => Err("oc: a text or slice operand other than a shared view".to_string()),
     }
-    Ok(())
 }
 
 /// Whether every guard of `arms` only reads (oc_args.pure).
