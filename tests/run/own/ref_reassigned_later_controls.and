@@ -1,0 +1,53 @@
+// spec: own.excl, own.ref
+// since: v0.09
+// stdout-file: ref_reassigned_later_controls.out
+// A `defer` block assigns a `var` reference when its scope ends, and a
+// closure assigns it when called. Until then the reference borrows what it
+// did before, and the place it will refer to can change (#217).
+struct Data { text: String, other: String }
+struct Outer { d: Data, n: i64 }
+
+fn make() -> Outer {
+    Outer { d: Data { text: "deep".to_string(), other: "side".to_string() }, n: 1 }
+}
+
+fn before_defer_runs() {
+    var o = make()
+    var p = make()
+    var q: ref Outer = o
+    {
+        defer { q = p }
+        const v = q.d.text.as_str()
+        p.d.text.push_str(" and enough more text to move the buffer somewhere else")
+        println(v)
+    }
+    println(q.d.text)
+}
+
+fn closure_not_called() {
+    var o = make()
+    var p = make()
+    var q: ref Outer = o
+    var set = () => { q = p }
+    const v = q.d.text.as_str()
+    p.d.text.push_str(" and enough more text to move the buffer somewhere else")
+    println(v)
+}
+
+fn pattern_old_target() {
+    var o = make()
+    var p = make()
+    const ro: ref Outer = o
+    const rp: ref Outer = p
+    var (q, n) = (ro, 1)
+    q = rp
+    const v = q.d.text.as_str()
+    o.d.text.push_str(" old")
+    println("{v} {o.d.text} {n}")
+}
+
+fn main() {
+    before_defer_runs()
+    closure_not_called()
+    pattern_old_target()
+}

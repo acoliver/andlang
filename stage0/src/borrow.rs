@@ -27,6 +27,7 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod escape;
+mod flow;
 mod live;
 mod pattern;
 mod temporaries;
@@ -72,7 +73,9 @@ pub fn check(p: &Program) -> Diagnostics {
             pending_view_uses: Vec::new(),
             binding_captures: vec![None; f.locals.len()],
             binding_places: vec![Vec::new(); f.locals.len()],
-            lent_places: vec![Vec::new(); f.locals.len()],
+            loans: vec![Vec::new(); f.locals.len()],
+            flow: flow::Flow::default(),
+            iterator_places: BTreeMap::new(),
             direct_ref_places: vec![None; f.locals.len()],
             escape: None,
             temps: temporaries::Temporaries::new(f.locals.len()),
@@ -92,7 +95,9 @@ pub fn check(p: &Program) -> Diagnostics {
         }
         a.report = true;
         a.temps.entered = 0;
+        a.flow.start();
         a.block(&f.body, 1);
+        a.flow.finish();
         if let Some(t) = &f.body.tail {
             a.check_return(t, t.loc.span);
         }
@@ -139,8 +144,12 @@ struct Analyzer<'a> {
     pending_view_uses: Vec<(LocalId, Span)>,
     binding_captures: Vec<Option<(LocalId, Span)>>,
     binding_places: Vec<Vec<Place>>,
-    /// Every owned place the binding's value may read, however it was made.
-    lent_places: Vec<Vec<Place>>,
+    /// Every owned place the value of a `const` or `ref` binding may read,
+    /// however it was made. Those of a `var` are in `flow`.
+    loans: Vec<Vec<flow::Loan>>,
+    flow: flow::Flow,
+    /// The owned places each `for` loop reads its elements from.
+    iterator_places: BTreeMap<crate::ir::LoopId, Vec<Place>>,
     /// Definite targets, not the possibly incomplete set of backing places.
     direct_ref_places: Vec<Option<Place>>,
     /// What a view that left its scope in this statement borrows from.
@@ -362,6 +371,7 @@ impl Analyzer<'_> {
     // ------------------------------------------------------------- walk
 
     fn block(&mut self, b: &Block, depth: u32) {
+        let outer = self.defers();
         for s in &b.stmts {
             self.stmt(s, depth);
         }
@@ -372,6 +382,7 @@ impl Analyzer<'_> {
                 self.leaves_scope(t, |a, id| a.depth[id] >= depth);
             }
         }
+        self.end_defers(outer, b.tail.as_deref());
     }
 
     fn stmt(&mut self, s: &Stmt, depth: u32) {
@@ -390,6 +401,7 @@ impl Analyzer<'_> {
                         let o = self.value(e);
                         self.stored(&o, *id, e.loc.span);
                         self.add(*id, &o);
+                        self.assign_loans(&Place::local(*id), e);
                     }
                 }
             }
@@ -415,9 +427,9 @@ impl Analyzer<'_> {
                     .filter(|_| !p.path.is_empty())
                     .or_else(|| self.inline_alias_root(p).and_then(|root| self.alias_borrow_source[root]));
                 if self.report && self.alias_places[*id].is_none() {
-                    let mut places = Vec::new();
-                    self.collect_place_backing(p, &mut places);
-                    self.lent_places[*id] = places;
+                    for loan in self.alias_loans(p) {
+                        flow::lend(&mut self.loans[*id], loan);
+                    }
                 }
                 let o = self.place_origins(p);
                 self.add(*id, &o);
@@ -434,9 +446,10 @@ impl Analyzer<'_> {
                 if let Root::Local(id) = p.root {
                     self.assign_local(id, &o, e.loc.span);
                 }
+                self.assign_loans(p, e);
             }
             Stmt::Expr(e) => self.expr(e, depth),
-            Stmt::Defer(b) => self.block(b, depth + 1),
+            Stmt::Defer(b) => self.defer_borrows(b, depth + 1),
         }
     }
 
@@ -771,6 +784,11 @@ impl Analyzer<'_> {
     /// The borrows an expression creates and the rules on them; `depth`
     /// is the block nesting, for borrows that may not outlive a block.
     fn expr(&mut self, e: &Expr, depth: u32) {
+        self.expr_borrows(e, depth);
+        self.flow_after(e);
+    }
+
+    fn expr_borrows(&mut self, e: &Expr, depth: u32) {
         self.check_temp_reads(e);
         match &e.kind {
             ExprKind::Return(Some(v)) => return self.return_borrows(v, depth),
@@ -802,50 +820,31 @@ impl Analyzer<'_> {
                 return self.bind_pat(x, pat, *moves, depth);
             }
             ExprKind::Match { scrutinee, arms, moves } => {
-                self.expr(scrutinee, depth);
-                for a in arms {
-                    self.bind_pat(scrutinee, &a.pat, *moves, depth + 1);
-                    if let Some(g) = &a.guard {
-                        self.condition(g, depth);
-                    }
-                    self.with_temps(|w| w.expr(&a.body, depth));
-                    self.leaves_scope(&a.body, |a, id| a.depth[id] > depth);
-                }
-                return;
+                return self.match_borrows(scrutinee, arms, *moves, depth);
             }
-            ExprKind::ForEach { var, index, src, body, .. } => {
-                return self.for_each_borrows(*var, *index, src, body, depth)
+            ExprKind::ForEach { id, var, index, src, body } => {
+                self.for_each_borrows(*id, *var, *index, src, depth);
+                return self.for_body_borrows(*id, body, depth);
             }
             ExprKind::Binary(BinOp::And | BinOp::Or, l, r) => {
                 self.expr(l, depth);
-                return self.condition(r, depth);
+                return self.optional(|a| a.condition(r, depth));
             }
             ExprKind::If(c, t, el) => {
-                self.condition(c, depth);
-                self.block(t, depth + 1);
-                self.leaves_branch(c, t);
-                if let Some(el) = el {
-                    self.block(el, depth + 1);
-                }
-                return;
+                return self.if_borrows(c, t, el.as_ref(), depth);
             }
             ExprKind::Block(b) => return self.block(b, depth + 1),
             ExprKind::Loop(id, b) => {
-                self.block(b, depth + 1);
+                self.loop_borrows(*id, b, depth);
                 b.for_each_break_value(*id, &mut |v| self.leaves_scope(v, |a, id| a.depth[id] > depth));
                 return;
             }
-            ExprKind::While(_, c, b) => {
-                self.condition(c, depth);
-                self.block(b, depth + 1);
-                return;
-            }
-            ExprKind::For { var, start, end, body, .. } => {
+            ExprKind::While(id, c, b) => return self.while_borrows(*id, c, b, depth),
+            ExprKind::For { id, var, start, end, body, .. } => {
                 self.depth[*var] = depth + 1;
                 self.expr(start, depth);
                 self.expr(end, depth);
-                self.block(body, depth + 1);
-                return;
+                return self.for_body_borrows(*id, body, depth);
             }
             _ => {}
         }
@@ -875,7 +874,7 @@ impl Analyzer<'_> {
             self.add(p, &[Origin::Param(p)].into_iter().collect());
         }
         self.closures.push((first_local, ret));
-        self.expr(body, depth + 1);
+        self.closure_body_borrows(body, depth + 1);
         if self.report {
             self.check_closure_return(body, first_local, ret);
         }
@@ -886,10 +885,10 @@ impl Analyzer<'_> {
     /// slice or list, or the pieces of a string ([own.ref]).
     fn for_each_borrows(
         &mut self,
+        id: crate::ir::LoopId,
         var: LocalId,
         index: Option<LocalId>,
         src: &IterSrc,
-        body: &Block,
         depth: u32,
     ) {
         self.depth[var] = depth + 1;
@@ -915,9 +914,13 @@ impl Analyzer<'_> {
                 IterSrc::Lines(x) | IterSrc::Split(x, _) => self.collect_value_places(x, &mut places),
                 _ => {}
             }
-            self.lent_places[var] = places;
+            for place in places {
+                flow::lend(&mut self.loans[var], flow::Loan { place, exact: false });
+            }
+            let mut places = self.iterator_places.remove(&id).unwrap_or_default();
+            self.collect_iterator_places(src, &mut places);
+            self.iterator_places.insert(id, places);
         }
-        self.block(body, depth + 1);
     }
 
     /// A borrow with origins `o` assigned into local `id` (or a part of it).
@@ -936,7 +939,9 @@ impl Analyzer<'_> {
         }
         self.stored(o, id, span);
         // Through a `mut ref` the named place holds it, not the binding.
-        if !self.alias[id] {
+        if self.alias[id] {
+            self.add_through_alias(id, o);
+        } else {
             self.add(id, o);
         }
     }
