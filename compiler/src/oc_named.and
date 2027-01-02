@@ -255,6 +255,19 @@ pub fn split_result(g: Globals, src: Sources, b: Body, mut cx: Cx, s: Id[Expr], 
     Ok(())
 }
 
+/// Binds name `u` to the view a call takes whole out of the scoped value
+/// call `s` returns, as `unwrap` does. It may be any view that value holds,
+/// so `u` watches what the value may view, as a part does (split_result).
+pub fn name_taken(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, s: Id[Expr]) -> Result[(), String] {
+    const before = cx.open.len()
+    const (rv, origin, ns) = scoped_call(g, src, b, mut cx, s)?
+    const from = lent_origins(g, src, b, cx, s, ns[..], rv)?
+    const (_, h) = open_binding(g, src, mut cx, b.exprs.get(s).ty, before, take rv, take origin, None)?
+    cx.ops.push(Op.Release(h))
+    unbind(mut cx, h)
+    name_origins(g, b, mut cx, u, from[..])
+}
+
 /// Name `u` for a view of any of `from`, whose loans have ended. Text that
 /// can view none of the call's arguments is static text.
 fn name_origins(g: Globals, b: Body, mut cx: Cx, u: usize, from: [Access]) -> Result[(), String] {

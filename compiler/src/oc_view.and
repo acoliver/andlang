@@ -36,7 +36,8 @@ import self.oc_still.{still_call}
 import self.oc_args.{viewed, Pend, hold, hold_operand, scoped_param}
 import self.oc_static.{static_read}
 import self.oc_lent.{param_part, ended_view}
-import self.oc_named.{bound_result, named_grant, named_local}
+import self.oc_named.{bound_result, named_grant, named_local, name_taken}
+import self.oc_taken.{taken_scoped}
 import self.oc_index.{is_indexed, indexed, literal_indices, selection}
 import self.og_live.{expr_uses}
 import self.oc_dead.{reached_block, reached_uses}
@@ -149,7 +150,10 @@ fn bind_text(g: Globals, src: Sources, b: Body, mut cx: Cx, u: usize, e: Id[Expr
             }
             slice_name(g, src, b, mut cx, u, base, lo, hi)
         },
-        .Call(_, _) => returned(g, src, b, mut cx, u, e),
+        .Call(_, _) => match taken_scoped(g, src, b, cx, e) {
+            Some(c) => name_taken(g, src, b, mut cx, u, c),
+            None => returned(g, src, b, mut cx, u, e),
+        },
         .CallValue(callee, args) if x.ty is .Slice(_) => bind_slice(g, src, b, mut cx, u, callee, args),
         _ => Err("oc: a view from this kind of expression (not yet)".to_string()),
     }
