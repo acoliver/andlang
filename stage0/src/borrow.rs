@@ -353,6 +353,14 @@ impl Analyzer<'_> {
                 o.insert(Origin::Static);
             }
             Root::Local(id) => {
+                // Copying a `str` element borrows the text held by the array.
+                // Taking the element's address still borrows the array itself.
+                if let (Ty::Str, Some(owner)) = (self.f.locals[id].ty, self.alias_target[id]) {
+                    if matches!(self.f.locals[owner].ty, Ty::Array(a) if self.p.arrays[a as usize].0 == Ty::Str)
+                    {
+                        return self.origins[owner].clone();
+                    }
+                }
                 // A `ref(static) str` field of a non-scoped value.
                 let mut t = self.f.locals[id].ty;
                 for pr in &p.path {
