@@ -134,6 +134,9 @@ impl<'a> Globals<'a> {
             }
             let tspan = imp.self_ty.span();
             if is_drop {
+                if !std && self.orphan_impl("Drop", self_ty, tspan) {
+                    continue;
+                }
                 let owner = self.nominal_template(self_ty);
                 let ok = match owner {
                     Ty::Struct(_) => true,
@@ -236,6 +239,24 @@ impl<'a> Globals<'a> {
         }
     }
 
+    /// Reports a package's impl of the library trait `tname` for a type the
+    /// package does not define ([trait.impl]).
+    fn orphan_impl(&mut self, tname: &str, self_ty: Ty, tspan: Span) -> bool {
+        if !self.foreign_type(self_ty) {
+            return false;
+        }
+        let msg = format!(
+            "cannot implement `{}` for `{}`: both belong to the standard library",
+            tname,
+            self.ty_name(self_ty)
+        );
+        self.diags.push(
+            Diagnostic::error("E0713", tspan, msg)
+                .with_help("implement the trait for a type of this package, or define a trait of your own"),
+        );
+        true
+    }
+
     fn inherent_impl(&mut self, imp: &'a ast::ImplDecl, params: Vec<u32>, self_ty: Ty, std: bool) {
         let owner = self.nominal_template(self_ty);
         let tspan = imp.self_ty.span();
@@ -288,17 +309,7 @@ impl<'a> Globals<'a> {
         let tname = self.trait_name(&b);
         let tspan = imp.self_ty.span();
         let trait_std = self.is_std(self.traits[tid].decl.name.span);
-        if !std && trait_std && self.foreign_type(self_ty) {
-            let msg = format!(
-                "cannot implement `{}` for `{}`: both belong to the standard library",
-                tname,
-                self.ty_name(self_ty)
-            );
-            self.diags.push(
-                Diagnostic::error("E0713", tspan, msg).with_help(
-                    "implement the trait for a type of this package, or define a trait of your own",
-                ),
-            );
+        if !std && trait_std && self.orphan_impl(&tname, self_ty, tspan) {
             return;
         }
         // Overlap: another impl of the trait that could apply to the same type.
