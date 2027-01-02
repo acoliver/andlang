@@ -300,6 +300,9 @@ impl FnChecker<'_, '_> {
         let Some(ret) = self.unsafe_std_ret(f, path, &tys, args) else {
             return Some(error_expr(loc));
         };
+        if matches!(f, In::MemSwap | In::MemReplace) && !self.mut_args_exclusive(&out, false) {
+            return Some(error_expr(loc));
+        }
         Some(ir::Expr { kind: ir::ExprKind::Intrinsic(f, out), ty: ret, loc })
     }
 

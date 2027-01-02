@@ -263,7 +263,7 @@ impl Globals {
         }
         if p.root is .Local(id) {
             const k = self.bw_local_kind(id)
-            if (self.tracks_alias(id) && self.storage_root(src, p, false) is Some(_)) || (k is .Const && self.bw_scoped(src, self.bw_local_ty(id))) {
+            if (self.tracks_alias(id) && self.storage_root(src, p, false) is Some(_)) || (k is .Const && self.bw_scoped(src, self.bw_local_ty(id))) || self.var_borrower(src, id) {
                 out.push(id)
             }
         }

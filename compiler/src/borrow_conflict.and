@@ -34,7 +34,7 @@ impl Globals {
     pub fn live_borrow_of(self, src: Sources, p: Place, span: Span, live: [LiveUse]) -> Conflict? {
         if self.whole_owner(src, p) is Some(owner) {
             for u in live {
-                if self.borrower_name(u, owner, span) is Some(name) {
+                if self.borrower_name(src, u, owner, span) is Some(name) {
                     return Some(Conflict { owner, use_: u, view: name })
                 }
             }
@@ -54,7 +54,7 @@ impl Globals {
                 Some(o) => o,
                 None => continue,
             }
-            if overlaps && self.borrower_name(u, owner, span) is Some(name) {
+            if overlaps && self.borrower_name(src, u, owner, span) is Some(name) {
                 return Some(Conflict { owner, use_: u, view: name })
             }
         }
@@ -67,7 +67,7 @@ impl Globals {
         match u {
             // A resolved destination uses its own mutable reference loan.
             .Local(id) if dest == Some(id) => Some(false),
-            .Local(id) if self.var_borrower(id) => {
+            .Local(id) if self.var_borrower(src, id) => {
                 Some(self.loans_overlap(src, self.bw_local_ty(id), self.loans_at(id, span)[..], target))
             },
             .Local(id) => {

@@ -400,6 +400,14 @@ impl Globals {
         }
     }
 
+    /// A call may keep a borrow in `p`, besides what it held.
+    fn store_in_var(mut self, src: Sources, p: Place, o: [Origin], loans: [Loan]) {
+        if self.assigned_root(p) is Some(target) && self.bw_scoped(src, self.bw_local_ty(target)) {
+            self.bw_add(target, o)
+            self.store_loans(target, loans, p.path.is_empty())
+        }
+    }
+
     /// The value at `span`, held by `from` if it is swapped, is stored in
     /// `p` under the rules for an assignment. Origins ignore the order of
     /// statements, so what a `var` gets from a `mut` parameter is also there
@@ -506,6 +514,33 @@ impl Globals {
                         const _ = o_union(mut o, self.bw_value(src, v)[..])
                     }
                 },
+            }
+        }
+    }
+
+    /// A call may keep a consumed borrow in a value it is given as `mut`:
+    /// `views.push(s.as_str())`. A borrowed parameter cannot be stored
+    /// ([own.param]).
+    fn store_arguments(mut self, src: Sources, args: [CallArg]) {
+        for i in 0..args.len() {
+            const p = match args[i] {
+                .Mut(p, _) => copy_place(p),
+                _ => continue,
+            }
+            for j in 0..args.len() {
+                const value = match args[j] {
+                    .Take(v) if j != i => v,
+                    _ => continue,
+                }
+                if !self.bw_scoped(src, self.body.exprs.get(value).ty) {
+                    continue
+                }
+                const o = self.bw_value(src, value)
+                var loans = List[Loan].new()
+                for loan in self.reference_loans(src, value) {
+                    const _ = lend(mut loans, loan.place, false)
+                }
+                self.store_in_var(src, p, o[..], loans[..])
             }
         }
     }
@@ -649,11 +684,15 @@ impl Globals {
                 if n == "MemSwap" || n == "MemReplace" {
                     self.exchange_loans(src, args[..])
                 } else {
+                    self.store_arguments(src, args[..])
                     self.run_closures(src, None, args[..])
                 }
             },
             .CallValue(c, args) => self.run_closures(src, Some(c), args[..]),
-            .Call(_, args) | .GenericCall(_, _, args) => self.run_closures(src, None, args[..]),
+            .Call(_, args) | .GenericCall(_, _, args) => {
+                self.store_arguments(src, args[..])
+                self.run_closures(src, None, args[..])
+            },
             _ => {},
         }
         self.put_kind(e, take k)

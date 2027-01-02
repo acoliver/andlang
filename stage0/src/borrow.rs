@@ -434,6 +434,7 @@ impl Analyzer<'_> {
                 });
                 self.alias_box_owner[*id] = self
                     .box_address_owner(p)
+                    .or_else(|| self.list_element_owner(p))
                     .or_else(|| self.inline_alias_root(p).and_then(|root| self.alias_box_owner[root]));
                 self.alias_borrow_source[*id] = self
                     .alias_initializer_source(p)

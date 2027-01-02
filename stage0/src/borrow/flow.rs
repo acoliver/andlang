@@ -293,6 +293,16 @@ impl Analyzer<'_> {
         self.f.locals[id].kind == LocalKind::Param(ParamMode::Mut)
     }
 
+    /// A call may keep a borrow in `place`, besides what it held.
+    fn store_in_var(&mut self, place: &Place, origins: &Origins, loans: Vec<Loan>) {
+        let Root::Local(id) = place.root else { return };
+        let Some(target) = self.assigned_var(id) else { return };
+        if self.scoped(self.f.locals[target].ty) {
+            self.add(target, origins);
+            self.store_loans(target, loans, place.path.is_empty());
+        }
+    }
+
     /// The value at `span`, held by `from` if it is swapped, is stored in
     /// `place` under the rules for an assignment. Origins ignore the order of
     /// statements, so what a `var` gets from a `mut` parameter is also there
@@ -328,6 +338,23 @@ impl Analyzer<'_> {
     pub(super) fn add_through_alias(&mut self, id: LocalId, o: &Origins) {
         if let Some(target) = self.assigned_var(id) {
             self.add(target, o);
+        }
+    }
+
+    /// A call may keep a consumed borrow in a value it is given as `mut`:
+    /// `views.push(s.as_str())`. A borrowed parameter cannot be stored
+    /// ([own.param]).
+    fn store_arguments(&mut self, args: &[CallArg]) {
+        for (i, arg) in args.iter().enumerate() {
+            let CallArg::Mut(place, _) = arg else { continue };
+            for (j, other) in args.iter().enumerate() {
+                let CallArg::Take(value) = other else { continue };
+                if j != i && self.scoped(value.ty) {
+                    let (origins, mut loans) = (self.value(value), self.reference_loans(value));
+                    loans.iter_mut().for_each(|loan| loan.exact = false);
+                    self.store_in_var(place, &origins, loans);
+                }
+            }
         }
     }
 
@@ -491,6 +518,7 @@ impl Analyzer<'_> {
             }
             ExprKind::CallValue(callee, args) => self.run_closures(Some(callee), args),
             ExprKind::Call(_, args) | ExprKind::GenericCall(_, _, args) | ExprKind::Intrinsic(_, args) => {
+                self.store_arguments(args);
                 self.run_closures(None, args);
             }
             _ => {}

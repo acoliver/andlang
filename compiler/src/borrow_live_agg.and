@@ -71,6 +71,11 @@ impl Globals {
         if self.ety(base) is .Slice(_) {
             return self.scan_view_index(src, e, base, index, mut live)
         }
+        // The element is read after the index runs.
+        if self.borrow_list_local(src, base) is Some(id) {
+            live_add(mut live, LiveUse.Local(id))
+            return self.scan_live_result(src, index, mut live)
+        }
         var place = self.place_of(e)
         if place is Some(p) && (self.storage_root(src, p, false) is Some(_) || (scalar(self.ety(e)) && self.ordered_scalar_projection(src, p))) {
             var q = place.take_out().unwrap()

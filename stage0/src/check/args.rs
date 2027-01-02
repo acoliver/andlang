@@ -229,13 +229,15 @@ impl<'g, 'a> FnChecker<'g, 'a> {
     /// Exclusivity within one call ([own.excl]): a place passed as `mut`
     /// cannot be used by any other argument; disjoint fields are
     /// different places (E0601).
-    fn mut_args_exclusive(&mut self, out: &[CallArg], two_phase: bool) -> bool {
+    pub(super) fn mut_args_exclusive(&mut self, out: &[CallArg], two_phase: bool) -> bool {
         for (i, a) in out.iter().enumerate() {
             let (CallArg::Mut(place, mloc) | CallArg::MutView(_, place, mloc)) = a else { continue };
             let conflict = out.iter().enumerate().any(|(j, b)| {
                 j != i
                     && match b {
-                        CallArg::Mut(other, _) | CallArg::MutView(_, other, _) => other.overlaps(place),
+                        CallArg::Mut(other, _) | CallArg::MutView(_, other, _) => {
+                            other.overlaps(place) || (!(i == 0 && two_phase) && index_mentions(other, place))
+                        }
                         // Two-phase borrows: a `mut self` receiver's borrow
                         // begins after the arguments are evaluated, so
                         // values computed from it (`v.push(v.len())`) do
@@ -461,4 +463,11 @@ impl<'g, 'a> FnChecker<'g, 'a> {
         }
         Some(vec![FmtPart::Value(v)])
     }
+}
+
+/// Whether an index within `p` mentions `place`: `xs[n]` reads `n`.
+fn index_mentions(p: &ir::Place, place: &ir::Place) -> bool {
+    let mut found = false;
+    p.for_each_index(&mut |i| found = found || mentions(i, place));
+    found
 }

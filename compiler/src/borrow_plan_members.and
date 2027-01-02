@@ -183,9 +183,6 @@ impl Globals {
         if self.definite_alias(src, p) is Some(a) {
             return Some(Member.RefAddress(a))
         }
-        if self.inline_alias_root(src, p) is Some(id) && self.bw.alias_box_owner[id as usize] is Some(_) {
-            return Some(Member.RefAddress(id))
-        }
         if self.box_address_owner(src, p) is Some(owner) {
             return Some(Member.BoxAddress(owner, span))
         }
