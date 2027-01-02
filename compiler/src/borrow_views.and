@@ -64,10 +64,15 @@ impl Globals {
     }
 
     /// A `var` whose whole value is a view, reference or closure, or a list
-    /// of borrows. What it borrows depends on where it is read.
+    /// or array of borrows. What it borrows depends on where it is read.
     pub fn var_borrower(self, src: Sources, id: u32) -> bool {
         const t = self.bw_local_ty(id)
-        self.bw_local_kind(id) is .Var && !self.bw.alias[id as usize] && (t is .Str || t is .Slice(_) || t is .Ref(_) || t is .Fn(_) || self.borrow_list(src, t))
+        self.bw_local_kind(id) is .Var && !self.bw.alias[id as usize] && (t is .Str || t is .Slice(_) || t is .Ref(_) || t is .Fn(_) || self.borrow_list(src, t) || self.borrow_array(src, t))
+    }
+
+    /// An array whose elements hold borrows.
+    pub fn borrow_array(self, src: Sources, t: Ty) -> bool {
+        t is .Array(_) && self.bw_scoped(src, t)
     }
 
     /// A list whose elements hold borrows.
@@ -194,6 +199,30 @@ impl Globals {
         Some(id)
     }
 
+    /// The binding that holds the views stored in `p`, a part of an array, a
+    /// list, a tuple or a struct. Its origins cover every view it holds, so
+    /// a field must be the only one that can borrow.
+    pub fn stored_view_local(self, src: Sources, p: Place) -> u32? {
+        const id = match p.root {
+            .Local(id) => id,
+            .Static(_) => return None,
+        }
+        var ty = self.bw_local_ty(id)
+        for pr in p.path {
+            const stored = match pr {
+                .Field(f) => self.is_sole_borrowing_field(src, ty, f as usize),
+                .Index(_, _) => ty is .Array(_) || ty is .Slice(_) || self.borrow_list(src, ty),
+                .Deref => false,
+            }
+            if !stored {
+                return None
+            }
+            ty = self.proj_ty(ty, pr)
+        }
+        const holds = self.bw_local_kind(id) is .Const || self.var_borrower(src, id)
+        if holds && !self.bw.alias[id as usize] && self.bw_scoped(src, ty) { Some(id) } else { None }
+    }
+
     pub fn retained_view_binding(self, src: Sources, arg: CallArg) -> u32? {
         const value = match arg {
             .Borrow(v) | .Take(v) => v,
@@ -209,7 +238,8 @@ impl Globals {
         // A borrowed array is passed by address even when it is Copy.
         if arg is .Borrow(_) && x.ty is .Array(_) {
             const place = self.place_of(value)?
-            return or_else(or_else(self.inline_alias_root(src, place), self.stable_ref_projection(src, place)), self.slice_backing_source(src, place))
+            const source = or_else(or_else(self.inline_alias_root(src, place), self.stable_ref_projection(src, place)), self.slice_backing_source(src, place))
+            return or_else(source, self.stored_view_local(src, place))
         }
         // Move checking has already rewritten consumed non-Copy locals.
         const (view, reborrow) = match x.kind {
@@ -219,7 +249,10 @@ impl Globals {
                 .Static(_) => return None,
             },
             .AddrOf(p, _) => (self.bound_place_source(src, p)?, true),
-            .Field(_, _) | .Index(_, _) => (self.inline_alias_root(src, self.place_of(value)?)?, false),
+            .Field(_, _) | .Index(_, _) => {
+                const place = self.place_of(value)?
+                (or_else(self.inline_alias_root(src, place), self.stored_view_local(src, place))?, false)
+            },
             _ => return None,
         }
         const retains = match self.bw_local_kind(view) {
@@ -308,8 +341,8 @@ impl Globals {
         }
         const id = match x.kind {
             .Local(id) if !(x.ty is .Fn(_)) => id,
-            // An element of a list of borrows is one of the borrows it holds.
-            .Index(base, _) => return self.borrow_list_local(src, base),
+            // A part of a binding that holds borrows is one of those borrows.
+            .Index(_, _) | .Field(_, _) => return self.stored_view_local(src, self.place_of(value)?),
             .Move(p) | .Take(p) if p.path.is_empty() => match p.root {
                 .Local(id) => id,
                 .Static(_) => return None,
@@ -325,13 +358,14 @@ impl Globals {
         while self.slice_base(view) is Some(base) {
             const bt = self.body.exprs.get(base).ty
             if bt is .Array(_) {
-                return self.reborrow_local(src, self.place_of(base)?)
+                const place = self.place_of(base)?
+                return or_else(self.reborrow_local(src, place), self.stored_view_local(src, place))
             }
             if bt == Ty.String {
                 return self.borrowed_place_local(src, self.place_of(base)?)
             }
             if !(bt is .Str || bt is .Slice(_)) {
-                return None
+                return self.stored_view_local(src, self.place_of(base)?)
             }
             view = base
         }

@@ -1,0 +1,107 @@
+// spec: own.excl
+// since: v0.2
+// stdout-file: stored_view_args.out
+// The owner of a stored view may change before the view is made, after its
+// last use, and once the binding holds other views (#217).
+fn wipe(mut s: String) -> usize {
+    s = "zzzzzzzzzzzzzzzzzzzzzzzz".to_string()
+    0
+}
+
+fn gone(take s: String) -> usize { 0 }
+
+fn show(xs: [str]) {
+    for x in xs {
+        println(x)
+    }
+}
+
+fn one(x: str) { println(x) }
+
+fn both(xs: [str], mut s: String) {
+    s = "zzzzzzzzzzzzzzzzzzzzzzzz".to_string()
+    show(xs)
+}
+
+fn both1(x: str, mut s: String) {
+    s = "zzzzzzzzzzzzzzzzzzzzzzzz".to_string()
+    one(x)
+}
+
+fn both2(xs: [str; 2], mut s: String) {
+    s = "zzzzzzzzzzzzzzzzzzzzzzzz".to_string()
+    one(xs[0])
+}
+
+fn bothn(n: i64, mut s: String) {
+    s.clear()
+    println("{n}")
+}
+
+fn bound_first() {
+    var s = "first".to_string()
+    const n = wipe(mut s)
+    const w = [s.as_str(), "x"]
+    show(w[n..])
+}
+
+fn other_beside_mut() {
+    const s = "kept".to_string()
+    var o = "other".to_string()
+    const w = [s.as_str(), "x"]
+    both(w[..], mut o)
+    both1(w[0], mut o)
+    one(w[wipe(mut o)])
+}
+
+fn literals_beside_mut() {
+    var s = "abc".to_string()
+    const w = ["a", "b"]
+    both(w[..], mut s)
+    one(w[wipe(mut s)])
+}
+
+fn last_used() {
+    var s = "abc".to_string()
+    const w = [s.as_str(), "x"]
+    one(w[0])
+    show(w[..])
+    s.clear()
+    println("{s.len()}")
+}
+
+fn array_replaced() {
+    var s = "abc".to_string()
+    var w = [s.as_str(), "x"]
+    one(w[0])
+    w = ["new", "y"]
+    both1(w[0], mut s)
+    both(w[..], mut s)
+}
+
+fn list_replaced() {
+    var s = "abc".to_string()
+    var w = List[str].new()
+    w.push(s.as_str())
+    one(w[0])
+    w = List[str].new()
+    w.push("new")
+    both(w[..], mut s)
+    both1(w[0], mut s)
+}
+
+fn number_beside_view() {
+    var s = "abc".to_string()
+    const w = (s.as_str(), 7)
+    bothn(w.1, mut s)
+}
+
+fn main() {
+    bound_first()
+    other_beside_mut()
+    literals_beside_mut()
+    last_used()
+    array_replaced()
+    list_replaced()
+    number_beside_view()
+}

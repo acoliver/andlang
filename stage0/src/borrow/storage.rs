@@ -89,6 +89,27 @@ impl Analyzer<'_> {
         Some(id)
     }
 
+    /// The binding that holds the views stored in `place`, a part of an array,
+    /// a list, a tuple or a struct. Its origins cover every view it holds, so
+    /// a field must be the only one that can borrow.
+    pub(super) fn stored_view_local(&self, place: &Place) -> Option<LocalId> {
+        let Root::Local(id) = place.root else { return None };
+        let mut ty = self.f.locals[id].ty;
+        for projection in &place.path {
+            let stored = match projection {
+                Proj::Field(field) => self.is_sole_borrowing_field(ty, *field as usize),
+                Proj::Index(..) => matches!(ty, Ty::Array(_) | Ty::Slice(_)) || self.borrow_list(ty),
+                Proj::Deref => false,
+            };
+            if !stored {
+                return None;
+            }
+            ty = self.p.proj_ty(ty, projection);
+        }
+        let holds = self.f.locals[id].kind == LocalKind::Const || self.var_borrower(id);
+        (holds && !self.alias[id] && self.scoped(ty)).then_some(id)
+    }
+
     pub(super) fn retained_view_binding(&self, arg: &CallArg) -> Option<LocalId> {
         let (CallArg::Borrow(value) | CallArg::Take(value)) = arg else { return None };
         if matches!(value.kind, ExprKind::Slice { .. }) {
@@ -103,7 +124,8 @@ impl Analyzer<'_> {
             return self
                 .inline_alias_root(&place)
                 .or_else(|| self.stable_ref_projection(&place))
-                .or_else(|| self.slice_backing_source(&place));
+                .or_else(|| self.slice_backing_source(&place))
+                .or_else(|| self.stored_view_local(&place));
         }
         // Move checking has already rewritten consumed non-Copy locals.
         let (view, reborrow) = match &value.kind {
@@ -113,7 +135,10 @@ impl Analyzer<'_> {
                 Root::Static(_) => return None,
             },
             ExprKind::AddrOf(p, _) => (self.bound_place_source(p)?, true),
-            ExprKind::Field(..) | ExprKind::Index(..) => (self.inline_alias_root(&place_of(value)?)?, false),
+            ExprKind::Field(..) | ExprKind::Index(..) => {
+                let place = place_of(value)?;
+                (self.inline_alias_root(&place).or_else(|| self.stored_view_local(&place))?, false)
+            }
             _ => return None,
         };
         let retains_borrow = match self.f.locals[view].kind {

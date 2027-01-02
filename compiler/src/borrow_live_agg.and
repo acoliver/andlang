@@ -10,6 +10,7 @@ import self.borrow_types.{LiveUse, live_add, live_remove}
 import self.borrow_shape.{Shape, scalar}
 import self.borrow_capture.{DirectView}
 import self.borrow_ir.{place_indices}
+import self.borrow_views.{or_else}
 
 impl Globals {
     pub fn scan_live_aggregate_or_linear(mut self, src: Sources, e: Id[Expr], mut live: List[LiveUse]) {
@@ -122,7 +123,7 @@ impl Globals {
         if p.root is .Local(id) && self.reads_list_view(src, p, id) {
             live_add(mut live, LiveUse.Local(id))
         }
-        self.add_local(mut live, self.reborrow_local(src, p))
+        self.add_local(mut live, or_else(self.reborrow_local(src, p), self.stored_view_local(src, p)))
         self.scan_live_indices(src, p, mut live)
     }
 
