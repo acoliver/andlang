@@ -41,8 +41,12 @@ impl Analyzer<'_> {
                 self.collect_arg_places(args, value.ty, places);
             }
             ExprKind::Call(target, args) | ExprKind::GenericCall(target, _, args) => {
-                let count = if self.derives_from_first(*target) { args.len().min(1) } else { args.len() };
-                self.collect_arg_places(&args[..count], value.ty, places);
+                let first_only = self.derives_from_first(*target);
+                for (k, arg) in args.iter().enumerate() {
+                    if k == 0 || !first_only || passes_views(arg) {
+                        self.collect_arg_places(std::slice::from_ref(arg), value.ty, places);
+                    }
+                }
             }
             ExprKind::Struct(_, fields) | ExprKind::Variant(_, _, fields) => {
                 fields.iter().for_each(|(_, x)| self.collect_value_places(x, places));

@@ -303,8 +303,8 @@ impl Analyzer<'_> {
             ExprKind::Call(target, args) | ExprKind::GenericCall(target, _, args) => {
                 let first_only = self.derives_from_first(*target);
                 for (k, a) in args.iter().enumerate() {
-                    if first_only && k > 0 {
-                        break;
+                    if first_only && k > 0 && !passes_views(a) {
+                        continue;
                     }
                     o.extend(self.arg(a, e.ty));
                 }
@@ -340,7 +340,8 @@ impl Analyzer<'_> {
     }
 
     /// Whether a borrow the function returns derives from its first
-    /// parameter only ([own.ref.return]).
+    /// parameter, and otherwise only from what [`passes_views`]
+    /// ([own.ref.return]).
     fn derives_from_first(&self, target: usize) -> bool {
         let callee = &self.p.fns[target];
         callee.borrows_first || callee.params.first().is_some_and(|&id| callee.locals[id].name == "self")
@@ -609,6 +610,11 @@ impl Analyzer<'_> {
                     false
                 } else if has_self {
                     pl.name == "self"
+                        || matches!(
+                            (&pl.kind, pl.ty),
+                            (LocalKind::Param(ParamMode::Take), _)
+                                | (LocalKind::Param(ParamMode::Borrow), Ty::Fn(_))
+                        )
                 } else {
                     matches!(pl.kind, LocalKind::Param(ParamMode::Borrow | ParamMode::Mut))
                         || self.scoped(pl.ty)
@@ -619,7 +625,8 @@ impl Analyzer<'_> {
                         if self.f.borrows_first {
                             "this library helper returns borrows from its first parameter only".into()
                         } else {
-                            "a method's returned borrow derives from `self` only ([own.ref.return])".into()
+                            "a method returns borrows of `self`, or what a `take` or closure parameter borrows ([own.ref.return])"
+                                .into()
                         },
                     )
                 })
@@ -972,5 +979,15 @@ pub fn is_scoped(p: &Program, t: Ty) -> bool {
         Ty::Tuple(id) => p.tuples[id as usize].iter().any(|&e| is_scoped(p, e)),
         Ty::Array(a) => is_scoped(p, p.arrays[a as usize].0),
         _ => false,
+    }
+}
+
+/// Whether an argument after `self` lends to a method's result: a `take`
+/// argument passes on what it views, and a closure what it borrows.
+fn passes_views(arg: &CallArg) -> bool {
+    match arg {
+        CallArg::Take(_) => true,
+        CallArg::Borrow(value) => matches!(value.ty, Ty::Fn(_)),
+        CallArg::Mut(..) | CallArg::MutView(..) => false,
     }
 }

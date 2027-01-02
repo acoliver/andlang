@@ -48,8 +48,12 @@ impl Globals {
                 self.collect_arg_places(src, args[..], x.ty, mut places)
             },
             .Call(t, args) | .GenericCall(t, _, args) => {
-                const count = if self.derives_from_first(t as usize) && args.len() > 1 { 1 } else { args.len() }
-                self.collect_arg_places(src, args[..count], x.ty, mut places)
+                const first_only = self.derives_from_first(t as usize)
+                for (k, a) in args.enumerate() {
+                    if k == 0 || !first_only || self.passes_views(a) {
+                        self.collect_arg_places(src, args[k..k + 1], x.ty, mut places)
+                    }
+                }
             },
             .Struct(_, fs) | .Variant(_, _, fs) => for f in fs {
                 self.collect_value_places(src, f.1, mut places)

@@ -1,0 +1,52 @@
+// spec: own.ref.return, own.excl
+// since: v0.09
+// stdout-file: take_result_loans.out
+// The owner of a view that a method passes on may move after the last use of
+// the method's result.
+struct W { n: i64 }
+
+trait Or { fn or_trait[T](self, take d: T) -> T }
+
+impl Or for W { fn or_trait[T](self, take d: T) -> T { d } }
+
+impl W {
+    fn or[T](self, take d: T) -> T { d }
+    fn keep[T](self, take d: List[T]) -> List[T] { d }
+    fn run[T](self, f: fn() -> T) -> T { f() }
+    fn or_text(self, take d: str) -> str { d }
+    fn element(self, take d: List[str]) -> str { d[0] }
+    fn run_text(self, f: fn() -> str) -> str { f() }
+}
+
+fn mk(s: str) -> String { s.to_string() }
+
+fn eat(take s: String) { println("moved {s}") }
+
+fn main() {
+    const w = W { n: 1 }
+    const a = mk("prelude")
+    const n: str? = None
+    println(n.unwrap_or(a.as_str()))
+    eat(take a)
+    const b = mk("generic")
+    println(w.or(b.as_str()))
+    eat(take b)
+    const c = mk("trait")
+    println(w.or_trait(c.as_str()))
+    eat(take c)
+    const d = mk("list")
+    var l: List[str] = List.new()
+    l.push(d.as_str())
+    const kept = w.keep(take l)
+    println(kept[0])
+    eat(take d)
+    const e = mk("closure")
+    const r = w.run(() => e.as_str())
+    println(r)
+    eat(take e)
+    println(w.or_text("text"))
+    var views: List[str] = List.new()
+    views.push("element")
+    println(w.element(take views))
+    println(w.run_text(() => "run"))
+}

@@ -280,8 +280,19 @@ impl Globals {
         o
     }
 
+    /// Whether an argument after `self` lends to a method's result: a `take`
+    /// argument passes on what it views, and a closure what it borrows.
+    pub fn passes_views(self, a: CallArg) -> bool {
+        match a {
+            .Take(_) => true,
+            .Borrow(v) => self.body.exprs.get(v).ty is .Fn(_),
+            _ => false,
+        }
+    }
+
     /// Whether a borrow the function returns derives from its first
-    /// parameter only ([own.ref.return]).
+    /// parameter, and otherwise only from what `passes_views`
+    /// ([own.ref.return]).
     pub fn derives_from_first(self, callee: usize) -> bool {
         const has_self = !self.sigs[callee].params.is_empty() && self.sigs[callee].params[0].name.as_str() == "self"
         has_self || self.borrows_first(callee)
@@ -300,8 +311,8 @@ impl Globals {
             .Call(t, args) | .GenericCall(t, _, args) => {
                 const first_only = self.derives_from_first(t as usize)
                 for (k, a) in args.enumerate() {
-                    if first_only && k > 0 {
-                        break
+                    if first_only && k > 0 && !self.passes_views(a) {
+                        continue
                     }
                     const _ = o_union(mut o, self.bw_arg(src, a, x.ty)[..])
                 }

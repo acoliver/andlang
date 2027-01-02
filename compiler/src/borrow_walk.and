@@ -209,14 +209,14 @@ impl Globals {
             const allowed = if self.bw.borrows_first && id != 0 {
                 false
             } else if self.bw.has_self {
-                l.name.as_str() == "self"
+                l.name.as_str() == "self" || l.kind is .Param(.Take) || l.kind is .Param(.Borrow) && l.ty is .Fn(_)
             } else {
                 l.kind is .Param(.Borrow) || l.kind is .Param(.Mut) || self.bw_scoped(src, l.ty)
             }
             const help = if self.bw.borrows_first {
                 "this library helper returns borrows from its first parameter only"
             } else {
-                "a method's returned borrow derives from `self` only ([own.ref.return])"
+                "a method returns borrows of `self`, or what a `take` or closure parameter borrows ([own.ref.return])"
             }
             return if allowed { None } else { Some(("this returns a borrow of the parameter `{l.name}`", help.to_string())) }
         }
