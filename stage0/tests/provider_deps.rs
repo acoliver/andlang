@@ -20,6 +20,11 @@ fn self_hosted() -> &'static Path {
     EXE.get_or_init(|| fixtures::build_stage1("andlang-provider-stage1"))
 }
 
+/// The compiler under test.
+fn chosen() -> PathBuf {
+    fixtures::compiler::selected().exe
+}
+
 fn stage0() -> &'static Path {
     Path::new(env!("CARGO_BIN_EXE_andlang"))
 }
@@ -79,28 +84,22 @@ fn check(program: &Path, app: &Path) -> (bool, String) {
     (out.status.success(), text)
 }
 
-/// Both compilers build and run a package that declares provider
-/// dependencies, resolving only its Andlang path dependency, wherever
+/// A package that declares provider dependencies builds and runs,
+/// resolving only its Andlang path dependency, wherever
 /// `provider` is written in the entry.
 #[test]
-fn both_compilers_accept_provider_dependencies() {
+fn provider_dependencies_are_accepted() {
     let app = package("provider-accepted");
     for (order, dependencies) in [("first", PROVIDER_FIRST), ("later", PROVIDER_LATER)] {
         write_app(&app, dependencies, "import helper\n\nfn main() {\n    println(\"{helper.two()}\")\n}\n");
-        for (who, compiler) in [("stage0", stage0()), ("self-hosted", self_hosted())] {
-            let out = run(compiler, &["run", "--error-format=short", "."], &app);
-            assert!(
-                out.status.success(),
-                "{who}, provider {order}: {}",
-                String::from_utf8_lossy(&out.stderr)
-            );
-            assert_eq!(String::from_utf8_lossy(&out.stdout), "2\n", "{who}, provider {order}");
-        }
+        let out = run(&chosen(), &["run", "--error-format=short", "."], &app);
+        assert!(out.status.success(), "provider {order}: {}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "2\n", "provider {order}");
     }
 }
 
 /// A provider dependency is not an Andlang package: importing its alias is
-/// an error in both compilers, as for any name that is not a dependency.
+/// an error, as for any name that is not a dependency.
 /// That holds when `provider` follows `path` and the path holds an Andlang
 /// package, which would otherwise be read as an ordinary path dependency.
 #[test]
@@ -114,10 +113,8 @@ fn a_provider_alias_is_not_importable() {
         write_app(&app, entry, &format!("import {alias}\n\nfn main() {{}}\n"));
         let expected =
             format!("src/main.and:1:8: error[E0305]: no direct dependency alias `{alias}` in this package\n");
-        for (who, compiler) in [("stage0", stage0()), ("self-hosted", self_hosted())] {
-            let (ok, text) = check(compiler, &app);
-            assert!(!ok && text == expected, "{who}, `{entry}`: {text}");
-        }
+        let (ok, text) = check(&chosen(), &app);
+        assert!(!ok && text == expected, "`{entry}`: {text}");
     }
 }
 
@@ -159,10 +156,9 @@ fn both_compilers_reject_the_same_provider_entries() {
     }
 }
 
-/// An array over several lines and a string with an escape are read by
-/// both compilers: the self-hosted compiler's reader is not line-based.
+/// An array over several lines and a string with an escape are read: the self-hosted compiler's reader is not line-based.
 #[test]
-fn both_compilers_read_arrays_over_lines_and_escapes() {
+fn arrays_over_lines_and_escapes_are_read() {
     let app = package("provider-forms");
     let entries = [
         "glue = { provider = \"cargo\", path = \"rust/glue\", features = [\n    \"std\",\n] }",
@@ -170,16 +166,13 @@ fn both_compilers_read_arrays_over_lines_and_escapes() {
     ];
     for entry in entries {
         write_app(&app, entry, "fn main() {}\n");
-        for (who, compiler) in [("stage0", stage0()), ("self-hosted", self_hosted())] {
-            let (ok, text) = check(compiler, &app);
-            assert!(ok, "{who}, `{entry}`: {text}");
-        }
+        let (ok, text) = check(&chosen(), &app);
+        assert!(ok, "`{entry}`: {text}");
     }
 }
 
 /// A path dependency whose line mentions `provider`, in its directory or
-/// its alias, without having that key is still a path dependency in both
-/// compilers.
+/// its alias, without having that key is still a path dependency.
 #[test]
 fn a_path_dependency_that_mentions_provider_is_a_path_dependency() {
     let app = package("provider-mentioned");
@@ -200,10 +193,8 @@ fn a_path_dependency_that_mentions_provider_is_a_path_dependency() {
             entry,
             &format!("import {alias}\n\nfn main() {{\n    println(\"{{{alias}.two()}}\")\n}}\n"),
         );
-        for (who, compiler) in [("stage0", stage0()), ("self-hosted", self_hosted())] {
-            let out = run(compiler, &["run", "--error-format=short", "."], &app);
-            assert!(out.status.success(), "{who}, `{entry}`: {}", String::from_utf8_lossy(&out.stderr));
-            assert_eq!(String::from_utf8_lossy(&out.stdout), "2\n", "{who}, `{entry}`");
-        }
+        let out = run(&chosen(), &["run", "--error-format=short", "."], &app);
+        assert!(out.status.success(), "`{entry}`: {}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "2\n", "`{entry}`");
     }
 }

@@ -79,8 +79,11 @@ fn type_def(p: &Program, t: Ty, done: &mut Vec<Ty>, out: &mut String) {
             let _ = writeln!(out, "struct {} {{ {} a[{}]; }};", ct, c_type(p, et).unwrap(), n.max(1));
         }
         Ty::Slice(s) => {
-            let et = c_type(p, p.slices[s as usize]).unwrap();
-            let _ = writeln!(out, "struct {} {{ {} *ptr; size_t len; }};", ct, et);
+            if let Some(et) = c_type(p, p.slices[s as usize]) {
+                let _ = writeln!(out, "struct {} {{ {} *ptr; size_t len; }};", ct, et);
+            } else {
+                let _ = writeln!(out, "struct {} {{ size_t len; }};", ct);
+            }
         }
         _ => fields_def(p, t, &ct, done, out),
     }
@@ -277,7 +280,7 @@ pub fn emit(p: &Program, source_location: &SourceLocation<'_>) -> String {
     let live_fns = || p.fns.iter().enumerate().filter(|(i, _)| live[*i]).map(|(_, f)| f);
     let mut head = String::new();
     let _ = writeln!(head, "static const char AND_FILE[] = {};", c_string(p.file_name.as_bytes()));
-    let _ = writeln!(head, "static AND_UNUSED and_location and_caller;");
+    let _ = writeln!(head, "static AND_UNUSED AND_PER_THREAD and_location and_caller;");
     let strings = emit_strings(live_fns(), &mut head);
     head.push('\n');
 

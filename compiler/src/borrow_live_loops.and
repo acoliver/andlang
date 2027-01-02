@@ -282,7 +282,15 @@ impl Globals {
         self.bw.report = false
         const source = self.iteration_borrow(src, kind)
         const captures = self.loop_captures(src, kind)
-        self.bw.live_loops.push(LoopTargets { id, span, head: List.new(), exit: live_copy(live[..]), defer_base: self.bw.enclosing_defers.len(), source, captures })
+        var places = List[Place].new()
+        for entry in self.bw.iterator_places {
+            if entry.0 == id {
+                for p in entry.1 {
+                    places.push(copy_place(p))
+                }
+            }
+        }
+        self.bw.live_loops.push(LoopTargets { id, span, head: List.new(), exit: live_copy(live[..]), defer_base: self.bw.enclosing_defers.len(), source, captures, places })
         // At the fixpoint, every `continue` sees the same set as the
         // back edge; `break`s use the loop's exit.
         var head = List[LiveUse].new()

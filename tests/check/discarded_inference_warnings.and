@@ -1,0 +1,20 @@
+// spec: stmt.expr, types.infer
+// since: v0.09
+// expect-warning: W0501 at 11:13
+// expect-warning: W0501 at 12:16
+// expect-warning: W1001 at 16:16
+// expect-warning: W1001 at 17:13
+// no-other-diagnostics
+
+struct Tag(i64)
+enum Color { Rgb(i64) }
+fn make() { Tag(1) }
+fn choose() { (Color.Rgb(1)) }
+fn read() -> Result[i64, String] { Ok(1) }
+fn main() {
+    var x = None
+    if false { (x.expect("empty")) }
+    defer { (read()) }
+    x = Some(read())
+    const _ = read()
+}

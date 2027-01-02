@@ -1,0 +1,616 @@
+// What each `var` borrows at the point the walk has reached
+// (stage0/src/borrow/flow.rs). A `const` or `ref` binding borrows the same
+// places for as long as it exists. A `var` borrows what its last assignment
+// stored, so its loans follow control flow: an assignment replaces them,
+// and paths that meet join them.
+
+import self.ast.{Span}
+import self.types.{Ty}
+import self.ir.{Place, Expr, ExprKind, Block, CallArg, copy_place, local_place}
+import self.globals.{Globals, Sources}
+import self.borrow_types.{Origin, is_local, o_add, o_has, o_id, o_param, o_union}
+import self.borrow_views.{root_eq, same_place, same_step}
+
+/// An owned place that a binding borrows.
+pub struct Loan {
+    pub place: Place
+    /// The binding refers to `place` itself, so a field of the binding is
+    /// that field of `place`. Otherwise it may read any part of `place`.
+    pub exact: bool
+}
+
+/// The loans of an assigned `var`.
+pub struct VarLoans {
+    pub local: u32
+    pub loans: List[Loan]
+}
+
+/// The loans where paths meet. Not `reached` where the walk cannot be
+/// reached, and outside the reporting walk.
+pub struct Paths {
+    pub reached: bool
+    pub vars: List[VarLoans]
+    /// What the closures made so far assign to each `var` when called.
+    pub calls: List[VarLoans]
+}
+
+/// A `defer` block, which runs at each exit from the block it is in.
+pub struct Deferred {
+    pub body: Id[Block]
+    pub depth: u32
+    /// The scopes of temporaries entered before it: each walk of the body
+    /// numbers its own the same way.
+    pub entered: u32
+    /// Whether a walk that reports has been through it.
+    pub seen: bool
+}
+
+/// A loop, or a closure body, which may run any number of times.
+pub struct FlowFrame {
+    /// None for a closure.
+    pub id: u32?
+    /// How many `defer` blocks are outside it.
+    pub defers: usize
+    /// Joined where the body starts again.
+    pub again: Paths
+    /// Joined where the code after it starts.
+    pub exit: Paths
+}
+
+pub fn no_paths() -> Paths { Paths { reached: false, vars: List.new(), calls: List.new() } }
+
+/// Adds a loan of `place`, which is exact only if it is on every path.
+/// True if that changed `loans`.
+pub fn lend(mut loans: List[Loan], place: Place, exact: bool) -> bool {
+    for k in 0..loans.len() {
+        if same_place(loans[k].place, place) {
+            const weaker = loans[k].exact && !exact
+            if weaker {
+                loans[k].exact = false
+            }
+            return weaker
+        }
+    }
+    loans.push(Loan { place: copy_place(place), exact })
+    true
+}
+
+pub fn lend_all(mut loans: List[Loan], from: [Loan]) {
+    for loan in from {
+        const _ = lend(mut loans, loan.place, loan.exact)
+    }
+}
+
+pub fn copy_loans(from: [Loan]) -> List[Loan] {
+    var out = List[Loan].new()
+    for loan in from {
+        out.push(Loan { place: copy_place(loan.place), exact: loan.exact })
+    }
+    out
+}
+
+pub fn copy_paths(from: Paths) -> Paths {
+    Paths { reached: from.reached, vars: copy_vars(from.vars[..]), calls: copy_vars(from.calls[..]) }
+}
+
+fn copy_vars(from: [VarLoans]) -> List[VarLoans] {
+    var out = List[VarLoans].new()
+    for v in from {
+        out.push(VarLoans { local: v.local, loans: copy_loans(v.loans[..]) })
+    }
+    out
+}
+
+/// The index of the loans of `local`, added if it has none.
+fn var_index(mut vars: List[VarLoans], local: u32) -> usize {
+    for k in 0..vars.len() {
+        if vars[k].local == local {
+            return k
+        }
+    }
+    vars.push(VarLoans { local, loans: List.new() })
+    vars.len() - 1
+}
+
+pub fn join(mut into: Paths, from: Paths) {
+    if !from.reached {
+        return
+    }
+    if !into.reached {
+        into = copy_paths(from)
+        return
+    }
+    lend_each(mut into.vars, from.vars[..])
+    lend_each(mut into.calls, from.calls[..])
+}
+
+fn lend_each(mut known: List[VarLoans], more: [VarLoans]) {
+    for v in more {
+        const k = var_index(mut known, v.local)
+        lend_all(mut known[k].loans, v.loans[..])
+    }
+}
+
+/// `join` for the start of a loop; true if the loans there grew. A step
+/// such as `node = node.next` would add a longer place on every pass, so a
+/// place inside one already lent widens that loan instead.
+fn join_again(mut head: Paths, again: Paths) -> bool {
+    if !again.reached || !head.reached {
+        return false
+    }
+    const vars = widen_each(mut head.vars, again.vars[..])
+    const calls = widen_each(mut head.calls, again.calls[..])
+    vars || calls
+}
+
+fn widen_each(mut head: List[VarLoans], again: [VarLoans]) -> bool {
+    const known = head.len()
+    var grew = false
+    for v in again {
+        const k = var_index(mut head, v.local)
+        for loan in v.loans {
+            if lend_again(mut head[k].loans, loan) {
+                grew = true
+            }
+        }
+    }
+    grew || head.len() > known
+}
+
+fn lend_again(mut loans: List[Loan], loan: Loan) -> bool {
+    for k in 0..loans.len() {
+        if is_inside(loan.place, loans[k].place) {
+            const weaker = loans[k].exact
+            loans[k].exact = false
+            return weaker
+        }
+    }
+    lend(mut loans, loan.place, loan.exact)
+}
+
+/// Whether `p` is a proper part of `outer`.
+fn is_inside(p: Place, outer: Place) -> bool {
+    if !root_eq(p.root, outer.root) || outer.path.len() >= p.path.len() {
+        return false
+    }
+    for k in 0..outer.path.len() {
+        if !same_step(outer.path[k], p.path[k]) {
+            return false
+        }
+    }
+    true
+}
+
+impl Globals {
+    /// What the value of local `id` borrows here.
+    pub fn local_loans(self, id: u32) -> List[Loan] {
+        if self.bw.now.reached {
+            for v in self.bw.now.vars {
+                if v.local == id {
+                    return copy_loans(v.loans[..])
+                }
+            }
+        }
+        copy_loans(self.bw.loans[id as usize][..])
+    }
+
+    /// The local that `id` names a part of, or `id` itself.
+    fn named_local(self, id: u32) -> u32? {
+        if self.bw.alias[id as usize] { self.bw.alias_storage[id as usize] } else { Some(id) }
+    }
+
+    /// The `var` that an assignment to `id` changes.
+    fn assigned_var(self, id: u32) -> u32? {
+        const target = self.named_local(id)?
+        if self.bw_local_kind(target) is .Var { Some(target) } else { None }
+    }
+
+    fn assigned_root(self, p: Place) -> u32? {
+        match p.root {
+            .Local(id) => self.assigned_var(id),
+            .Static(_) => None,
+        }
+    }
+
+    /// `value` is stored in `p`.
+    pub fn assign_loans(mut self, src: Sources, p: Place, value: Id[Expr]) {
+        const target = match self.assigned_root(p) {
+            Some(t) => t,
+            None => return,
+        }
+        if !self.bw.now.reached {
+            return
+        }
+        const whole = p.path.is_empty()
+        const loans = self.reference_loans(src, value)
+        if whole && p.root is .Local(id) && !self.bw.alias[id as usize] {
+            self.forget_loans(target)
+        }
+        self.store_loans(target, loans[..], whole)
+    }
+
+    /// `target` may hold `loans` from here on, besides what it held.
+    fn store_loans(mut self, target: u32, loans: [Loan], whole: bool) {
+        if !self.bw.now.reached {
+            return
+        }
+        const k = var_index(mut self.bw.now.vars, target)
+        for loan in loans {
+            const exact = loan.exact && whole
+            const _ = lend(mut self.bw.now.vars[k].loans, loan.place, exact)
+            if !self.bw.assigned.is_empty() {
+                const last = self.bw.assigned.len() - 1
+                const j = var_index(mut self.bw.assigned[last], target)
+                const _ = lend(mut self.bw.assigned[last][j].loans, loan.place, exact)
+            }
+        }
+    }
+
+    /// A pattern binds `id` to a value that may read `loans`.
+    pub fn bind_loans(mut self, id: u32, loans: [Loan]) {
+        lend_all(mut self.bw.loans[id as usize], loans)
+        if !self.bw.alias[id as usize] && self.bw_local_kind(id) is .Var {
+            self.store_loans(id, loans, true)
+        }
+    }
+
+    /// What `id` held is replaced.
+    pub fn forget_loans(mut self, id: u32) {
+        for k in 0..self.bw.now.vars.len() {
+            if self.bw.now.vars[k].local == id {
+                const _ = self.bw.now.vars.remove(k)
+                return
+            }
+        }
+    }
+
+    /// `std.mem.swap` and `std.mem.replace` store in the places they are
+    /// given. The result of `replace` is read after this, so the places keep
+    /// their old loans too.
+    fn exchange_loans(mut self, src: Sources, args: [CallArg]) {
+        if args.len() != 2 {
+            return
+        }
+        const (a, at) = match args[0] {
+            .Mut(p, s) => (copy_place(p), s),
+            _ => return,
+        }
+        match args[1] {
+            .Mut(b, from) => {
+                // Two parts of one local: it holds the same borrows as before.
+                if self.stored_local(a) is Some(id) && self.stored_local(b) == Some(id) {
+                    return
+                }
+                const from_a = self.held_by(src, a)
+                const from_b = self.held_by(src, b)
+                self.exchange_into(src, a, from_b.0[..], from_b.1[..], self.stored_local(b), from)
+                self.exchange_into(src, b, from_a.0[..], from_a.1[..], self.stored_local(a), at)
+            },
+            .Borrow(value) | .Take(value) => {
+                const o = self.bw_value(src, value)
+                const loans = self.reference_loans(src, value)
+                self.exchange_into(src, a, o[..], loans[..], None, self.body.exprs.get(value).span)
+            },
+            .MutView(_, _, _) => {},
+        }
+    }
+
+    fn held_by(self, src: Sources, p: Place) -> (List[Origin], List[Loan]) {
+        const source = match self.assigned_root(p) {
+            Some(s) => s,
+            None => return (if p.root is .Local(_) { self.bw_read_place(src, p) } else { List.new() }, List.new()),
+        }
+        var loans = List[Loan].new()
+        for loan in self.local_loans(source) {
+            const _ = lend(mut loans, loan.place, loan.exact && p.path.is_empty())
+        }
+        (self.bw_read_place(src, local_place(source)), loans)
+    }
+
+    /// The local that a store in `p` changes.
+    fn stored_local(self, p: Place) -> u32? {
+        match p.root {
+            .Local(id) => self.named_local(id),
+            .Static(_) => None,
+        }
+    }
+
+    /// The value at `span`, held by `from` if it is swapped, is stored in
+    /// `p` under the rules for an assignment. Origins ignore the order of
+    /// statements, so what a `var` gets from a `mut` parameter is also there
+    /// before the swap: it may go back to that parameter.
+    fn exchange_into(mut self, src: Sources, p: Place, o: [Origin], loans: [Loan], from: u32?, span: Span) {
+        const target = match self.stored_local(p) {
+            Some(t) => t,
+            None => return,
+        }
+        if !self.bw_scoped(src, self.place_ty(p)) {
+            return
+        }
+        var returned: Origin? = None
+        if from is Some(f) {
+            if self.bw_local_kind(target) is .Param(.Mut) {
+                if !o_has(self.bw.lent[f as usize][..], o_param(target)) {
+                    returned = Some(o_param(target))
+                }
+            } else if self.bw_local_kind(f) is .Param(.Mut) && o_has(o, o_param(f)) {
+                returned = Some(o_param(f))
+                if o_add(mut self.bw.origins[target as usize], o_param(f)) {
+                    self.bw.changed = true
+                }
+            }
+        }
+        var stored = List[Origin].new()
+        for x in o {
+            if returned != Some(x) {
+                stored.push(x)
+            }
+        }
+        self.bw_assign_local(target, stored[..], span)
+        if self.bw_local_kind(target) is .Var {
+            self.store_loans(target, loans, p.path.is_empty())
+        }
+    }
+
+    /// A borrow with origins `o` is assigned through the alias `id`.
+    pub fn add_through_alias(mut self, id: u32, o: [Origin]) {
+        if self.assigned_var(id) is Some(target) {
+            self.bw_add(target, o)
+        }
+    }
+
+    /// Whether a closure can be reached through a value of `t`.
+    fn holds_fn(self, t: Ty, mut seen: List[Ty]) -> bool {
+        if seen.contains(t) {
+            return false
+        }
+        seen.push(t)
+        match t {
+            .Fn(_) => true,
+            .Ref(r) | .Ptr(r) => self.holds_fn(self.tables.refs[r as usize].0, mut seen),
+            .Boxed(b) => self.holds_fn(self.tables.boxes[b as usize], mut seen),
+            .Slice(s) => self.holds_fn(self.tables.slices[s as usize], mut seen),
+            .Array(a) => self.holds_fn(self.tables.arrays[a as usize].0, mut seen),
+            .Struct(s) => {
+                for f in self.structs[s as usize].fields {
+                    if self.holds_fn(f.ty, mut seen) {
+                        return true
+                    }
+                }
+                false
+            },
+            .Tuple(id) => {
+                for x in self.tables.tuples[id as usize] {
+                    if self.holds_fn(x, mut seen) {
+                        return true
+                    }
+                }
+                false
+            },
+            .Enum(e) => {
+                for v in self.enums[e as usize].variants {
+                    for f in v.fields {
+                        if self.holds_fn(f.ty, mut seen) {
+                            return true
+                        }
+                    }
+                }
+                false
+            },
+            _ => false,
+        }
+    }
+
+    /// The origins of the closures a call may reach through `args`.
+    fn closure_args(self, src: Sources, args: [CallArg], mut o: List[Origin]) {
+        for a in args {
+            var seen = List[Ty].new()
+            match a {
+                .Mut(p, _) | .MutView(_, p, _) => {
+                    if self.holds_fn(self.place_ty(p), mut seen) {
+                        const _ = o_union(mut o, self.bw_read_place(src, p)[..])
+                    }
+                },
+                .Borrow(v) | .Take(v) => {
+                    if self.holds_fn(self.body.exprs.get(v).ty, mut seen) {
+                        const _ = o_union(mut o, self.bw_arg(src, a)[..])
+                    }
+                },
+            }
+        }
+    }
+
+    /// A call may run any closure it can reach, and so assign what that
+    /// closure assigns.
+    fn run_closures(mut self, src: Sources, callee: Id[Expr]?, args: [CallArg]) {
+        if !self.bw.now.reached || self.bw.now.calls.is_empty() {
+            return
+        }
+        var next = match callee {
+            Some(c) => self.bw_value(src, c),
+            None => List.new(),
+        }
+        self.closure_args(src, args, mut next)
+        // A closure that captures another has the other's name as its origin.
+        var reached = List[u32].new()
+        while next.pop() is Some(x) {
+            if is_local(x) && !reached.contains(o_id(x)) {
+                reached.push(o_id(x))
+                for y in self.bw.origins[o_id(x) as usize] {
+                    next.push(y)
+                }
+            }
+        }
+        const calls = copy_vars(self.bw.now.calls[..])
+        for v in calls {
+            var runs = false
+            for id in reached {
+                runs = runs || self.assigned_var(id) == Some(v.local)
+            }
+            if runs {
+                self.store_loans(v.local, v.loans[..], true)
+            }
+        }
+    }
+
+    /// The walk of a closure's body ends; `before` is where it was made.
+    pub fn flow_closure_made(mut self, take before: Paths) {
+        const assigned = self.bw.assigned.pop().unwrap()
+        self.bw.now = before
+        if self.bw.now.reached {
+            lend_each(mut self.bw.now.calls, assigned[..])
+        }
+    }
+
+    /// The loans of each `var` declared no deeper than `depth`. A deeper one
+    /// belongs to the body that repeats, and each pass declares it again.
+    fn declared_by(self, vars: [VarLoans], depth: u32) -> List[VarLoans] {
+        var out = List[VarLoans].new()
+        for v in vars {
+            if self.bw.depth[v.local as usize] <= depth {
+                out.push(VarLoans { local: v.local, loans: copy_loans(v.loans[..]) })
+            }
+        }
+        out
+    }
+
+    /// `defer` schedules `body`. This walk finds its origins and numbers its
+    /// temporaries. It reports only where control cannot reach the `defer`:
+    /// otherwise the walks where the body runs do.
+    pub fn flow_defer(mut self, src: Sources, body: Id[Block], depth: u32) {
+        const entered = self.bw.temp_count
+        const now = std.mem.replace(mut self.bw.now, no_paths())
+        const seen = !now.reached
+        const report = self.bw.report
+        self.bw.report = report && seen
+        self.bw_block(src, body, depth)
+        self.bw.report = report
+        self.bw.now = now
+        self.bw.defers.push(Deferred { body, depth, entered, seen })
+    }
+
+    /// The walk reaches the end of a block that had `outer` deferred blocks
+    /// outside it.
+    pub fn flow_end_defers(mut self, src: Sources, outer: usize, result: Id[Expr]?) {
+        self.run_defers(src, outer, result)
+        // No exit is reached where the block loops forever.
+        var k = self.bw.defers.len()
+        while k > outer {
+            k -= 1
+            if !self.bw.defers[k].seen {
+                self.run_defer(src, k)
+            }
+        }
+        self.bw.defers.truncate(outer)
+    }
+
+    /// Control leaves the blocks whose `defer` blocks follow the first
+    /// `outer`. `result` was evaluated before they run, but its loans are
+    /// read after, so it keeps those from before.
+    fn run_defers(mut self, src: Sources, outer: usize, result: Id[Expr]?) {
+        if self.bw.defers.len() == outer {
+            return
+        }
+        var before = no_paths()
+        if result is Some(x) && self.bw_scoped(src, self.body.exprs.get(x).ty) {
+            before = copy_paths(self.bw.now)
+        }
+        var k = self.bw.defers.len()
+        while k > outer {
+            k -= 1
+            if self.bw.now.reached {
+                self.run_defer(src, k)
+            }
+        }
+        join(mut self.bw.now, before)
+    }
+
+    fn run_defer(mut self, src: Sources, k: usize) {
+        self.bw.defers[k].seen = true
+        const body = self.bw.defers[k].body
+        const depth = self.bw.defers[k].depth
+        const after = self.bw.temp_count
+        self.bw.temp_count = self.bw.defers[k].entered
+        self.bw_block(src, body, depth)
+        self.bw.temp_count = after
+    }
+
+    /// Where control goes after `e`, and what calling it assigns.
+    pub fn flow_after(mut self, src: Sources, e: Id[Expr]) {
+        var k = self.take_kind(e)
+        match k {
+            .Break(id, value) => self.flow_jump(src, Some(id), false, value),
+            .Continue(id) => self.flow_jump(src, Some(id), true, None),
+            .Return(_) => self.flow_jump(src, None, true, None),
+            .Intrinsic(n, args) => {
+                if n == "MemSwap" || n == "MemReplace" {
+                    self.exchange_loans(src, args[..])
+                } else {
+                    self.run_closures(src, None, args[..])
+                }
+            },
+            .CallValue(c, args) => self.run_closures(src, Some(c), args[..]),
+            .Call(_, args) | .GenericCall(_, _, args) => self.run_closures(src, None, args[..]),
+            _ => {},
+        }
+        self.put_kind(e, take k)
+        if self.body.exprs.get(e).ty == Ty.Never {
+            self.bw.now = no_paths()
+        }
+    }
+
+    /// Control goes to the end of loop `id`, or to its start if `again`.
+    /// Without an `id` it leaves the closure or the function.
+    fn flow_jump(mut self, src: Sources, id: u32?, again: bool, value: Id[Expr]?) {
+        var target: usize? = None
+        for k in 0..self.bw.frames.len() {
+            if self.bw.frames[k].id == id {
+                target = Some(k)
+            }
+        }
+        const outer = match target {
+            Some(k) => self.bw.frames[k].defers,
+            None => 0,
+        }
+        self.run_defers(src, outer, value)
+        const now = std.mem.replace(mut self.bw.now, no_paths())
+        if target is Some(k) {
+            if again {
+                join(mut self.bw.frames[k].again, now)
+            } else {
+                join(mut self.bw.frames[k].exit, now)
+            }
+        }
+    }
+
+    /// The innermost loop may end here.
+    pub fn flow_may_leave(mut self) {
+        const k = self.bw.frames.len() - 1
+        join(mut self.bw.frames[k].exit, self.bw.now)
+    }
+
+    /// Starts a walk of a body that may run again with what it assigned.
+    /// The result is for `flow_repeats`.
+    pub fn flow_enter(mut self, id: u32?) -> Paths {
+        self.bw.frames.push(FlowFrame { id, defers: self.bw.defers.len(), again: no_paths(), exit: no_paths() })
+        copy_paths(self.bw.now)
+    }
+
+    /// Ends that walk. True if the loans at its start, `head`, grew, so the
+    /// body must be walked again. `entered` is the number of scopes of
+    /// temporaries before it: each walk numbers them the same way.
+    pub fn flow_repeats(mut self, take head: Paths, entered: u32, depth: u32) -> bool {
+        var frame = self.bw.frames.pop().unwrap()
+        join(mut frame.again, self.bw.now)
+        frame.again.vars = self.declared_by(frame.again.vars[..], depth)
+        frame.again.calls = self.declared_by(frame.again.calls[..], depth)
+        var next = take head
+        if join_again(mut next, frame.again) {
+            self.bw.now = next
+            self.bw.temp_count = entered
+            return true
+        }
+        self.bw.now = frame.exit
+        false
+    }
+}

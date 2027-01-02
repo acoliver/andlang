@@ -1,0 +1,7 @@
+fn subtract(left: i64, right: i64) -> i64 {
+    left - right
+}
+fn main() {
+    const minimum: i64 = 0 - 9223372036854775807 - 1
+    std.process.exit(subtract(minimum, 1) as! i32)
+}

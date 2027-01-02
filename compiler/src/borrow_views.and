@@ -372,27 +372,11 @@ impl Globals {
 
     /// stage0's derived equality of places: the same root and
     /// projections, an index being the same expression at the same place.
-    pub fn place_eq(self, a: Place, b: Place) -> bool {
-        if !(root_eq(a.root, b.root) && a.path.len() == b.path.len()) {
-            return false
-        }
-        for k in 0..a.path.len() {
-            if !self.proj_eq(a.path[k], b.path[k]) {
-                return false
-            }
-        }
-        true
-    }
+    pub fn place_eq(self, a: Place, b: Place) -> bool { same_place(a, b) }
 
     /// Whether two projections are the same step (stage0's `PartialEq`
     /// for `Proj`): any two indices are, whatever they evaluate to.
-    pub fn proj_eq(self, a: Proj, b: Proj) -> bool {
-        match a {
-            .Field(x) => b is .Field(y) && x == y,
-            .Deref => b is .Deref,
-            .Index(_, _) => b is .Index(_, _),
-        }
-    }
+    pub fn proj_eq(self, a: Proj, b: Proj) -> bool { same_step(a, b) }
 
     pub fn places_contain(self, ps: [Place], p: Place) -> bool {
         for q in ps {
@@ -408,6 +392,26 @@ pub fn root_eq(a: Root, b: Root) -> bool {
     match a {
         .Local(x) => b is .Local(y) && x == y,
         .Static(x) => b is .Static(y) && x == y,
+    }
+}
+
+pub fn same_place(a: Place, b: Place) -> bool {
+    if !(root_eq(a.root, b.root) && a.path.len() == b.path.len()) {
+        return false
+    }
+    for k in 0..a.path.len() {
+        if !same_step(a.path[k], b.path[k]) {
+            return false
+        }
+    }
+    true
+}
+
+pub fn same_step(a: Proj, b: Proj) -> bool {
+    match a {
+        .Field(x) => b is .Field(y) && x == y,
+        .Deref => b is .Deref,
+        .Index(_, _) => b is .Index(_, _),
     }
 }
 

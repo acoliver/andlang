@@ -1,0 +1,8 @@
+fn main() {
+    var x: i64 = 1
+    loop {
+        x += 2
+        break
+    }
+    std.process.exit(x as! i32)
+}

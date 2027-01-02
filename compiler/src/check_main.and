@@ -14,7 +14,8 @@ import self.globals.{Globals, Sources, Problem, new_globals, fn_decl}
 import self.body.{Body, new_body}
 import self.types.{Ty}
 import self.ast.{Span}
-import self.loader.{sources_version, syntax_edits}
+import self.loader.{sources_version, syntax_warnings, syntax_edits, EntrySyntaxFixes}
+import self.timings.{Timings, new_timings}
 import self.diag.{Format, rendered, driver_text, clone_extra, clone_note}
 import self.token.{clone_opt}
 import self.emit_names.{c_string}
@@ -75,39 +76,55 @@ fn check_decls(mut g: Globals, src: Sources) -> u32? {
 }
 
 /// The sources of `file`, or the exit status after reporting why not.
-pub fn program_sources(o: Options) -> Result[Sources, i32] {
+pub fn program_sources(o: Options, mut t: Timings) -> Result[Sources, i32] {
     var fixes = syntax_edits(o.fix && o.lib is None)
-    match sources_version(o.file.as_str(), !o.release, o.command.as_str() == "test" || o.test, o.command.as_str(), o.lib is Some(_), o.format, o.package_dirs[..], o.angle, mut fixes) {
+    match sources_version(o.file.as_str(), !o.release, o.command.as_str() == "test" || o.test, o.command.as_str(), o.lib is Some(_), o.format, o.package_dirs[..], o.angle, mut fixes, mut t) {
         Ok(s) => {
             var s = s
             s.library = o.lib is Some(_)
             Ok(s)
         },
-        Err(msg) => {
-            const unported = msg.as_str().starts_with("not yet ported")
-            // Driver errors are plain `error[CODE]: message` lines with
-            // no place, unrendered in every format. In human format
-            // they are plain messages too, so the human path below
-            // prints them as written and fix application still runs.
-            // In short and JSON, driver_text converts the line (JSON
-            // escaping a filename with a newline), which rendered
-            // diagnostics, that never start with `error[`, cannot do.
-            if !(o.format is .Human) && driver_line(msg.as_str()) is Some((code, message)) {
-                eprint(driver_text(o.format, "error[{code}]: {message}".as_str(), o.file.as_str()))
-                return Err(1)
-            }
-            // Rendered diagnostics end with a newline already.
-            if msg.as_str().ends_with("\n") { eprint(msg) } else { eprintln(msg) }
-            // A lexer error stops loading before the checker can apply fixes.
-            if !unported && !fixes.edits.is_empty() {
-                const file = o.file.as_str()
-                if apply_file_fixes(o.format, file, file, fixes.text.as_str(), mut fixes.edits) is Some(failed) {
-                    return Err(failed)
-                }
-            }
-            Err(if unported { 3 } else { 1 })
-        },
+        Err(msg) => Err(load_failed(o, msg.as_str(), mut fixes)),
     }
+}
+
+/// Runs `andlang check --syntax-only`.
+fn syntax_command(o: Options, mut t: Timings) -> i32 {
+    var fixes = syntax_edits(o.fix && o.lib is None)
+    match syntax_warnings(o.file.as_str(), !o.release, o.test, o.command.as_str(), o.lib is Some(_), o.format, o.package_dirs[..], o.angle, mut fixes, mut t) {
+        Ok(warnings) => {
+            eprint(warnings)
+            0
+        },
+        Err(msg) => load_failed(o, msg.as_str(), mut fixes),
+    }
+}
+
+/// Reports why the sources of `o.file` did not load, and applies the
+/// fixes found by then; the exit status.
+fn load_failed(o: Options, msg: str, mut fixes: EntrySyntaxFixes) -> i32 {
+    const unported = msg.starts_with("not yet ported")
+    // Driver errors are plain `error[CODE]: message` lines with
+    // no place, unrendered in every format. In human format
+    // they are plain messages too, so the human path below
+    // prints them as written and fix application still runs.
+    // In short and JSON, driver_text converts the line (JSON
+    // escaping a filename with a newline), which rendered
+    // diagnostics, that never start with `error[`, cannot do.
+    if !(o.format is .Human) && driver_line(msg) is Some((code, message)) {
+        eprint(driver_text(o.format, "error[{code}]: {message}".as_str(), o.file.as_str()))
+        return 1
+    }
+    // Rendered diagnostics end with a newline already.
+    if msg.ends_with("\n") { eprint(msg) } else { eprintln(msg) }
+    // A lexer error stops loading before the checker can apply fixes.
+    if !unported && !fixes.edits.is_empty() {
+        const file = o.file.as_str()
+        if apply_file_fixes(o.format, file, file, fixes.text.as_str(), mut fixes.edits) is Some(failed) {
+            return failed
+        }
+    }
+    if unported { 3 } else { 1 }
 }
 
 /// A driver error (stage0's `render_driver_error`), status 1. `path` is
@@ -139,8 +156,8 @@ fn driver_line(msg: str) -> (String, String)? {
 /// `andlang build` and `andlang run`: the C compiled to an executable in
 /// the cache; `build` copies it to `-o` (or the program's name), `run`
 /// runs it with the arguments after the file and exits with its status.
-pub fn exec_command(o: Options) -> i32 {
-    var (built, entry) = match build_c(o) {
+pub fn exec_command(o: Options, mut t: Timings) -> i32 {
+    var (built, entry) = match build_c(o, mut t) {
         Ok(b) => b,
         Err(status) => return status,
     }
@@ -156,53 +173,64 @@ pub fn exec_command(o: Options) -> i32 {
             Some(p) => p.clone(),
             None => return driver_error(o.format, "E0003", "`--lib` needs `-o` with the library to write", o.file.as_str()),
         }
+        const building = t.start()
         var made_lib = match take built {
             .One(u) => build_library(kind, u.c.as_str(), u.libraries[..], o.release, contracts, out.as_str()),
             .Units(_) => Err("a library is built as one unit".to_string()),
         }
+        t.stop("build-executable", building)
         return match take made_lib {
             Ok(_) => 0,
             Err(msg) => driver_error(o.format, "E0002", msg.as_str(), o.file.as_str()),
         }
     }
+    const building = t.start()
     var made = match take built {
         .One(u) => build_executable(source.as_str(), u.c.as_str(), u.libraries[..], o.release, contracts),
         .Units(u) => build_units(source.as_str(), u.common.as_str(), u.units[..], u.libraries[..], o.release, contracts),
     }
+    t.stop("build-executable", building)
     const exe = match take made {
         Ok(e) => e,
         Err(msg) => return driver_error(o.format, "E0002", msg.as_str(), o.file.as_str()),
     }
+    use_executable(o, source.as_str(), exe.as_str())
+}
+
+/// What `build`, `test` or `run` does with the executable `exe` built
+/// from `source`; the exit status.
+fn use_executable(o: Options, source: str, exe: str) -> i32 {
     if o.command.as_str() == "build" {
         const out = match o.out {
             Some(p) => p.clone(),
-            None => executable_name(unit_name(source.as_str()).as_str()),
+            None => executable_name(unit_name(source).as_str()),
         }
-        return match fs.copy_file(exe.as_str(), out.as_str()) {
+        return match fs.copy_file(exe, out.as_str()) {
             Ok(_) => 0,
             Err(e) => driver_error(o.format, "E0003", "cannot write `{out}`: {e}".as_str(), out.as_str()),
         }
     }
     if o.command.as_str() == "test" {
         const filter = if o.run_args.is_empty() { "" } else { o.run_args[0].as_str() }
-        return match run_tests(exe.as_str(), [][..], filter, o.test_format) {
+        return match run_tests(exe, [][..], filter, o.test_format) {
             Ok(status) => status,
-            Err(msg) => driver_error(o.format, "E0002", msg.as_str(), exe.as_str()),
+            Err(msg) => driver_error(o.format, "E0002", msg.as_str(), exe),
         }
     }
-    var cmd = Command.new(exe.as_str())
+    var cmd = Command.new(exe)
     for a in o.run_args {
         cmd = cmd.arg(a.as_str())
     }
     match cmd.status() {
         Ok(st) => exit_code(st),
-        Err(e) => driver_error(o.format, "E0002", "cannot run `{exe}`: {e}".as_str(), exe.as_str()),
+        Err(e) => driver_error(o.format, "E0002", "cannot run `{exe}`: {e}".as_str(), exe),
     }
 }
 
 /// Runs `andlang types FILE`; returns the exit status.
 pub fn types_command(o: Options) -> i32 {
-    const src = match program_sources(o) {
+    var t = new_timings(false)
+    const src = match program_sources(o, mut t) {
         Ok(s) => s,
         Err(status) => return status,
     }
@@ -216,7 +244,8 @@ pub fn types_command(o: Options) -> i32 {
 
 /// Runs `andlang decls FILE`; returns the exit status.
 pub fn decls_command(o: Options) -> i32 {
-    const src = match program_sources(o) {
+    var t = new_timings(false)
+    const src = match program_sources(o, mut t) {
         Ok(s) => s,
         Err(status) => return status,
     }
@@ -237,7 +266,8 @@ pub fn decls_command(o: Options) -> i32 {
 /// ported, and then exits with status 3. A program whose every function
 /// is ported is not yet printed whole (the library's bodies are not).
 pub fn ir_command(o: Options) -> i32 {
-    const src = match program_sources(o) {
+    var t = new_timings(false)
+    const src = match program_sources(o, mut t) {
         Ok(s) => s,
         Err(status) => return status,
     }
@@ -304,14 +334,17 @@ fn check_bodies(mut g: Globals, src: Sources, keep: bool, mut bodies: List[Body?
 /// Runs `andlang check FILE`: the checker, move checking and the borrow
 /// check ([own.ref]), with no output for a program that passes (stage0's
 /// `check_ownership`).
-pub fn check_command(o: Options) -> i32 {
-    const src = match program_sources(o) {
+pub fn check_command(o: Options, mut t: Timings) -> i32 {
+    if o.syntax_only {
+        return syntax_command(o, mut t)
+    }
+    const src = match program_sources(o, mut t) {
         Ok(s) => s,
         Err(status) => return status,
     }
     var g = new_globals(src)
     var bodies = List[Body?].new()
-    const status = match owned(mut g, src, mut bodies) {
+    const status = match owned(mut g, src, mut bodies, mut t) {
         Ok(_) => if warned_unported(g, src) { 3 } else { 0 },
         Err(status) => status,
     }
@@ -383,10 +416,13 @@ fn apply_file_fixes(format: Format, disk: str, shown: str, text: str, mut fixes:
 /// The checker, move checking and the borrow check, as every command but
 /// `ir`, `flow` and `og` runs them (stage0's `check_ownership`): the main
 /// function, or the exit status after reporting errors.
-pub fn owned(mut g: Globals, src: Sources, mut bodies: List[Body?]) -> Result[u32, i32] {
+pub fn owned(mut g: Globals, src: Sources, mut bodies: List[Body?], mut t: Timings) -> Result[u32, i32] {
     var fns = String.new()
-    const main = flowed(mut g, src, mut bodies, false, mut fns)?
-    match borrow_checked(mut g, src, mut bodies) {
+    const main = flowed(mut g, src, mut bodies, false, mut fns, mut t)?
+    const borrowing = t.start()
+    const failed = borrow_checked(mut g, src, mut bodies)
+    t.stop("borrow", borrowing)
+    match failed {
         Some(status) => Err(status),
         None => Ok(main),
     }
@@ -419,14 +455,15 @@ pub fn borrow_checked(mut g: Globals, src: Sources, mut bodies: List[Body?]) -> 
 /// and move checking ([own.init], [own.move]), which mark the reads that
 /// move and the temporaries destroyed at the end of their statement.
 pub fn flow_command(o: Options) -> i32 {
-    const src = match program_sources(o) {
+    var t = new_timings(false)
+    const src = match program_sources(o, mut t) {
         Ok(s) => s,
         Err(status) => return status,
     }
     var g = new_globals(src)
     var bodies = List[Body?].new()
     var fns = String.new()
-    const main = match flowed(mut g, src, mut bodies, true, mut fns) {
+    const main = match flowed(mut g, src, mut bodies, true, mut fns, mut t) {
         Ok(m) => m,
         Err(status) => return status,
     }
@@ -444,7 +481,8 @@ pub fn flow_command(o: Options) -> i32 {
 /// command does not run move checking, whose rules the graph does not
 /// replace.
 pub fn og_command(o: Options) -> i32 {
-    const src = match program_sources(o) {
+    var t = new_timings(false)
+    const src = match program_sources(o, mut t) {
         Ok(s) => s,
         Err(status) => return status,
     }
@@ -521,8 +559,12 @@ fn not_ported(why: str) -> i32 {
 /// Checks the program and runs move checking on every body, keeping the
 /// bodies, and with `dump` adds each function's IR to `fns`. Returns
 /// `main`, or the exit status after reporting why not.
-fn flowed(mut g: Globals, src: Sources, mut bodies: List[Body?], dump: bool, mut fns: String) -> Result[u32, i32] {
-    const main = elaborated(mut g, src, mut bodies, mut fns)?
+fn flowed(mut g: Globals, src: Sources, mut bodies: List[Body?], dump: bool, mut fns: String, mut t: Timings) -> Result[u32, i32] {
+    const checking = t.start()
+    const checked = elaborated(mut g, src, mut bodies, mut fns)
+    t.stop("check", checking)
+    const main = checked?
+    const flowing = t.start()
     // As in stage0, after every body is checked: the drops of the
     // instances bodies add are known.
     for i in 0..bodies.len() {
@@ -539,6 +581,7 @@ fn flowed(mut g: Globals, src: Sources, mut bodies: List[Body?], dump: bool, mut
             bodies[i] = Some(std.mem.replace(mut g.body, new_body(0, Ty.Unit, None)))
         }
     }
+    t.stop("flow", flowing)
     if g.has_errors() {
         return Err(report(g, src))
     }
@@ -676,11 +719,11 @@ fn explained(g: Globals, src: Sources, k: usize) -> bool {
 }
 
 /// Runs `andlang emit-c FILE`: the C translation unit.
-pub fn emit_c_command(o: Options) -> i32 {
+pub fn emit_c_command(o: Options, mut t: Timings) -> i32 {
     if o.units {
-        return emit_units_command(o)
+        return emit_units_command(o, mut t)
     }
-    const unit = match compile_c(o) {
+    const unit = match compile_c(o, mut t) {
         Ok(u) => u,
         Err(status) => return status,
     }
@@ -716,8 +759,8 @@ const UNITS_VERSION: str = "1"
 /// One entry per line. The files are written to a new directory beside
 /// `DIR` that is then renamed to it, so `DIR` must not exist or must be
 /// empty, and a reader never sees units of two programs.
-fn emit_units_command(o: Options) -> i32 {
-    const (built, _) = match build_c(o) {
+fn emit_units_command(o: Options, mut t: Timings) -> i32 {
+    const (built, _) = match build_c(o, mut t) {
         Ok(b) => b,
         Err(status) => return status,
     }
@@ -818,25 +861,35 @@ pub struct CUnit {
 /// Compiles the program `o` names to C, for its build. Diagnostics are
 /// printed in the chosen format; the status of a failure, after
 /// reporting it.
-pub fn compile_c(o: Options) -> Result[CUnit, i32] {
-    const src = program_sources(o)?
+pub fn compile_c(o: Options, mut t: Timings) -> Result[CUnit, i32] {
+    const src = program_sources(o, mut t)?
     var g = new_globals(src)
     var bodies = List[Body?].new()
-    const main = owned(mut g, src, mut bodies)?
+    const main = owned(mut g, src, mut bodies, mut t)?
+    const emitting = t.start()
     const live = g.live_fns(src, bodies[..], main)
-    one_unit(mut g, src, mut bodies, live[..], main)
+    const unit = one_unit(mut g, src, mut bodies, live[..], main)
+    t.stop("emit-c", emitting)
+    unit
 }
 
 /// The program as C to compile for a build: one unit, as `emit-c` prints
 /// it, or for a program with many functions, units compiled separately
 /// (emit_split.and). With it, how the entry file is named: a standalone
 /// file by its name, a package's by its path from the package root.
-fn build_c(o: Options) -> Result[(BuildC, String), i32] {
-    const src = program_sources(o)?
+fn build_c(o: Options, mut t: Timings) -> Result[(BuildC, String), i32] {
+    const src = program_sources(o, mut t)?
     const entry = src.file_name.clone()
     var g = new_globals(src)
     var bodies = List[Body?].new()
-    const main = owned(mut g, src, mut bodies)?
+    const main = owned(mut g, src, mut bodies, mut t)?
+    const emitting = t.start()
+    const built = built_c(mut g, src, mut bodies, main)
+    t.stop("emit-c", emitting)
+    Ok((built?, entry))
+}
+
+fn built_c(mut g: Globals, src: Sources, mut bodies: List[Body?], main: u32) -> Result[BuildC, i32] {
     const live = g.live_fns(src, bodies[..], main)
     var n: usize = 0
     for l in live {
@@ -846,13 +899,13 @@ fn build_c(o: Options) -> Result[(BuildC, String), i32] {
     }
     // A library is one unit, so far.
     if src.library || !split_build(n) {
-        return Ok((BuildC.One(one_unit(mut g, src, mut bodies, live[..], main)?), entry))
+        return Ok(BuildC.One(one_unit(mut g, src, mut bodies, live[..], main)?))
     }
     const units = g.split_units(src, mut bodies, live[..], main as usize)?
     if warned_unported(g, src) {
         return Err(3)
     }
-    Ok((BuildC.Units(units), entry))
+    Ok(BuildC.Units(units))
 }
 
 /// The C of a build.
@@ -870,7 +923,7 @@ pub fn warned_unported(g: Globals, src: Sources) -> bool {
 /// The whole program's C as one unit, as stage0 emits it.
 fn one_unit(mut g: Globals, src: Sources, mut bodies: List[Body?], live: [bool], main: u32) -> Result[CUnit, i32] {
     var head = "static const char AND_FILE[] = {c_string(src.file_name.as_str())};\n"
-    head.push_str("static AND_UNUSED and_location and_caller;\n")
+    head.push_str("static AND_UNUSED AND_PER_THREAD and_location and_caller;\n")
     g.em.strings = g.emit_strings(bodies[..], live, mut head)
     head.push_str("\n")
     g.emit_types(src, mut head)

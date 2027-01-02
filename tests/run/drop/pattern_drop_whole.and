@@ -1,0 +1,42 @@
+// spec: own.move, own.drop, pat.bind
+// since: v0.09
+// stdout-file: pattern_drop_whole.out
+// Patterns that leave a value with a destructor whole: they bind all of it,
+// bind only copied parts, or borrow from a place.
+struct Guard { name: String, id: i64 }
+
+impl Drop for Guard {
+    fn drop(mut self) { println("drop {self.name}") }
+}
+
+enum Loud { Say(String), Quiet }
+
+impl Drop for Loud {
+    fn drop(mut self) { println("loud") }
+}
+
+enum Plain { One(Guard), Two(String) }
+
+fn eats(take s: String) { println("eats {s}") }
+
+fn mk() -> Guard { Guard { name: "a".to_string(), id: 7 } }
+
+struct Outer { guard: Guard, tag: String }
+
+fn main() {
+    var p = Plain.One(mk())
+    match take p {
+        .One(g) => println("whole {g.name}"),
+        .Two(t) => eats(take t),
+    }
+    const Outer { guard, tag } = Outer { guard: mk(), tag: "t".to_string() }
+    println("beside {guard.id} {tag}")
+    match mk() {
+        Guard { id, .. } => println("copied {id}"),
+    }
+    const l = Loud.Say("x".to_string())
+    match l {
+        .Say(t) => println("borrowed {t}"),
+        .Quiet => {},
+    }
+}

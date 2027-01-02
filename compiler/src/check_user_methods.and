@@ -57,7 +57,8 @@ impl Globals {
             self.skip_args(src, Some(args))
             return self.error_expr(span)
         }
-        if !self.method_accessible(src, f) {
+        if !self.method_accessible(src, f, name) {
+            self.skip_args(src, Some(args))
             return self.error_expr(span)
         }
         var binds = List[(u32, Ty)].new()

@@ -116,14 +116,14 @@ fn lexer_matches_stage0() {
     });
 }
 
-/// The package in `source` (a copy of `compiler/`) built by stage0 with
-/// every contract checked, as `name` in the temporary directory.
+/// The package in `source` (a copy of `compiler/`) built by the compiler
+/// under test with every contract checked, as `name` in the temporary dir.
 fn build_with_contracts(source: &Path, name: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
     let exe = dir.join(name);
     let cache = dir.join(format!("{name}-cache"));
     let _ = std::fs::remove_dir_all(&cache);
-    let out = Command::new(env!("CARGO_BIN_EXE_andlang"))
+    let out = fixtures::compiler::selected_command()
         .args(["build", "--contracts=all", "--error-format=short"])
         .arg(source)
         .arg("-o")
@@ -444,7 +444,7 @@ fn compare_program(
 /// self-hosted `ir` command prints exactly stage0's dump.
 #[test]
 fn ir_matches_stage0() {
-    whole_dumps_match(IR, 1337);
+    whole_dumps_match(IR, 1366);
 }
 
 /// Move checking ([`docs/roadmap/v0.1-mvp.md`], Moves): for every program
@@ -453,7 +453,7 @@ fn ir_matches_stage0() {
 /// reads marked as moves and the same temporaries.
 #[test]
 fn flow_matches_stage0() {
-    whole_dumps_match(FLOW, 1313);
+    whole_dumps_match(FLOW, 1339);
 }
 
 /// Every program stage0 accepts in `phase`, and the compiler itself, has
@@ -607,7 +607,7 @@ fn check_accepts_as_stage0() {
         results.iter().filter_map(|o| if let Outcome::Differs(d) = o { Some(d) } else { None }).collect();
     eprintln!("check: {same} programs accepted, {not_ported} not yet ported, {} rejected", differ.len());
     assert!(differ.is_empty(), "{}", differ.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
-    assert_eq!((same, not_ported), (620, 0), "programs accepted, and not yet ported");
+    assert_eq!((same, not_ported), (637, 0), "programs accepted, and not yet ported");
 }
 
 /// Every program stage0 rejects in `phase` gets its diagnostics; at least
@@ -633,7 +633,7 @@ fn rejections_match(phase: (&str, stage0::driver::CompileMode), at_least: usize)
 /// `emit-c` prints exactly stage0's translation unit.
 #[test]
 fn c_matches_stage0() {
-    whole_dumps_match(EMIT_C, 620);
+    whole_dumps_match(EMIT_C, 637);
 }
 
 /// The fixed point ([`docs/roadmap/v0.1-mvp.md`], criterion 1): the
@@ -692,7 +692,7 @@ fn stage2_passes_the_run_fixtures() {
     let failed: Vec<&String> = results.iter().filter_map(|(_, r)| r.as_ref().err()).collect();
     eprintln!("stage2: {passed} run fixtures passed as units, {} builds failed", failed.len());
     assert!(failed.is_empty(), "{}", failed.iter().map(|d| d.as_str()).collect::<Vec<_>>().join("\n"));
-    assert_eq!(passed, 618, "run fixtures");
+    assert_eq!(passed, 635, "run fixtures");
     let objects = std::fs::read_dir(cache.join("objects")).unwrap();
     let units = objects.filter(|e| e.as_ref().unwrap().path().extension().is_some_and(|x| x == "o")).count();
     assert!(units > 536, "only {units} units compiled: the programs were not split");

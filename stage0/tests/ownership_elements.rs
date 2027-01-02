@@ -199,7 +199,7 @@ fn step(mut s: String) -> usize { s.clear(); 0 }
         ("mp_return", "match p.field { Some(x) => { see(x); return }, None => return }", Legal),
         ("mp_defer", "if p.field is Some(s) { defer { see(s) }; p.other.clear() }", Legal),
         ("mp_defer_bad", "if p.field is Some(s) { defer { see(s) }; p.field = None }", Illegal),
-        ("mp_derive", "const v = match p.field { Some(s) => s.as_str(), None => \"\" }; p.field = None; println(v)", LegalPending),
+        ("mp_derive", "const v = match p.field { Some(s) => s.as_str(), None => \"\" }; p.field = None; println(v)", IllegalUnbuilt),
         ("mp_alias", "if p.field is Some(x) { ref a = x; see(a) }", Legal),
         ("mp_chain", "if p.field is Some(s) && s.is_empty() { see(s) }", Legal),
         ("mp_chain_bad", "if p.field is Some(s) && s.is_empty() { p.field = None; see(s) }", Illegal),

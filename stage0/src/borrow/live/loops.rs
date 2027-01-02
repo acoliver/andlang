@@ -213,6 +213,10 @@ impl Analyzer<'_> {
             }
             _ => [None; 2],
         };
+        let places = match kind {
+            LoopHead::Finite { source: Some(_), .. } => self.iterator_places[&id].clone(),
+            _ => Vec::new(),
+        };
         self.live_loops.push(LoopTargets {
             id,
             span,
@@ -221,6 +225,7 @@ impl Analyzer<'_> {
             defer_base: self.enclosing_defers.len(),
             source,
             captures,
+            places,
         });
         // At the fixed point, every continue sees the same set as a
         // fallthrough back edge. Breaks use the loop's exit instead.

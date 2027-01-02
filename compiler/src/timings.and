@@ -1,0 +1,38 @@
+// `--timings`: the wall time of each stage of a command, reported on
+// stderr after its diagnostics as `timing STAGE N ns`, in the order the
+// stages ran (stage0's `driver::Timings`). A disabled record never reads
+// the clock.
+
+extern "C" {
+    fn and_rt_monotonic_ns() -> u64
+}
+
+pub struct Timings {
+    enabled: bool
+    stages: List[(String, u64)]
+}
+
+pub fn new_timings(enabled: bool) -> Timings {
+    Timings { enabled, stages: List.new() }
+}
+
+impl Timings {
+    /// The clock when a stage starts, for `stop`.
+    pub fn start(self) -> u64 {
+        if self.enabled { unsafe { and_rt_monotonic_ns() } } else { 0 }
+    }
+
+    /// Records the stage that started at `since`.
+    pub fn stop(mut self, stage: str, since: u64) {
+        if self.enabled {
+            const now = unsafe { and_rt_monotonic_ns() }
+            self.stages.push((stage.to_string(), now - since))
+        }
+    }
+
+    pub fn report(self) {
+        for s in self.stages {
+            eprintln("timing {s.0} {s.1} ns")
+        }
+    }
+}

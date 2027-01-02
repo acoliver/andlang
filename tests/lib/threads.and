@@ -1,0 +1,23 @@
+// spec: ffi.lib
+// since: v0.2
+// A library that a host enters on two threads at once: one export prints,
+// the other formats strings and grows a list of them. Run under the thread
+// sanitizer by stage0/tests/library.rs.
+@export("threads_print")
+pub extern "C" fn show(n: i64) {
+    println("n = {n}")
+}
+
+@export("threads_fill")
+pub extern "C" fn fill(n: usize) -> usize {
+    var xs = List[String].new()
+    for i in 0..n {
+        xs.push("item {i}")
+    }
+    var bytes: usize = 0
+    for i in 0..xs.len() {
+        bytes += xs[i].len()
+    }
+    const last = xs.pop().expect("a list that was filled")
+    bytes + last.len()
+}

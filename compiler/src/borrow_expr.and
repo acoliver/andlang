@@ -8,12 +8,14 @@ import self.ir.{Place, Proj, Expr, ExprKind, Arm, Block, LocalKind, IterSrc, Pat
 import self.globals.{Globals, Sources}
 import self.borrow_types.{Origin, o_static, o_param, o_union}
 import self.borrow_ir.{iter_src_exprs}
+import self.borrow_flow.{Loan, copy_paths, join, lend, no_paths}
 
 impl Globals {
     /// The borrows an expression creates and the rules on them; `depth`
     /// is the block nesting, for borrows that may not outlive a block.
     pub fn bw_expr(mut self, src: Sources, e: Id[Expr], depth: u32) {
         var k = self.take_kind(e)
+        self.check_temp_reads(k)
         const descend = self.bw_expr_kind(src, e, k, depth)
         self.put_kind(e, take k)
         if descend {
@@ -21,6 +23,7 @@ impl Globals {
                 self.bw_expr(src, c, depth)
             }
         }
+        self.flow_after(src, e)
     }
 
     /// A `ref(static) str` field of a struct literal or a variant built
@@ -64,28 +67,20 @@ impl Globals {
                 self.bw_match(src, scrutinee, arms[..], moves, depth)
                 return false
             },
-            .ForEach(_, index, elem, it, body) => {
-                self.bw_for_each(src, elem, index, it, body, depth)
+            .ForEach(_, _, _, _, _) | .Loop(_, _) | .While(_, _, _) | .For(_, _, _, _, _, _) => {
+                self.bw_loop_kind(src, k, depth)
                 return false
             },
             .If(c, t, el) => {
                 self.bw_if(src, c, t, el, depth)
                 return false
             },
-            .Block(b) | .Loop(_, b) => {
-                self.bw_block(src, b, depth + 1)
+            .Binary(.And, l, r) | .Binary(.Or, l, r) => {
+                self.bw_logic(src, l, r, depth)
                 return false
             },
-            .While(_, c, b) => {
-                self.bw_expr(src, c, depth)
+            .Block(b) => {
                 self.bw_block(src, b, depth + 1)
-                return false
-            },
-            .For(_, elem, start, end, _, body) => {
-                self.bw.depth[elem as usize] = depth + 1
-                self.bw_expr(src, start, depth)
-                self.bw_expr(src, end, depth)
-                self.bw_block(src, body, depth + 1)
                 return false
             },
             _ => {},
@@ -93,25 +88,128 @@ impl Globals {
         true
     }
 
+    /// `l && r` or `l || r`: the right operand destroys its own temporaries.
+    fn bw_logic(mut self, src: Sources, l: Id[Expr], r: Id[Expr], depth: u32) {
+        self.bw_expr(src, l, depth)
+        const skipped = copy_paths(self.bw.now)
+        self.bw_condition(src, r, depth)
+        join(mut self.bw.now, skipped)
+    }
+
+    /// The rules on a loop by its kind `k`.
+    fn bw_loop_kind(mut self, src: Sources, k: ExprKind, depth: u32) {
+        match k {
+            .ForEach(id, index, elem, it, body) => {
+                self.bw_for_each(src, id, elem, index, it, depth)
+                self.bw_for_body(src, id, body, depth)
+            },
+            .For(id, elem, start, end, _, body) => {
+                self.bw.depth[elem as usize] = depth + 1
+                self.bw_expr(src, start, depth)
+                self.bw_expr(src, end, depth)
+                self.bw_for_body(src, id, body, depth)
+            },
+            .While(id, c, b) => self.bw_while(src, id, c, b, depth),
+            .Loop(id, b) => {
+                self.bw_loop(src, id, b, depth)
+                self.bw_leaves_loop(src, id, b, depth)
+            },
+            _ => {},
+        }
+    }
+
+    fn bw_loop(mut self, src: Sources, id: u32, b: Id[Block], depth: u32) {
+        const entered = self.bw.temp_count
+        while true {
+            const head = self.flow_enter(Some(id))
+            self.bw_block(src, b, depth + 1)
+            if !self.flow_repeats(take head, entered, depth) {
+                break
+            }
+        }
+    }
+
+    fn bw_while(mut self, src: Sources, id: u32, c: Id[Expr], b: Id[Block], depth: u32) {
+        const entered = self.bw.temp_count
+        while true {
+            const head = self.flow_enter(Some(id))
+            self.bw_condition(src, c, depth)
+            self.flow_may_leave()
+            self.bw_block(src, b, depth + 1)
+            if !self.flow_repeats(take head, entered, depth) {
+                break
+            }
+        }
+    }
+
+    /// The body of a `for`, whose input has been evaluated.
+    fn bw_for_body(mut self, src: Sources, id: u32, body: Id[Block], depth: u32) {
+        const entered = self.bw.temp_count
+        while true {
+            const head = self.flow_enter(Some(id))
+            self.flow_may_leave()
+            self.bw_block(src, body, depth + 1)
+            if !self.flow_repeats(take head, entered, depth) {
+                break
+            }
+        }
+    }
+
+    /// The body runs where the closure is called, any number of times. Until
+    /// then what it captures cannot change, so it starts with what each
+    /// `var` holds here.
+    fn bw_closure_body(mut self, src: Sources, body: Id[Expr], depth: u32) {
+        const before = copy_paths(self.bw.now)
+        self.bw.assigned.push(List.new())
+        const entered = self.bw.temp_count
+        while true {
+            const head = self.flow_enter(None)
+            self.bw_expr(src, body, depth)
+            if !self.flow_repeats(take head, entered, depth) {
+                break
+            }
+        }
+        self.flow_closure_made(take before)
+    }
+
+    fn bw_leaves_loop(mut self, src: Sources, id: u32, b: Id[Block], depth: u32) {
+        var values = List[Id[Expr]].new()
+        self.bw_break_values(id, b, mut values)
+        for v in values {
+            self.bw_leaves_scope(src, v, depth + 1)
+        }
+    }
+
     fn bw_if(mut self, src: Sources, c: Id[Expr], t: Id[Block], el: Id[Block]?, depth: u32) {
-        self.bw_expr(src, c, depth)
+        self.bw_condition(src, c, depth)
+        const before = copy_paths(self.bw.now)
         self.bw_block(src, t, depth + 1)
+        self.bw_leaves_branch(src, c, t)
+        const after = std.mem.replace(mut self.bw.now, take before)
         if el is Some(b) {
             self.bw_block(src, b, depth + 1)
         }
+        join(mut self.bw.now, after)
     }
 
     /// Names bound inside the matched value get their origins first:
     /// origins only grow, so one read too early would stay wrong.
     fn bw_match(mut self, src: Sources, scrutinee: Id[Expr], arms: [Arm], moves: bool, depth: u32) {
         self.bw_expr(src, scrutinee, depth)
+        var before = std.mem.replace(mut self.bw.now, no_paths())
+        var after = no_paths()
         for a in arms {
+            self.bw.now = copy_paths(before)
             self.bw_bind_pat(src, scrutinee, a.pat, moves, depth + 1)
             if a.guard is Some(g) {
-                self.bw_expr(src, g, depth)
+                self.bw_condition(src, g, depth)
+                join(mut before, self.bw.now)
             }
-            self.bw_expr(src, a.body, depth)
+            self.bw_condition(src, a.body, depth)
+            self.bw_leaves_scope(src, a.body, depth + 1)
+            join(mut after, self.bw.now)
         }
+        self.bw.now = after
     }
 
     /// The callee can write its captures while its arguments are live.
@@ -170,7 +268,7 @@ impl Globals {
             self.bw_add(p, o[..])
         }
         self.bw.closures.push((first, ret))
-        self.bw_expr(src, body, depth + 1)
+        self.bw_closure_body(src, body, depth + 1)
         if self.bw.report {
             self.bw_check_closure_return(src, body, first, ret)
         }
@@ -179,7 +277,7 @@ impl Globals {
 
     /// `for x in src`: the variable borrows the elements of an array,
     /// slice or list, or the pieces of a string ([own.ref]).
-    pub fn bw_for_each(mut self, src: Sources, elem: u32, index: u32?, it: IterSrc, body: Id[Block], depth: u32) {
+    pub fn bw_for_each(mut self, src: Sources, id: u32, elem: u32, index: u32?, it: IterSrc, depth: u32) {
         self.bw.depth[elem as usize] = depth + 1
         if index is Some(i) {
             self.bw.depth[i as usize] = depth + 1
@@ -200,7 +298,31 @@ impl Globals {
             _ => {},
         }
         self.bw_add(elem, o[..])
-        self.bw_block(src, body, depth + 1)
+        if self.bw.report {
+            var places = List[Place].new()
+            match it {
+                .Elems(p, _, _) => self.collect_place_backing(src, p, mut places),
+                .Lines(x) | .Split(x, _) => self.collect_value_places(src, x, mut places),
+                _ => {},
+            }
+            self.lend_to_binding(elem, places[..])
+            self.record_iterator_places(src, id, it)
+        }
+    }
+
+    fn record_iterator_places(mut self, src: Sources, id: u32, it: IterSrc) {
+        var at = self.bw.iterator_places.len()
+        for k in 0..self.bw.iterator_places.len() {
+            if self.bw.iterator_places[k].0 == id {
+                at = k
+            }
+        }
+        if at == self.bw.iterator_places.len() {
+            self.bw.iterator_places.push((id, List.new()))
+        }
+        var places = std.mem.replace(mut self.bw.iterator_places[at].1, List.new())
+        self.collect_iterator_places(src, it, mut places)
+        self.bw.iterator_places[at].1 = places
     }
 
     /// A borrow with origins `o` assigned into local `id` (or a part of it).
@@ -217,7 +339,9 @@ impl Globals {
         }
         self.bw_stored(o, id, span)
         // Through a `mut ref` the named place holds it, not the binding.
-        if !self.bw.alias[id as usize] {
+        if self.bw.alias[id as usize] {
+            self.add_through_alias(id, o)
+        } else {
             self.bw_add(id, o)
         }
     }
@@ -233,11 +357,19 @@ impl Globals {
         if place is Some(p) && !moves {
             const _ = o_union(mut o, self.bw_place_origins(src, p)[..])
         }
+        var places = List[Place].new()
+        if self.bw.report && self.bw_scoped(src, self.body.exprs.get(x).ty) {
+            self.collect_value_places(src, x, mut places)
+        }
         var statics = List[u32].new()
         self.static_binds(pat, mut statics)
         for b in binds {
+            self.forget_loans(b.0)
+        }
+        for b in binds {
             const id = b.0
             self.bw.depth[id as usize] = depth
+            self.bw.matched_at[id as usize] = Some(self.espan(x))
             // A name bound to a `ref(static) str` field holds static text
             // whatever the matched value borrows (E0611 keeps it static).
             if statics.contains(id) {
@@ -257,6 +389,12 @@ impl Globals {
             }
             if self.bw_scoped(src, self.bw_local_ty(id)) || self.bw.alias[id as usize] {
                 self.bw_add(id, o[..])
+                if self.bw.report {
+                    self.lend_to_binding(id, places[..])
+                    if place is Some(p) && self.bw.alias[id as usize] && !moves && !b.2 {
+                        self.lend_pattern_part(src, id, p, b.1[..])
+                    }
+                }
             }
         }
     }
@@ -305,6 +443,26 @@ impl Globals {
             .Bind(id, None) if static_ref => out.push(id),
             _ => self.static_binds(sub, mut out),
         }
+    }
+
+    fn lend_to_binding(mut self, id: u32, places: [Place]) {
+        var loans = List[Loan].new()
+        for p in places {
+            const _ = lend(mut loans, p, false)
+        }
+        self.bind_loans(id, loans[..])
+    }
+
+    /// `id` may read the part of the matched place it names. Alternative
+    /// patterns may bind one name to more than one part.
+    fn lend_pattern_part(mut self, src: Sources, id: u32, p: Place, path: [u32]) {
+        var part = copy_place(p)
+        for field in path {
+            part.path.push(Proj.Field(field))
+        }
+        var places = List[Place].new()
+        self.collect_place_backing(src, part, mut places)
+        self.lend_to_binding(id, places[..])
     }
 
     /// A pattern borrows the selected payload. Replacing an ancestor

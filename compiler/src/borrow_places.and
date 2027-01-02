@@ -1,0 +1,199 @@
+// The owned places a view may read, through calls, aggregates, patterns
+// and loops (stage0/src/borrow/live/places.rs). Freeing one of them while
+// the view is live is a conflict.
+
+import self.ir.{Place, Root, Expr, ExprKind, Block, CallArg, IterSrc, copy_place}
+import self.globals.{Globals, Sources}
+import self.borrow_ir.{copy_proj}
+import self.borrow_flow.{Loan, lend, lend_all}
+
+impl Globals {
+    // Each recorded place is a possible backing store. An unresolved part
+    // contributes no exact place, but does not erase the other parts' loans.
+    pub fn collect_value_places(self, src: Sources, value: Id[Expr], mut places: List[Place]) {
+        if self.only_static_value(src, value) {
+            return
+        }
+        if self.place_of(value) is Some(p) {
+            self.collect_place_backing(src, p, mut places)
+            return
+        }
+        ref x = self.body.exprs.get(value)
+        match x.kind {
+            .AddrOf(p, _) | .Move(p) | .Take(p) => self.collect_place_backing(src, p, mut places),
+            .Temp(y) | .Deref(y) | .Index(y, _) | .Field(y, _) | .Repeat(y, _) => self.collect_value_places(src, y, mut places),
+            .Slice(base, _, _, _) => self.collect_borrowed_places(src, base, mut places),
+            .Intrinsic(_, args) => self.collect_arg_places(src, args[..], mut places),
+            .CallValue(c, args) => {
+                self.collect_value_places(src, c, mut places)
+                self.collect_arg_places(src, args[..], mut places)
+            },
+            .Call(t, args) | .GenericCall(t, _, args) => {
+                const count = if self.derives_from_first(t as usize) && args.len() > 1 { 1 } else { args.len() }
+                self.collect_arg_places(src, args[..count], mut places)
+            },
+            .Struct(_, fs) | .Variant(_, _, fs) => for f in fs {
+                self.collect_value_places(src, f.1, mut places)
+            },
+            .Tuple(xs) | .Array(xs) => for y in xs {
+                self.collect_value_places(src, y, mut places)
+            },
+            .Block(b) => self.collect_tail_places(src, b, mut places),
+            .If(_, t, el) => {
+                self.collect_tail_places(src, t, mut places)
+                if el is Some(b) {
+                    self.collect_tail_places(src, b, mut places)
+                }
+            },
+            .Match(_, arms, _) => for a in arms {
+                self.collect_value_places(src, a.body, mut places)
+            },
+            .Loop(id, b) => {
+                var values = List[Id[Expr]].new()
+                self.bw_break_values(id, b, mut values)
+                for v in values {
+                    self.collect_value_places(src, v, mut places)
+                }
+            },
+            _ => {},
+        }
+    }
+
+    pub fn collect_iterator_places(self, src: Sources, it: IterSrc, mut places: List[Place]) {
+        match it {
+            .Elems(p, _, _) => self.collect_place_backing(src, p, mut places),
+            .Split(t, sep) => {
+                self.collect_value_places(src, t, mut places)
+                self.collect_value_places(src, sep, mut places)
+            },
+            .Chars(t) | .Bytes(t) | .CharIndices(t) | .Lines(t) => self.collect_value_places(src, t, mut places),
+        }
+    }
+
+    fn collect_tail_places(self, src: Sources, b: Id[Block], mut places: List[Place]) {
+        if self.body.blocks.get(b).tail is Some(t) {
+            self.collect_value_places(src, t, mut places)
+        }
+    }
+
+    fn collect_arg_places(self, src: Sources, args: [CallArg], mut places: List[Place]) {
+        for a in args {
+            match a {
+                .Borrow(v) => self.collect_borrowed_places(src, v, mut places),
+                .Take(v) => self.collect_value_places(src, v, mut places),
+                .Mut(p, _) | .MutView(_, p, _) => self.collect_place_backing(src, p, mut places),
+            }
+        }
+    }
+
+    fn collect_borrowed_places(self, src: Sources, value: Id[Expr], mut places: List[Place]) {
+        const t = self.body.exprs.get(value).ty
+        if self.bw_scoped(src, t) {
+            self.collect_value_places(src, value, mut places)
+        } else if self.can_lend(t) && self.place_of(value) is Some(p) {
+            self.collect_place_backing(src, p, mut places)
+        }
+    }
+
+    /// The owned storage behind `p`, or what its root's view borrows.
+    pub fn collect_place_backing(self, src: Sources, p: Place, mut places: List[Place]) {
+        for loan in self.place_loans(src, p) {
+            if !self.places_contain(places[..], loan.place) {
+                places.push(copy_place(loan.place))
+            }
+        }
+    }
+
+    /// The owned places that `p` may name, through any references.
+    fn place_loans(self, src: Sources, p: Place) -> List[Loan] {
+        var loans = List[Loan].new()
+        const inline = self.inline_prefix(src, p)
+        const whole = inline.path.len() == p.path.len()
+        if self.owned_alias_place(src, inline) is Some(q) {
+            const _ = lend(mut loans, q, whole)
+            return loans
+        }
+        const id = match inline.root {
+            .Local(id) => id,
+            .Static(_) => return loans,
+        }
+        // A reference's own target starts after its `Deref`.
+        const is_ref = self.bw_local_ty(id) is .Ref(_)
+        const named = !is_ref || (!inline.path.is_empty() && inline.path[0] is .Deref)
+        const skip: usize = if is_ref { 1 } else { 0 }
+        for loan in self.local_loans(id) {
+            if named && loan.exact {
+                var part = copy_place(loan.place)
+                for k in skip..inline.path.len() {
+                    part.path.push(copy_proj(inline.path[k]))
+                }
+                if self.owned_storage_root(src, part) is Some(_) {
+                    const _ = lend(mut loans, part, whole)
+                    continue
+                }
+            }
+            const _ = lend(mut loans, loan.place, false)
+        }
+        loans
+    }
+
+    /// What a binding initialized with `value` borrows.
+    pub fn reference_loans(self, src: Sources, value: Id[Expr]) -> List[Loan] {
+        var loans = List[Loan].new()
+        if self.body.exprs.get(value).ty is .Ref(_) {
+            self.collect_reference_loans(src, value, mut loans)
+        } else {
+            self.collect_inexact_loans(src, value, mut loans)
+        }
+        loans
+    }
+
+    fn collect_reference_loans(self, src: Sources, value: Id[Expr], mut loans: List[Loan]) {
+        ref x = self.body.exprs.get(value)
+        match x.kind {
+            .AddrOf(p, _) => lend_all(mut loans, self.place_loans(src, p)[..]),
+            .Local(id) => lend_all(mut loans, self.local_loans(id)[..]),
+            .Block(b) => self.collect_tail_loans(src, b, mut loans),
+            .If(_, t, Some(el)) => {
+                self.collect_tail_loans(src, t, mut loans)
+                self.collect_tail_loans(src, el, mut loans)
+            },
+            .Match(_, arms, _) => for a in arms {
+                self.collect_reference_loans(src, a.body, mut loans)
+            },
+            _ => self.collect_inexact_loans(src, value, mut loans),
+        }
+    }
+
+    fn collect_tail_loans(self, src: Sources, b: Id[Block], mut loans: List[Loan]) {
+        if self.body.blocks.get(b).tail is Some(t) {
+            self.collect_reference_loans(src, t, mut loans)
+        }
+    }
+
+    fn collect_inexact_loans(self, src: Sources, value: Id[Expr], mut loans: List[Loan]) {
+        var places = List[Place].new()
+        self.collect_value_places(src, value, mut places)
+        for p in places {
+            const _ = lend(mut loans, p, false)
+        }
+    }
+
+    /// What `ref name = p` names. An alias of a reference shares its loans.
+    pub fn alias_loans(self, src: Sources, p: Place) -> List[Loan] {
+        if p.path.is_empty() && p.root is .Local(id) && self.bw_local_ty(id) is .Ref(_) {
+            return self.local_loans(id)
+        }
+        self.place_loans(src, p)
+    }
+
+    /// `p` up to its first step into a list's buffer: changing the list
+    /// changes the element.
+    fn inline_prefix(self, src: Sources, p: Place) -> Place {
+        var prefix = copy_place(p)
+        while !prefix.path.is_empty() && self.storage_root(src, prefix, true) is None {
+            const _ = prefix.path.pop()
+        }
+        prefix
+    }
+}

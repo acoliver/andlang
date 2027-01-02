@@ -1,6 +1,7 @@
 //! The analysis of blocks, statements and expressions, with loops run to a fixpoint.
 
 use super::*;
+use crate::ir::UnOp;
 
 impl Analyzer<'_> {
     pub(super) fn block(&mut self, b: &mut Block, s: &mut State, consume_tail: bool) {
@@ -121,7 +122,7 @@ impl Analyzer<'_> {
         // its statement.
         let wrap = !consume
             && e.ty != Ty::Never
-            && !matches!(e.kind, ExprKind::Temp(_) | ExprKind::Move(_) | ExprKind::Take(_))
+            && !matches!(e.kind, ExprKind::Temp(_) | ExprKind::Move(_))
             && self.p.needs_drop(e.ty);
         if wrap {
             let ty = e.ty;
@@ -389,7 +390,7 @@ impl Analyzer<'_> {
             ExprKind::Block(b) => self.block(b, s, true),
             ExprKind::Is(x, pat, moves) => {
                 let src = self.scrutinee(x, *moves, s);
-                self.bind(pat, src.as_ref(), *moves, s);
+                self.bind(pat, x.ty, src.as_ref(), *moves, s);
             }
             ExprKind::Match { scrutinee, arms, moves } => {
                 // A moving match (`?`, `unwrap`, `expect`, `unwrap_or`)
@@ -403,10 +404,11 @@ impl Analyzer<'_> {
                 let mut out: State = None;
                 for arm in arms {
                     let mut st = s.clone();
-                    self.bind(&arm.pat, src.as_ref(), *moves, &mut st);
+                    self.bind(&arm.pat, scrutinee.ty, src.as_ref(), *moves, &mut st);
                     if let Some(g) = &mut arm.guard {
                         let outer = self.guard.replace(g.loc.span);
-                        self.expr(g, &mut st, false);
+                        // The body runs only when the guard is true.
+                        st = self.cond_states(g, &st).0;
                         self.guard = outer;
                     }
                     // An arm's value is the match's value.
@@ -558,6 +560,19 @@ impl Analyzer<'_> {
                 let (rt, rf) = self.cond_states(r, &lf);
                 (join(&lt, &rt), rf)
             }
+            ExprKind::Unary(UnOp::Not, x) => {
+                let (t, f) = self.cond_states(x, s);
+                (f, t)
+            }
+            // A pattern that does not match moves and binds nothing
+            // ([own.move]).
+            ExprKind::Is(x, pat, moves) => {
+                let mut st = s.clone();
+                let src = self.scrutinee(x, *moves, &mut st);
+                let unmatched = st.clone();
+                self.bind(pat, x.ty, src.as_ref(), *moves, &mut st);
+                (st, unmatched)
+            }
             _ => {
                 let mut st = s.clone();
                 self.expr(c, &mut st, false);
@@ -614,7 +629,7 @@ impl Analyzer<'_> {
         }
     }
 
-    pub(super) fn bind(&mut self, pat: &Pat, src: Option<&Place>, moves: bool, s: &mut State) {
+    pub(super) fn bind(&mut self, pat: &Pat, value: Ty, src: Option<&Place>, moves: bool, s: &mut State) {
         let mut binds = Vec::new();
         pat_binds_ref(pat, &mut Vec::new(), false, &mut binds);
         for (id, path, through) in binds {
@@ -632,10 +647,77 @@ impl Analyzer<'_> {
                 if !moves && !self.p.is_copy(ty) {
                     self.borrowing_bind(id, &part, place);
                 }
+            } else if !through {
+                self.check_temporary_bind(value, id, &path);
             }
             if let Some(st) = s {
                 st[id] = St::Init;
             }
+        }
+        if src.is_none() {
+            self.check_one_owner(pat, None);
+        }
+    }
+
+    /// Each part of a matched temporary has one owner: in `a @ p`, `a` takes
+    /// the whole value, so `p` may bind only copies of its parts ([own.move]).
+    /// `owner` is the binding that took the value around `pat`.
+    fn check_one_owner(&mut self, pat: &Pat, owner: Option<LocalId>) {
+        match pat {
+            Pat::Bind(id, sub) => {
+                let mut owner = owner;
+                if !self.p.is_copy(self.f.locals[*id].ty) {
+                    if let Some(first) = owner {
+                        self.second_owner(*id, first);
+                    }
+                    owner = owner.or(Some(*id));
+                }
+                if let Some(sub) = sub {
+                    self.check_one_owner(sub, owner);
+                }
+            }
+            Pat::Tuple(ps) | Pat::Or(ps) => ps.iter().for_each(|sp| self.check_one_owner(sp, owner)),
+            Pat::Struct(_, fs) | Pat::Variant(_, _, fs) => {
+                fs.iter().for_each(|(_, sp)| self.check_one_owner(sp, owner))
+            }
+            // Beneath a borrow nothing moves ([pat.bind]).
+            Pat::Deref(_) => {}
+            Pat::Wild | Pat::Int(_) | Pat::Range(..) | Pat::Bool(_) | Pat::Str(_) => {}
+        }
+    }
+
+    fn second_owner(&mut self, id: LocalId, first: LocalId) {
+        let (local, owner) = (&self.f.locals[id], &self.f.locals[first]);
+        let d = Diagnostic::error(
+            "E0505",
+            local.decl,
+            format!("cannot bind `{}`: its value was moved into `{}`", local.name, owner.name),
+        )
+        .with_help("keep one of the two bindings, or match on a place to borrow both")
+        .with_related(owner.decl, "moved here");
+        self.report(Root::Local(id), d);
+    }
+
+    /// A binding moves its part out of a matched temporary ([pat.bind]):
+    /// no type on the way to it may have a destructor ([own.move]).
+    fn check_temporary_bind(&mut self, value: Ty, id: LocalId, path: &[u32]) {
+        let local = &self.f.locals[id];
+        if self.p.is_copy(local.ty) {
+            return;
+        }
+        let mut t = value;
+        for &i in path {
+            if self.p.has_drop_impl(t) {
+                let d = Diagnostic::error(
+                    "E0532",
+                    local.decl,
+                    format!("cannot move `{}` out of a value whose type implements `Drop`", local.name),
+                )
+                .with_help("bind the whole value, or match on a place to borrow its parts");
+                self.report(Root::Local(id), d);
+                return;
+            }
+            t = self.p.field_ty(t, i);
         }
     }
 

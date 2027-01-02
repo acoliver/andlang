@@ -7,9 +7,10 @@
 import self.ast.{Span}
 import self.ir.{Place, Block}
 import self.types.{Ty}
+import self.borrow_flow.{Loan, Paths, FlowFrame, Deferred, VarLoans, no_paths}
 
 /// What a borrow may borrow from, as an ordered key: the static data,
-/// then the parameters, the locals, and a temporary, each by id (stage0's
+/// then the parameters, the locals, and the temporaries, each by id (stage0's
 /// derived `Ord` on `Origin`).
 pub type Origin = u64
 
@@ -20,10 +21,12 @@ const TEMP: u64 = 3 << 32
 pub fn o_static() -> Origin { 0 }
 pub fn o_param(id: u32) -> Origin { PARAM | id as u64 }
 pub fn o_local(id: u32) -> Origin { LOCAL | id as u64 }
-pub fn o_temp() -> Origin { TEMP }
+/// A temporary, by the scope that destroys it.
+pub fn o_temp(scope: u32) -> Origin { TEMP | scope as u64 }
 pub fn is_param(o: Origin) -> bool { (o >> 32) == 1 }
 pub fn is_local(o: Origin) -> bool { (o >> 32) == 2 }
-/// The local or parameter an origin names.
+pub fn is_temp(o: Origin) -> bool { (o >> 32) == 3 }
+/// The local, parameter or scope of a temporary an origin names.
 pub fn o_id(o: Origin) -> u32 { (o & 0xffffffff) as! u32 }
 
 /// Adds `o` to the sorted set `s`; true if it was not there.
@@ -48,6 +51,15 @@ pub fn o_union(mut s: List[Origin], from: [Origin]) -> bool {
         }
     }
     grew
+}
+
+pub fn has_temp(s: [Origin]) -> bool {
+    for x in s {
+        if is_temp(x) {
+            return true
+        }
+    }
+    false
 }
 
 pub fn o_has(s: [Origin], o: Origin) -> bool {
@@ -232,6 +244,8 @@ pub struct LoopTargets {
     pub defer_base: usize
     pub source: (u32, List[Origin])?
     pub captures: [(u32, Span)?; 2]
+    /// The owned places the iterator may read.
+    pub places: List[Place]
 }
 
 /// The definition of a live mutable view on a straight-line path.
@@ -253,6 +267,9 @@ pub struct BorrowCtx {
     pub has_self: bool
     pub borrows_first: bool
     pub origins: List[List[Origin]]
+    /// The origins each local has other than by a swap with the `mut`
+    /// parameter they name. Any other may go back to that parameter.
+    pub lent: List[List[Origin]]
     /// Locals that stand for a borrowed place (`ref` bindings, loop
     /// variables over elements, borrowing pattern bindings): borrowing them
     /// borrows what they name.
@@ -290,25 +307,48 @@ pub struct BorrowCtx {
     pub pending_view_uses: List[(u32, Span)]
     pub binding_captures: List[(u32, Span)?]
     pub binding_places: List[List[Place]]
+    /// Every owned place the value of a `const` or `ref` binding may read,
+    /// however it was made. Those of a `var` are in `now`.
+    pub loans: List[List[Loan]]
+    /// The loans of each `var` at the point the walk has reached.
+    pub now: Paths
+    pub frames: List[FlowFrame]
+    /// The `defer` blocks of the blocks the walk is in, innermost last.
+    pub defers: List[Deferred]
+    /// What each closure the walk is in assigns, innermost last.
+    pub assigned: List[List[VarLoans]]
+    /// The owned places each `for` loop reads its elements from.
+    pub iterator_places: List[(u32, List[Place])]
     /// Definite targets, not the possibly incomplete set of backing places.
     pub direct_ref_places: List[Place?]
+    /// What a view that left its scope in this statement borrows from.
+    pub escape: (Origin, Span)?
+    /// The scopes that destroy temporaries: how many this pass has entered,
+    /// and those it is in, innermost last.
+    pub temp_count: u32
+    pub temp_scopes: List[u32]
+    /// The matched value a pattern bound each name from.
+    pub matched_at: List[Span?]
 }
 
 /// The state for a function with `n` locals.
 pub fn new_borrow_ctx(n: usize) -> BorrowCtx {
     var c = BorrowCtx {
         fi: 0, n_params: 0, has_self: false, borrows_first: false,
-        origins: List.new(), alias: List.new(), alias_storage: List.new(), alias_places: List.new(),
+        origins: List.new(), lent: List.new(), alias: List.new(), alias_storage: List.new(), alias_places: List.new(),
         alias_parents: List.new(), alias_box_owner: List.new(), alias_borrow_source: List.new(),
         depth: List.new(), report: false, changed: false, reported: false, closures: List.new(),
         exclusive_captures: List.new(), reaching: List.new(),
         live_loops: List.new(), enclosing_defers: List.new(), loop_input_defer_base: 0,
         prepared_split: List.new(), capture_slots: 0, owned_capture_places: List.new(),
         aggregate_limit: None, pending_view_uses: List.new(), binding_captures: List.new(),
-        binding_places: List.new(), direct_ref_places: List.new(),
+        binding_places: List.new(), loans: List.new(), direct_ref_places: List.new(), escape: None,
+        now: no_paths(), frames: List.new(), defers: List.new(), assigned: List.new(), iterator_places: List.new(),
+        temp_count: 0, temp_scopes: List.new(), matched_at: List.new(),
     }
     for _ in 0..n {
         c.origins.push(List.new())
+        c.lent.push(List.new())
         c.alias.push(false)
         c.alias_storage.push(None)
         c.alias_places.push(None)
@@ -318,7 +358,9 @@ pub fn new_borrow_ctx(n: usize) -> BorrowCtx {
         c.depth.push(0)
         c.binding_captures.push(None)
         c.binding_places.push(List.new())
+        c.loans.push(List.new())
         c.direct_ref_places.push(None)
+        c.matched_at.push(None)
     }
     c
 }

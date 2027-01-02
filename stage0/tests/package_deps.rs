@@ -239,21 +239,6 @@ fn rejects(f: &Fixture, args: &[&str], status: i32, message: &str) {
     assert!(stderr.contains(message), "{args:?}: {stderr}");
 }
 
-/// The Rust compiler only: for the two `--package-dir` rejections
-/// whose status differs on the self-hosted compiler (a file target
-/// reports a diagnostic, not a usage error, and a missing library
-/// entry file is reported as `src/lib.and` only by Rust).
-fn rejects_rust(f: &Fixture, args: &[&str], status: i32, message: &str) {
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_andlang"))
-        .current_dir(&f.0)
-        .args(args)
-        .output()
-        .unwrap();
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(output.status.code(), Some(status), "{args:?}: {stderr}");
-    assert!(stderr.contains(message), "{args:?}: {stderr}");
-}
-
 #[test]
 fn generated_output_is_relative_to_invocation_and_may_contain_equals() {
     let f = generated_app();
@@ -276,9 +261,7 @@ fn package_dir_requires_a_mapping_value_and_a_supported_package_command() {
         rejects(&f, args, 2, "`--package-dir` needs `ALIAS=DIR`");
     }
     rejects(&f, &["run", "app", "--package-dir", "tables=out"], 2, "only to check, emit-c and test");
-    // The self-hosted compiler reports a file target as E0203, not a
-    // usage error, so this rejection stays on Rust.
-    rejects_rust(&f, &["check", "app/src/main.and", "--package-dir", "tables=out"], 2, "package directory");
+    rejects(&f, &["check", "app/src/main.and", "--package-dir", "tables=out"], 2, "package directory");
 }
 
 #[test]
@@ -313,7 +296,5 @@ fn mapped_output_requires_a_library_and_its_entry_file() {
     }
     f.write("bin/src/lib.and", "pub fn value() -> i32 { 23 }\n");
     rejects(&f, &["check", "app", "--package-dir", "tables=bin"], 1, "must be a library package");
-    // The self-hosted compiler reports a missing entry file
-    // differently, so this rejection stays on Rust.
-    rejects_rust(&f, &["check", "app", "--package-dir", "tables=missing-lib"], 1, "src/lib.and");
+    rejects(&f, &["check", "app", "--package-dir", "tables=missing-lib"], 1, "src/lib.and");
 }

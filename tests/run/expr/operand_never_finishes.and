@@ -1,0 +1,54 @@
+// spec: expr.order, own.drop
+// since: v0.09
+// stdout-file: operand_never_finishes.out
+// An operand whose type is not `never` may still leave the function: here a
+// slice whose bound returns. What holds the operand is then not built, and
+// the values already evaluated are dropped.
+struct Noisy { id: i32 }
+
+impl Drop for Noisy {
+    fn drop(mut self) { println("drop {self.id}") }
+}
+
+struct Pair { first: Noisy, rest: usize }
+
+fn size(take a: Noisy, v: str) -> usize { a.id as! usize + v.len() }
+
+fn total(xs: [i64]) -> usize { xs.len() }
+
+fn argument(t: str) {
+    const n = size(Noisy { id: 1 }, t[0.. { return }])
+    println("not reached {n}")
+}
+
+fn only_argument() {
+    const xs = [1, 2, 3]
+    const n = total(xs[{ return }..])
+    println("not reached {n}")
+}
+
+fn field(t: str) {
+    const p = Pair { first: Noisy { id: 2 }, rest: t[0.. { return }].len() }
+    println("not reached {p.rest}")
+}
+
+fn element(t: str) {
+    const p = (Noisy { id: 3 }, t[0.. { return }].len())
+    println("not reached {p.1}")
+}
+
+fn in_loop(t: str) {
+    for i in 0..2 {
+        const n = size(Noisy { id: 4 }, t[0.. { continue }])
+        println("not reached {i} {n}")
+    }
+}
+
+fn main() {
+    argument("text")
+    only_argument()
+    field("text")
+    element("text")
+    in_loop("text")
+    println("done")
+}

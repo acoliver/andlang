@@ -12,6 +12,10 @@ impl Analyzer<'_> {
         let mut places = Vec::new();
         self.collect_initializer_places(value, &mut places);
         self.binding_places[id] = places;
+        // A `defer` block is walked at each exit it runs at.
+        for loan in self.reference_loans(value) {
+            crate::borrow::flow::lend(&mut self.loans[id], loan);
+        }
         self.direct_ref_places[id] = match &value.kind {
             ExprKind::AddrOf(place, _) if self.owned_storage_root(place).is_some() => Some(place.clone()),
             _ => None,
@@ -169,12 +173,16 @@ impl Analyzer<'_> {
                 self.borrower_name(use_, owner).map(|name| (owner, use_, name.into_owned()))
             });
         }
-        let target = if self.owned_storage_root(p).is_some() {
+        let element_owner = self.list_element_owner(p);
+        let target = if element_owner.is_some() || self.owned_storage_root(p).is_some() {
             Cow::Borrowed(p)
         } else {
             Cow::Owned(self.owned_alias_place(p).or_else(|| self.direct_mut_ref_destination(p))?)
         };
-        let owner = self.owned_storage_root(&target)?;
+        let owner = element_owner.or_else(|| self.owned_storage_root(&target))?;
+        // Overwriting a copy value frees nothing a view could read. A type
+        // parameter may own storage, and is not copy.
+        let frees = !self.p.is_copy(self.p.place_ty(self.f, &target));
         let destination_alias = match (p.root, &target) {
             (Root::Local(id), Cow::Owned(_)) => Some(id),
             _ => None,
@@ -188,7 +196,10 @@ impl Analyzer<'_> {
                     let mut chain = std::iter::successors(destination_alias, |&id| self.alias_parents[id]);
                     match self.alias_places[id].as_ref() {
                         Some(place) if !chain.any(|parent| parent == id) => place.overlaps(&target),
-                        _ => self.binding_places[id].iter().any(|place| place.overlaps(&target)),
+                        _ => {
+                            self.binding_places[id].iter().any(|place| place.overlaps(&target))
+                                || frees && self.loans[id].iter().any(|loan| loan.place.overlaps(&target))
+                        }
                     }
                 }
                 LiveUse::Argument { slot, owner: captured, .. }
@@ -201,6 +212,10 @@ impl Analyzer<'_> {
                     if captured == owner =>
                 {
                     self.owned_capture_places.get(&slot)?.overlaps(&target)
+                }
+                LiveUse::Iterator(id) => {
+                    let iterator = self.live_loops.iter().rev().find(|target| target.id == id)?;
+                    frees && iterator.places.iter().any(|place| place.overlaps(&target))
                 }
                 _ => return None,
             };
@@ -310,6 +325,31 @@ impl Analyzer<'_> {
         e.for_each_child(&mut |child| self.check_live_expr(child, live));
         if !self.reported {
             self.check_live_mut_args(e, live);
+        }
+    }
+
+    /// A binding statement moves the parts its pattern binds out of a
+    /// matched place, without a `Move` node ([pat.bind]).
+    pub(super) fn check_live_pattern_moves(&mut self, value: &Expr, pat: &crate::ir::Pat, live: &LiveSet) {
+        let Some(place) = place_of(value) else { return };
+        let mut binds = Vec::new();
+        crate::flow::pat_binds_ref(pat, &mut Vec::new(), false, &mut binds);
+        for (id, path, through) in binds {
+            if through || self.p.is_copy(self.f.locals[id].ty) {
+                continue;
+            }
+            let mut part = place.clone();
+            part.path.extend(path.into_iter().map(Proj::Field));
+            if let Some(conflict) = self.live_borrow_of(&part, live) {
+                self.report_live_conflict(
+                    conflict,
+                    BorrowOperation::Move,
+                    "E0603",
+                    self.f.locals[id].decl,
+                    "use the view for the last time before moving its owner",
+                );
+                return;
+            }
         }
     }
 

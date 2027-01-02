@@ -19,22 +19,26 @@
 
 use crate::diag::{Diagnostic, Diagnostics};
 use crate::ir::{
-    place_of, Block, CallArg, Expr, ExprKind, Function, IterSrc, LocalId, LocalKind, ParamMode, Place,
+    place_of, BinOp, Block, CallArg, Expr, ExprKind, Function, IterSrc, LocalId, LocalKind, ParamMode, Place,
     Program, Proj, Root, Stmt, Ty,
 };
 use crate::source::Span;
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
+mod escape;
+mod flow;
 mod live;
 mod pattern;
+mod temporaries;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Origin {
     Static,
     Param(LocalId),
     Local(LocalId),
-    Temp,
+    /// A temporary, by the scope that destroys it.
+    Temp(u32),
 }
 
 type Origins = BTreeSet<Origin>;
@@ -69,7 +73,12 @@ pub fn check(p: &Program) -> Diagnostics {
             pending_view_uses: Vec::new(),
             binding_captures: vec![None; f.locals.len()],
             binding_places: vec![Vec::new(); f.locals.len()],
+            loans: vec![Vec::new(); f.locals.len()],
+            flow: flow::Flow::default(),
+            iterator_places: BTreeMap::new(),
             direct_ref_places: vec![None; f.locals.len()],
+            escape: None,
+            temps: temporaries::Temporaries::new(f.locals.len()),
         };
         for &id in &f.params {
             a.origins[id].insert(Origin::Param(id));
@@ -78,16 +87,21 @@ pub fn check(p: &Program) -> Diagnostics {
         // in reverse dependency order can require one pass per link.
         loop {
             a.changed = false;
+            a.temps.entered = 0;
             a.block(&f.body, 1);
             if !a.changed {
                 break;
             }
         }
         a.report = true;
+        a.temps.entered = 0;
+        a.flow.start();
         a.block(&f.body, 1);
+        a.flow.finish();
         if let Some(t) = &f.body.tail {
             a.check_return(t, t.loc.span);
         }
+        a.report_escape();
         a.check_live_borrows(&f.body);
     }
     diags
@@ -130,21 +144,22 @@ struct Analyzer<'a> {
     pending_view_uses: Vec<(LocalId, Span)>,
     binding_captures: Vec<Option<(LocalId, Span)>>,
     binding_places: Vec<Vec<Place>>,
+    /// Every owned place the value of a `const` or `ref` binding may read,
+    /// however it was made. Those of a `var` are in `flow`.
+    loans: Vec<Vec<flow::Loan>>,
+    flow: flow::Flow,
+    /// The owned places each `for` loop reads its elements from.
+    iterator_places: BTreeMap<crate::ir::LoopId, Vec<Place>>,
     /// Definite targets, not the possibly incomplete set of backing places.
     direct_ref_places: Vec<Option<Place>>,
+    /// What a view that left its scope in this statement borrows from.
+    escape: Option<(Origin, Span)>,
+    temps: temporaries::Temporaries,
 }
 
 impl Analyzer<'_> {
     fn scoped(&self, t: Ty) -> bool {
         is_scoped(self.p, t)
-    }
-
-    fn add(&mut self, id: LocalId, o: &Origins) {
-        let before = self.origins[id].len();
-        self.origins[id].extend(o.iter().copied());
-        if self.origins[id].len() != before {
-            self.changed = true;
-        }
     }
 
     fn error(&mut self, code: &'static str, span: Span, msg: String, help: &str) {
@@ -204,7 +219,7 @@ impl Analyzer<'_> {
         }
         match &e.kind {
             ExprKind::Temp(x) => self.borrow_of(x),
-            _ => [Origin::Temp].into_iter().collect(),
+            _ => [Origin::Temp(self.temp_scope())].into_iter().collect(),
         }
     }
 
@@ -251,10 +266,9 @@ impl Analyzer<'_> {
                 }
             }
             ExprKind::Call(target, args) | ExprKind::GenericCall(target, _, args) => {
-                let callee = &self.p.fns[*target];
-                let has_self = callee.params.first().is_some_and(|&id| callee.locals[id].name == "self");
+                let first_only = self.derives_from_first(*target);
                 for (k, a) in args.iter().enumerate() {
-                    if (has_self || callee.borrows_first) && k > 0 {
+                    if first_only && k > 0 {
                         break;
                     }
                     o.extend(self.arg(a));
@@ -288,6 +302,13 @@ impl Analyzer<'_> {
             _ => {}
         }
         o
+    }
+
+    /// Whether a borrow the function returns derives from its first
+    /// parameter only ([own.ref.return]).
+    fn derives_from_first(&self, target: usize) -> bool {
+        let callee = &self.p.fns[target];
+        callee.borrows_first || callee.params.first().is_some_and(|&id| callee.locals[id].name == "self")
     }
 
     fn arg(&self, a: &CallArg) -> Origins {
@@ -342,15 +363,26 @@ impl Analyzer<'_> {
     // ------------------------------------------------------------- walk
 
     fn block(&mut self, b: &Block, depth: u32) {
+        let outer = self.defers();
         for s in &b.stmts {
             self.stmt(s, depth);
         }
         if let Some(t) = &b.tail {
-            self.expr(t, depth);
+            self.with_temps(|a| a.expr(t, depth));
+            // The function's own result is checked as a return.
+            if depth > 1 {
+                self.leaves_scope(t, |a, id| a.depth[id] >= depth);
+            }
         }
+        self.end_defers(outer, b.tail.as_deref());
     }
 
     fn stmt(&mut self, s: &Stmt, depth: u32) {
+        self.with_temps(|a| a.stmt_borrows(s, depth));
+        self.report_escape();
+    }
+
+    fn stmt_borrows(&mut self, s: &Stmt, depth: u32) {
         match s {
             Stmt::Let(id, init) => {
                 self.depth[*id] = depth;
@@ -361,10 +393,12 @@ impl Analyzer<'_> {
                         let o = self.value(e);
                         self.stored(&o, *id, e.loc.span);
                         self.add(*id, &o);
+                        self.assign_loans(&Place::local(*id), e);
                     }
                 }
             }
             Stmt::LetRef(id, p) => {
+                self.check_temp_place(p);
                 self.depth[*id] = depth;
                 self.alias[*id] = true;
                 let place = self.owned_alias_place(p);
@@ -384,6 +418,11 @@ impl Analyzer<'_> {
                     .alias_initializer_source(p)
                     .filter(|_| !p.path.is_empty())
                     .or_else(|| self.inline_alias_root(p).and_then(|root| self.alias_borrow_source[root]));
+                if self.report && self.alias_places[*id].is_none() {
+                    for loan in self.alias_loans(p) {
+                        flow::lend(&mut self.loans[*id], loan);
+                    }
+                }
                 let o = self.place_origins(p);
                 self.add(*id, &o);
                 p.for_each_index(&mut |i| self.expr(i, depth));
@@ -399,15 +438,16 @@ impl Analyzer<'_> {
                 if let Root::Local(id) = p.root {
                     self.assign_local(id, &o, e.loc.span);
                 }
+                self.assign_loans(p, e);
             }
             Stmt::Expr(e) => self.expr(e, depth),
-            Stmt::Defer(b) => self.block(b, depth + 1),
+            Stmt::Defer(b) => self.defer_borrows(b, depth + 1),
         }
     }
 
     /// A borrow with origins `o` is stored in local `target`.
     fn stored(&mut self, o: &Origins, target: LocalId, span: Span) {
-        if o.contains(&Origin::Temp) {
+        if o.iter().any(|x| matches!(x, Origin::Temp(_))) {
             self.error(
                 "E0614",
                 span,
@@ -547,7 +587,7 @@ impl Analyzer<'_> {
                     )
                 })
             }
-            Origin::Temp => Some((
+            Origin::Temp(_) => Some((
                 "this returns a borrow of a temporary value".into(),
                 "the temporary is destroyed when the function returns; return an owned value".into(),
             )),
@@ -565,7 +605,7 @@ impl Analyzer<'_> {
                 Origin::Local(l) if l >= start && !matches!(self.f.locals[l].kind, LocalKind::Param(_)) => {
                     format!("this closure returns a borrow of its local `{}`", self.f.locals[l].name)
                 }
-                Origin::Temp => "this closure returns a borrow of a temporary value".to_string(),
+                Origin::Temp(_) => "this closure returns a borrow of a temporary value".to_string(),
                 _ => continue,
             };
             let span = match &v.kind {
@@ -736,6 +776,12 @@ impl Analyzer<'_> {
     /// The borrows an expression creates and the rules on them; `depth`
     /// is the block nesting, for borrows that may not outlive a block.
     fn expr(&mut self, e: &Expr, depth: u32) {
+        self.expr_borrows(e, depth);
+        self.flow_after(e);
+    }
+
+    fn expr_borrows(&mut self, e: &Expr, depth: u32) {
+        self.check_temp_reads(e);
         match &e.kind {
             ExprKind::Return(Some(v)) => return self.return_borrows(v, depth),
             ExprKind::Call(_, args)
@@ -766,42 +812,31 @@ impl Analyzer<'_> {
                 return self.bind_pat(x, pat, *moves, depth);
             }
             ExprKind::Match { scrutinee, arms, moves } => {
-                self.expr(scrutinee, depth);
-                for a in arms {
-                    self.bind_pat(scrutinee, &a.pat, *moves, depth + 1);
-                    if let Some(g) = &a.guard {
-                        self.expr(g, depth);
-                    }
-                    self.expr(&a.body, depth);
-                }
-                return;
+                return self.match_borrows(scrutinee, arms, *moves, depth);
             }
-            ExprKind::ForEach { var, index, src, body, .. } => {
-                return self.for_each_borrows(*var, *index, src, body, depth)
+            ExprKind::ForEach { id, var, index, src, body } => {
+                self.for_each_borrows(*id, *var, *index, src, depth);
+                return self.for_body_borrows(*id, body, depth);
+            }
+            ExprKind::Binary(BinOp::And | BinOp::Or, l, r) => {
+                self.expr(l, depth);
+                return self.optional(|a| a.condition(r, depth));
             }
             ExprKind::If(c, t, el) => {
-                self.expr(c, depth);
-                self.block(t, depth + 1);
-                if let Some(el) = el {
-                    self.block(el, depth + 1);
-                }
+                return self.if_borrows(c, t, el.as_ref(), depth);
+            }
+            ExprKind::Block(b) => return self.block(b, depth + 1),
+            ExprKind::Loop(id, b) => {
+                self.loop_borrows(*id, b, depth);
+                b.for_each_break_value(*id, &mut |v| self.leaves_scope(v, |a, id| a.depth[id] > depth));
                 return;
             }
-            ExprKind::Block(b) | ExprKind::Loop(_, b) => {
-                self.block(b, depth + 1);
-                return;
-            }
-            ExprKind::While(_, c, b) => {
-                self.expr(c, depth);
-                self.block(b, depth + 1);
-                return;
-            }
-            ExprKind::For { var, start, end, body, .. } => {
+            ExprKind::While(id, c, b) => return self.while_borrows(*id, c, b, depth),
+            ExprKind::For { id, var, start, end, body, .. } => {
                 self.depth[*var] = depth + 1;
                 self.expr(start, depth);
                 self.expr(end, depth);
-                self.block(body, depth + 1);
-                return;
+                return self.for_body_borrows(*id, body, depth);
             }
             _ => {}
         }
@@ -831,7 +866,7 @@ impl Analyzer<'_> {
             self.add(p, &[Origin::Param(p)].into_iter().collect());
         }
         self.closures.push((first_local, ret));
-        self.expr(body, depth + 1);
+        self.closure_body_borrows(body, depth + 1);
         if self.report {
             self.check_closure_return(body, first_local, ret);
         }
@@ -842,10 +877,10 @@ impl Analyzer<'_> {
     /// slice or list, or the pieces of a string ([own.ref]).
     fn for_each_borrows(
         &mut self,
+        id: crate::ir::LoopId,
         var: LocalId,
         index: Option<LocalId>,
         src: &IterSrc,
-        body: &Block,
         depth: u32,
     ) {
         self.depth[var] = depth + 1;
@@ -864,7 +899,20 @@ impl Analyzer<'_> {
             _ => Origins::new(),
         };
         self.add(var, &o);
-        self.block(body, depth + 1);
+        if self.report {
+            let mut places = Vec::new();
+            match src {
+                IterSrc::Elems(p, ..) => self.collect_place_backing(p, &mut places),
+                IterSrc::Lines(x) | IterSrc::Split(x, _) => self.collect_value_places(x, &mut places),
+                _ => {}
+            }
+            for place in places {
+                flow::lend(&mut self.loans[var], flow::Loan { place, exact: false });
+            }
+            let mut places = self.iterator_places.remove(&id).unwrap_or_default();
+            self.collect_iterator_places(src, &mut places);
+            self.iterator_places.insert(id, places);
+        }
     }
 
     /// A borrow with origins `o` assigned into local `id` (or a part of it).
@@ -883,7 +931,9 @@ impl Analyzer<'_> {
         }
         self.stored(o, id, span);
         // Through a `mut ref` the named place holds it, not the binding.
-        if !self.alias[id] {
+        if self.alias[id] {
+            self.add_through_alias(id, o);
+        } else {
             self.add(id, o);
         }
     }

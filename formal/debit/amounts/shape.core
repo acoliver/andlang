@@ -1,0 +1,158 @@
+core entry=0
+  clause 0 requires.0 of u0:amounts:post "opening >= 408 && xs.len() <= 4"
+  clause 1 requires.1 of u0:amounts:post "payable(xs)"
+  owner 0 "u0:amounts:main"
+  owner 1 "u0:amounts:post"
+  owner 2 "u0:amounts:payable"
+  fn 0 main source=2 params=[] slots=2 values=19 entry=0
+    block 0
+      v0 = const int 30 i64 [sem.desugar.literal]
+      v1 = build(v0) [sem.desugar.aggregate]
+      store s0, v1 [sem.desugar.let]
+      v2 = const int 30 i64 [sem.desugar.literal]
+      v3 = const int 10 i64 [sem.desugar.literal]
+      v4 = build(v2, v3) [sem.desugar.aggregate]
+      store s1, v4 [sem.desugar.let]
+      v5 = const int 408 i64 [sem.desugar.literal]
+      v6 = const int 0 usize [sem.desugar.literal]
+      v7 = addr s0[v6] [sem.desugar.place]
+      v8 = const int 1 usize [sem.desugar.literal]
+      v9 = const int 0 usize [sem.desugar.literal]
+      v10 = range.false.false(v7, v8, v9, v8) [sem.desugar.slice]
+      v11 = call f1(v5, v10) [sem.desugar.call]
+      println(v11) [sem.desugar.print]
+      v12 = const int 408 i64 [sem.desugar.literal]
+      v13 = const int 0 usize [sem.desugar.literal]
+      v14 = addr s1[v13] [sem.desugar.place]
+      v15 = const int 2 usize [sem.desugar.literal]
+      v16 = const int 0 usize [sem.desugar.literal]
+      v17 = range.false.false(v14, v15, v16, v15) [sem.desugar.slice]
+      v18 = call f1(v12, v17) [sem.desugar.call]
+      println(v18) [sem.desugar.print]
+      ret
+  fn 1 post source=1 params=[s0 s1] slots=5 values=30 entry=0
+    block 0
+      v0 = contracts_on.2() [sem.desugar.intrinsic]
+      branch v0 ? 1 : 2
+    block 1
+      v1 = load s0 [sem.desugar.read]
+      v2 = const int 408 i64 [sem.desugar.literal]
+      v3 = ge(v1, v2) [sem.desugar.ops]
+      store s4, v3 [sem.desugar.logic]
+      branch v3 ? 4 : 5
+    block 2
+      goto 3
+    block 3
+      v9 = contracts_on.2() [sem.desugar.intrinsic]
+      branch v9 ? 9 : 10
+    block 4
+      v4 = get s1.1 [sem.desugar.place]
+      v5 = const int 4 usize [sem.desugar.literal]
+      v6 = le(v4, v5) [sem.desugar.ops]
+      store s4, v6 [sem.desugar.logic]
+      goto 5
+    block 5
+      v7 = load s4 [sem.desugar.logic]
+      v8 = not(v7) [sem.desugar.ops]
+      branch v8 ? 6 : 7
+    block 6
+      contract_fail(clause 0, post)
+    block 7
+      goto 8
+    block 8
+      goto 3
+    block 9
+      v10 = load s1 [sem.desugar.read]
+      v11 = call f2(v10) [sem.desugar.call]
+      v12 = not(v11) [sem.desugar.ops]
+      branch v12 ? 12 : 13
+    block 10
+      goto 11
+    block 11
+      v13 = load s0 [sem.desugar.read]
+      store s2, v13 [sem.desugar.let]
+      v14 = const int 0 usize [sem.desugar.literal]
+      store s3, v14 [sem.desugar.let]
+      goto 15
+    block 12
+      contract_fail(clause 1, post)
+    block 13
+      goto 14
+    block 14
+      goto 11
+    block 15
+      v15 = load s3 [sem.desugar.read]
+      v16 = get s1.1 [sem.desugar.place]
+      v17 = lt(v15, v16) [sem.desugar.ops]
+      branch v17 ? 16 : 17
+    block 16
+      v18 = load s2 [sem.desugar.read]
+      v19 = load s3 [sem.desugar.read]
+      v20 = get s1.1 [sem.desugar.place]
+      v21 = bound(v19, v20) [sem.desugar.place]
+      v22 = get s1.0@[v21] [sem.desugar.place]
+      v23 = sub.i64(v18, v22) [sem.desugar.ops]
+      v24 = const int 2 i64 [sem.desugar.literal]
+      v25 = sub.i64(v23, v24) [sem.desugar.ops]
+      store s2, v25 [sem.desugar.assign]
+      v26 = const int 1 usize [sem.desugar.literal]
+      v27 = load s3 [sem.desugar.compound-assign]
+      v28 = add.usize(v27, v26) [sem.desugar.compound-assign]
+      store s3, v28 [sem.desugar.compound-assign]
+      goto 18
+    block 17
+      goto 19
+    block 18
+      goto 15
+    block 19
+      v29 = load s2 [sem.desugar.read]
+      ret v29
+  fn 2 payable source=0 params=[s0] slots=3 values=22 entry=0
+    block 0
+      v0 = const int 0 usize [sem.desugar.literal]
+      store s1, v0 [sem.desugar.let]
+      goto 1
+    block 1
+      v1 = load s1 [sem.desugar.read]
+      v2 = get s0.1 [sem.desugar.place]
+      v3 = lt(v1, v2) [sem.desugar.ops]
+      branch v3 ? 2 : 3
+    block 2
+      v4 = load s1 [sem.desugar.read]
+      v5 = get s0.1 [sem.desugar.place]
+      v6 = bound(v4, v5) [sem.desugar.place]
+      v7 = get s0.0@[v6] [sem.desugar.place]
+      v8 = const int LOW i64 [sem.desugar.literal]
+      v9 = lt(v7, v8) [sem.desugar.ops]
+      store s2, v9 [sem.desugar.logic]
+      branch v9 ? 7 : 6
+    block 3
+      goto 5
+    block 4
+      goto 1
+    block 5
+      v21 = const bool true [sem.desugar.literal]
+      ret v21
+    block 6
+      v10 = load s1 [sem.desugar.read]
+      v11 = get s0.1 [sem.desugar.place]
+      v12 = bound(v10, v11) [sem.desugar.place]
+      v13 = get s0.0@[v12] [sem.desugar.place]
+      v14 = const int HIGH i64 [sem.desugar.literal]
+      v15 = gt(v13, v14) [sem.desugar.ops]
+      store s2, v15 [sem.desugar.logic]
+      goto 7
+    block 7
+      v16 = load s2 [sem.desugar.logic]
+      branch v16 ? 8 : 9
+    block 8
+      v17 = const bool false [sem.desugar.literal]
+      ret v17
+    block 9
+      goto 10
+    block 10
+      v18 = const int 1 usize [sem.desugar.literal]
+      v19 = load s1 [sem.desugar.compound-assign]
+      v20 = add.usize(v19, v18) [sem.desugar.compound-assign]
+      store s1, v20 [sem.desugar.compound-assign]
+      goto 4

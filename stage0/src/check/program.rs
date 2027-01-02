@@ -124,6 +124,7 @@ impl<'a> Globals<'a> {
             prelude_exports: HashMap::new(),
             generic_drops: Vec::new(),
             fn_instances: HashMap::new(),
+            unit_closures: std::collections::HashSet::new(),
             sources,
             items: HashMap::new(),
             item_spans: HashMap::new(),
@@ -541,6 +542,7 @@ impl<'a> Globals<'a> {
         // be duplicates.
         let ndiags = self.diags.items.len();
         let mut c = FnChecker::new(self, ret, false);
+        c.current_fn = Some(i);
         c.self_ty = owner;
         c.scopes.push(Vec::new());
         let mut param_ids = Vec::new();
@@ -604,6 +606,7 @@ impl<'a> Globals<'a> {
                 kind: LocalKind::Param(p.mode),
                 decl: p.span,
                 pattern: false,
+                ref_temporary: false,
             })
             .collect();
         ir::Function {
@@ -814,9 +817,7 @@ impl FnChecker<'_, '_> {
                 }
                 self.unsafe_depth = u32::from(f.unsafe_);
                 self.unchecked_depth = u32::from(f.unchecked);
-                let body = self.block_hint(b, Some(ret));
-                self.check_body_type(&body, b.span, &f.name.name);
-                body
+                self.function_block(f, b, ret)
             }
             None if !f.contracts.is_empty() => {
                 let msg = "contracts on functions without a body (trait methods, foreign functions) are not yet supported by stage0";

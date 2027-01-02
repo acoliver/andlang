@@ -1,0 +1,83 @@
+// spec: own.drop, own.move.explicit
+// since: v0.09
+// stdout-file: take_temporary.out
+// A value moved out by `take` where it is only read is a temporary: it is
+// destroyed at the end of its statement, once, on every path.
+struct Loud { n: usize }
+
+impl Drop for Loud {
+    fn drop(mut self) { println("drop {self.n}") }
+}
+
+struct Pair { a: Loud, b: Loud }
+
+fn make(n: usize) -> Loud { Loud { n } }
+
+fn size(x: Loud, n: usize) -> usize { x.n + n }
+
+fn maybe(n: usize, go: bool) -> usize {
+    const x = make(n)
+    if go {
+        return size(take x, 1)
+    }
+    println("kept {x.n}")
+    0
+}
+
+fn main() {
+    println("-- argument")
+    const a = make(1)
+    const r = size(take a, 1)
+    println("after {r}")
+
+    println("-- part")
+    var p = Pair { a: make(2), b: make(3) }
+    const q = size(take p.a, 1)
+    println("after {q}")
+
+    println("-- receiver")
+    var xs = List[Loud].new()
+    xs.push(make(4))
+    const len = (take xs).len()
+    println("after {len}")
+
+    println("-- field")
+    const f = make(5)
+    const n = (take f).n
+    println("after {n}")
+
+    println("-- condition")
+    const c = make(6)
+    if size(take c, 1) > 2 {
+        println("in")
+    }
+
+    println("-- discarded")
+    const d = make(7)
+    const _ = take d
+    println("after")
+
+    println("-- two in one statement")
+    const g = make(8)
+    const h = make(9)
+    const sum = size(take g, 0) + size(take h, 0)
+    println("after {sum}")
+
+    println("-- one path")
+    println("{maybe(10, true)}")
+    println("{maybe(11, false)}")
+
+    println("-- loop")
+    var v = make(20)
+    for k in 0..2 {
+        const s = size(take v, 0)
+        v = make(21 + k)
+        println("after {s}")
+    }
+
+    println("-- text")
+    const s = "abc".to_string()
+    const t = "abc".to_string()
+    println("{take s == t}")
+    println("end")
+}

@@ -43,32 +43,24 @@ impl<'a> FnEmitter<'a> {
             }
         }
         let root = v!(self.expr(cur));
-        if c_type(self.prog, cur.ty).is_none() {
-            return Val::Unit;
+        let mut lv = String::new();
+        if let Some(ct) = c_type(self.prog, cur.ty) {
+            lv = self.temp();
+            self.line(&format!("{} {} = {};", ct, lv, root));
+            let fields: Option<Path> =
+                chain.iter().rev().map(|p| if let P::F(i, _) = p { Some(*i) } else { None }).collect();
+            let except = match fields {
+                Some(path) if !borrowed && !self.prog.is_copy(e.ty) => Except::Static(vec![(path, None)]),
+                _ => Except::None,
+            };
+            self.register_temp(TempDrop { val: lv.clone(), ty: cur.ty, except });
         }
-        let r = self.temp();
-        self.line(&format!("{} {} = {};", c_type(self.prog, cur.ty).unwrap(), r, root));
-        let fields: Option<Path> =
-            chain.iter().rev().map(|p| if let P::F(i, _) = p { Some(*i) } else { None }).collect();
-        let except = match fields {
-            Some(path) if !borrowed && !self.prog.is_copy(e.ty) => Except::Static(vec![(path, None)]),
-            _ => Except::None,
-        };
-        self.register_temp(TempDrop { val: r.clone(), ty: cur.ty, except });
-        let mut lv = r;
         for p in chain.iter().rev() {
-            match p {
-                P::F(i, t) => lv = format!("{}.{}", lv, field_c_name(self.prog, *t, *i)),
-                P::I(idx, t, loc) => {
-                    let i = v!(self.expr(idx));
-                    let (ptr, len) = self.seq_parts(&lv, *t);
-                    let k = self.temp();
-                    let at = self.loc_c(loc);
-                    self.line(&format!("const size_t {} = and_index({}, {}, {});", k, i, len, at));
-                    lv = format!("{}[{}]", ptr, k);
-                }
-                P::D => lv = format!("(*{})", lv),
-            }
+            lv = match p {
+                P::F(i, t) => format!("{}.{}", lv, field_c_name(self.prog, *t, *i)),
+                P::I(idx, t, loc) => lv!(self.indexed(&lv, *t, idx, loc)),
+                P::D => format!("(*{})", lv),
+            };
         }
         if c_type(self.prog, e.ty).is_none() {
             return Val::Unit;
@@ -76,13 +68,18 @@ impl<'a> FnEmitter<'a> {
         self.bind(e.ty, &lv)
     }
 
+    pub(super) fn eval_erased_place(&mut self, p: &Place) -> bool {
+        // A bare unit place has no C root. A projected index still needs its
+        // effects and bounds check, which `lvalue` emits in source order.
+        !p.path.iter().any(|proj| matches!(proj, Proj::Index(..))) || self.lvalue(p).is_some()
+    }
+
     pub(super) fn expr(&mut self, e: &Expr) -> Val {
         // A place (a local or static, or a field path into one) is read
         // once, into a temporary ([expr.order]).
         if let Some(p) = place_of(e) {
-            // A unit place (`()` bound by a pattern) has no C variable.
             if c_type(self.prog, e.ty).is_none() {
-                return Val::Unit;
+                return if self.eval_erased_place(&p) { Val::Unit } else { Val::Never };
             }
             let (lv, ty) = lv!(self.lvalue(&p));
             return self.bind(ty, &lv);
@@ -190,14 +187,19 @@ impl<'a> FnEmitter<'a> {
             }
             ExprKind::Struct(_, fields) => {
                 // Field values in source order, then the value.
+                let held = self.operands();
                 let mut vals = Vec::new();
                 for (i, f) in fields {
-                    if let Val::C(c) = self.expr(f) {
-                        vals.push((*i, c));
-                    } else if f.ty == Ty::Never {
-                        return Val::Never;
+                    match self.expr(f) {
+                        Val::C(c) => {
+                            self.hold(&c, f.ty);
+                            vals.push((*i, c));
+                        }
+                        Val::Never => return Val::Never,
+                        Val::Unit => {}
                     }
                 }
+                self.release(held);
                 vals.sort_by_key(|(i, _)| *i);
                 let inits: Vec<String> = vals
                     .iter()
@@ -208,14 +210,19 @@ impl<'a> FnEmitter<'a> {
                 self.bind(e.ty, &format!("({}){{ {} }}", ct, body))
             }
             ExprKind::Tuple(elems) => {
+                let held = self.operands();
                 let mut vals = Vec::new();
                 for (i, x) in elems.iter().enumerate() {
-                    if let Val::C(c) = self.expr(x) {
-                        vals.push(format!(".f{} = {}", i, c));
-                    } else if x.ty == Ty::Never {
-                        return Val::Never;
+                    match self.expr(x) {
+                        Val::C(c) => {
+                            self.hold(&c, x.ty);
+                            vals.push(format!(".f{} = {}", i, c));
+                        }
+                        Val::Never => return Val::Never,
+                        Val::Unit => {}
                     }
                 }
+                self.release(held);
                 let ct = c_type(self.prog, e.ty).unwrap();
                 let body = if vals.is_empty() { "0".to_string() } else { vals.join(", ") };
                 self.bind(e.ty, &format!("({}){{ {} }}", ct, body))
@@ -228,14 +235,19 @@ impl<'a> FnEmitter<'a> {
     fn array_expr(&mut self, e: &Expr) -> Val {
         match &e.kind {
             ExprKind::Array(elems) => {
+                let held = self.operands();
                 let mut vals = Vec::new();
                 for x in elems {
                     match self.expr(x) {
-                        Val::C(c) => vals.push(c),
+                        Val::C(c) => {
+                            self.hold(&c, x.ty);
+                            vals.push(c);
+                        }
                         Val::Never => return Val::Never,
                         Val::Unit => {}
                     }
                 }
+                self.release(held);
                 let Some(ct) = c_type(self.prog, e.ty) else { return Val::Unit };
                 let t = self.temp();
                 if vals.is_empty() {
@@ -503,6 +515,9 @@ impl<'a> FnEmitter<'a> {
             }
             ExprKind::AddrOf(pl, _) => {
                 if c_type(self.prog, self.prog.place_ty(self.func, pl)).is_none() {
+                    if !self.eval_erased_place(pl) {
+                        return Val::Never;
+                    }
                     return self.bind(e.ty, "(char *)\"\"");
                 }
                 let ptr = lv!(self.pointer(pl));
@@ -531,12 +546,14 @@ impl<'a> FnEmitter<'a> {
                 // A C function pointer takes no environment ([ffi.fnptr]).
                 let mut cargs = if ft.c_abi { Vec::new() } else { vec![format!("{}.env", cv)] };
                 let ret_ref = holds_ref(self.prog, ft.ret);
+                let held = self.operands();
                 for (k, a) in args.iter().enumerate() {
                     let (mode, pty) = ft.params[k];
                     if let Val::Never = self.call_arg(a, mode, pty, ret_ref, &mut cargs) {
                         return Val::Never;
                     }
                 }
+                self.release(held);
                 let call = if ft.c_abi {
                     format!("{}({})", cv, cargs.join(", "))
                 } else {
@@ -554,7 +571,8 @@ impl<'a> FnEmitter<'a> {
     }
 
     /// Adds argument `a` of a call to `out`, for a parameter passed as
-    /// `mode` with type `pty`; `Val::Never` if evaluating it diverges.
+    /// `mode` with type `pty`; `Val::Never` if evaluating it diverges. The
+    /// caller releases the values this holds for the callee.
     fn call_arg(
         &mut self,
         a: &CallArg,
@@ -564,18 +582,22 @@ impl<'a> FnEmitter<'a> {
         out: &mut Vec<String>,
     ) -> Val {
         match a {
-            CallArg::Borrow(v) if param_by_pointer(LocalKind::Param(mode), pty, ret_ref) => {
-                if c_type(self.prog, pty).is_some() {
-                    out.push(v!(self.addr_of(v)));
-                }
+            CallArg::Borrow(v)
+                if param_by_pointer(LocalKind::Param(mode), pty, ret_ref)
+                    && c_type(self.prog, pty).is_some() =>
+            {
+                out.push(v!(self.addr_of(v)));
             }
-            CallArg::Borrow(v) | CallArg::Take(v) => {
-                if let Val::C(c) = self.expr(v) {
+            CallArg::Borrow(v) | CallArg::Take(v) => match self.expr(v) {
+                Val::C(c) => {
+                    if matches!(a, CallArg::Take(_)) {
+                        self.hold(&c, v.ty);
+                    }
                     out.push(c);
-                } else if v.ty == Ty::Never {
-                    return Val::Never;
                 }
-            }
+                Val::Unit => {}
+                Val::Never => return Val::Never,
+            },
             CallArg::Mut(p, _) => {
                 let pt = self.prog.place_ty(self.func, p);
                 if c_type(self.prog, pt).is_some() {
@@ -585,6 +607,8 @@ impl<'a> FnEmitter<'a> {
                     } else {
                         out.push(lv!(self.pointer(p)));
                     }
+                } else if !self.eval_erased_place(p) {
+                    return Val::Never;
                 }
             }
             CallArg::MutView(view, _, _) => {
@@ -604,12 +628,14 @@ impl<'a> FnEmitter<'a> {
                 let callee = &self.prog.fns[*target];
                 let mut cargs = Vec::new();
                 let ret_ref = holds_ref(self.prog, callee.ret);
+                let held = self.operands();
                 for (k, a) in args.iter().enumerate() {
                     let param_ty = callee.locals[callee.params[k]].ty;
                     if let Val::Never = self.call_arg(a, ParamMode::Borrow, param_ty, ret_ref, &mut cargs) {
                         return Val::Never;
                     }
                 }
+                self.release(held);
                 let name = mangle(self.prog, &self.prog.fns[*target]);
                 let call = format!("{}({})", name, cargs.join(", "));
                 if (callee.is_std() && !self.func.is_std()) || callee.preconditions {
@@ -664,14 +690,19 @@ impl<'a> FnEmitter<'a> {
     fn enum_expr(&mut self, e: &Expr) -> Val {
         match &e.kind {
             ExprKind::Variant(eid, v, fields) => {
+                let held = self.operands();
                 let mut vals = Vec::new();
                 for (i, f) in fields {
                     match self.expr(f) {
-                        Val::C(c) => vals.push((*i, c)),
+                        Val::C(c) => {
+                            self.hold(&c, f.ty);
+                            vals.push((*i, c));
+                        }
                         Val::Never => return Val::Never,
                         Val::Unit => {}
                     }
                 }
+                self.release(held);
                 vals.sort_by_key(|(i, _)| *i);
                 let def = &self.prog.enums[*eid as usize];
                 let tag = c_int_literal(def.variants[*v as usize].tag, def.tag_ty);

@@ -65,7 +65,7 @@ fn functions_types_and_spans() {
         place local 0
           field 0
         int 3 : i32 @114:115
-      tail
+      expr
         print Println : () @120:142
           spec \" >4\"
             call 0 : i32 @130:136

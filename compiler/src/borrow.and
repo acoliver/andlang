@@ -17,6 +17,7 @@ import self.ir.{Place, Root, Proj, Expr, ExprKind, CallArg, LocalKind, Block}
 import self.globals.{Globals, Sources}
 import self.diag.{Extra, no_extra}
 import self.borrow_types.{Origin, o_static, o_param, o_local, o_temp, o_add, o_union, new_borrow_ctx}
+import self.borrow_flow.{no_paths}
 
 impl Globals {
     /// The borrow check of function `i`, whose body is `self.body`
@@ -39,21 +40,27 @@ impl Globals {
         // in reverse dependency order can require one pass per link.
         while true {
             self.bw.changed = false
+            self.bw.temp_count = 0
             self.bw_block(src, root, 1)
             if !self.bw.changed {
                 break
             }
         }
         self.bw.report = true
+        self.bw.temp_count = 0
+        self.bw.now.reached = true
         self.bw_block(src, root, 1)
+        self.bw.now = no_paths()
         if self.body.blocks.get(root).tail is Some(t) {
             self.bw_check_return(src, t, self.body.exprs.get(t).span)
         }
+        self.bw_report_escape()
         self.check_live_borrows(src, root)
     }
 
     /// Adds origins `o` to local `id`.
     pub fn bw_add(mut self, id: u32, o: [Origin]) {
+        const _ = o_union(mut self.bw.lent[id as usize], o)
         if o_union(mut self.bw.origins[id as usize], o) {
             self.bw.changed = true
         }
@@ -160,7 +167,7 @@ impl Globals {
             .Temp(y) => self.bw_borrow_of(src, y),
             _ => {
                 var o = List[Origin].new()
-                o.push(o_temp())
+                o.push(o_temp(self.bw_temp_scope()))
                 o
             },
         }
@@ -252,6 +259,13 @@ impl Globals {
         o
     }
 
+    /// Whether a borrow the function returns derives from its first
+    /// parameter only ([own.ref.return]).
+    pub fn derives_from_first(self, callee: usize) -> bool {
+        const has_self = !self.sigs[callee].params.is_empty() && self.sigs[callee].params[0].name.as_str() == "self"
+        has_self || self.borrows_first(callee)
+    }
+
     /// The origins of a value built from parts: calls, aggregates and
     /// control flow (the rest of stage0's `value`).
     pub fn bw_value_parts(self, src: Sources, e: Id[Expr], mut o: List[Origin]) {
@@ -263,9 +277,7 @@ impl Globals {
                 }
             },
             .Call(t, args) | .GenericCall(t, _, args) => {
-                const callee = t as usize
-                const has_self = !self.sigs[callee].params.is_empty() && self.sigs[callee].params[0].name.as_str() == "self"
-                const first_only = has_self || self.borrows_first(callee)
+                const first_only = self.derives_from_first(t as usize)
                 for (k, a) in args.enumerate() {
                     if first_only && k > 0 {
                         break

@@ -283,6 +283,7 @@ impl FnChecker<'_, '_> {
         }
         let kind = if mutable { LocalKind::Var } else { LocalKind::Const };
         let id = self.declare(&name.name, name.span, v.ty, kind);
+        self.locals[id].ref_temporary = true;
         out.push(ir::Stmt::Let(id, Some(v)));
     }
 
@@ -321,7 +322,7 @@ impl FnChecker<'_, '_> {
     pub(super) fn defer_stmt(&mut self, body: &ast::Block, out: &mut Vec<ir::Stmt>) {
         let saved = self.defer_barrier;
         self.defer_barrier = Some(self.loops.len());
-        let b = self.block(body);
+        let b = self.block_statement(body);
         self.defer_barrier = saved;
         out.push(ir::Stmt::Defer(b));
     }

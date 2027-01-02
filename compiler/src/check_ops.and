@@ -162,18 +162,13 @@ impl Globals {
     pub fn if_expr(mut self, src: Sources, cond: Id[AstExpr], then: AstBlock, else_: Id[AstExpr]?, hint: Ty?, span: Span) -> Id[Expr] {
         self.push_scope()
         const c = self.cond(src, cond)
-        const then_b = self.block_hint(src, then, hint)
+        const then_b = if else_ is None { self.block_statement(src, then) } else { self.block_hint(src, then, hint) }
         self.pop_scope()
         const then_ty = self.block_ty(then_b)
         const h = if hint is Some(t) { Some(t) } else { Some(then_ty) }
         const e = match else_ {
             Some(x) => x,
-            None => {
-                // The block of an `if` without `else` has type `()`: a final
-                // value is discarded ([stmt.expr]).
-                const _ = self.discard_tail(then_b)
-                return self.add_expr(ExprKind.If(c, then_b, None), Ty.Unit, span)
-            },
+            None => return self.add_expr(ExprKind.If(c, then_b, None), Ty.Unit, span),
         }
         const ex = cexpr(src, self.body.file, e)
         const else_b = match ex.kind {
@@ -356,9 +351,6 @@ impl Globals {
         }
         if self.type_path(src, base) is Some(t) {
             return self.assoc_call(src, t, m, args, span)
-        }
-        if b.kind is .Name(n) && self.lookup_local(n.name.as_str()) is None && self.lookup(n.name.as_str()) is None {
-            return self.path_call(src, n.name.as_str(), m.name.as_str(), args, hint, span)
         }
         // `Ord.cmp(a, b)`: a trait method by path (stage0's
         // `trait_path_call`); E0403 for a method it lacks is not ported.

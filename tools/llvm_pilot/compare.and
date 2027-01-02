@@ -1,0 +1,234 @@
+// Compares the LLVM pilot, generated C and the Core interpreter on the
+// fixtures in tests/, and requires the pilot to refuse those in
+// tests/refuse/. Run from the repository root:
+//     compare ANDLANG OUT
+// Each run writes to a new directory under OUT and removes it at the end, so
+// that no output of an earlier run can be linked by mistake.
+import std.env
+import std.fs
+import std.process
+import std.process.{Command}
+
+const TESTS: str = "tools/llvm_pilot/tests"
+
+/// A fixture and what running it, or refusing it, must give. Standard
+/// output is always empty.
+struct Case {
+    name: String
+    status: i32
+    stderr: String
+}
+
+struct Outcome {
+    status: i32
+    stdout: String
+    stderr: String
+}
+
+fn exits(name: str, status: i32) -> Case {
+    Case { name: name.to_string(), status, stderr: String.new() }
+}
+
+fn panics(name: str, message: str, site: str) -> Case {
+    Case { name: name.to_string(), status: 101, stderr: "panic: {message}\n  at {name}.and:{site}\n" }
+}
+
+fn refuses(name: str, message: str) -> Case {
+    Case { name: name.to_string(), status: 4, stderr: "llvm-pilot: {message}\n" }
+}
+
+fn fixtures() -> List[Case] {
+    var all = List[Case].new()
+    all.push(exits("call-bit-and", 248))
+    all.push(exits("call-bit-not", 255))
+    all.push(exits("call-bit-or", 249))
+    all.push(exits("call-bit-xor", 255))
+    all.push(exits("call-div-negative", 254))
+    all.push(panics("call-div-overflow", "attempt to divide with overflow", "2:5"))
+    all.push(panics("call-div-zero", "attempt to divide by zero", "2:5"))
+    all.push(exits("call-order", 23))
+    all.push(panics("call-overflow", "attempt to add with overflow", "2:5"))
+    all.push(panics("call-overflow-mul", "attempt to multiply with overflow", "2:5"))
+    all.push(exits("call-rem-negative-left", 255))
+    all.push(exits("call-rem-negative-right", 1))
+    all.push(panics("call-rem-overflow", "attempt to calculate the remainder with overflow", "2:5"))
+    all.push(panics("call-rem-zero", "attempt to calculate the remainder with a divisor of zero", "2:5"))
+    all.push(exits("call-return", 12))
+    all.push(exits("call-shl", 248))
+    all.push(panics("call-shl-negative-count", "attempt to shift left with overflow", "2:5"))
+    all.push(panics("call-shl-oversized", "attempt to shift left with overflow", "2:5"))
+    all.push(exits("call-shr", 255))
+    all.push(panics("call-shr-negative-count", "attempt to shift right with overflow", "2:5"))
+    all.push(panics("call-shr-oversized", "attempt to shift right with overflow", "2:5"))
+    all.push(exits("call-sub", 2))
+    all.push(panics("call-sub-overflow-negative", "attempt to subtract with overflow", "2:5"))
+    all.push(panics("call-sub-overflow-positive", "attempt to subtract with overflow", "2:5"))
+    all.push(exits("call-u64", 255))
+    all.push(exits("call-unit", 0))
+    all.push(exits("loop-slot", 3))
+    all.push(panics("overflow-add", "attempt to add with overflow", "3:23"))
+    all.push(panics("overflow-add-negative", "attempt to add with overflow", "3:23"))
+    all.push(panics("overflow-mul", "attempt to multiply with overflow", "3:23"))
+    all.push(panics("overflow-mul-negative", "attempt to multiply with overflow", "3:23"))
+    all.push(panics("overflow-shl", "attempt to shift left with overflow", "3:23"))
+    all.push(panics("overflow-shl-u8", "attempt to shift left with overflow", "3:23"))
+    all.push(panics("overflow-sub", "attempt to subtract with overflow", "3:23"))
+    all.push(exits("safe-add", 42))
+    all.push(exits("safe-bounds", 7))
+    all.push(exits("safe-mul", 214))
+    all.push(exits("shift-count-u8", 8))
+    all
+}
+
+fn refusals() -> List[Case] {
+    var all = List[Case].new()
+    all.push(refuses("add-i8", "unsupported Core operation Compute"))
+    all.push(refuses("add-u64", "unsupported Core operation Compute"))
+    all.push(refuses("and-i32", "unsupported Core operation Compute"))
+    all.push(refuses("branch-bool", "unsupported Core form Const: only integer literals are lowered"))
+    all.push(refuses("callee-neg", "unsupported Core operation Compute"))
+    all.push(refuses("convert-u8", "unsupported Core operation Compute"))
+    all.push(refuses("recursion", "unsupported Core form Call: recursion"))
+    all.push(refuses("recursion-mutual", "unsupported Core form Call: recursion"))
+    all
+}
+
+/// A signal gives a status no fixture expects.
+fn run(c: Command) -> Outcome {
+    match c.output() {
+        Ok(o) => {
+            const status = match o.status.code() {
+                Some(code) => code,
+                None => -1,
+            }
+            Outcome { status, stdout: o.stdout.clone(), stderr: o.stderr.clone() }
+        },
+        Err(e) => Outcome { status: -2, stdout: String.new(), stderr: "cannot run: {e}" },
+    }
+}
+
+fn meets(o: Outcome, c: Case) -> bool {
+    o.status == c.status && o.stdout.is_empty() && o.stderr.as_str() == c.stderr.as_str()
+}
+
+fn show(o: Outcome) -> String {
+    "status={o.status} stdout={o.stdout:?} stderr={o.stderr:?}"
+}
+
+/// Whether a build step worked and made `file`.
+fn made(step: str, name: str, c: Command, file: str) -> bool {
+    const o = run(c)
+    if o.status == 0 && fs.exists(file).unwrap() { return true }
+    println("{name}: BUILD-FAIL {step} {show(o)}")
+    false
+}
+
+/// Whether the files in tests/ and the table name the same fixtures.
+fn listed(dir: str, cases: [Case]) -> bool {
+    var same = true
+    var found = List[String].new()
+    for f in fs.read_dir(dir).unwrap() {
+        if f.as_str().ends_with(".and") { found.push(f.clone()) }
+    }
+    for c in cases {
+        if !found.contains("{c.name}.and") {
+            println("{dir}: missing fixture {c.name}.and")
+            same = false
+        }
+    }
+    if found.len() != cases.len() {
+        println("{dir}: {found.len()} fixtures, {cases.len()} expected")
+        same = false
+    }
+    same
+}
+
+/// Runs one fixture three ways. With `damaged`, the pilot leaves out the
+/// addition check, and only its result may differ, by exiting 0.
+fn compare(andc: str, pilot: str, dir: str, c: Case, damaged: bool) -> bool {
+    const source = "{TESTS}/{c.name}.and"
+    const tag = if damaged { "{c.name}-damaged" } else { c.name.clone() }
+    const obj = "{dir}/{tag}.o"
+    const native = "{dir}/{tag}-llvm"
+    const c_exe = "{dir}/{tag}-c"
+    var emit = Command.new(pilot).arg(source.as_str()).arg(obj.as_str())
+    if damaged { emit = emit.arg("--omit-add-check") }
+    if !made("llvm", tag.as_str(), emit, obj.as_str()) { return false }
+    if !made("link", tag.as_str(), Command.new("cc").arg(obj.as_str()).arg("-o").arg(native.as_str()), native.as_str()) { return false }
+    if !made("c", tag.as_str(), Command.new(andc).arg("build").arg(source.as_str()).arg("-o").arg(c_exe.as_str()), c_exe.as_str()) { return false }
+    const llvm = run(Command.new(native.as_str()))
+    const generated = run(Command.new(c_exe.as_str()))
+    const interp = run(Command.new(andc).arg("interp").arg("--error-format=short").arg(source.as_str()))
+    const references = meets(generated, c) && meets(interp, c)
+    const good = references && if damaged { !meets(llvm, c) && meets(llvm, exits("", 0)) } else { meets(llvm, c) }
+    const word = if damaged { if good { "DAMAGE-FOUND" } else { "DAMAGE-MISSED" } } else if good { "MATCH" } else { "MISMATCH" }
+    println("{tag}: {word} llvm[{show(llvm)}] c[{show(generated)}] interp[{show(interp)}]")
+    good
+}
+
+/// The pilot must give the exact diagnostic and write nothing.
+fn refused(pilot: str, dir: str, c: Case) -> bool {
+    const own = "{dir}/refuse-{c.name}"
+    fs.create_dir_all(own.as_str()).unwrap()
+    const o = run(Command.new(pilot).arg("{TESTS}/refuse/{c.name}.and").arg("{own}/out.o"))
+    const good = meets(o, c) && fs.read_dir(own.as_str()).unwrap().is_empty()
+    const word = if good { "REFUSED" } else { "REFUSAL-FAIL" }
+    println("{c.name}: {word} {show(o)}")
+    good
+}
+
+/// The object goes to the path given and nowhere else. LLVM takes a C
+/// string, and a missing terminator shows only at some lengths.
+fn exact_path(pilot: str, dir: str, length: usize) -> bool {
+    const own = "{dir}/path-{length}"
+    fs.create_dir_all(own.as_str()).unwrap()
+    var name = String.new()
+    for _ in 0..length - 2 { name.push('x') }
+    name.push_str(".o")
+    const o = run(Command.new(pilot).arg("{TESTS}/safe-add.and").arg("{own}/{name}").env("MallocPreScribble", "1"))
+    const files = fs.read_dir(own.as_str()).unwrap()
+    const good = o.status == 0 && files.len() == 1 && files[0].as_str() == name.as_str()
+    const word = if good { "EXACT" } else { "WRONG-PATH" }
+    println("output name of {length} bytes: {word} {show(o)}")
+    good
+}
+
+fn remove_tree(dir: str) {
+    for f in fs.read_dir(dir).unwrap() {
+        const path = "{dir}/{f}"
+        if fs.read_dir(path.as_str()) is Ok(_) { remove_tree(path.as_str()) } else { fs.remove_file(path.as_str()).unwrap() }
+    }
+    fs.remove_dir(dir).unwrap()
+}
+
+fn all_pass(andc: str, dir: str) -> bool {
+    const pilot = "{dir}/llvm-pilot"
+    if !made("pilot", "llvm_pilot", Command.new(andc).arg("build").arg("tools/llvm_pilot").arg("-o").arg(pilot.as_str()), pilot.as_str()) { return false }
+    const cases = fixtures()
+    const refusing = refusals()
+    var ok = listed(TESTS, cases[..])
+    ok = listed("{TESTS}/refuse", refusing[..]) && ok
+    for c in cases { ok = compare(andc, pilot.as_str(), dir, c, false) && ok }
+    ok = compare(andc, pilot.as_str(), dir, panics("overflow-add", "attempt to add with overflow", "3:23"), true) && ok
+    for c in refusing { ok = refused(pilot.as_str(), dir, c) && ok }
+    for length in [7usize, 16, 31, 32, 64] { ok = exact_path(pilot.as_str(), dir, length) && ok }
+    ok
+}
+
+fn main() {
+    const args = env.args()
+    if args.len() != 3 {
+        eprintln("usage: compare ANDLANG OUT")
+        process.exit(2)
+    }
+    const dir = "{args[2]}/compare-{process.id()}"
+    if fs.exists(dir.as_str()).unwrap() {
+        eprintln("compare: {dir} already exists")
+        process.exit(2)
+    }
+    fs.create_dir_all(dir.as_str()).unwrap()
+    const ok = all_pass(args[1].as_str(), dir.as_str())
+    remove_tree(dir.as_str())
+    println(if ok { "compare: ok" } else { "compare: FAILED" })
+    if !ok { process.exit(1) }
+}

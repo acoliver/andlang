@@ -1,0 +1,142 @@
+// spec: own.excl, own.ref, own.ref.return, stmt.assign
+// since: v0.09
+// expect-error: E0603 at 36:17
+// expect-error: E0603 at 43:17
+// expect-error: E0601 at 50:5
+// expect-error: E0603 at 57:17
+// expect-error: E0603 at 64:17
+// expect-error: E0603 at 73:25
+// expect-error: E0603 at 84:17
+// expect-error: E0603 at 91:17
+// expect-error: E0603 at 97:12
+// expect-error: E0603 at 107:20
+// expect-error: E0603 at 115:16
+// expect-error: E0603 at 121:21
+// expect-error: E0603 at 129:21
+// expect-error: E0601 at 138:9
+// no-other-diagnostics
+// A view returned by a call borrows the field it was derived from, so the
+// field cannot be freed before the view's last use (#354). A loop over a
+// field borrows it until the last iteration.
+struct Doc { title: String, count: i64 }
+struct Shelf { doc: Doc }
+struct Slot[T] { item: T }
+
+impl Doc {
+    fn text(self) -> str { self.title.as_str() }
+}
+
+fn same(v: str) -> str { v }
+fn maybe(v: str) -> str? { Some(v) }
+fn whole[T](v: ref T) -> ref T { v }
+
+fn replaced(mut doc: Doc) {
+    var own = Doc { title: "first".to_string(), count: doc.count }
+    const view = same(own.title.as_str())
+    own.title = "second".to_string()
+    println(view)
+}
+
+fn method() {
+    var doc = Doc { title: "first".to_string(), count: 1 }
+    const view = doc.text()
+    doc.title = "second".to_string()
+    println(view)
+}
+
+fn cleared() {
+    var doc = Doc { title: "first".to_string(), count: 1 }
+    const view = same(same(doc.title.as_str()))
+    doc.title.clear()
+    println(view)
+}
+
+fn parent() {
+    var shelf = Shelf { doc: Doc { title: "first".to_string(), count: 1 } }
+    const view = same(shelf.doc.title.as_str())
+    shelf.doc = Doc { title: "second".to_string(), count: 2 }
+    println(view)
+}
+
+fn optional() {
+    var doc = Doc { title: "first".to_string(), count: 1 }
+    const view = maybe(doc.title.as_str())
+    doc.title = "second".to_string()
+    if view is Some(text) { println(text) }
+}
+
+fn matched() {
+    var doc = Doc { title: "first".to_string(), count: 1 }
+    match maybe(doc.title.as_str()) {
+        Some(text) => {
+            const kept = text
+            doc.title = "second".to_string()
+            println(kept)
+        },
+        None => {},
+    }
+}
+
+fn aliased() {
+    var doc = Doc { title: "first".to_string(), count: 1 }
+    ref title = doc.title
+    const view = same(title.as_str())
+    doc.title = "second".to_string()
+    println(view)
+}
+
+fn generic[T](take first: T, take second: T, show: fn(T) -> i64) -> i64 {
+    var slot = Slot { item: first }
+    const view = whole(slot.item)
+    slot.item = second
+    show(view)
+}
+
+fn pattern(mut held: String?) {
+    const view = match held { Some(text) => text.as_str(), None => "" }
+    held = None
+    println(view)
+}
+
+enum Side { Left(String), Right(i64, String) }
+
+fn alternatives(mut side: Side) {
+    match side {
+        .Left(text) | .Right(_, text) => {
+            const view = same(text.as_str())
+            side = Side.Left("second".to_string())
+            println(view)
+        },
+    }
+}
+
+fn element(mut names: List[String]) {
+    const view = same(names[0].as_str())
+    names[0] = "second".to_string()
+    println(view)
+}
+
+fn lines(mut doc: Doc) {
+    for line in same(doc.title.as_str()).lines() {
+        doc.title = "second".to_string()
+        println(line)
+    }
+}
+
+fn characters(mut doc: Doc) {
+    for c in doc.title.as_str().chars() {
+        println("{c}")
+        doc.title = "second".to_string()
+    }
+}
+
+struct Names { all: List[String] }
+
+fn elements(mut names: Names) {
+    for name in names.all {
+        println(name)
+        names.all.clear()
+    }
+}
+
+fn main() {}

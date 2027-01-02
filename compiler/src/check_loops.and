@@ -55,9 +55,7 @@ impl Globals {
     /// Loop bodies have type `()`: a final value is discarded
     /// ([stmt.expr]).
     pub fn loop_body(mut self, src: Sources, body: AstBlock) -> Id[Block] {
-        const b = self.block(src, body)
-        const _ = self.discard_tail(b)
-        b
+        self.block_statement(src, body)
     }
 
     /// The loop a `break` or `continue` leaves, by index into `body.loops`.
