@@ -302,6 +302,7 @@ impl Globals {
         match it {
             .Elems(p, _, _) => {
                 self.bw.alias[elem as usize] = true
+                self.bw.alias_target[elem as usize] = self.stored_local(p)
                 const _ = o_union(mut o, self.bw_place_origins(src, p)[..])
                 const _ = o_union(mut o, self.bw_read_place(src, p)[..])
             },
@@ -337,7 +338,12 @@ impl Globals {
     }
 
     /// A borrow with origins `o` assigned into local `id` (or a part of it).
-    pub fn bw_assign_local(mut self, id: u32, o: [Origin], span: Span) {
+    /// Through a `mut ref` it is stored in the place the binding names.
+    pub fn bw_assign_local(mut self, target: u32, o: [Origin], span: Span) {
+        const id = match self.named_local(target) {
+            Some(named) => named,
+            None => return,
+        }
         if self.bw_local_kind(id) is .Param(.Mut) {
             for x in o {
                 if x != o_static() {
@@ -349,12 +355,7 @@ impl Globals {
             return
         }
         self.bw_stored(o, id, span)
-        // Through a `mut ref` the named place holds it, not the binding.
-        if self.bw.alias[id as usize] {
-            self.add_through_alias(id, o)
-        } else {
-            self.bw_add(id, o)
-        }
+        self.bw_add(id, o)
     }
 
     /// Pattern bindings take the origins of the matched value; bindings
@@ -489,6 +490,7 @@ impl Globals {
         }
         const i = id as usize
         self.bw.alias_storage[i] = self.owned_storage_root(src, selected)
+        self.bw.alias_target[i] = self.bw.alias_storage[i]
         if !self.places_contain(self.bw.binding_places[i][..], selected) {
             // A subsequent ref binding can reuse a unique target. An
             // or-pattern with different targets has no such single place.

@@ -314,6 +314,9 @@ pub struct BorrowCtx {
     pub alias: List[bool]
     /// Definite storage roots of explicit aliases formed without indirection.
     pub alias_storage: List[u32?]
+    /// The local that a store through each alias changes, also where the
+    /// alias names an element of a list or a slice.
+    pub alias_target: List[u32?]
     /// Owned places behind explicit aliases, for projected overlap checks.
     pub alias_places: List[Place?]
     /// Source aliases of explicit reborrows with resolved owned places.
@@ -380,7 +383,7 @@ pub struct BorrowCtx {
 pub fn new_borrow_ctx(n: usize) -> BorrowCtx {
     var c = BorrowCtx {
         fi: 0, n_params: 0, has_self: false, borrows_first: false,
-        origins: List.new(), lent: List.new(), alias: List.new(), alias_storage: List.new(), alias_places: List.new(),
+        origins: List.new(), lent: List.new(), alias: List.new(), alias_storage: List.new(), alias_target: List.new(), alias_places: List.new(),
         alias_parents: List.new(), alias_box_owner: List.new(), alias_borrow_source: List.new(),
         depth: List.new(), report: false, changed: false, reported: false, closures: List.new(),
         exclusive_captures: List.new(), changes: List.new(),
@@ -397,6 +400,7 @@ pub fn new_borrow_ctx(n: usize) -> BorrowCtx {
         c.lent.push(List.new())
         c.alias.push(false)
         c.alias_storage.push(None)
+        c.alias_target.push(None)
         c.alias_places.push(None)
         c.alias_parents.push(None)
         c.alias_box_owner.push(None)

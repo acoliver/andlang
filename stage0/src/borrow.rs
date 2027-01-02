@@ -55,6 +55,7 @@ pub fn check(p: &Program) -> Diagnostics {
             origins: vec![Origins::new(); f.locals.len()],
             alias: vec![false; f.locals.len()],
             alias_storage: vec![None; f.locals.len()],
+            alias_target: vec![None; f.locals.len()],
             alias_places: vec![None; f.locals.len()],
             alias_parents: vec![None; f.locals.len()],
             alias_box_owner: vec![None; f.locals.len()],
@@ -122,6 +123,9 @@ struct Analyzer<'a> {
     alias: Vec<bool>,
     /// Definite storage roots of explicit aliases formed without indirection.
     alias_storage: Vec<Option<LocalId>>,
+    /// The local that a store through each alias changes, also where the
+    /// alias names an element of a list or a slice.
+    alias_target: Vec<Option<LocalId>>,
     /// Owned places behind explicit aliases, for projected overlap checks.
     alias_places: Vec<Option<Place>>,
     /// Source aliases of explicit reborrows with resolved owned places.
@@ -425,6 +429,7 @@ impl Analyzer<'_> {
                 let place = self.owned_alias_place(p);
                 self.alias_parents[*id] = place.as_ref().and_then(|_| self.inline_alias_root(p));
                 self.alias_places[*id] = place;
+                self.alias_target[*id] = self.stored_local(p);
                 self.alias_storage[*id] = self.storage_root(p, false).and_then(|root| {
                     if self.alias[root] {
                         self.alias_storage[root]
@@ -807,6 +812,7 @@ impl Analyzer<'_> {
         let o = match src {
             IterSrc::Elems(p, ..) => {
                 self.alias[var] = true;
+                self.alias_target[var] = self.stored_local(p);
                 let mut o = self.place_origins(p);
                 o.extend(self.read_place(p));
                 o
@@ -832,8 +838,10 @@ impl Analyzer<'_> {
     }
 
     /// A borrow with origins `o` assigned into local `id` (or a part of it).
+    /// Through a `mut ref` it is stored in the place the binding names.
     fn assign_local(&mut self, id: LocalId, o: &Origins, span: Span) {
-        if self.f.locals[id].kind == LocalKind::Param(ParamMode::Mut) {
+        let Some(id) = self.named_local(id) else { return };
+        if self.is_mut_param(id) {
             if o.iter().any(|x| !matches!(x, Origin::Static)) {
                 let name = self.f.locals[id].name.clone();
                 self.error(
@@ -846,12 +854,7 @@ impl Analyzer<'_> {
             return;
         }
         self.stored(o, id, span);
-        // Through a `mut ref` the named place holds it, not the binding.
-        if self.alias[id] {
-            self.add_through_alias(id, o);
-        } else {
-            self.add(id, o);
-        }
+        self.add(id, o);
     }
 }
 

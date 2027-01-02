@@ -237,9 +237,9 @@ impl Analyzer<'_> {
     }
 
     /// The local that `id` names a part of, or `id` itself.
-    fn named_local(&self, id: LocalId) -> Option<LocalId> {
+    pub(super) fn named_local(&self, id: LocalId) -> Option<LocalId> {
         if self.alias[id] {
-            self.alias_storage[id]
+            self.alias_target[id]
         } else {
             Some(id)
         }
@@ -351,12 +351,12 @@ impl Analyzer<'_> {
     }
 
     /// The local that a store in `place` changes.
-    fn stored_local(&self, place: &Place) -> Option<LocalId> {
+    pub(super) fn stored_local(&self, place: &Place) -> Option<LocalId> {
         let Root::Local(id) = place.root else { return None };
         self.named_local(id)
     }
 
-    fn is_mut_param(&self, id: LocalId) -> bool {
+    pub(super) fn is_mut_param(&self, id: LocalId) -> bool {
         self.f.locals[id].kind == LocalKind::Param(ParamMode::Mut)
     }
 
@@ -398,13 +398,6 @@ impl Analyzer<'_> {
         self.assign_local(target, &origins, span);
         if self.f.locals[target].kind == LocalKind::Var {
             self.store_loans(target, place, loans);
-        }
-    }
-
-    /// A borrow with origins `o` is assigned through the alias `id`.
-    pub(super) fn add_through_alias(&mut self, id: LocalId, o: &Origins) {
-        if let Some(target) = self.assigned_var(id) {
-            self.add(target, o);
         }
     }
 
