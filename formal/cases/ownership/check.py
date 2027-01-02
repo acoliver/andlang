@@ -11,8 +11,8 @@ HERE = Path(__file__).resolve().parent
 # issue that tracks each. #99 is closed, so #247 tracks what stage0 keeps of it.
 GAPS = {"argument": "#247", "argument_closure": "#247", "argument_take": "#247",
         "break_value": "#16", "capture_view": "#16", "closure_gap": "#15",
-        "copy_payload": "#35", "index": "#247", "join": "#16", "match_arm": "#35",
-        "pattern": "#35", "reassign": "#16", "returned": "#16", "saved": "#16",
+        "copy_payload": "#35", "index": "#247", "match_arm": "#35",
+        "pattern": "#35", "returned": "#16", "saved": "#16",
         "stored": "#16"}
 
 

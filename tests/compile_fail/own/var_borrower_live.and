@@ -1,0 +1,191 @@
+// spec: own.excl, own.ref, expr.closure
+// since: v0.09
+// expect-error: E0601 at 33:5
+// expect-error: E0603 at 40:9
+// expect-error: E0601 at 50:5
+// expect-error: E0601 at 61:5
+// expect-error: E0601 at 70:9
+// expect-error: E0601 at 77:5
+// expect-error: E0603 at 84:16
+// expect-error: E0601 at 92:5
+// expect-error: E0601 at 100:5
+// expect-error: E0601 at 110:5
+// expect-error: E0601 at 120:5
+// expect-error: E0601 at 127:5
+// expect-error: E0601 at 134:5
+// expect-error: E0603 at 141:9
+// expect-error: E0601 at 153:25
+// expect-error: E0603 at 160:9
+// expect-error: E0601 at 169:5
+// no-other-diagnostics
+// A `var` view, reference or closure borrows what its last assignment stored,
+// so that place cannot change until the `var` is replaced or last used (#217).
+struct Data { text: String, other: String }
+struct Outer { d: Data, n: i64 }
+
+fn make() -> Outer {
+    Outer { d: Data { text: "deep".to_string(), other: "side".to_string() }, n: 1 }
+}
+
+fn closure_then_change() {
+    var s = "abc".to_string()
+    var f = () => { println(s) }
+    s.push_str(" and enough more text to move the buffer somewhere else")
+    f()
+}
+
+fn closure_then_assign() {
+    var s = "abc".to_string()
+    var f = () => { println(s) }
+    s = "new".to_string()
+    f()
+}
+
+fn closure_replaced() {
+    var s = "abc".to_string()
+    var t = "def".to_string()
+    var f = () => { println(s) }
+    f()
+    f = () => { println(t) }
+    t.push_str(" and enough more text to move the buffer somewhere else")
+    f()
+}
+
+fn closure_from_branch(second: bool) {
+    var s = "abc".to_string()
+    var t = "def".to_string()
+    var f = () => { println(s) }
+    if second {
+        f = () => { println(t) }
+    }
+    s.push_str(" and enough more text to move the buffer somewhere else")
+    f()
+}
+
+fn closure_in_loop() {
+    var s = "abc".to_string()
+    var f = () => { println(s) }
+    for i in 0..2 {
+        f()
+        s.push_str(" and enough more text to move the buffer somewhere else")
+    }
+}
+
+fn view_of_local() {
+    var s = "abc".to_string()
+    var v = s.as_str()
+    s.push_str(" and enough more text to move the buffer somewhere else")
+    println(v)
+}
+
+fn view_of_field_assigned() {
+    var p = make()
+    var v = p.d.text.as_str()
+    p.d.text = "new".to_string()
+    println(v)
+}
+
+fn view_through_const_ref() {
+    var p = make()
+    const q: ref Outer = p
+    var v = q.d.text.as_str()
+    p.d.text.push_str(" and enough more text to move the buffer somewhere else")
+    println(v)
+}
+
+fn view_through_var_ref() {
+    var p = make()
+    var q: ref Outer = p
+    var v = q.d.text.as_str()
+    p.d.text.push_str(" and enough more text to move the buffer somewhere else")
+    println(v)
+}
+
+fn view_through_reassigned_ref() {
+    var o = make()
+    var p = make()
+    var q: ref Outer = o
+    q = p
+    var v = q.d.text.as_str()
+    p.d.text.push_str(" and enough more text to move the buffer somewhere else")
+    println(v)
+}
+
+fn view_replaced() {
+    var o = make()
+    var p = make()
+    var v = o.d.text.as_str()
+    println(v)
+    v = p.d.text.as_str()
+    p.d.text.push_str(" and enough more text to move the buffer somewhere else")
+    println(v)
+}
+
+fn read_through_var_ref() {
+    var p = make()
+    var q: ref Outer = p
+    p.d.text.push_str(" and enough more text to move the buffer somewhere else")
+    println(q.d.text)
+}
+
+fn closure_reads_field() {
+    var p = make()
+    var f = () => { println(p.d.text) }
+    p.d.text.push_str(" and enough more text to move the buffer somewhere else")
+    f()
+}
+
+fn closure_reads_number() {
+    var n = 1
+    var f = () => { println("{n}") }
+    n = 2
+    f()
+}
+
+fn change_and_call(mut s: String, f: fn()) {
+    s.clear()
+    f()
+}
+
+fn closure_in_same_call() {
+    var s = "abc".to_string()
+    var f = () => { println(s) }
+    change_and_call(mut s, f)
+}
+
+fn const_closure_captures_view() {
+    var s = "abc".to_string()
+    const v = s.as_str()
+    const f = () => { println(v) }
+    s = "a longer text that needs its own buffer".to_string()
+    f()
+}
+
+fn closure_captures_replaced_view() {
+    var p = make()
+    var v = p.d.other.as_str()
+    v = p.d.text.as_str()
+    const f = () => { println(v) }
+    p.d.text.push_str(" and enough more text to move the buffer somewhere else")
+    f()
+}
+
+fn main() {
+    closure_then_change()
+    closure_then_assign()
+    closure_replaced()
+    closure_from_branch(true)
+    closure_in_loop()
+    view_of_local()
+    view_of_field_assigned()
+    view_through_const_ref()
+    view_through_var_ref()
+    view_through_reassigned_ref()
+    view_replaced()
+    read_through_var_ref()
+    closure_reads_field()
+    closure_reads_number()
+    closure_in_same_call()
+    const_closure_captures_view()
+    closure_captures_replaced_view()
+}

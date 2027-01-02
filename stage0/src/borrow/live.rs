@@ -105,6 +105,12 @@ impl Analyzer<'_> {
 
     fn scan_live_store(&mut self, place: &Place, span: Span, live: &mut LiveSet) {
         self.check_live_store(place, span, live);
+        // A replaced `var` no longer borrows what it did.
+        if let (Root::Local(id), []) = (place.root, place.path.as_slice()) {
+            if self.var_borrower(id) {
+                live.remove(&LiveUse::Local(id));
+            }
+        }
         // A store through a borrow still needs the referent.
         live.extend(self.reborrow_local(place).map(LiveUse::Local));
     }
@@ -787,7 +793,10 @@ impl Analyzer<'_> {
             _ => None,
         };
         if let Some(id) = read {
-            if self.tracks_alias(id) || (self.f.locals[id].kind == LocalKind::Const && self.scoped(e.ty)) {
+            if self.tracks_alias(id)
+                || self.var_borrower(id)
+                || (self.f.locals[id].kind == LocalKind::Const && self.scoped(e.ty))
+            {
                 reads.insert(LiveUse::Local(id));
             }
         }
@@ -799,9 +808,26 @@ impl Analyzer<'_> {
         linear
     }
 
-    fn borrower_name(&self, use_: LiveUse, owner: LocalId) -> Option<Cow<'_, str>> {
+    /// A `var` whose whole value is a view, reference or closure. What it
+    /// borrows depends on where it is read.
+    pub(super) fn var_borrower(&self, id: LocalId) -> bool {
+        let local = &self.f.locals[id];
+        local.kind == LocalKind::Var
+            && !self.alias[id]
+            && matches!(local.ty, Ty::Str | Ty::Slice(_) | Ty::Ref(_) | Ty::Fn(_))
+    }
+
+    /// How a diagnostic names the live borrow `use_`, if it borrows `owner`
+    /// at the change reported at `span`.
+    fn borrower_name(&self, use_: LiveUse, owner: LocalId, span: Span) -> Option<Cow<'_, str>> {
         let local_name = |id: LocalId| Cow::Owned(format!("`{}`", self.f.locals[id].name));
         match use_ {
+            LiveUse::Local(id) if self.var_borrower(id) => self
+                .flow
+                .loans_at(id, span)
+                .iter()
+                .any(|loan| loan.place.root == Root::Local(owner))
+                .then(|| local_name(id)),
             LiveUse::Local(id) => self.alias_storage[id]
                 .or(self.alias_box_owner[id])
                 .map_or_else(

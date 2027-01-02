@@ -29,11 +29,11 @@ pub struct Conflict {
 
 impl Globals {
     /// The first live borrow (in the set's order) of storage that `p`
-    /// overlaps.
-    pub fn live_borrow_of(self, src: Sources, p: Place, live: [LiveUse]) -> Conflict? {
+    /// overlaps, at the change reported at `span`.
+    pub fn live_borrow_of(self, src: Sources, p: Place, span: Span, live: [LiveUse]) -> Conflict? {
         if self.whole_owner(src, p) is Some(owner) {
             for u in live {
-                if self.borrower_name(u, owner) is Some(name) {
+                if self.borrower_name(u, owner, span) is Some(name) {
                     return Some(Conflict { owner, use_: u, view: name })
                 }
             }
@@ -49,11 +49,11 @@ impl Globals {
         const owner = self.owned_storage_root(src, target)?
         const dest: u32? = if !owned && p.root is .Local(id) { Some(id) } else { None }
         for u in live {
-            const overlaps = match self.use_overlaps(src, u, owner, dest, target) {
+            const overlaps = match self.use_overlaps(src, u, owner, dest, target, span) {
                 Some(o) => o,
                 None => continue,
             }
-            if overlaps && self.borrower_name(u, owner) is Some(name) {
+            if overlaps && self.borrower_name(u, owner, span) is Some(name) {
                 return Some(Conflict { owner, use_: u, view: name })
             }
         }
@@ -62,10 +62,13 @@ impl Globals {
 
     /// Whether live use `u` borrows storage overlapping `target` of
     /// `owner`; None if it cannot (stage0's `find_map` skips it).
-    fn use_overlaps(self, src: Sources, u: LiveUse, owner: u32, dest: u32?, target: Place) -> bool? {
+    fn use_overlaps(self, src: Sources, u: LiveUse, owner: u32, dest: u32?, target: Place, span: Span) -> bool? {
         match u {
             // A resolved destination uses its own mutable reference loan.
             .Local(id) if dest == Some(id) => Some(false),
+            .Local(id) if self.var_borrower(id) => {
+                Some(self.loans_overlap(src, self.loans_at(id, span)[..], target))
+            },
             .Local(id) => {
                 // The write is authorized by the destination and its
                 // parents, not its children.
@@ -80,17 +83,10 @@ impl Globals {
                 if !in_chain && self.bw.alias_places[id as usize] is Some(ap) {
                     return Some(self.place_overlaps(ap, target))
                 }
-                for view in self.bw.reaching {
-                    if view.local == id {
-                        return Some(self.any_overlaps(view.places[..], target))
-                    }
-                }
                 if self.any_overlaps(self.bw.binding_places[id as usize][..], target) {
                     return Some(true)
                 }
-                // Overwriting a copy value frees nothing a view could read.
-                // A type parameter may own storage, and is not copy.
-                Some(self.loans_overlap(self.bw.loans[id as usize][..], target) && !self.ir_is_copy(src, self.place_ty(target)))
+                Some(self.loans_overlap(src, self.bw.loans[id as usize][..], target))
             },
             .Argument(s, c, _, _) | .FormattedView(s, c, _, _) | .AggregateMember(s, c, _, _) if c == owner => self.captured_overlaps(s, target),
             .StringSlice(s, c, _, _) | .IndexedSlice(s, c, _, _) | .ArraySubview(s, c, _, _) if c == owner => self.captured_overlaps(s, target),
@@ -116,9 +112,14 @@ impl Globals {
         false
     }
 
-    fn loans_overlap(self, loans: [Loan], target: Place) -> bool {
+    /// Whether a change of `target` affects what a binding with `loans`
+    /// reads. Overwriting a copy value frees nothing, so that matters only
+    /// to a binding that names the value itself. A type parameter may own
+    /// storage, and is not copy.
+    fn loans_overlap(self, src: Sources, loans: [Loan], target: Place) -> bool {
+        const frees = !self.ir_is_copy(src, self.place_ty(target))
         for loan in loans {
-            if self.place_overlaps(loan.place, target) {
+            if (frees || loan.exact) && self.place_overlaps(loan.place, target) {
                 return true
             }
         }
@@ -222,7 +223,7 @@ impl Globals {
             }
             return
         }
-        if self.moved_place(e) is Some(p) && self.live_borrow_of(src, p, live) is Some(c) {
+        if self.moved_place(e) is Some(p) && self.live_borrow_of(src, p, self.espan(e), live) is Some(c) {
             return self.report_live_conflict(c, "E0603", self.espan(e), "move")
         }
         for k in self.expr_kids(e) {
@@ -238,7 +239,7 @@ impl Globals {
     pub fn check_live_pattern_moves(mut self, src: Sources, e: Id[Expr], live: [LiveUse]) {
         const moves = self.pattern_moves(src, e)
         for m in moves {
-            if self.live_borrow_of(src, m.0, live) is Some(c) {
+            if self.live_borrow_of(src, m.0, m.1, live) is Some(c) {
                 return self.report_live_conflict(c, "E0603", m.1, "move")
             }
         }
@@ -333,7 +334,7 @@ impl Globals {
     }
 
     pub fn check_live_store(mut self, src: Sources, p: Place, span: Span, live: [LiveUse]) {
-        if self.live_borrow_of(src, p, live) is Some(c) {
+        if self.live_borrow_of(src, p, span, live) is Some(c) {
             self.report_live_conflict(c, "E0603", span, "assign")
         }
     }
@@ -348,7 +349,7 @@ impl Globals {
                 .Mut(p, s) | .MutView(_, p, s) => (copy_place(p), s),
                 _ => continue,
             }
-            if self.live_borrow_of(src, p, live) is Some(c) {
+            if self.live_borrow_of(src, p, span, live) is Some(c) {
                 return self.report_live_conflict(c, "E0601", span, "mut")
             }
         }

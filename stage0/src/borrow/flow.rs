@@ -69,6 +69,10 @@ pub(super) struct Flow {
     defers: Vec<Deferred>,
     /// What each closure the walk is in assigns, innermost last.
     assigned: Vec<VarLoans>,
+    /// The loans where a place is moved, assigned or passed as `mut`, by
+    /// the span its conflict is reported at. The live check runs after the
+    /// walk, and needs what each `var` borrowed there.
+    changes: BTreeMap<Span, Views>,
     /// The origins each local has other than by a swap with the `mut`
     /// parameter they name. Any other may go back to that parameter.
     lent: BTreeSet<(LocalId, Origin)>,
@@ -85,6 +89,20 @@ impl Flow {
 
     pub(super) fn loans(&self, id: LocalId) -> Option<&[Loan]> {
         self.now.as_ref()?.vars.get(&id).map(Vec::as_slice)
+    }
+
+    /// A place changes here, in a conflict reported at `span`. Code that is
+    /// walked more than once may borrow something else each time.
+    pub(super) fn change(&mut self, span: Span) {
+        if self.now.is_some() {
+            let known = join(self.changes.remove(&span), self.now.clone());
+            self.changes.extend(known.map(|views| (span, views)));
+        }
+    }
+
+    /// What `var` `id` borrowed at the change reported at `span`.
+    pub(super) fn loans_at(&self, id: LocalId, span: Span) -> &[Loan] {
+        self.changes.get(&span).and_then(|views| views.vars.get(&id)).map_or(&[], Vec::as_slice)
     }
 }
 
@@ -397,6 +415,32 @@ impl Analyzer<'_> {
         let after = std::mem::replace(&mut self.temps.entered, entered);
         self.block(&body, depth);
         self.temps.entered = after;
+    }
+
+    /// Keeps the loans at each place that `e` changes, once its operands
+    /// have been evaluated.
+    pub(super) fn record_changes(&mut self, e: &Expr) {
+        match &e.kind {
+            ExprKind::Move(_) | ExprKind::Take(_) => self.flow.change(e.loc.span),
+            ExprKind::Call(_, args)
+            | ExprKind::CallValue(_, args)
+            | ExprKind::GenericCall(_, _, args)
+            | ExprKind::Intrinsic(_, args) => {
+                for arg in args {
+                    if let CallArg::Mut(_, loc) | CallArg::MutView(_, _, loc) = arg {
+                        self.flow.change(loc.span);
+                    }
+                }
+            }
+            ExprKind::Is(_, pat, true) => {
+                let mut binds = Vec::new();
+                crate::flow::pat_binds(pat, &mut Vec::new(), &mut binds);
+                for (id, _) in binds {
+                    self.flow.change(self.f.locals[id].decl);
+                }
+            }
+            _ => {}
+        }
     }
 
     /// Runs `walk` on code that may be skipped.

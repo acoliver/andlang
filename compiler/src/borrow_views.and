@@ -63,15 +63,33 @@ impl Globals {
         if p.path.is_empty() && !self.bw.alias[owner as usize] && !self.bw_scoped(src, self.bw_local_ty(owner)) { Some(owner) } else { None }
     }
 
-    pub fn mutable_descriptor(self, id: u32) -> bool {
+    /// A `var` whose whole value is a view, reference or closure. What it
+    /// borrows depends on where it is read.
+    pub fn var_borrower(self, id: u32) -> bool {
         const t = self.bw_local_ty(id)
-        self.bw_local_kind(id) is .Var && (t is .Str || t is .Slice(_) || t is .Ref(_))
+        self.bw_local_kind(id) is .Var && !self.bw.alias[id as usize] && (t is .Str || t is .Slice(_) || t is .Ref(_) || t is .Fn(_))
     }
 
     pub fn borrows_owner(self, view: u32, owner: u32) -> bool {
-        for entry in self.bw.reaching {
-            if entry.local == view {
-                return o_has(entry.origins[..], o_local(owner)) || o_has(entry.origins[..], o_param(owner))
+        if self.bw.now.reached && self.var_borrower(view) {
+            for v in self.bw.now.vars {
+                if v.local == view {
+                    for loan in v.loans {
+                        if loan.place.root is .Local(root) && root == owner {
+                            return true
+                        }
+                    }
+                    return false
+                }
+            }
+        }
+        // A closure's origins name its captures. Its loans also name what a
+        // captured view borrows.
+        if self.bw_local_ty(view) is .Fn(_) {
+            for loan in self.bw.loans[view as usize] {
+                if loan.place.root is .Local(root) && root == owner {
+                    return true
+                }
             }
         }
         const o = self.bw.origins[view as usize][..]
@@ -192,6 +210,7 @@ impl Globals {
         }
         const retains = match self.bw_local_kind(view) {
             .Const => self.bw_scoped(src, x.ty),
+            .Var => self.var_borrower(view),
             // Do not count ordinary copied reads as retained borrows.
             .Ref(_) => arg is .Borrow(_) && !self.ir_is_copy(src, x.ty),
             _ => false,
