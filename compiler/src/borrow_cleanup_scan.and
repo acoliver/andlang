@@ -7,7 +7,7 @@
 
 import self.ir.{Place, Expr, Block, Stmt, copy_place}
 import self.globals.{Globals, Sources}
-import self.borrow_types.{LiveUse, live_add, live_remove}
+import self.borrow_types.{LiveUse, live_add, live_copy, live_remove}
 import self.borrow_plan.{Scope, Jump, Part, JumpResult, JumpArm, CleanupPath, parts_have_exits}
 import self.borrow_evidence.{InputUse}
 
@@ -184,7 +184,7 @@ impl Globals {
     pub fn seed_cleanup_jump(mut self, src: Sources, jump: Jump, result_uses: [LiveUse], mut live: List[LiveUse]) {
         const start: usize? = match jump {
             .Return => {
-                live.clear()
+                live = live_copy(self.bw.closure_exit[..])
                 Some(0)
             },
             .Loop(id, continuing) => {

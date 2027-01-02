@@ -66,6 +66,7 @@ pub fn check(p: &Program) -> Diagnostics {
             reported: false,
             closures: Vec::new(),
             live_loops: Vec::new(),
+            closure_exit: BTreeSet::new(),
             enclosing_defers: Vec::new(),
             loop_input_defer_base: 0,
             prepared_split: Vec::new(),
@@ -139,6 +140,9 @@ struct Analyzer<'a> {
     /// declared in each and its result type.
     closures: Vec<(usize, Ty)>,
     live_loops: Vec<live::LoopTargets>,
+    /// What a `return` leaves live: in a closure body, the captured borrows
+    /// that the next call reads.
+    closure_exit: live::LiveSet,
     enclosing_defers: Vec<std::rc::Rc<Block>>,
     loop_input_defer_base: usize,
     prepared_split: Vec<(crate::ir::LoopId, Origins)>,

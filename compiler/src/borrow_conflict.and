@@ -260,7 +260,7 @@ impl Globals {
     }
 
     /// A closure borrows what it changes exclusively, from where it is made.
-    fn check_live_closure(mut self, src: Sources, e: Id[Expr], live: [LiveUse]) {
+    pub fn check_live_closure(mut self, src: Sources, e: Id[Expr], live: [LiveUse]) {
         const changes = self.closure_changes(e)
         for p in changes {
             if self.live_borrow_of(src, p, self.espan(e), live) is Some(c) {

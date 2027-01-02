@@ -27,6 +27,7 @@ impl Globals {
         }
         var live = List[LiveUse].new()
         self.scan_live_block(src, body, mut live)
+        self.scan_closure_bodies(src, body)
         if self.bw.aggregate_limit is Some(span) {
             const msg = "borrow checking exceeded its branch limit for this aggregate".to_string()
             self.bw_error("E0605", span, take msg, "split the aggregate into smaller expressions using local bindings")
@@ -162,6 +163,7 @@ impl Globals {
         // surrounding control flow. Captured views are read at creation.
         ref closure = self.body.exprs.get(e)
         if closure.kind is .Closure(_, _, caps, _, _) {
+            self.check_live_closure(src, e, live[..])
             for c in caps {
                 if self.bw_scoped(src, self.bw_local_ty(c.0)) || self.tracks_alias(c.0) {
                     live_add(mut live, LiveUse.Local(c.0))

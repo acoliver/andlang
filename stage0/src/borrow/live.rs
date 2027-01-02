@@ -2,6 +2,7 @@
 
 mod blocks;
 mod calls;
+mod closures;
 mod diagnostic;
 mod loops;
 mod places;
@@ -32,7 +33,7 @@ pub(super) enum LiveUse {
     ArraySubview { slot: usize, owner: LocalId, creation: Span, later_use: Option<Span> },
 }
 
-type LiveSet = BTreeSet<LiveUse>;
+pub(super) type LiveSet = BTreeSet<LiveUse>;
 
 pub(super) struct LoopTargets {
     id: LoopId,
@@ -52,6 +53,7 @@ impl Analyzer<'_> {
             return;
         }
         self.scan_live_block(body, &mut BTreeSet::new());
+        self.scan_closure_bodies(body);
         if let Some(span) = self.aggregate_limit.get() {
             self.error(
                 "E0605",
