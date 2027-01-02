@@ -507,14 +507,6 @@ impl Globals {
         }
     }
 
-    /// A call may keep a borrow in `p`, besides what it held.
-    fn store_in_var(mut self, src: Sources, p: Place, o: [Origin], loans: [Loan]) {
-        if self.assigned_root(p) is Some(target) && self.bw_scoped(src, self.bw_local_ty(target)) {
-            self.bw_add(target, o)
-            self.store_loans(target, p, loans)
-        }
-    }
-
     /// The value at `span`, held by `from` if it is swapped, is stored in
     /// `p` under the rules for an assignment. Origins ignore the order of
     /// statements, so what a `var` gets from a `mut` parameter is also there
@@ -640,7 +632,7 @@ impl Globals {
                 for loan in self.reference_loans(src, value) {
                     const _ = lend(mut loans, loan.place, false)
                 }
-                self.store_in_var(src, p, o[..], loans[..])
+                self.exchange_into(src, p, o[..], loans[..], None, self.body.exprs.get(value).span)
             }
         }
     }
@@ -788,7 +780,10 @@ impl Globals {
                     self.run_closures(src, None, args[..])
                 }
             },
-            .CallValue(c, args) => self.run_closures(src, Some(c), args[..]),
+            .CallValue(c, args) => {
+                self.store_arguments(src, args[..])
+                self.run_closures(src, Some(c), args[..])
+            },
             .Call(_, args) | .GenericCall(_, _, args) => {
                 self.store_arguments(src, args[..])
                 self.run_closures(src, None, args[..])
