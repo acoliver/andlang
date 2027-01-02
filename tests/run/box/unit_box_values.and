@@ -1,4 +1,4 @@
-// spec: mem.box, types.unit, own.drop
+// spec: mem.box, types.unit, own.drop, abi.niche
 // since: v0.09
 // stdout: some\n1 3 7 true true\ndone\n
 // A `Box[()]` is an allocation like any other box: it is moved, stored
@@ -13,6 +13,8 @@ fn pass(take b: Box[()]) -> Box[()] { b }
 fn open[T](take b: Box[T]) -> T { Box.into_inner(take b) }
 
 fn main() {
+    check_niches()
+    check_callback()
     const a = Box.new(())
     const b = pass(make())
     const m = Marker { b: Box.new(()), n: 3 }
@@ -30,4 +32,33 @@ fn main() {
     const i = Box.new(7)
     println("{xs.len()} {m.n} {open(take i)} {last is Some(_)} {o is None}")
     println("done")
+}
+
+type MaybeRef = Option[ref i32]
+
+fn check_niches() {
+    const word = std.mem.size_of[usize]()
+    assert(std.mem.size_of[Option[Box[i32]]]() == word)
+    assert(std.mem.size_of[MaybeRef]() == word)
+    assert(std.mem.align_of[Option[Box[i32]]]() == std.mem.align_of[Box[i32]]())
+    assert(std.mem.size_of[[Option[Box[i32]]; 3]]() == word * 3)
+    const nested: Option[Option[Box[i32]]] = Some(None)
+    assert(nested is Some(None))
+    const items: [i32; 1] = [42]
+    assert(items[..].first() is Some(x) && x == 42)
+    assert(items[..0].first() is None)
+    var boxed: Box[i32]? = Some(Box.new(17))
+    const Some(b) = take boxed else { panic("missing") }
+    assert(Box.into_inner(take b) == 17)
+}
+
+type Callback = extern "C" fn(i32) -> i32
+extern "C" fn plus(x: i32) -> i32 { x + 1 }
+fn check_callback() {
+    assert(std.mem.size_of[Option[Callback]]() == std.mem.size_of[usize]())
+    const f: Callback = plus
+    const a: Callback? = Some(f)
+    const b: Callback? = None
+    assert(b is None)
+    assert(a is Some(c) && c(5) == 6)
 }

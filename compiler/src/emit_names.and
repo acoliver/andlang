@@ -304,6 +304,40 @@ impl Globals {
         if self.c_type(src, t) is Some(ct) { ct.clone() } else { "char".to_string() }
     }
 
+    /// Only a present payload guaranteed to have non-null storage can
+    /// share its representation with None. Keep the normal field path.
+    pub fn null_option(self, e: u32) -> bool {
+        if !(self.enums[e as usize].generic is Some((.Option, _))) { return false }
+        match self.enums[e as usize].variants[1].fields[0].ty {
+            .Boxed(_) => true,
+            .Ref(r) => self.has_ref_storage(self.tables.refs[r as usize].0),
+            .Fn(f) => self.tables.fn_types[f as usize].c_abi,
+            _ => false,
+        }
+    }
+
+    fn has_ref_storage(self, t: Ty) -> bool {
+        match t {
+            .Unit | .Never => false,
+            .Slice(i) => self.has_ref_storage(self.tables.slices[i as usize]),
+            .Array(i) => self.has_ref_storage(self.tables.arrays[i as usize].0),
+            _ => true,
+        }
+    }
+
+    pub fn variant_test(self, e: u32, v: u32, lv: str) -> String {
+        if self.null_option(e) {
+            const op = if v == 0 { "==" } else { "!=" }
+            return "{lv}.u.v1.f0 {op} NULL"
+        }
+        "{lv}.tag == {self.tag_literal(e, v)}"
+    }
+
+    pub fn null_init(self, v: String?) -> String {
+        const x = if v is Some(s) { s.as_str() } else { "NULL" }
+        "{{ .u.v1 = {{ .f0 = {x} }} }}"
+    }
+
     /// The C type of an enum's tag.
     pub fn tag_c_type(self, e: u32) -> str { c_int_type(self.enums[e as usize].tag_ty) }
 
@@ -376,6 +410,9 @@ impl Globals {
     }
 
     fn variant_init(self, src: Sources, e: u32, var_: u32, vals: [Value]) -> String {
+        if var_ == 0 && self.null_option(e) {
+            return self.null_init(None)
+        }
         const tag = self.tag_literal(e, var_)
         var fields = List[String].new()
         for (i, x) in vals.enumerate() {

@@ -179,7 +179,8 @@ impl Globals {
             if !any {
                 continue
             }
-            s.push_str("    if (p->tag == {self.tag_literal(e, v as! u32)}) {{\n")
+            const test = self.variant_test(e, v as! u32, "(*p)")
+            s.push_str("    if ({test}) {{\n")
             for k in 0..self.enums[e as usize].variants[v].fields.len() {
                 const ft = self.enums[e as usize].variants[v].fields[k].ty
                 self.em_glue_field(src, mut s, "p->u.v{v}.f{k}".as_str(), ft, "        ")
